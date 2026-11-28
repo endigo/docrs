@@ -2200,3 +2200,121 @@ fn conversions_appended_to_a_template_keep_its_sections() {
         ]
     );
 }
+
+const SPACING_STYLES: &str = concat!(
+    "<w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/></w:style>",
+    "<w:style w:type=\"paragraph\" w:styleId=\"Spaced\"><w:name w:val=\"Spaced\"/><w:pPr><w:spacing w:before=\"40\" w:after=\"40\"/></w:pPr></w:style>",
+    "<w:style w:type=\"paragraph\" w:styleId=\"Context\"><w:name w:val=\"Context\"/><w:basedOn w:val=\"Spaced\"/><w:pPr><w:contextualSpacing/></w:pPr></w:style>",
+);
+
+fn styled_cell(tc_pr: &str, pstyle: &str, text: &str) -> String {
+    format!(
+        "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/>{tc_pr}</w:tcPr>{}</w:tc>",
+        para(text, &format!("<w:pStyle w:val=\"{pstyle}\"/>"))
+    )
+}
+
+fn grid_table(tbl_pr: &str, columns: usize, rows: &[String]) -> String {
+    format!(
+        "<w:tbl><w:tblPr>{tbl_pr}<w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid>{}</w:tblGrid>{}</w:tbl>{}",
+        "<w:gridCol w:w=\"3000\"/>".repeat(columns),
+        rows.concat(),
+        para("after", "")
+    )
+}
+
+#[test]
+fn a_cell_drops_its_contextual_space_before_after_its_style_in_the_cell_to_its_left() {
+    let row = |styles: [&str; 3]| {
+        let cells: String = styles
+            .iter()
+            .map(|style| styled_cell("", style, "text"))
+            .collect();
+        grid_table("", 3, &[format!("<w:tr>{cells}</w:tr>")])
+    };
+    let tops = |styles| {
+        let placed = estimate(&row(styles), SPACING_STYLES).placed;
+        [placed[0].y, placed[1].y, placed[2].y]
+    };
+    let [first, second, third] = tops(["Context"; 3]);
+    assert!((first - second - 2.0).abs() < 0.01, "{first} {second}");
+    assert!((second - third).abs() < 0.01);
+    let [first, second, third] = tops(["Spaced", "Context", "Spaced"]);
+    assert!((first - second).abs() < 0.01, "another style keeps it");
+    assert!(
+        (first - third).abs() < 0.01,
+        "so does no contextual spacing"
+    );
+}
+
+#[test]
+fn a_merged_up_cell_s_own_paragraph_holds_its_row_open() {
+    let rows = [
+        format!(
+            "<w:tr>{}{}</w:tr>",
+            styled_cell("<w:vMerge w:val=\"restart\"/>", "Context", "merged"),
+            styled_cell("", "Context", "one")
+        ),
+        format!(
+            "<w:tr>{}{}</w:tr>",
+            styled_cell("<w:vMerge/>", "Context", ""),
+            styled_cell("", "Context", "two")
+        ),
+    ];
+    let placed = estimate(&grid_table("", 2, &rows), SPACING_STYLES).placed;
+    // "two" drops its space before; row 1 is as tall as the merged-up
+    // cell's paragraph, 2 points before and its line.
+    let row_height = placed[6].y - placed[4].y;
+    let arial = 2355.0 / 2048.0 * 11.0;
+    assert!((row_height - (arial + 2.0)).abs() < 0.01, "{row_height}");
+}
+
+#[test]
+fn header_rows_share_the_first_row_s_edges_only_when_grouped() {
+    let styles = concat!(
+        "<w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/></w:style>",
+        "<w:style w:type=\"table\" w:styleId=\"Ruled\"><w:name w:val=\"Ruled\"/><w:tblPr><w:tblBorders><w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"000000\"/></w:tblBorders></w:tblPr>",
+        "<w:tblStylePr w:type=\"firstRow\"><w:tcPr><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"12\" w:space=\"0\" w:color=\"000000\"/></w:tcBorders></w:tcPr></w:tblStylePr></w:style>",
+    );
+    let rows: Vec<String> = (0..4)
+        .map(|i| {
+            let header = if i < 3 {
+                "<w:trPr><w:tblHeader/></w:trPr>"
+            } else {
+                ""
+            };
+            format!("<w:tr>{header}{}</w:tr>", styled_cell("", "Normal", "row"))
+        })
+        .collect();
+    let body = grid_table(
+        "<w:tblStyle w:val=\"Ruled\"/><w:tblLook w:val=\"04A0\"/>",
+        1,
+        &rows,
+    );
+    let pitches = |settings: &str| {
+        let package = package_with(
+            &format!("{body}<w:sectPr>{SECT_PR}</w:sectPr>"),
+            styles,
+            Some(settings),
+        );
+        let doc = Document::open_bytes(&package, &Limits::default()).unwrap();
+        let txn = Txn::new(&doc);
+        let main = doc.package().main_part_name().to_string();
+        let placed = layout(&txn, &main, Vec::new()).unwrap().placed;
+        [placed[2].y - placed[0].y, placed[4].y - placed[2].y]
+    };
+    let arial = 2355.0 / 2048.0 * 11.0;
+    let grouped = pitches(
+        "<w:compat><w:compatSetting w:name=\"differentiateMultirowTableHeaders\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"1\"/></w:compat>",
+    );
+    for pitch in grouped {
+        assert!((pitch - (arial + 0.5)).abs() < 0.01, "grouped: {grouped:?}");
+    }
+    let own = pitches("");
+    for pitch in own {
+        assert!(
+            (pitch - (arial + 1.5)).abs() < 0.01,
+            "each its own: {own:?}"
+        );
+    }
+}

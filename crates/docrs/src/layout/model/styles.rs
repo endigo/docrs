@@ -138,6 +138,13 @@ impl Styles {
                     None => {}
                 }
             }
+            #[cfg(feature = "pdf")]
+            let marks = TableMarks {
+                boxed_paragraph: parts
+                    .iter()
+                    .any(|(part, look)| *part != Part::FirstRow && look.ppr.boxed()),
+                ..TableMarks::read(tree, style)
+            };
             styles.defs.insert(
                 id.to_string(),
                 StyleDef {
@@ -164,7 +171,7 @@ impl Styles {
                     ),
                     parts,
                     #[cfg(feature = "pdf")]
-                    marks: TableMarks::read(tree, style),
+                    marks,
                     cell: whole.cell,
                     order,
                     table_props: tbl_ppr.is_some_and(|t| tree.child_elements(t).next().is_some())

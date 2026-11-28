@@ -1615,3 +1615,45 @@ fn a_note_reference_in_a_header_is_reported() {
     assert_eq!(dropped.len(), 1, "{report:#?}");
     assert_eq!(dropped[0].locations[0].story, "word/header1.xml");
 }
+
+#[test]
+fn paragraph_boxes_in_bands_and_the_last_row_are_reported() {
+    let table = |style: &str| {
+        let row = format!(
+            "<w:tr><w:tc>{}</w:tc></w:tr>",
+            para(&run("<w:t>cell</w:t>"))
+        );
+        format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="{style}"/><w:tblLook w:val="04A0"/></w:tblPr>{}</w:tbl>"#,
+            row.repeat(3)
+        )
+    };
+    let styles = concat!(
+        r#"<w:style w:type="table" w:styleId="Header"><w:tblStylePr w:type="firstRow"><w:pPr><w:shd w:val="clear" w:fill="DDDDDD"/></w:pPr></w:tblStylePr></w:style>"#,
+        r#"<w:style w:type="table" w:styleId="Cleared"><w:tblStylePr w:type="band1Horz"><w:pPr><w:shd w:val="nil"/></w:pPr></w:tblStylePr></w:style>"#,
+        r#"<w:style w:type="table" w:styleId="Banded"><w:tblStylePr w:type="band1Horz"><w:pPr><w:shd w:val="clear" w:fill="DDDDDD"/></w:pPr></w:tblStylePr></w:style>"#,
+        r#"<w:style w:type="table" w:styleId="Footed"><w:tblStylePr w:type="lastRow"><w:pPr><w:pBdr><w:top w:val="single" w:sz="4"/></w:pBdr></w:pPr></w:tblStylePr></w:style>"#,
+        r#"<w:style w:type="table" w:styleId="Inherited"><w:basedOn w:val="Footed"/></w:style>"#,
+    );
+    let styled = |style: &str| {
+        report(&docx(
+            &table(style),
+            &[xml_part("word/styles.xml", "styles", "styles", styles)],
+            &[],
+        ))
+    };
+    let box_subject = [("paragraph border or shading in a table cell", 1)];
+    assert_eq!(
+        subjects(&styled("Header"), NOT_YET_DRAWN),
+        box_subject,
+        "the first row's is found by the scan's cascade"
+    );
+    assert_eq!(styled("Cleared").warnings, [], "nil shading draws nothing");
+    for style in ["Banded", "Footed", "Inherited"] {
+        assert_eq!(
+            subjects(&styled(style), NOT_YET_DRAWN),
+            box_subject,
+            "{style}"
+        );
+    }
+}

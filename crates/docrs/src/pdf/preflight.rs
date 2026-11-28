@@ -61,6 +61,7 @@ const RTL: &str = "right-to-left text";
 const TABLE_BORDER: &str = "table border";
 const DIAGONAL: &str = "diagonal cell border";
 const TABLE_SHADING: &str = "table shading";
+const CELL_PARAGRAPH_BOX: &str = "paragraph border or shading in a table cell";
 
 /// Subjects the painter draws; each painter PR adds its own.
 const DRAWN: &[&str] = &["text", "tab", "line break", "page break", "list", TEXT_LINK];
@@ -612,7 +613,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             self.note(APPROXIMATED, "paragraph border");
         }
         if !self.tables.is_empty() && ppr.boxed() {
-            self.note(NOT_YET_DRAWN, "paragraph border or shading in a table cell");
+            self.note(NOT_YET_DRAWN, CELL_PARAGRAPH_BOX);
         }
         match ppr.frame {
             Some(Frame::DropCap) => self.note(LAYOUT, "drop caps"),
@@ -657,6 +658,9 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
         if marks.patterned {
             self.note(APPROXIMATED, TABLE_SHADING);
+        }
+        if marks.boxed_paragraph {
+            self.note(NOT_YET_DRAWN, CELL_PARAGRAPH_BOX);
         }
         if marks.floating {
             self.note(LAYOUT, "floating tables");

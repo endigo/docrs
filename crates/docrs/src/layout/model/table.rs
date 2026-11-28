@@ -225,6 +225,7 @@ impl TableReader {
                 column: cell_index,
                 columns: tcs.len(),
                 heads: self.heads,
+                grouped_heads: builder.fmt.grouped_heads,
             };
             let (cell, grid_cell) = self.cell(builder, tree, tc, at, column, &exception);
             column += grid_cell.span;
