@@ -87,6 +87,15 @@ python3 -I tools/pdf/linecompare.py DIR
 
 prints each case's pages, Word's lines on Word's page and with the same break, the worst baseline and left-edge differences, and rasterdiff's median and maximum.
 
+## Superscript and subscript shifts against Word
+
+```
+python3 -I tools/pdf/scriptshifts.py
+python3 -I tools/pdf/scriptshifts.py CORPUS NAME=DIR [NAME=DIR...]
+```
+
+The first applies `script()`'s rule to Word's measurements (the table in the file) and prints the ones it misses. The second compares the script runs of `CORPUS/<case>/word.pdf` (the `pr-proof` branch's `corpus/`) with those of each `DIR/<case>.pdf`, rendered by `docrs pdf`, and prints the residuals behind `corpus-report.md`; give two builds' directories as `before=` and `after=`. It reads the PDFs' content streams, so it needs no macOS tool. Equation scripts (Cambria Math) are left out.
+
 ## Images against PDFKit (macOS; not in CI)
 
 `crates/docrs/tests/pdf_images.rs` writes one page per image case, the image at its pixel size. To compare each page as PDFKit draws it with its source as ImageIO decodes it:

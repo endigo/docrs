@@ -33,9 +33,14 @@ pub struct Face {
     ascender: f64,
     descender: f64,
     line_gap: f64,
+    /// The ascender plus the gap `hhea` itself gives; `line_gap` may be
+    /// Word's instead.
+    hhea_ascent: f64,
     average_width: f64,
     /// OS/2 `ySuperscriptYSize` and `ySubscriptYSize`, in ems.
     script_sizes: [f64; 2],
+    /// OS/2 `ySuperscriptYOffset` and `ySubscriptYOffset`, in ems.
+    script_offsets: [f64; 2],
     codepoints: Arc<[u32]>,
     widths: Arc<[u16]>,
     /// Each code point's glyph; empty for the bundled table.
@@ -392,9 +397,42 @@ impl Face {
         (height + 2.0 * lead, ascent + lead)
     }
 
+    /// A face with these metrics in 2048 units: hhea ascender, descender and
+    /// line gap; OS/2 script size, superscript and subscript offsets.
+    #[cfg(test)]
+    pub(crate) fn with_script_metrics(metrics: [u16; 6]) -> Face {
+        let [ascender, descender, line_gap, size, sup, sub] = metrics.map(f64::from);
+        Face {
+            units_per_em: 2048.0,
+            ascender,
+            descender,
+            line_gap,
+            hhea_ascent: ascender + line_gap,
+            script_sizes: [size / 2048.0; 2],
+            script_offsets: [sup / 2048.0, sub / 2048.0],
+            ..(*builtin()[0]).clone()
+        }
+    }
+
     /// Superscript (`true`) or subscript size in ems.
     pub(crate) fn script_size(&self, superscript: bool) -> f64 {
         self.script_sizes[usize::from(!superscript)]
+    }
+
+    /// How far OS/2 raises a superscript (`true`) or lowers a subscript,
+    /// in ems.
+    pub(crate) fn script_offset(&self, superscript: bool) -> f64 {
+        self.script_offsets[usize::from(!superscript)]
+    }
+
+    /// The hhea ascender in ems, without the line gap.
+    pub(crate) fn ascender(&self) -> f64 {
+        self.ascender / self.units_per_em
+    }
+
+    /// The ascender plus the line gap `hhea` gives, in ems.
+    pub(crate) fn hhea_ascent(&self) -> f64 {
+        self.hhea_ascent / self.units_per_em
     }
 
     /// Ascent plus line gap in ems: Word for Mac sets the gap above the
@@ -404,10 +442,6 @@ impl Face {
     }
 
     /// The hhea descender in ems, positive below the baseline.
-    #[cfg_attr(
-        not(feature = "pdf"),
-        allow(dead_code, reason = "the PDF writer reads it")
-    )]
     pub(crate) fn descent(&self) -> f64 {
         self.descender / self.units_per_em
     }
@@ -491,6 +525,7 @@ impl Face {
         let ascender = f64::from(field(4)? as i16);
         let descender = -f64::from(field(6)? as i16);
         let line_gap = f64::from(field(8)? as i16);
+        let hhea_ascent = ascender + line_gap;
         let line_gap = word_line_gap(
             family,
             (bold, italic),
@@ -506,11 +541,11 @@ impl Face {
         let average_width = os2
             .and_then(|os2| be16(os2, 2))
             .map_or(units_per_em / 2.0, |w| f64::from(w as i16).max(1.0));
-        let script_size = |at| {
+        let script = |at, fallback| {
             os2.and_then(|os2| be16(os2, at))
-                .map(|size| f64::from(size as i16) / units_per_em)
-                .filter(|size| *size > 0.0 && *size <= 1.0)
-                .unwrap_or(SCRIPT_SIZE)
+                .map(|value| f64::from(value as i16) / units_per_em)
+                .filter(|ems| *ems > 0.0 && *ems <= 1.0)
+                .unwrap_or(fallback)
         };
         let glyphs = ttf
             .table(b"maxp")
@@ -543,8 +578,10 @@ impl Face {
             ascender,
             descender,
             line_gap,
+            hhea_ascent,
             average_width,
-            script_sizes: [script_size(20), script_size(12)],
+            script_sizes: [script(20, SCRIPT_SIZE), script(12, SCRIPT_SIZE)],
+            script_offsets: [script(24, SCRIPT_OFFSETS[0]), script(16, SCRIPT_OFFSETS[1])],
             codepoints: mapping.iter().map(|(c, _)| *c).collect(),
             widths: mapping.iter().map(|(_, glyph)| advance(*glyph)).collect(),
             glyphs: mapping.iter().map(|(_, glyph)| *glyph).collect(),
@@ -662,6 +699,10 @@ impl Face {
 /// The script size of Arial, Times New Roman, Georgia and Courier New
 /// (1331/2048 em), for a face whose OS/2 table gives none.
 const SCRIPT_SIZE: f64 = 1331.0 / 2048.0;
+
+/// Arial's superscript and subscript offsets, for a face without its own and
+/// the bundled metrics.
+const SCRIPT_OFFSETS: [f64; 2] = [977.0 / 2048.0, 283.0 / 2048.0];
 
 /// Faces read from one collection; the rest are left unread.
 const MAX_COLLECTION_FACES: usize = 64;
@@ -1094,6 +1135,14 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
         let line_gap = f64::from(le16(at + 6)? as i16);
         let average_width = f64::from(le16(at + 8)?).max(1.0);
         at += 10;
+        // The table's gap for the one-em Helvetica is Word's measured one,
+        // which `hhea` does not give. Other one-em faces' (Consolas, say)
+        // are `hhea`'s own.
+        let hhea_gap = if family == "Helvetica" && ascender + descender == units_per_em {
+            0.0
+        } else {
+            line_gap
+        };
         let mut widths = Vec::with_capacity(codepoints.len());
         for _ in 0..codepoints.len() {
             widths.push(le16(at)?);
@@ -1119,9 +1168,12 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
             ascender,
             descender,
             line_gap,
+            hhea_ascent: ascender + hhea_gap,
             average_width,
-            // The table has no OS/2 script sizes; every measured Microsoft font's is this.
+            // The table has no OS/2 script metrics; every measured Microsoft font's
+            // size is this.
             script_sizes: [SCRIPT_SIZE; 2],
+            script_offsets: SCRIPT_OFFSETS,
             codepoints,
             widths: widths.into(),
             glyphs: Arc::new([]),
@@ -2056,6 +2108,7 @@ mod hostile {
         };
         let line = |family, ascender| face(family, ascender).line_height();
         assert!((line("Helvetica", 1577) - 1.2007).abs() < 0.001);
+        assert_eq!(face("Helvetica", 1577).hhea_ascent(), 1577.0 / 2048.0);
         assert_eq!(line("Helvetica", 1600), 1.0, "another design");
         assert_eq!(line("Test", 1577), 1.0, "a font Word did not measure");
     }
@@ -2486,6 +2539,38 @@ mod font_set {
         assert_eq!(file.offset(), 20 + regular.len());
         let regular_face = book.face("Brand", false, false, FontKind::Sans);
         assert_eq!(regular_face.file().unwrap().offset(), 20);
+    }
+
+    #[test]
+    fn only_the_bundled_helvetica_leaves_its_gap_out_of_the_hhea_ascent() {
+        let mut left_out = 0;
+        for face in builtin() {
+            if face.hhea_ascent() == face.ascent() {
+                continue;
+            }
+            assert_eq!(face.family, "Helvetica");
+            assert_eq!(face.hhea_ascent(), face.ascender());
+            left_out += 1;
+        }
+        assert_eq!(left_out, 4);
+    }
+
+    #[test]
+    fn script_offsets_are_read_from_os2_or_fall_back_to_arial_s() {
+        let face = |offsets: Option<(i16, i16)>| {
+            let extra = offsets.map(|(sup, sub)| {
+                let (tag, mut table) = os2(4, 0);
+                table[16..18].copy_from_slice(&sub.to_be_bytes());
+                table[24..26].copy_from_slice(&sup.to_be_bytes());
+                (tag, table)
+            });
+            let face = &Face::parse_file(&font("Regular", extra.into_iter().collect()))[0];
+            [face.script_offset(true), face.script_offset(false)]
+        };
+        assert_eq!(face(Some((350, 75))), [0.35, 0.075]);
+        for absurd in [None, Some((0, -300)), Some((1001, i16::MIN))] {
+            assert_eq!(face(absurd), SCRIPT_OFFSETS, "{absurd:?}");
+        }
     }
 
     #[test]

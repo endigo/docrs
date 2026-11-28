@@ -88,15 +88,23 @@ impl LiveField {
 
 /// A run's size and drawn baseline shift under `w:vertAlign` in `face`.
 fn script(size: f64, vert: Option<VertAlign>, face: &Face) -> (f64, f64) {
-    // Word draws the face's OS/2 script size, to the nearest half point (halves up).
-    let small = |superscript| (face.script_size(superscript) * size * 2.0).round() / 2.0;
-    match vert.unwrap_or_default() {
-        VertAlign::Baseline => (size, 0.0),
-        // Word for Mac's shifts at 11 pt, approximate at other sizes (it rises
-        // 0.35 to 0.415 em); its rule is still open.
-        VertAlign::Superscript => (small(true), size * 0.41),
-        VertAlign::Subscript => (small(false), -size * 0.087),
-    }
+    let superscript = match vert.unwrap_or_default() {
+        VertAlign::Baseline => return (size, 0.0),
+        VertAlign::Superscript => true,
+        VertAlign::Subscript => false,
+    };
+    // Word for Mac rounds each of these to the nearest half point (halves up).
+    let half = |points: f64| (points * 2.0).round() / 2.0;
+    let small = half(face.script_size(superscript) * size);
+    // It moves the script by the OS/2 offset, but no further than keeps it
+    // within the full size's ascent or descent (measured to 0.5 pt).
+    let room = if superscript {
+        half(face.hhea_ascent() * size) - half(face.ascender() * small)
+    } else {
+        half(face.descent() * size) - half(face.descent() * small)
+    };
+    let shift = half(face.script_offset(superscript) * size).min(room);
+    (small, if superscript { shift } else { -shift })
 }
 
 /// A run's measurer and its look for the link it is in.
@@ -1029,5 +1037,130 @@ impl Measurer {
             return 0.0;
         }
         face(left).kern(left, right) * self.size * self.scale
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Size, superscript rise and subscript drop.
+    type Shifts = &'static [(f64, f64, Option<f64>)];
+
+    /// Word for Mac 16.115.2's baselines, from its PDFs (0.24 pt grid), with
+    /// each font's metrics as `Face::with_script_metrics` takes them.
+    const WORD: &[(&str, [u16; 6], Shifts)] = &[
+        (
+            "Arial",
+            [1854, 434, 67, 1331, 977, 283],
+            &[
+                (5.0, 1.92, Some(0.48)),
+                (8.0, 3.12, Some(0.48)),
+                (10.0, 3.6, Some(0.48)),
+                (10.5, 4.08, Some(0.48)),
+                (11.0, 4.56, Some(0.96)),
+                (12.0, 4.08, Some(0.96)),
+                (15.0, 5.52, Some(0.96)),
+                (24.0, 8.4, Some(1.44)),
+                (25.0, 9.12, Some(1.92)),
+                (72.0, 24.96, Some(5.52)),
+            ],
+        ),
+        (
+            "Times New Roman",
+            [1825, 443, 87, 1331, 928, 293],
+            &[
+                (8.0, 3.12, Some(0.48)),
+                (10.0, 3.6, Some(0.48)),
+                (11.0, 4.56, Some(0.96)),
+                (12.0, 4.08, Some(0.96)),
+                (24.0, 8.4, Some(1.92)),
+                (72.0, 24.96, Some(5.52)),
+            ],
+        ),
+        (
+            "Georgia",
+            [1878, 449, 0, 1331, 542, 155],
+            &[
+                (8.0, 1.92, Some(0.48)),
+                (10.0, 2.4, Some(0.48)),
+                (10.5, 3.12, Some(0.96)),
+                (11.0, 3.12, Some(0.96)),
+                (12.0, 3.12, Some(0.96)),
+                (24.0, 6.48, Some(1.92)),
+                (72.0, 18.96, Some(5.52)),
+            ],
+        ),
+        (
+            "Courier New",
+            [1705, 615, 0, 1331, 865, 285],
+            &[
+                (8.0, 2.4, Some(0.96)),
+                (10.0, 3.12, Some(0.96)),
+                (11.0, 3.12, Some(1.44)),
+                (12.0, 3.6, Some(0.96)),
+                (24.0, 6.96, Some(1.92)),
+                (72.0, 21.12, Some(7.44)),
+            ],
+        ),
+        (
+            "Calibri",
+            [1950, 550, 0, 1331, 976, 286],
+            &[(10.0, 3.6, Some(0.96)), (11.0, 4.08, Some(0.96))],
+        ),
+        (
+            "Cambria",
+            [1946, 455, 0, 1331, 503, 156],
+            &[(10.0, 2.4, None), (12.0, 3.12, Some(0.96))],
+        ),
+        (
+            "Garamond",
+            [1765, 539, 0, 1331, 469, 189],
+            &[(10.0, 2.4, None), (11.5, 2.4, Some(0.96))],
+        ),
+        (
+            "Helvetica",
+            [1577, 471, 0, 1331, 976, 286],
+            &[(10.0, 2.4, Some(0.96))],
+        ),
+        (
+            "Inter",
+            [1984, 494, 0, 1229, 717, 154],
+            &[(11.0, 4.08, Some(0.96)), (24.0, 8.4, Some(1.92))],
+        ),
+    ];
+
+    /// The measurements the rule misses, each by half a point.
+    const HALF_A_POINT_OFF: [(&str, f64, VertAlign); 7] = [
+        ("Arial", 10.5, VertAlign::Superscript),
+        ("Arial", 11.0, VertAlign::Superscript),
+        ("Arial", 12.0, VertAlign::Superscript),
+        ("Times New Roman", 24.0, VertAlign::Subscript),
+        ("Georgia", 12.0, VertAlign::Subscript),
+        ("Courier New", 24.0, VertAlign::Subscript),
+        ("Cambria", 12.0, VertAlign::Subscript),
+    ];
+
+    #[test]
+    fn scripts_are_shifted_as_word_shifts_them() {
+        for &(font, metrics, shifts) in WORD {
+            let face = Face::with_script_metrics(metrics);
+            for &(size, rise, drop) in shifts {
+                let measured = [
+                    (VertAlign::Superscript, Some(rise)),
+                    (VertAlign::Subscript, drop.map(|drop| -drop)),
+                ];
+                for (vert, word) in measured {
+                    let Some(word) = word else { continue };
+                    let off = (script(size, Some(vert), &face).1 - word).abs();
+                    let expected = if HALF_A_POINT_OFF.contains(&(font, size, vert)) {
+                        0.3..0.6
+                    } else {
+                        0.0..0.17
+                    };
+                    assert!(expected.contains(&off), "{font} {size} {vert:?}: {off}");
+                }
+            }
+        }
     }
 }

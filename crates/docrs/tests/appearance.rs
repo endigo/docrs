@@ -841,16 +841,75 @@ fn script_sizes(group: &[(String, Appearance, Option<Link>)], size: u32) -> Vec<
         .collect()
 }
 
+/// Word 16.115.2's superscript rise and subscript drop at each of
+/// `SCRIPT_SIZES`. Georgia is left out: the bundled metrics lack its offsets.
+const WORD_SHIFTS: [(&str, [(f64, f64); 6]); 3] = [
+    (
+        "Arial",
+        [
+            (3.12, 0.48),
+            (3.6, 0.48),
+            (4.56, 0.96),
+            (4.08, 0.96),
+            (8.4, 1.44),
+            (24.96, 5.52),
+        ],
+    ),
+    (
+        "Times New Roman",
+        [
+            (3.12, 0.48),
+            (3.6, 0.48),
+            (4.56, 0.96),
+            (4.08, 0.96),
+            (8.4, 1.92),
+            (24.96, 5.52),
+        ],
+    ),
+    (
+        "Courier New",
+        [
+            (2.4, 0.96),
+            (3.12, 0.96),
+            (3.12, 1.44),
+            (3.6, 0.96),
+            (6.96, 1.92),
+            (21.12, 7.44),
+        ],
+    ),
+];
+
 #[test]
-fn super_and_subscript_shift_by_a_share_of_the_size_in_every_font() {
+fn super_and_subscript_shift_within_half_a_point_of_word_s() {
+    let runs = runs(&script_fixture());
+    for (font, shifts) in WORD_SHIFTS {
+        for (size, (rise, drop)) in SCRIPT_SIZES.into_iter().zip(shifts) {
+            let group = script_group(&runs, font, size);
+            for (text, word) in [("sup", rise), ("sub", -drop)] {
+                let ours = look(group, text).rise;
+                assert!((ours - word).abs() < 0.6, "{font} {size} pt {text}: {ours}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bundled_helvetica_script_leaves_word_s_line_gap_out_of_its_room() {
+    let runs = runs(&script_groups(&[("Helvetica", 10)]));
+    let group = script_group(&runs, "Helvetica", 10);
+    // Word 16.115.2 raises it 2.40 pt and lowers it 0.96 pt (0.24 pt grid).
+    assert_eq!(look(group, "sup").rise, 2.5);
+    assert_eq!(look(group, "sub").rise, -1.0);
+}
+
+#[test]
+fn a_position_shifts_and_a_script_shrinks_in_every_font() {
     let runs = runs(&script_fixture());
     for font in SCRIPT_FONTS {
         for size in SCRIPT_SIZES {
             let group = script_group(&runs, font, size);
             let marker = |text: &str| look(group, text);
             let (heading, plain) = (format!("{font} {size} pt"), f64::from(size));
-            assert_eq!(marker("sup").rise, plain * 0.41, "{heading} sup");
-            assert_eq!(marker("sub").rise, -plain * 0.087, "{heading} sub");
             assert_eq!(marker("up3").rise, 3.0, "{heading} up3");
             assert_eq!(marker("down3").rise, -3.0, "{heading} down3");
             let small = word_script_size(font, size);
