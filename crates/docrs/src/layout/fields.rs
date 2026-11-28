@@ -351,11 +351,13 @@ pub(crate) fn locked(tree: &crate::xml::XmlTree, node: NodeId) -> bool {
 }
 
 /// How a PDF shows a field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Shown {
     /// Computed from the PDF's pages (a page reference once its bookmark
     /// is placed).
     Computed,
+    /// A document property's current value.
+    Property(String),
     /// Its saved result, though Word would compute it: the subject.
     Cached(&'static str),
     /// Its saved result; the PDF engine does not draw it yet.
@@ -367,18 +369,30 @@ pub(crate) enum Shown {
     not(feature = "pdf"),
     allow(dead_code, reason = "the PDF preflight asks")
 )]
-pub(crate) fn shown(code: &str) -> Shown {
-    let read = instruction(code, &Properties::new());
-    if matches!(read.kind, Some(ref kind) if !matches!(kind, FieldKind::Text(_))) {
-        return Shown::Computed;
+pub(crate) fn shown(code: &str, properties: &Properties) -> Shown {
+    match instruction(code, properties).kind {
+        Some(FieldKind::Text(value)) => return Shown::Property(value),
+        Some(_) => return Shown::Computed,
+        None => {}
     }
     let command = code
         .split(|c: char| c.is_whitespace() || c == '\\')
         .find(|word| !word.is_empty())
         .unwrap_or("")
         .to_ascii_uppercase();
-    cached(&command).map_or(Shown::Other, Shown::Cached)
+    let property = PROPERTY_FIELDS
+        .contains(&command.as_str())
+        .then_some(PROPERTY);
+    cached(&command)
+        .or(property)
+        .map_or(Shown::Other, Shown::Cached)
 }
+
+/// The subject of a property field layout cannot compute: a property the
+/// document lacks or not written as text, or a field that sets one.
+pub(crate) const PROPERTY: &str = "document property";
+
+const PROPERTY_FIELDS: [&str; 5] = ["TITLE", "AUTHOR", "SUBJECT", "KEYWORDS", "DOCPROPERTY"];
 
 /// Document properties by lower-cased name: the core properties under
 /// their field names, then the custom ones.
@@ -397,7 +411,7 @@ pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
             ("category", CoreProperty::Category),
             ("lastsavedby", CoreProperty::LastModifiedBy),
         ] {
-            out.insert(name.to_string(), core.text(property).to_string());
+            out.insert(name.to_string(), on_one_line(core.text(property)));
         }
     }
     if let Some(tree) = related(txn, CUSTOM_PROPERTIES) {
@@ -415,11 +429,20 @@ pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
                 .is_some_and(|kind| PLAIN.contains(&kind));
             if let (Some(name), true) = (tree.attr(property, None, "name"), plain) {
                 out.entry(name.to_lowercase())
-                    .or_insert_with(|| tree.text_content(property));
+                    .or_insert_with(|| on_one_line(&tree.text_content(property)));
             }
         }
     }
     out
+}
+
+/// A property's value as a field shows it: no line breaks or other
+/// controls.
+fn on_one_line(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
 }
 
 fn related<'t>(txn: &'t Txn<'_>, rel: &str) -> Option<&'t crate::xml::XmlTree> {
@@ -904,11 +927,17 @@ mod tests {
             (" TIME ", Shown::Cached("TIME")),
             (" PRINTDATE ", Shown::Cached("PRINTDATE")),
             (" REF _Ref1 \\h ", Shown::Other),
-            (" TITLE ", Shown::Other),
+            (" TITLE ", Shown::Cached(PROPERTY)),
+            (" DOCPROPERTY Client ", Shown::Cached(PROPERTY)),
             (" SEQ Figure ", Shown::Other),
         ] {
-            assert_eq!(shown(code), want, "{code}");
+            assert_eq!(shown(code, &Properties::new()), want, "{code}");
         }
+        let properties = Properties::from([("title".to_string(), "Plan".to_string())]);
+        assert_eq!(
+            shown(" TITLE ", &properties),
+            Shown::Property("Plan".to_string())
+        );
     }
 
     #[test]

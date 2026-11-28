@@ -535,7 +535,10 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let visible = pieces.iter().rposition(|piece| match piece {
             Piece::Char { ch, .. } => *ch != ' ',
             Piece::Tab { .. } | Piece::Object { .. } | Piece::NoteRef { .. } => true,
-            Piece::LineBreak { .. } | Piece::PageBreak | Piece::Separator { .. } => false,
+            Piece::LineBreak { .. }
+            | Piece::PageBreak
+            | Piece::SoftHyphen { .. }
+            | Piece::Separator { .. } => false,
         });
         let mut spans = Vec::new();
         for (at, (piece, x)) in pieces.iter().zip(origins).enumerate() {
@@ -574,8 +577,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             spans = self.spans(&label.pieces, &label_origins, left, |_| None);
         }
         let first = line.pieces.start as usize;
-        let pieces = line_pieces(para, line);
-        spans.extend(self.spans(pieces, &origins, left, |at| {
+        spans.extend(self.spans(&line.drawn(para), &origins, left, |at| {
             let tab = line
                 .tabs
                 .iter()
@@ -821,9 +823,11 @@ fn marks(
         out.push(None);
     }
     let first = line.pieces.start;
-    let pieces = line_pieces(para, line);
+    let pieces = line.drawn(para);
     for (at, (piece, x)) in pieces.iter().zip(&origins).enumerate() {
         match piece {
+            // One not broken at: nothing to draw, and the word stays one run.
+            Piece::SoftHyphen { .. } => {}
             Piece::NoteRef {
                 note, width, look, ..
             } => {

@@ -99,14 +99,14 @@ impl Places {
         let Painted { para, line, .. } = *painted;
         let (origins, _) = line.origins(para);
         let first = line.pieces.start;
-        let pieces = para
-            .pieces
-            .get(first as usize..line.pieces.end as usize)
-            .unwrap_or_default();
+        let pieces = line.drawn(para);
         let drawn = pieces.iter().rposition(|piece| match piece {
             Piece::Char { ch, .. } => *ch != ' ',
             Piece::Tab { .. } | Piece::Object { .. } | Piece::NoteRef { .. } => true,
-            Piece::LineBreak { .. } | Piece::PageBreak | Piece::Separator { .. } => false,
+            Piece::LineBreak { .. }
+            | Piece::PageBreak
+            | Piece::SoftHyphen { .. }
+            | Piece::Separator { .. } => false,
         });
         let key = (para.story, para.node);
         let mut count = self.count_to(model, para, first);
@@ -234,6 +234,7 @@ fn link_of(model: &Model, piece: &Piece) -> Option<u32> {
         Piece::Char { look, .. }
         | Piece::Tab { look, .. }
         | Piece::LineBreak { look, .. }
+        | Piece::SoftHyphen { look, .. }
         | Piece::NoteRef { look, .. } => model.looks[*look as usize].link,
         Piece::PageBreak | Piece::Separator { .. } | Piece::Object { .. } => None,
     }
@@ -260,7 +261,7 @@ fn title(para: &Para) -> String {
             .iter()
             .filter_map(|piece| match piece {
                 Piece::Char { ch, .. } => Some(*ch),
-                Piece::NoteRef { .. } | Piece::Separator { .. } => None,
+                Piece::NoteRef { .. } | Piece::Separator { .. } | Piece::SoftHyphen { .. } => None,
                 _ => Some(' '),
             })
             .collect()

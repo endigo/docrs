@@ -257,6 +257,16 @@ impl Face {
         self.glyphs.get(self.mapped(ch)?).copied()
     }
 
+    /// The character whose glyph shows `ch`: a hyphen-minus for a no-break
+    /// hyphen the face lacks.
+    pub(crate) fn shown_as(&self, ch: char) -> char {
+        if ch == '\u{2011}' && self.glyph(ch).is_none() {
+            '-'
+        } else {
+            ch
+        }
+    }
+
     /// Its MATH table's script geometry, if it has one.
     pub(crate) fn math_scripts(&self) -> Option<MathScripts> {
         self.math
