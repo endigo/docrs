@@ -854,8 +854,13 @@ fn a_deleted_column_leaves_the_grid() {
     );
 }
 
+/// A cell `gridSpan` columns wide.
+fn spanning(span: usize, text: &str) -> String {
+    cell(&format!(r#"<w:gridSpan w:val="{span}"/>"#), &para(text))
+}
+
 #[test]
-fn a_deleted_cell_lets_the_rest_of_its_row_move_left() {
+fn a_deleted_cell_lets_the_rest_of_its_row_move_left_keeping_their_widths() {
     let full = plain_row(&["a", "b", "c"]);
     let rows = [
         full.clone(),
@@ -868,10 +873,121 @@ fn a_deleted_cell_lets_the_rest_of_its_row_move_left() {
             ],
         ),
     ];
+    // f moves to 120 pt and stays 180 wide, ending between the old lines.
+    let accepted = [
+        row(
+            "",
+            &[cell("", &para("a")), cell("", &para("b")), spanning(2, "c")],
+        ),
+        row("", &[cell("", &para("d")), spanning(2, "f")]),
+    ];
     assert_draws_as(
-        &ruled(&[2400; 3], &rows),
-        &ruled(&[2400; 3], &[full, plain_row(&["d", "f"])]),
+        &ruled(&[2400, 1200, 3600], &rows),
+        &ruled(&[2400, 1200, 2400, 1200], &accepted),
     );
+}
+
+fn merged(vmerge: &str, texts: [&str; 2]) -> String {
+    row(
+        "",
+        &[cell(vmerge, &para(texts[0])), cell("", &para(texts[1]))],
+    )
+}
+
+#[test]
+fn a_merge_whose_first_row_is_deleted_starts_at_the_next() {
+    let restart = r#"<w:vMerge w:val="restart"/>"#;
+    let head = plain_row(&["a", "b"]);
+    let gone = row(
+        &format!("<w:del {MARK}/>"),
+        &[
+            cell(restart, &tracked_para("del", "old")),
+            cell("", &tracked_para("del", "row")),
+        ],
+    );
+    let rest = merged("<w:vMerge/>", ["e", "f"]);
+    assert_draws_as(
+        &ruled(
+            &[2400, 2400],
+            &[
+                head.clone(),
+                gone,
+                merged("<w:vMerge/>", ["c", "d"]),
+                rest.clone(),
+            ],
+        ),
+        &ruled(&[2400, 2400], &[head, merged(restart, ["c", "d"]), rest]),
+    );
+}
+
+/// `para` with a bookmark around its run.
+fn bookmarked(name: &str, para: &str) -> String {
+    para.replacen(
+        "<w:r>",
+        &format!(r#"<w:bookmarkStart w:id="7" w:name="{name}"/><w:bookmarkEnd w:id="7"/><w:r>"#),
+        1,
+    )
+}
+
+#[test]
+fn a_deleted_rows_and_cells_bookmarks_go_to_the_next_paragraph() {
+    let link = r#"<w:p><w:hyperlink w:anchor="mark"><w:r><w:rPr><w:rFonts w:ascii="Inter" w:hAnsi="Inter"/></w:rPr><w:t>see</w:t></w:r></w:hyperlink></w:p>"#;
+    let gone = bookmarked("mark", &tracked_para("del", "x"));
+    let mark = format!("<w:cellDel {MARK}/>");
+    let deleted_row = row(
+        &format!("<w:del {MARK}/>"),
+        &[cell("", &gone), cell("", &tracked_para("del", "y"))],
+    );
+    let with_deleted_cell = row(
+        "",
+        &[
+            cell("", &para("a")),
+            cell(&mark, &gone),
+            cell("", &para("b")),
+        ],
+    );
+    let accepted = row(
+        "",
+        &[
+            cell("", &para("a")),
+            cell("", &bookmarked("mark", &para("b"))),
+        ],
+    );
+    let next = plain_row(&["c", "d"]);
+    for (tracked, accepted) in [
+        (
+            [deleted_row, next.clone()],
+            vec![row(
+                "",
+                &[
+                    cell("", &bookmarked("mark", &para("c"))),
+                    cell("", &para("d")),
+                ],
+            )],
+        ),
+        ([with_deleted_cell, next.clone()], vec![accepted, next]),
+    ] {
+        assert_draws_as(
+            &(link.to_string() + &ruled(&[2400, 2400], &tracked)),
+            &(link.to_string() + &ruled(&[2400, 2400], &accepted)),
+        );
+    }
+}
+
+#[test]
+fn a_deleted_rows_and_cells_borders_and_shading_are_not_reported() {
+    let look = r#"<w:tcBorders><w:tl2br w:val="single" w:sz="8"/><w:top w:val="wave" w:sz="8"/></w:tcBorders><w:shd w:val="pct50" w:color="000000" w:fill="FFFFFF"/>"#;
+    let marked = cell(
+        &format!("{look}<w:cellDel {MARK}/>"),
+        &tracked_para("del", "x"),
+    );
+    let deleted_row = row(
+        &format!("<w:del {MARK}/>"),
+        &[cell(look, &tracked_para("del", "y"))],
+    );
+    let rows = [row("", &[cell("", &para("a")), marked]), deleted_row];
+    let accepted = [plain_row(&["a"])];
+    assert_draws_as(&ruled(&[2400, 2400], &rows), &ruled(&[2400], &accepted));
 }
 
 #[test]
