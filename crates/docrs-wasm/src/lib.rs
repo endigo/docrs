@@ -785,9 +785,8 @@ export function toPdf(docx: Uint8Array, options?: ToPdfOptions): ToPdfResult;
 
 /**
  * The families and styles a PDF of a .docx, or of a source converted with its options, draws with no
- * font the document embeds (experimental): the faces to fetch and pass as `fonts`. For now it
- * draws the PDF without fonts and reads its refusal: it costs a full conversion and layout, and
- * throws `pdf_not_yet_drawn` wherever `toPdf` would, until it reads the document without drawing (#64).
+ * font the document embeds (experimental): the faces to fetch and pass as `fonts`, sorted by family,
+ * then style. A source is converted first; nothing is drawn.
  */
 export function usedFonts(docx: Uint8Array, options?: UsedFontsOptions): UsedFont[];
 export function usedFonts(source: UsedFontsSource): UsedFont[];

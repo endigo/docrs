@@ -1001,9 +1001,7 @@ fn constructs_word_draws_are_not_skipped_silently() {
         + &section(r#"<w:textDirection w:val="tbRl"/>"#);
     let report = report(&docx(&body, &[], &[]));
     let not_drawn = subjects(&report, NOT_YET_DRAWN);
-    for expected in [("positional tab", 1), ("no-break hyphen", 1)] {
-        assert!(not_drawn.contains(&expected), "{expected:?}: {not_drawn:?}");
-    }
+    assert_eq!(not_drawn, [("positional tab", 1)]);
     assert_eq!(subjects(&report, "pdf_shape_skipped"), [("drawing", 1)]);
     assert_eq!(
         subjects(&report, "pdf_text_unsupported"),
@@ -1020,7 +1018,7 @@ fn constructs_word_draws_are_not_skipped_silently() {
 }
 
 #[test]
-fn what_the_painter_does_not_draw_yet_stays_refused_and_header_text_does_not() {
+fn soft_hyphens_section_breaks_and_header_text_are_drawn() {
     let body = para(&run(r#"<w:sym w:font="Wingdings" w:char="F04A"/>"#))
         + &para(&run("<w:t>soft</w:t><w:softHyphen/><w:t>after</w:t>"))
         + &text_para("hy\u{AD}phen")
@@ -1032,10 +1030,7 @@ fn what_the_painter_does_not_draw_yet_stays_refused_and_header_text_does_not() {
         &[header("word/header1.xml", &text_para("Letterhead"))],
         &[],
     ));
-    assert_eq!(
-        subjects(&report, NOT_YET_DRAWN),
-        [("soft hyphen", 2), ("section break", 1),]
-    );
+    assert_eq!(subjects(&report, NOT_YET_DRAWN), []);
 }
 
 #[test]

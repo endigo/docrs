@@ -233,12 +233,11 @@ bookmarks and an outline of the headings.
 A PDF never silently leaves something out:
 
 * **Always refused**, `pdf_not_yet_drawn` (`error.details.warnings` counts
-  them): a section break inside the document, soft and no-break hyphens,
-  positional tabs, run and bar borders, diagonal cell borders, paragraph
-  borders or shading inside a table cell, links on pictures and shapes, VML
-  pictures and horizontal rules, and fields other than `PAGE`, `NUMPAGES`,
-  `SECTIONPAGES`, `PAGEREF`, `TOC`, `HYPERLINK`, `DATE`, `TIME` and
-  `PRINTDATE`.
+  them): positional tabs, run and bar borders, diagonal cell borders,
+  paragraph borders or shading inside a table cell, links on pictures and
+  shapes, VML pictures and horizontal rules, and fields other than `PAGE`,
+  `NUMPAGES`, `SECTIONPAGES`, `PAGEREF`, `TOC`, `HYPERLINK`, `DATE`, `TIME`,
+  `PRINTDATE`, `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS` and `DOCPROPERTY`.
 * **Always refused**, `pdf_footnote_layout_unsupported`: footnotes beneath
   the text, footnote columns, endnotes at the ends of several sections, and a
   note table that would continue on the next page.
@@ -264,10 +263,9 @@ usedFonts(docx); // [{ family: "Inter", bold: false, italic: false }, { family: 
 usedFonts({ html, reference, styles }); // or { markdown } or { json }, with the conversion's options
 ```
 
-For now `usedFonts` draws the PDF with no fonts and reads the faces off its
-refusal: it costs a full conversion and layout, and it refuses with
-`pdf_not_yet_drawn` wherever `toPdf` would. Both go once it reads the
-document without drawing it.
+`usedFonts` reads the document without drawing it (a source is converted
+first), headers, footers, notes and field values included, and sorts the faces
+by family, then style.
 
 `limits: "serverless"` sets budgets for a 256 MB function: the PDF caps
 above, the [font budgets](#fonts-experimental), and 384 KiB of source and 12
@@ -406,10 +404,8 @@ export async function POST(request: Request) {
 ```
 
 The route leaves every other error as a 500: a construct the engine does
-not draw yet (`pdf_not_yet_drawn`, from `usedFonts` as from `fromHtml`), a
-font that could not be fetched, a budget. Until `usedFonts` reads a document
-without drawing it, each request lays the document out about three times
-(once in `usedFonts`, twice in the conversion).
+not draw yet (`pdf_not_yet_drawn`), a font that could not be fetched, a
+budget.
 
 For a TipTap editor, post `editor.getJSON()` as the request body and hand
 it to `fromJson`. A long-lived server (one process serving many exports)

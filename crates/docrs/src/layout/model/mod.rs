@@ -273,6 +273,13 @@ pub enum Piece {
         look: u32,
     },
     PageBreak,
+    /// A soft hyphen: `width` is its hyphen's, taken only where a line
+    /// breaks at it.
+    SoftHyphen {
+        width: f64,
+        metric: u32,
+        look: u32,
+    },
     /// A note's reference, or its mark in its own text.
     NoteRef {
         note: NoteId,
@@ -302,6 +309,27 @@ pub enum Piece {
         )]
         object: u32,
     },
+}
+
+pub(crate) const SOFT_HYPHEN: char = '\u{AD}';
+
+impl Piece {
+    /// The soft hyphen of a hyphen's character piece.
+    fn into_soft_hyphen(self) -> Piece {
+        match self {
+            Piece::Char {
+                width,
+                metric,
+                look,
+                ..
+            } => Piece::SoftHyphen {
+                width,
+                metric,
+                look,
+            },
+            piece => piece,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -484,6 +512,9 @@ pub struct FieldPen {
 impl FieldPen {
     /// `ch` of the value, in the face of the chain that draws it.
     pub(crate) fn piece(&self, ch: char) -> Piece {
+        if ch == SOFT_HYPHEN {
+            return self.piece('-').into_soft_hyphen();
+        }
         let (measurer, look) = self
             .glyphs
             .iter()
@@ -652,6 +683,16 @@ fn part<'t>(txn: &'t Txn<'_>, main: &str, rel: &str) -> Option<&'t XmlTree> {
     txn.tree(&name).ok()
 }
 
+/// Writes the values a story has before layout: document properties.
+fn show_properties(blocks: &mut [Block]) {
+    let values = Values::default();
+    let context = Context {
+        values: &values,
+        page: None,
+    };
+    super::fields::show(blocks, &context);
+}
+
 pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<Model> {
     let tree = txn.tree(main)?;
     let body = w_child(tree, tree.root(), "body");
@@ -741,12 +782,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 builder.parts = related_parts(txn, name);
                 let mut blocks = Vec::new();
                 builder.blocks(story, story.root(), None, &mut blocks);
-                let values = Values::default();
-                let properties = Context {
-                    values: &values,
-                    page: None,
-                };
-                super::fields::show(&mut blocks, &properties);
+                show_properties(&mut blocks);
                 stories.push(Story {
                     id: builder.story,
                     part: name.to_string(),

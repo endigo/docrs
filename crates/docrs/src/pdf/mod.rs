@@ -41,6 +41,7 @@ pub use meta::Info;
 #[doc(hidden)]
 pub use nav::{LinkId, Navigation, Rect};
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -48,10 +49,10 @@ use writer::{Dict, Object, Ref, Writer, count, name};
 
 use crate::coreprops::core_properties;
 use crate::layout::fonts::{FaceSource, FontBook, bundled};
-use crate::layout::model::{Piece, StoryId};
+use crate::layout::model::{Model, Piece, StoryId};
 use crate::layout::{
     FIELD_CACHED, FIELD_FORMAT_APPROXIMATED, FIELD_SWITCH_IGNORED, Face, FontSet, LayoutTarget,
-    STORY_OVERFLOW, Settled, model_of, settle,
+    PROPERTY_FIELD, STORY_OVERFLOW, Settled, model_of, settle, show_body_properties,
 };
 use crate::package::rels::rt;
 use crate::txn::Txn;
@@ -138,11 +139,11 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         FIELD_SWITCH_IGNORED,
-        "a page reference's \\p switch is ignored: it shows the page number, not \"above\" or \"below\"",
+        "a field switch is ignored: a page reference's \\p shows the page number, not \"above\" or \"below\"",
     ),
     (
         FIELD_FORMAT_APPROXIMATED,
-        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, is shown in arabic digits",
+        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, is shown in arabic digits; a document property is shown without such a format",
     ),
     (
         STORY_OVERFLOW,
@@ -208,6 +209,15 @@ fn message(code: &str, subject: &str) -> &'static str {
         }
         (FIELD_CACHED, "field without an end") => {
             "a field without an end is not computed: the PDF shows the text saved in its place"
+        }
+        (FIELD_CACHED, PROPERTY_FIELD) => {
+            "a field of a document property the document does not have as text, or one that sets a property, shows the value saved in the document"
+        }
+        (FIELD_FORMAT_APPROXIMATED, PROPERTY_FIELD) => {
+            "a document property is shown without its field's number or date format, or in a case Word may write otherwise"
+        }
+        (FIELD_SWITCH_IGNORED, PROPERTY_FIELD) => {
+            "a switch of a document property field is ignored"
         }
         (FIELD_CACHED, "page field in a note") => {
             "a page field in a note or separator is not computed: the PDF shows the number saved in the document"
@@ -587,42 +597,56 @@ fn info(document: &Document) -> Result<meta::Info> {
     })
 }
 
-/// The families and styles `document`'s body text is set in, in order of
-/// first use, for loading only the fonts a PDF needs. Reads only.
+/// The families and styles a PDF of `document` draws (body, headers,
+/// footers and notes, with the current document properties and whatever its
+/// page fields and note marks can show), in order of first use, for loading
+/// only the fonts it needs. Reads only.
 pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>> {
     let txn = Txn::new(document);
     let main = document.package().main_part_name();
-    let (model, ..) = model_of(&txn, main, &FontSet::default(), LayoutTarget::Word)?;
+    let (mut model, ..) = model_of(&txn, main, &FontSet::default(), LayoutTarget::Word)?;
+    show_body_properties(&mut model);
+    let formats = chain::number_formats(&model);
+    let mut alphabets = HashMap::new();
     let mut used: Vec<UsedFont> = Vec::new();
-    chain::each_para(&model.blocks, &mut |para| {
-        let label = para.label.iter().flat_map(|label| &label.pieces);
-        let pieces = label
-            .map(|p| (p, true))
-            .chain(para.pieces.iter().map(|p| (p, false)));
-        for (piece, in_label) in pieces {
-            let Piece::Char { ch, look, .. } = piece else {
-                continue;
-            };
-            let look = &model.looks[*look as usize];
-            let run = &model.faces[look.face(*ch) as usize];
-            let optional =
-                chain::own_shape(run, look.caps.apply(*ch, look.size).0, in_label).is_some();
-            let at = used.iter().position(|u| {
-                u.family == run.family && (u.bold, u.italic) == (run.bold, run.italic)
-            });
-            match at {
-                Some(at) => used[at].optional &= optional,
-                None => used.push(UsedFont {
-                    family: run.family.clone(),
-                    bold: run.bold,
-                    italic: run.italic,
-                    embedded: run.source == FaceSource::Document,
-                    optional,
-                }),
+    chain::each_drawn_para(&model, &mut |para| {
+        chain::each_char(para, &mut |look, ch, label| {
+            add_used(&model, &mut used, (look, ch, label))
+        });
+        chain::each_field_char(para, &formats, &mut |look, ch| {
+            add_used(&model, &mut used, (look, ch, false))
+        });
+        let marks = para.pieces.iter().filter_map(|piece| match piece {
+            Piece::NoteRef { note, look, .. } => Some((*note, model.notes.note(*note)?, *look)),
+            _ => None,
+        });
+        for (id, note, look) in marks.filter(|(_, note, _)| !note.custom) {
+            let alphabet = chain::alphabet_of(&mut alphabets, &model, id.kind);
+            for ch in alphabet.iter().copied().chain(note.mark.chars()) {
+                add_used(&model, &mut used, (look, ch, false));
             }
         }
     });
     Ok(used)
+}
+
+fn add_used(model: &Model, used: &mut Vec<UsedFont>, (look, ch, label): (u32, char, bool)) {
+    let look = &model.looks[look as usize];
+    let run = &model.faces[look.face(ch) as usize];
+    let optional = chain::own_shape(run, look.caps.apply(ch, look.size).0, label).is_some();
+    let known = used
+        .iter_mut()
+        .find(|u| u.family == run.family && (u.bold, u.italic) == (run.bold, run.italic));
+    match known {
+        Some(font) => font.optional &= optional,
+        None => used.push(UsedFont {
+            family: run.family.clone(),
+            bold: run.bold,
+            italic: run.italic,
+            embedded: run.source == FaceSource::Document,
+            optional,
+        }),
+    }
 }
 
 impl PdfReport {

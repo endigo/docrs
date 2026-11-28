@@ -68,12 +68,13 @@ differently from both.
 | TIFF, EMF, WMF, SVG and other unread pictures | grey box (`pdf_image_unsupported`) |
 | Tracked changes and comments | final text, no comments (`pdf_revisions_flattened`) |
 | `DATE`, `TIME`, `PRINTDATE` | saved value (`pdf_field_cached`) |
+| A document property field with a number or date format (`\#`, `\@`, `\* Roman`, `CardText` …), two case switches, or a case Word may write otherwise | the property without it (`pdf_field_format_approximated`) |
 | Equations | one line of linear text (`pdf_equation_linearized`) |
 | Page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, mirrored indents, vertical justification, automatic hyphenation | ignored (`pdf_layout_feature_ignored`) |
-| Section breaks inside the document | refused (`pdf_not_yet_drawn`) |
 | VML pictures and horizontal rules, links on pictures and shapes | refused (`pdf_not_yet_drawn`) |
-| Soft and no-break hyphens, positional tabs, run and bar borders, diagonal cell borders, paragraph borders or shading in a table cell | refused (`pdf_not_yet_drawn`) |
-| Fields other than page fields, contents, hyperlinks and dates (`REF`, `SEQ`, `MERGEFIELD`, `TITLE`, `DOCPROPERTY`, …) | refused (`pdf_not_yet_drawn`) |
+| Positional tabs, run and bar borders, diagonal cell borders, paragraph borders or shading in a table cell | refused (`pdf_not_yet_drawn`) |
+| `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS`, `DOCPROPERTY` naming a property the document does not have as text, or setting one | saved value (`pdf_field_cached`) |
+| Fields other than page fields, contents, hyperlinks, dates and document properties (`REF`, `SEQ`, `MERGEFIELD`, …) | refused (`pdf_not_yet_drawn`) |
 | Footnotes beneath the text, footnote columns, endnotes at several section ends, a note table split across pages | refused (`pdf_footnote_layout_unsupported`) |
 | PDF/A, tagged (accessible) PDF, encryption | not written |
 

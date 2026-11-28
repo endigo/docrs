@@ -8,7 +8,7 @@ use super::props::{BODY_TEXT, FontRef, RPr, length, number, read_rpr};
 use super::table::TableCtx;
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing, Metric,
-    Object, ObjectKind, Para, Piece, RunFace,
+    Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN,
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{Case, FieldKind, FieldSpan, LayoutWarning, instruction, locked};
@@ -415,11 +415,15 @@ impl Builder<'_> {
         }
     }
 
+    fn soft_hyphen(&mut self, rpr: &RPr, pen: &Pen) -> Piece {
+        self.char_piece(rpr, pen, '-').into_soft_hyphen()
+    }
+
     pub(super) fn glyph_pen(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> Option<(Measurer, u32)> {
         let m = &pen.measurer;
         let drawn = m.caps.apply(ch, m.size).0;
         let face = m.face(ch);
-        if face.file().is_none() || face.glyph(drawn).is_some() {
+        if face.file().is_none() || face.glyph(face.shown_as(drawn)).is_some() {
             return None;
         }
         let requested = self.faces[m.faces[usize::from(!is_ascii_slot(ch))] as usize]
@@ -511,8 +515,10 @@ impl Builder<'_> {
                     measurer,
                     link: None,
                 };
+                // A soft hyphen draws nothing in a label, which never breaks.
                 let pieces: Vec<Piece> = text
                     .chars()
+                    .filter(|ch| *ch != SOFT_HYPHEN)
                     .map(|ch| self.char_piece(&label_rpr, &pen, ch))
                     .collect();
                 let measurer = pen.measurer;
@@ -721,6 +727,12 @@ impl Builder<'_> {
                     for node in tree.children(child) {
                         if let NodeData::Text(text) = tree.data(*node) {
                             for ch in text.chars() {
+                                if ch == SOFT_HYPHEN {
+                                    previous = None;
+                                    let piece = self.soft_hyphen(&rpr, pen);
+                                    para.pieces.push(piece);
+                                    continue;
+                                }
                                 if let Some(left) = previous {
                                     let kern = pen.measurer.kern(left, ch);
                                     if let (true, Some(Piece::Char { width, .. })) =
@@ -802,13 +814,13 @@ impl Builder<'_> {
                 }
                 "noBreakHyphen" => {
                     let pen = self.pen(&mut pen, &rpr, link);
-                    let m = &pen.measurer;
-                    para.pieces.push(Piece::Char {
-                        ch: '\u{2011}',
-                        width: m.width('-'),
-                        metric: m.metric,
-                        look: pen.look,
-                    });
+                    let piece = self.char_piece(&rpr, pen, '\u{2011}');
+                    para.pieces.push(piece);
+                }
+                "softHyphen" => {
+                    let pen = self.pen(&mut pen, &rpr, link);
+                    let piece = self.soft_hyphen(&rpr, pen);
+                    para.pieces.push(piece);
                 }
                 "drawing" => self.drawing(tree, child, para),
                 "pict" | "object" => {
@@ -999,6 +1011,7 @@ impl Measurer {
     pub(crate) fn width(&self, ch: char) -> f64 {
         let face = self.face(ch);
         let (ch, size) = self.caps.apply(ch, self.size);
+        let ch = face.shown_as(ch);
         let emboldened = if self.bold && !face.bold {
             size * SYNTHETIC_BOLD_ADVANCE
         } else {

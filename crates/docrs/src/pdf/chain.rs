@@ -85,43 +85,23 @@ impl<'b> Chain<'b> {
     /// a program, naming every one (`pdf_font_program_missing`), and a
     /// character nothing draws (`pdf_glyph_missing`).
     pub(super) fn check(&mut self, model: &Model) -> Result<()> {
-        let formats: Vec<NumberFormat> = model.sections.iter().map(|s| s.number_format).collect();
-        let mut visit = |para: &Para| {
+        let formats = number_formats(model);
+        each_drawn_para(model, &mut |para| {
             self.count_para(model, para);
             self.decide_fields(model, para, &formats);
-        };
-        each_para(&model.blocks, &mut visit);
-        for story in model.stories.iter().filter(|s| model.shows(s.id)) {
-            each_para(&story.blocks, &mut visit);
-        }
-        for story in [&model.notes.footnotes, &model.notes.endnotes] {
-            for note in &story.notes {
-                each_para(&note.blocks, &mut visit);
-            }
-            each_para(&story.separator, &mut visit);
-            each_para(&story.continuation, &mut visit);
-        }
+        });
         self.refusal().map_or(Ok(()), Err)
     }
 
     /// Decides the characters of `para`: its label, its text and its tab
     /// leaders. Paragraphs outside the body are checked through this too.
     pub(super) fn count_para(&mut self, model: &Model, para: &Para) {
-        for piece in para.label.iter().flat_map(|label| &label.pieces) {
-            if let Piece::Char { ch, look, .. } = piece {
-                self.count(model, *look, *ch, true);
-            }
-        }
+        each_char(para, &mut |look, ch, label| {
+            self.count(model, look, ch, label)
+        });
         for piece in &para.pieces {
-            match piece {
-                Piece::Char { ch, look, .. } => self.count(model, *look, *ch, false),
-                Piece::Tab { look, .. } => {
-                    for ch in para.tabs.iter().filter_map(|tab| tab.leader.char()) {
-                        self.count(model, *look, ch, false);
-                    }
-                }
-                Piece::NoteRef { note, look, .. } => self.count_mark(model, *note, *look),
-                _ => {}
+            if let Piece::NoteRef { note, look, .. } = piece {
+                self.count_mark(model, *note, *look);
             }
         }
     }
@@ -129,13 +109,9 @@ impl<'b> Chain<'b> {
     /// Decides every character `para`'s live fields can show, in the face
     /// the layout writes it in, since pagination writes their values.
     fn decide_fields(&mut self, model: &Model, para: &Para, formats: &[NumberFormat]) {
-        for field in &para.fields {
-            for ch in field.value_chars(formats) {
-                if let Piece::Char { look, .. } = field.pen.piece(ch) {
-                    self.drawn(model, &model.looks[look as usize], ch, false);
-                }
-            }
-        }
+        each_field_char(para, formats, &mut |look, ch| {
+            self.drawn(model, &model.looks[look as usize], ch, false);
+        });
     }
 
     /// Decides every character a mark of `note`'s kind can show, since
@@ -145,13 +121,8 @@ impl<'b> Chain<'b> {
         let Some(shown) = model.notes.note(note).filter(|n| !n.custom) else {
             return;
         };
-        let alphabet = self
-            .mark_alphabets
-            .entry(note.kind)
-            .or_insert_with(|| mark_alphabet(model, note.kind))
-            .clone();
         let appearance = &model.looks[look as usize];
-        for ch in alphabet {
+        for ch in alphabet_of(&mut self.mark_alphabets, model, note.kind).clone() {
             self.drawn(model, appearance, ch, false);
         }
         for ch in shown.mark.chars() {
@@ -231,6 +202,7 @@ impl<'b> Chain<'b> {
 
     fn decide(&mut self, run: &RunFace, drawn: char, ch: char, label: bool) -> Option<Drawn> {
         let face = &run.face;
+        let drawn = face.shown_as(drawn);
         let substitute = run.source == FaceSource::Substitute;
         if !substitute && face.draws(drawn) {
             let warning = self.own_face(run, drawn);
@@ -439,6 +411,34 @@ impl<'b> Chain<'b> {
     }
 }
 
+/// Each section's page number format.
+pub(super) fn number_formats(model: &Model) -> Vec<NumberFormat> {
+    model.sections.iter().map(|s| s.number_format).collect()
+}
+
+/// Every character pagination can write into `para`'s live page fields,
+/// with the look of the face that writes it.
+pub(super) fn each_field_char(para: &Para, formats: &[NumberFormat], f: &mut dyn FnMut(u32, char)) {
+    for field in &para.fields {
+        for ch in field.value_chars(formats) {
+            if let Piece::Char { look, .. } = field.pen.piece(ch) {
+                f(look, ch);
+            }
+        }
+    }
+}
+
+/// The characters of every mark of `kind`, kept in `known`.
+pub(super) fn alphabet_of<'a>(
+    known: &'a mut HashMap<NoteKind, BTreeSet<char>>,
+    model: &Model,
+    kind: NoteKind,
+) -> &'a BTreeSet<char> {
+    known
+        .entry(kind)
+        .or_insert_with(|| mark_alphabet(model, kind))
+}
+
 /// The converter's own shape for `drawn` set in `run`'s family, which the
 /// built-in font draws: a list bullet in Symbol or Wingdings, or a label's
 /// `o` in Courier New, and a ballot box in MS Gothic.
@@ -506,7 +506,7 @@ fn mark_runs<'a>(
     runs
 }
 
-pub(super) fn each_para(blocks: &[Block], visit: &mut impl FnMut(&Para)) {
+fn each_para(blocks: &[Block], visit: &mut dyn FnMut(&Para)) {
     for block in blocks {
         match block {
             Block::Para(para) => visit(para),
@@ -515,6 +515,45 @@ pub(super) fn each_para(blocks: &[Block], visit: &mut impl FnMut(&Para)) {
                     each_para(&cell.blocks, visit);
                 }
             }
+        }
+    }
+}
+
+/// Every paragraph a PDF draws: the body, the headers and footers some
+/// page shows and the notes.
+pub(super) fn each_drawn_para(model: &Model, f: &mut dyn FnMut(&Para)) {
+    each_para(&model.blocks, f);
+    for story in model.stories.iter().filter(|s| model.shows(s.id)) {
+        each_para(&story.blocks, f);
+    }
+    for story in [&model.notes.footnotes, &model.notes.endnotes] {
+        for note in &story.notes {
+            each_para(&note.blocks, f);
+        }
+        each_para(&story.separator, f);
+        each_para(&story.continuation, f);
+    }
+}
+
+/// Every character `para` can draw but its note marks, with its look and
+/// whether it is in the list label: its tabs' leaders and its soft
+/// hyphens' hyphens included.
+pub(super) fn each_char(para: &Para, f: &mut dyn FnMut(u32, char, bool)) {
+    for piece in para.label.iter().flat_map(|label| &label.pieces) {
+        if let Piece::Char { ch, look, .. } = piece {
+            f(*look, *ch, true);
+        }
+    }
+    for piece in &para.pieces {
+        match piece {
+            Piece::Char { ch, look, .. } => f(*look, *ch, false),
+            Piece::SoftHyphen { look, .. } => f(*look, '-', false),
+            Piece::Tab { look, .. } => {
+                for ch in para.tabs.iter().filter_map(|tab| tab.leader.char()) {
+                    f(*look, ch, false);
+                }
+            }
+            _ => {}
         }
     }
 }

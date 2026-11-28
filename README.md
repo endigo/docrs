@@ -232,13 +232,12 @@ is a warning with a stable code ([all codes](docs/pdf-warnings.md)) in the
 report.
 
 * **Always refused** (`pdf_not_yet_drawn`, the subjects listed in the
-  error): a section break inside the document (more than one section),
-  soft and no-break hyphens, positional tabs, run borders (`w:bdr`) and bar
-  borders, diagonal cell borders, paragraph borders or shading inside a
-  table cell, links on pictures and shapes, VML pictures and horizontal
-  rules, and fields other than the page fields above, `TOC`, `HYPERLINK`,
-  `DATE`, `TIME` and `PRINTDATE` (`REF`, `SEQ`, `MERGEFIELD`, `TITLE`,
-  `DOCPROPERTY` and the rest).
+  error): positional tabs, run borders (`w:bdr`) and bar borders, diagonal
+  cell borders, paragraph borders or shading inside a table cell, links on
+  pictures and shapes, VML pictures and horizontal rules, and fields other
+  than the page fields above, `TOC`, `HYPERLINK`, `DATE`, `TIME`,
+  `PRINTDATE`, `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS` and `DOCPROPERTY`
+  (`REF`, `SEQ`, `MERGEFIELD` and the rest).
 * **Always refused** (`pdf_footnote_layout_unsupported`): footnotes beneath
   the text, footnote columns, endnotes at the end of each of several
   sections, and a note table that would continue on the next page.
@@ -280,8 +279,9 @@ CFF2, WOFF and Type 1 are refused).
 * A font whose licence (`fsType`) forbids embedding is passed over as if
   missing. `--allow-unembedded` (`PdfOptions::allow_unembedded`) instead
   names a font without an embeddable program in the PDF.
-* `pdf::used_fonts` lists the families and styles of the body text, for
-  loading only those. The Node package also loads fonts from a **manifest**
+* `pdf::used_fonts` lists the families and styles a PDF of the document draws
+  (body, headers, footers and notes, field values included), for loading only
+  those. The Node package also loads fonts from a **manifest**
   of https URLs or bytes (`loadFontManifest`).
 
 ### Command line

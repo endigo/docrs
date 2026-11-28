@@ -33,8 +33,8 @@ it with `DOCRS_UPDATE_SNAPSHOTS=1 cargo test -p docrs --test pdf_warning_docs`.
 | `pdf_revisions_flattened` | tracked changes and comments are not shown: the PDF shows the text as if every change were accepted |
 | `pdf_field_cached` | a field shows the result saved in the document, not the one Word would compute |
 | `pdf_decoration_approximated` | a border style the PDF does not draw is drawn as a single line |
-| `pdf_field_switch_ignored` | a page reference's \p switch is ignored: it shows the page number, not "above" or "below" |
-| `pdf_field_format_approximated` | a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, is shown in arabic digits |
+| `pdf_field_switch_ignored` | a field switch is ignored: a page reference's \p shows the page number, not "above" or "below" |
+| `pdf_field_format_approximated` | a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, is shown in arabic digits; a document property is shown without such a format |
 | `pdf_story_overflow` | a header or footer reaching past the middle of the page is cut off |
 | `pdf_justification_unsupported` | distributed, kashida or Thai justification is drawn as ordinary justification |
 | `pdf_footnote_layout_unsupported` | footnotes or endnotes placed beneath the text, in columns or at section ends, or a note's table split across pages: the PDF engine cannot place them as Word does |

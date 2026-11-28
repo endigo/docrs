@@ -14,6 +14,7 @@ mod boxes;
 mod notes;
 mod split;
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use boxes::Joins;
@@ -104,9 +105,40 @@ pub(crate) struct Line {
     pub justified: bool,
     /// Where the list label starts, on a paragraph's first line.
     pub label: Option<f64>,
+    /// Broke at a soft hyphen, its last piece, which is drawn.
+    pub hyphen: bool,
 }
 
 impl Line {
+    /// The line's pieces of `para` as drawn: the soft hyphen it broke at
+    /// is a hyphen.
+    pub(crate) fn drawn<'p>(&self, para: &'p Para) -> Cow<'p, [Piece]> {
+        let pieces = para
+            .pieces
+            .get(self.pieces.start as usize..self.pieces.end as usize)
+            .unwrap_or_default();
+        match pieces.split_last() {
+            Some((
+                &Piece::SoftHyphen {
+                    width,
+                    metric,
+                    look,
+                },
+                before,
+            )) if self.hyphen => {
+                let mut drawn = before.to_vec();
+                drawn.push(Piece::Char {
+                    ch: '-',
+                    width,
+                    metric,
+                    look,
+                });
+                Cow::Owned(drawn)
+            }
+            _ => Cow::Borrowed(pieces),
+        }
+    }
+
     /// The x of each piece in `pieces`, and of each label character on
     /// the first line: the widths layout measured from `start`, each tab
     /// moving to its stop, and a justified line's slack shared among its
@@ -244,7 +276,7 @@ pub(super) const EPSILON: f64 = 0.01;
 const JUSTIFIED_SHRINK: f64 = 0.2375;
 
 fn breaks_after(ch: char) -> bool {
-    matches!(ch, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}' | '\u{00AD}')
+    matches!(ch, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}')
 }
 
 fn metric(metrics: &[Metric], metric: u32) -> Metric {
@@ -370,6 +402,7 @@ fn segment_width(pieces: &[Piece], decimal: bool) -> f64 {
             Piece::Char { width: w, .. }
             | Piece::Object { width: w, .. }
             | Piece::NoteRef { width: w, .. } => width += w,
+            Piece::SoftHyphen { .. } => {}
             _ => break,
         }
     }
@@ -385,6 +418,8 @@ struct End {
     rules: usize,
     /// Text other than spaces before the end.
     ink: bool,
+    /// At a soft hyphen.
+    hyphen: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -454,6 +489,7 @@ impl Open {
             tabs: self.tabs.len(),
             rules: self.rules.len(),
             ink: self.ink,
+            hyphen: false,
         }
     }
 
@@ -606,20 +642,41 @@ impl Breaker<'_> {
                 .as_ref()
                 .filter(|_| first_line)
                 .map(|label| para.left + para.first - label.lead() + offset),
+            hyphen: end.hyphen,
         });
         self.first_line = false;
+    }
+
+    /// Whether `width` more fits on the line, its spaces shrunk when
+    /// justified.
+    fn fits(&self, width: f64) -> bool {
+        let shrink = if self.para.align.justified() {
+            JUSTIFIED_SHRINK * self.line.spaces
+        } else {
+            0.0
+        };
+        self.line.x + width <= self.right_limit + EPSILON + shrink
+    }
+
+    /// A break after a word, where its hyphen fits.
+    fn soft_hyphen(&mut self, index: usize, width: f64) {
+        let line = &self.line;
+        let after_text = index > line.first_piece && line.content == line.x;
+        if after_text && self.fits(width) {
+            let end = End {
+                content: line.x + width,
+                hyphen: true,
+                ..line.end()
+            };
+            self.line.last_break = Some((index + 1, end));
+        }
     }
 
     /// The piece to go on with.
     fn char(&mut self, index: usize, ch: char, width: f64, metric: u32) -> usize {
         let is_space = is_space(ch);
         let line = &self.line;
-        let shrink = if self.para.align.justified() {
-            JUSTIFIED_SHRINK * line.spaces
-        } else {
-            0.0
-        };
-        if !is_space && line.x + width > self.right_limit + EPSILON + shrink && line.has_content {
+        if !is_space && !self.fits(width) && line.has_content {
             let (restart, end) = match line.last_break {
                 Some((at, end)) if at > line.first_piece => (at, end),
                 _ if index > line.first_piece => (index, line.end()),
@@ -805,6 +862,10 @@ pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f6
             }
             Piece::PageBreak => {
                 b.manual_break(index, Ending::PageBreak);
+                index + 1
+            }
+            Piece::SoftHyphen { width, .. } => {
+                b.soft_hyphen(index, width);
                 index + 1
             }
         };

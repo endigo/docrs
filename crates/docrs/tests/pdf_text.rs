@@ -320,7 +320,7 @@ fn a_missing_font_program_refuses_naming_every_family_and_style() {
 }
 
 #[test]
-fn strict_refuses_any_warning_and_not_yet_drawn_always_refuses() {
+fn strict_refuses_any_warning_and_a_character_nothing_draws_always_refuses() {
     let arabic = markdown("Plain words and \u{627}\u{644}\u{639}\u{631}\u{628}\u{64a}\u{629}.\n");
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -333,11 +333,6 @@ fn strict_refuses_any_warning_and_not_yet_drawn_always_refuses() {
     assert_eq!(
         render(&arabic, &options).unwrap_err().reason(),
         "pdf_glyph_missing"
-    );
-    let hyphen = markdown("A soft hy\u{AD}phen.\n");
-    assert_eq!(
-        render(&hyphen, &options).unwrap_err().reason(),
-        "pdf_not_yet_drawn"
     );
     let (_, report) = render(&memo(), &options).unwrap();
     assert_eq!((report.warnings.len(), report.pages), (0, Some(2)));

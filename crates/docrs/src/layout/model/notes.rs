@@ -430,6 +430,7 @@ impl Builder<'_> {
             // Bookmarks left after the story or note before do not carry over.
             self.loose.clear();
             self.blocks(tree, note, None, &mut blocks);
+            super::show_properties(&mut blocks);
         }
         blocks
     }

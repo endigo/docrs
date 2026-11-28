@@ -61,7 +61,8 @@ use fields::{Context, Values};
 #[cfg(feature = "pdf")]
 pub(crate) use fields::{
     FIELD_CACHED, FIELD_FORMAT_APPROXIMATED, FIELD_SWITCH_IGNORED, NumberFormat,
-    Shown as FieldShown, locked as field_locked, shown as field_shown,
+    PROPERTY as PROPERTY_FIELD, Properties, Shown as FieldShown, locked as field_locked,
+    properties as field_properties, shown as field_shown,
 };
 #[cfg(feature = "pdf")]
 pub(crate) use furniture::STORY_OVERFLOW;
@@ -218,6 +219,14 @@ fn first_page_number(model: &model::Model) -> i64 {
         .first()
         .and_then(|s| s.page_start)
         .unwrap_or(1)
+}
+
+/// The body's document property fields with their values, as headers,
+/// footers and notes have them from the build; page fields keep their saved
+/// results.
+#[cfg(feature = "pdf")]
+pub(crate) fn show_body_properties(model: &mut model::Model) {
+    show_body(model, &Values::default());
 }
 
 fn show_body(model: &mut model::Model, values: &Values) {
@@ -965,12 +974,8 @@ impl<F: FnMut(Record) -> Result<()>> flow::Sink for LineDump<'_, F> {
     }
 
     fn line(&mut self, at: flow::Point, para: &model::Para, line: &flow::Line) -> Result<()> {
-        let pieces = para
-            .pieces
-            .get(line.pieces.start as usize..line.pieces.end as usize)
-            .unwrap_or_default();
         let (origins, label_origins) = line.origins(para);
-        let runs = by_look(pieces, &origins, at.x, &self.marks);
+        let runs = by_look(&line.drawn(para), &origins, at.x, &self.marks);
         let label = para
             .label
             .as_ref()

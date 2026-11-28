@@ -905,7 +905,6 @@ fn equations_and_field_results_draw_a_character_their_face_lacks_in_the_next_fac
     let fallback = set(vec![font(SERIF), font(INTER)], |b| {
         b.fallback(FontKind::Sans, "Inter");
     });
-    // The preflight still refuses a TITLE field, which layout computes.
     for (equation, title) in [("x\u{2713}", "Title"), ("x", "Checked \u{2713}")] {
         let document = equation_and_title(equation, title);
         let error = render_unchecked_for_tests(&document, &options(&without)).unwrap_err();

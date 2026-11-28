@@ -12,7 +12,9 @@ use crate::layout::model::{
     Parts, RPr, StoryRef, TableCtx, approximated, diagonal, field_link, horizontal, linear_text,
     linearize, on_off, patterned, section_properties, story_references,
 };
-use crate::layout::{FIELD_FORMAT_APPROXIMATED, FieldShown, field_locked, field_shown};
+use crate::layout::{
+    FIELD_FORMAT_APPROXIMATED, FieldShown, Properties, field_locked, field_properties, field_shown,
+};
 use crate::package::rels::{Relationship, base_uri, rt, source_part_name};
 use crate::txn::Txn;
 use crate::wml::{
@@ -223,6 +225,8 @@ struct TableScan {
 struct Scan<'s, 'd> {
     txn: &'s Txn<'d>,
     formatting: Formatting,
+    /// The document's, which property fields show.
+    properties: Properties,
     part: String,
     kind: &'static str,
     /// The current part's relationships by id.
@@ -254,6 +258,7 @@ impl<'s, 'd> Scan<'s, 'd> {
         Scan {
             txn,
             formatting,
+            properties: field_properties(txn),
             part: String::new(),
             kind: "body",
             rels: HashMap::new(),
@@ -495,9 +500,6 @@ impl<'s, 'd> Scan<'s, 'd> {
                 self.text(&text_of(tree, node));
                 return false;
             }
-            "noBreakHyphen" => self.note_once(NOT_YET_DRAWN, "no-break hyphen"),
-            "softHyphen" => self.note_once(NOT_YET_DRAWN, "soft hyphen"),
-            "sectPr" if parent == Some("pPr") => self.note(NOT_YET_DRAWN, "section break"),
             "pgNumType" if parent == Some("sectPr") => {
                 self.chapters |= w_attr(tree, node, "chapStyle").is_some()
             }
@@ -703,9 +705,6 @@ impl<'s, 'd> Scan<'s, 'd> {
 
     fn scripts(&mut self, text: &str) {
         for ch in text.chars() {
-            if ch == '\u{AD}' {
-                self.note_once(NOT_YET_DRAWN, "soft hyphen");
-            }
             if let Some(script) = unsupported_script(ch) {
                 self.note_once(TEXT, script);
             }
@@ -831,7 +830,8 @@ impl<'s, 'd> Scan<'s, 'd> {
                     _ => self.note_with(LINK, "link", "computed".to_string()),
                 }
             }
-            command => match field_shown(instruction) {
+            command => match field_shown(instruction, &self.properties) {
+                FieldShown::Property(value) => self.scripts(&value),
                 // Layout computes page fields in the body, headers and
                 // footers only; Word keeps a locked one's result.
                 FieldShown::Computed
