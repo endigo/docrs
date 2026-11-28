@@ -25,10 +25,62 @@ docrs ports the behaviour of the Python [paper-docx](https://github.com/paper-in
 | `add_hyperlink` with a `javascript:`/`vbscript:` address or control characters | accepted | refused (`invalid_argument`: `script_address`, `address_control_character`) | `links.rs::script_addresses_and_control_characters_are_refused` |
 | Office `[trash]` members, empty-stream directory entries | refused | refused by default; set aside with opt-in `Tolerance` (CLI: reference documents of `from-markdown`, `from-html`, `from-json`, `markdown-styles` and `markdown-inspect`; `--strict-package` to refuse) | `zip_guard.rs::word_tolerated_irregularities_open_only_on_request` |
 
+## PDF export against Word for Mac
+
+The PDF export (beta, experimental; not part of paper-docx) is measured
+against Word for Mac 16.115, on the PDFs Word saves of the same `.docx`.
+Usage is in the [README](../README.md#pdf-export-beta-experimental), the codes
+in [pdf-warnings.md](pdf-warnings.md).
+
+### Fidelity
+
+The corpus is 93 documents: 21 reference templates × 4 inputs (Markdown,
+editor HTML, TipTap JSON) and 9 PDF fixtures.
+
+| Measure | Agreement with Word |
+| -- | -- |
+| Paragraphs starting on Word's page | 2,964 of 2,967 |
+| Documents with Word's page count | 93 of 93 |
+
+These compare the page estimates, which also place the PDF's lines, paragraph
+by paragraph; they do not compare glyphs or pixels. Word's contents entries,
+empty and very short paragraphs are not compared
+([method](../tools/pdf/README.md#word-oracle-macos-with-word-not-in-ci)). They
+hold with the fonts Word used. A substituted font, a synthesized style or a
+fallback can break lines differently, and is reported.
+
+Underlines, borders, shading, tab leaders, tables, superscripts, equations,
+links and footnote separators follow measurements of Word for Mac's own PDFs
+(see the [CHANGELOG](../CHANGELOG.md)). Word for Windows uses other line
+metrics for some fonts (Aptos, Times New Roman), so it can paginate
+differently from both.
+
+### Known gaps
+
+| Construct | In the PDF |
+| -- | -- |
+| Several columns | one column (`pdf_columns_ignored`) |
+| Text boxes, shapes, watermarks | left out (`pdf_text_box_skipped`, `pdf_shape_skipped`, `pdf_watermark_skipped`) |
+| Charts, SmartArt, embedded objects | left out, or the picture the document keeps for them (`pdf_chart_skipped`, `pdf_smartart_skipped`, `pdf_object_skipped`, `pdf_drawing_fallback_used`) |
+| Text wrapping around floating objects | none (`pdf_wrap_ignored`) |
+| Right-to-left, complex scripts, CJK, ruby, combining marks, emoji sequences | no shaping; may be drawn wrongly (`pdf_text_unsupported`) |
+| Other non-Latin text (Greek, Cyrillic) | drawn when a font has it, without a warning; not checked against Word |
+| TIFF, EMF, WMF, SVG and other unread pictures | grey box (`pdf_image_unsupported`) |
+| Tracked changes and comments | final text, no comments (`pdf_revisions_flattened`) |
+| `DATE`, `TIME`, `PRINTDATE` | saved value (`pdf_field_cached`) |
+| Equations | one line of linear text (`pdf_equation_linearized`) |
+| Page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, mirrored indents, vertical justification, automatic hyphenation | ignored (`pdf_layout_feature_ignored`) |
+| Section breaks inside the document | refused (`pdf_not_yet_drawn`) |
+| VML pictures and horizontal rules, links on pictures and shapes | refused (`pdf_not_yet_drawn`) |
+| Soft and no-break hyphens, positional tabs, run and bar borders, diagonal cell borders, paragraph borders or shading in a table cell | refused (`pdf_not_yet_drawn`) |
+| Fields other than page fields, contents, hyperlinks and dates (`REF`, `SEQ`, `MERGEFIELD`, `TITLE`, `DOCPROPERTY`, …) | refused (`pdf_not_yet_drawn`) |
+| Footnotes beneath the text, footnote columns, endnotes at several section ends, a note table split across pages | refused (`pdf_footnote_layout_unsupported`) |
+| PDF/A, tagged (accessible) PDF, encryption | not written |
+
 ## Known limitations
 
 - **Block-level placeholder controls:** paper-docx only records `sdt` on atoms for inline controls. So for a block-level control showing placeholder text, a partial replacement is allowed and `w:showingPlcHdr` / `PlaceholderText` styling are not cleared. docrs keeps this behaviour for parity (`tests/cases/m3-structure-refusals.json`).
 - **`diagnose`** mirrors paper-docx's shallow check: it reports `broken-rel.docx` as readable while `open` refuses it.
 - **Markdown:** LaTeX outside the supported subset, SVG images and HTML outside the supported subset (unknown tags, reported by name; their text is kept) are not converted. Remote images are never fetched; local images are read only from the `resource_dir` the caller names (the CLI: the Markdown file's directory or `--resource-path`), never by an absolute, UNC or `file:` path or one leading out of it. A picture whose resolution is zero is sized at 96 dpi (`Image::layout_dimensions`); `Image::width` keeps upstream's `ZeroDivisionError` (`zero_division`). HTML browsers do not display (`head`, `title`, `style`, `script`, `template`, `noscript`, …) is dropped with its content (`html_element_skipped`). Tables are at most 63 columns, Word's limit: wider spans are cut back and cells past the last column are merged into it (`table_columns_clamped`). Sources nested deeper than 128 levels (`MAX_NESTING_DEPTH`) are refused (`resource_limit`, `markdown_nesting_too_deep`).
-- **Table of contents page numbers** estimate Word for Mac's layout. Word for Windows uses other font metrics, so its numbers can differ for some fonts (Aptos, Times New Roman). Floating objects, footnotes, columns and multiple sections with different page setups are not modelled.
+- **Table of contents page numbers** estimate Word for Mac's layout. Word for Windows uses other font metrics, so its numbers can differ for some fonts (Aptos, Times New Roman). Footnotes, endnotes and sections are laid out; floating objects take no room in the text, and several columns are laid out as one.
 - **Platforms:** CI tests on Linux, macOS and Windows, and runs the independent LibreOffice loader check on Linux.
