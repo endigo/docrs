@@ -19,7 +19,7 @@ The 93 cases of the `pr-proof` branch's `corpus/` (84 conversions of `tools/pdf/
 - Documents: 93; with Word's page count: 93
 - Word's lines: 5251; on Word's page: 5065; with the same break: 4848
 - Documents with every line on Word's page: 70
-- Documents with no matched baseline over 0.5 pt off: 51
+- Documents with no matched baseline over 0.5 pt off: 83
 
 ## Fixed in this pass
 
@@ -28,21 +28,23 @@ The 93 cases of the `pr-proof` branch's `corpus/` (84 conversions of `tools/pdf/
 | A supplied Helvetica took its one-em `hhea`, not the 1.2007 em Word lays out | 4 (`sans-teal`) | lines up to 129.5 pt off | 1.5 pt |
 | `--strict` refused the converter's "No headings to list." contents as `pdf_field_cached` | 21 (`nested-json`) | 44 strict refusals | 24 |
 | Symbol and Wingdings bullets extracted as private-use characters | every case with a bulleted list | U+F0B7, U+F0A7 | "•", "▪" |
+| A line holding a ballot box (MS Gothic) was shorter than Word's: Word adds 0.3 of the font's height, half above and half below | 42 (`core-html`, `showcase-md`) | the lines after drifted 0.5–2.4 pt | the blocks around the boxes within 0.25 pt |
+| Multiple spacing's extra had to clear the footnotes under a line citing none; the short box lines hid it | 4 `showcase-md` | one line each on Word's next page once the boxes were right | on Word's page |
 | A cell of inline code alone was shorter than Word's: its paragraph mark did not count | 3 `showcase-md` | rows 1.7 pt short | within 0.5 pt |
 
 #83, merged during this pass, removed the table drift the first run showed (contextual spacing across cells and merged-cell row heights, 2–6 pt).
 
 ## Open, ranked by cases touched
 
-Outside these, `memo-md`, `nested-json` and PDF-fixture cases have every matched baseline within 0.9 pt.
+Outside these, `memo-md`, `nested-json` and PDF-fixture cases have every matched baseline within 0.9 pt. The ballot-box rule is measured on MS Gothic at the corpus's body sizes only; other East Asian fonts and Latin text in MS Gothic are unmeasured.
 
 | # | Disagreement | Cases | Size | Note |
 | -- | -- | -- | -- | -- |
-| 1 | A line holding a ballot box (MS Gothic) is shorter than Word's, mostly below the baseline | 42 have such lines (`core-html`, `showcase-md`) | the lines after drift 0.5–2.4 pt; no `core-html` line outside `rtl-arabic` changes page | needs a Word measurement over sizes and fonts; one sample per template does not fix the rule |
-| 2 | Equations are one line of text | 21 `showcase-md` | most of their unmatched lines; rasterdiff max about 0.8 | the beta's approximation |
-| 3 | Right-to-left and Arabic text | 4 `rtl-arabic` | lines and left edges differ throughout | English only in v1 |
-| 4 | A word broken inside a narrow cell breaks one letter later ("Mainla/nd", Word "Mainl/and") | 3 (`builtin-table-style-only`, `paragraph-style` and `reference` `nested-json`) | those cells | |
-| 5 | A line break in compatibility mode 11 differs | 1 (`compat-word2003-legacy.showcase-md`) | the lines after it, 2.6 pt | known from the pictures work |
+| 1 | Equations are one line of text | 21 `showcase-md` | most of their unmatched lines; rasterdiff max about 0.8 | the beta's approximation |
+| 2 | Right-to-left and Arabic text | 4 `rtl-arabic` | lines and left edges differ throughout | English only in v1 |
+| 3 | A word broken inside a narrow cell breaks one letter later ("Mainla/nd", Word "Mainl/and") | 3 (`builtin-table-style-only`, `paragraph-style` and `reference` `nested-json`) | those cells | |
+| 4 | A line break in compatibility mode 11 differs | 1 (`compat-word2003-legacy.showcase-md`) | the lines after it, 2.6 pt | known from the pictures work |
+| 5 | A table cell's text sits low in one row | seen in `us-letter.showcase-md` ("tables done") | 2.3 pt; it was 1.35 pt before the box lines were right | not investigated |
 | 6 | PDFKit shows a hairline where two rows' fills abut inside a filled vertically merged cell (Word's PDF shows none) | seen in `builtin-table-style-only.nested-json` | cosmetic, antialiasing | the fills abut exactly |
 
 ## Readers
@@ -62,70 +64,70 @@ Notes: all-capitals formatting extracts as written ("Table of Contents"; Word's 
 
 | Case | Exit | Strict | Warnings (strict refusal codes) | Pages ours/Word | Lines on Word's page | Same break | Worst baseline Δ | Worst left Δ | Rasterdiff p50/max |
 | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-| banded-table-style.core-html | 0 | 0 |  | 2/2 | 33/33 | 33/33 | 0.84 | 0.11 | 0.09/0.17 |
+| banded-table-style.core-html | 0 | 0 |  | 2/2 | 33/33 | 33/33 | 0.22 | 0.11 | 0.04/0.06 |
 | banded-table-style.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 0.18 | 0.11 | 0.03/0.04 |
 | banded-table-style.nested-json | 0 | 0 |  | 2/2 | 77/77 | 77/77 | 0.19 | 0.11 | 0.01/0.02 |
-| banded-table-style.showcase-md | 0 | 3 | equation_linearized | 6/6 | 110/118 | 106/118 | 0.84 | 0.11 | 0.15/0.83 |
-| builtin-table-style-only.core-html | 0 | 0 |  | 2/2 | 33/33 | 25/33 | 0.80 | 0.55 | 0.11/0.20 |
+| banded-table-style.showcase-md | 0 | 3 | equation_linearized | 6/6 | 110/118 | 106/118 | 0.56 | 0.11 | 0.09/0.83 |
+| builtin-table-style-only.core-html | 0 | 0 |  | 2/2 | 33/33 | 25/33 | 0.22 | 0.55 | 0.06/0.10 |
 | builtin-table-style-only.memo-md | 0 | 0 |  | 2/2 | 21/21 | 21/21 | 0.20 | 0.48 | 0.05/0.09 |
 | builtin-table-style-only.nested-json | 0 | 0 |  | 2/2 | 65/65 | 36/65 | 0.13 | 32.60 | 0.04/0.07 |
-| builtin-table-style-only.showcase-md | 0 | 3 | equation_linearized | 6/6 | 106/114 | 102/114 | 0.84 | 0.61 | 0.15/0.83 |
-| compat-word2003-legacy.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 2.23 | 0.07 | 0.39/0.76 |
+| builtin-table-style-only.showcase-md | 0 | 3 | equation_linearized | 6/6 | 106/114 | 102/114 | 0.56 | 0.61 | 0.12/0.83 |
+| compat-word2003-legacy.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 0.31 | 0.07 | 0.05/0.08 |
 | compat-word2003-legacy.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.26 | 0.00 | 0.08/0.14 |
 | compat-word2003-legacy.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 0.28 | 0.12 | 0.10/0.16 |
 | compat-word2003-legacy.showcase-md | 0 | 3 | equation_linearized | 6/6 | 97/105 | 92/105 | 2.64 | 0.00 | 0.15/0.81 |
-| compat-word2007.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 2.23 | 0.07 | 0.39/0.75 |
+| compat-word2007.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 0.31 | 0.07 | 0.04/0.06 |
 | compat-word2007.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.26 | 0.00 | 0.05/0.08 |
 | compat-word2007.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 0.28 | 0.12 | 0.09/0.16 |
-| compat-word2007.showcase-md | 0 | 3 | equation_linearized | 6/6 | 98/106 | 94/106 | 2.25 | 0.00 | 0.15/0.81 |
-| cover-page-sections.core-html | 0 | 0 |  | 2/2 | 29/29 | 29/29 | 0.81 | 0.12 | 0.32/0.62 |
+| compat-word2007.showcase-md | 0 | 3 | equation_linearized | 6/6 | 98/106 | 94/106 | 0.50 | 0.00 | 0.11/0.81 |
+| cover-page-sections.core-html | 0 | 0 |  | 2/2 | 29/29 | 29/29 | 0.22 | 0.12 | 0.10/0.19 |
 | cover-page-sections.memo-md | 0 | 0 |  | 2/2 | 17/17 | 17/17 | 0.19 | 0.12 | 0.05/0.09 |
 | cover-page-sections.nested-json | 0 | 0 |  | 2/2 | 65/65 | 65/65 | 0.13 | 0.12 | 0.06/0.10 |
-| cover-page-sections.showcase-md | 0 | 3 | equation_linearized | 6/6 | 109/117 | 105/117 | 0.84 | 0.12 | 0.15/0.80 |
-| direct-formatted-table.core-html | 0 | 0 |  | 2/2 | 33/33 | 33/33 | 1.87 | 0.35 | 0.19/0.35 |
+| cover-page-sections.showcase-md | 0 | 3 | equation_linearized | 6/6 | 109/117 | 105/117 | 0.56 | 0.12 | 0.11/0.80 |
+| direct-formatted-table.core-html | 0 | 0 |  | 2/2 | 33/33 | 33/33 | 0.25 | 0.35 | 0.04/0.06 |
 | direct-formatted-table.memo-md | 0 | 0 |  | 2/2 | 21/21 | 21/21 | 0.15 | 0.35 | 0.03/0.05 |
 | direct-formatted-table.nested-json | 0 | 0 |  | 2/2 | 86/86 | 86/86 | 0.15 | 0.35 | 0.04/0.04 |
-| direct-formatted-table.showcase-md | 0 | 3 | equation_linearized | 5/5 | 113/120 | 109/120 | 1.95 | 0.35 | 0.12/0.80 |
-| direct-run-formatting.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 2.18 | 0.12 | 0.38/0.75 |
+| direct-formatted-table.showcase-md | 0 | 3 | equation_linearized | 5/5 | 113/120 | 109/120 | 0.31 | 0.35 | 0.06/0.80 |
+| direct-run-formatting.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 0.22 | 0.12 | 0.09/0.16 |
 | direct-run-formatting.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.33 | 0.12 | 0.03/0.05 |
 | direct-run-formatting.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 0.18 | 0.12 | 0.08/0.14 |
-| direct-run-formatting.showcase-md | 0 | 3 | equation_linearized | 6/6 | 97/105 | 92/105 | 2.11 | 0.12 | 0.10/0.81 |
-| landscape-a4.core-html | 0 | 0 |  | 3/3 | 33/33 | 33/33 | 0.77 | 0.09 | 0.17/0.31 |
+| direct-run-formatting.showcase-md | 0 | 3 | equation_linearized | 6/6 | 97/105 | 92/105 | 0.31 | 0.12 | 0.09/0.81 |
+| landscape-a4.core-html | 0 | 0 |  | 3/3 | 33/33 | 33/33 | 0.15 | 0.09 | 0.05/0.31 |
 | landscape-a4.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 0.19 | 0.06 | 0.22/0.43 |
 | landscape-a4.nested-json | 0 | 0 |  | 2/2 | 44/44 | 44/44 | 0.13 | 0.11 | 0.12/0.22 |
-| landscape-a4.showcase-md | 0 | 3 | equation_linearized | 7/7 | 105/112 | 101/112 | 0.77 | 0.06 | 0.23/0.83 |
-| letterhead-header-footer.core-html | 0 | 0 |  | 2/2 | 32/32 | 32/32 | 0.82 | 0.10 | 0.25/0.48 |
+| landscape-a4.showcase-md | 0 | 3 | equation_linearized | 7/7 | 105/112 | 101/112 | 0.25 | 0.06 | 0.23/0.83 |
+| letterhead-header-footer.core-html | 0 | 0 |  | 2/2 | 32/32 | 32/32 | 0.28 | 0.10 | 0.13/0.23 |
 | letterhead-header-footer.memo-md | 0 | 0 |  | 2/2 | 20/20 | 20/20 | 0.20 | 0.06 | 0.06/0.09 |
 | letterhead-header-footer.nested-json | 0 | 0 |  | 2/2 | 51/51 | 51/51 | 0.17 | 0.10 | 0.10/0.18 |
-| letterhead-header-footer.showcase-md | 0 | 3 | equation_linearized | 6/6 | 119/127 | 115/127 | 0.72 | 0.06 | 0.14/0.40 |
-| list-paragraph-bullets.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 0.81 | 0.12 | 0.32/0.64 |
+| letterhead-header-footer.showcase-md | 0 | 3 | equation_linearized | 6/6 | 119/127 | 115/127 | 0.22 | 0.06 | 0.12/0.40 |
+| list-paragraph-bullets.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 0.23 | 0.12 | 0.10/0.20 |
 | list-paragraph-bullets.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.19 | 0.12 | 0.05/0.09 |
 | list-paragraph-bullets.nested-json | 0 | 0 |  | 2/2 | 63/63 | 63/63 | 0.13 | 0.12 | 0.05/0.10 |
-| list-paragraph-bullets.showcase-md | 0 | 3 | equation_linearized | 5/5 | 99/107 | 95/107 | 0.83 | 0.12 | 0.12/0.83 |
-| localised-style-ids-de.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 0.81 | 0.12 | 0.32/0.63 |
+| list-paragraph-bullets.showcase-md | 0 | 3 | equation_linearized | 5/5 | 99/107 | 95/107 | 0.56 | 0.12 | 0.07/0.83 |
+| localised-style-ids-de.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 0.22 | 0.12 | 0.10/0.19 |
 | localised-style-ids-de.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.19 | 0.12 | 0.05/0.09 |
 | localised-style-ids-de.nested-json | 0 | 0 |  | 2/2 | 63/63 | 63/63 | 0.13 | 0.12 | 0.06/0.10 |
-| localised-style-ids-de.showcase-md | 0 | 3 | equation_linearized | 6/6 | 99/107 | 95/107 | 0.84 | 0.12 | 0.18/0.83 |
-| multi-section-portrait-then-landscape.core-html | 0 | 0 |  | 3/3 | 33/33 | 33/33 | 0.84 | 0.11 | 0.10/0.15 |
+| localised-style-ids-de.showcase-md | 0 | 3 | equation_linearized | 6/6 | 99/107 | 95/107 | 0.56 | 0.12 | 0.14/0.83 |
+| multi-section-portrait-then-landscape.core-html | 0 | 0 |  | 3/3 | 33/33 | 33/33 | 0.22 | 0.11 | 0.03/0.10 |
 | multi-section-portrait-then-landscape.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 0.18 | 0.11 | 0.06/0.08 |
 | multi-section-portrait-then-landscape.nested-json | 0 | 0 |  | 2/2 | 45/45 | 45/45 | 0.19 | 0.11 | 0.10/0.19 |
-| multi-section-portrait-then-landscape.showcase-md | 0 | 3 | equation_linearized | 7/7 | 106/114 | 102/114 | 0.83 | 0.11 | 0.14/0.85 |
-| normal-only.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 2.43 | 0.12 | 0.48/0.76 |
+| multi-section-portrait-then-landscape.showcase-md | 0 | 3 | equation_linearized | 7/7 | 106/114 | 102/114 | 0.31 | 0.11 | 0.14/0.85 |
+| normal-only.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 0.27 | 0.12 | 0.13/0.21 |
 | normal-only.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.34 | 0.12 | 0.23/0.31 |
 | normal-only.nested-json | 0 | 0 |  | 2/2 | 68/68 | 68/68 | 0.19 | 0.12 | 0.06/0.10 |
-| normal-only.showcase-md | 0 | 3 | equation_linearized | 6/6 | 98/105 | 94/105 | 2.43 | 0.12 | 0.17/0.78 |
-| numbered-headings.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 1.90 | 0.12 | 0.41/0.77 |
+| normal-only.showcase-md | 0 | 3 | equation_linearized | 6/6 | 98/105 | 94/105 | 0.59 | 0.12 | 0.16/0.78 |
+| numbered-headings.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 0.25 | 0.12 | 0.10/0.16 |
 | numbered-headings.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.15 | 0.12 | 0.05/0.07 |
 | numbered-headings.nested-json | 0 | 0 |  | 2/2 | 67/67 | 67/67 | 0.15 | 0.12 | 0.08/0.09 |
-| numbered-headings.showcase-md | 0 | 3 | equation_linearized | 5/5 | 98/105 | 94/105 | 1.95 | 0.12 | 0.13/0.78 |
-| outline-level-headings.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 0.81 | 0.12 | 0.32/0.63 |
+| numbered-headings.showcase-md | 0 | 3 | equation_linearized | 5/5 | 98/105 | 94/105 | 0.31 | 0.12 | 0.06/0.78 |
+| outline-level-headings.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 0.18 | 0.12 | 0.15/0.28 |
 | outline-level-headings.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.25 | 0.12 | 0.05/0.09 |
 | outline-level-headings.nested-json | 0 | 0 |  | 2/2 | 63/63 | 63/63 | 0.13 | 0.12 | 0.06/0.10 |
-| outline-level-headings.showcase-md | 0 | 3 | equation_linearized | 6/6 | 99/107 | 95/107 | 0.84 | 0.12 | 0.11/0.83 |
-| paragraph-style.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 1.73 | 0.12 | 0.39/0.78 |
+| outline-level-headings.showcase-md | 0 | 3 | equation_linearized | 6/6 | 99/107 | 95/107 | 0.56 | 0.12 | 0.11/0.83 |
+| paragraph-style.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 0.28 | 0.12 | 0.17/0.33 |
 | paragraph-style.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.16 | 0.12 | 0.04/0.08 |
 | paragraph-style.nested-json | 0 | 0 |  | 2/2 | 63/63 | 59/63 | 0.21 | 0.12 | 0.09/0.19 |
-| paragraph-style.showcase-md | 0 | 3 | equation_linearized | 6/6 | 98/106 | 94/106 | 0.89 | 0.12 | 0.44/0.86 |
+| paragraph-style.showcase-md | 0 | 3 | equation_linearized | 6/6 | 98/106 | 94/106 | 0.57 | 0.12 | 0.20/0.86 |
 | pdf-cover-page | 0 | 0 |  | 2/2 | 12/12 | 12/12 | 0.19 | 0.01 | 0.09/0.17 |
 | pdf-lists-arial | 0 | 0 |  | 1/1 | 32/32 | 32/32 | 0.13 | 0.00 | 0.16/0.16 |
 | pdf-memo-aptos | 0 | 0 |  | 2/2 | 46/46 | 46/46 | 0.16 | 0.00 | 0.07/0.09 |
@@ -135,24 +137,24 @@ Notes: all-capitals formatting extracts as written ("Table of Contents"; Word's 
 | pdf-table-times-new-roman | 0 | 0 |  | 1/1 | 15/15 | 15/15 | 0.13 | 0.00 | 0.19/0.19 |
 | pdf-toc-arial | 0 | 0 |  | 5/5 | 151/151 | 151/151 | 0.22 | 0.00 | 0.13/0.19 |
 | pdf-toc-inter | 0 | 0 |  | 5/5 | 151/151 | 151/151 | 0.26 | 0.00 | 0.52/0.58 |
-| reference.core-html | 0 | 0 |  | 2/2 | 31/31 | 31/31 | 2.09 | 0.05 | 0.41/0.78 |
+| reference.core-html | 0 | 0 |  | 2/2 | 31/31 | 31/31 | 0.28 | 0.05 | 0.16/0.28 |
 | reference.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 0.19 | 0.05 | 0.16/0.20 |
 | reference.nested-json | 0 | 0 |  | 2/2 | 63/63 | 60/63 | 0.20 | 0.12 | 0.11/0.15 |
-| reference.showcase-md | 0 | 3 | equation_linearized | 6/6 | 111/118 | 107/118 | 2.09 | 0.05 | 0.14/0.72 |
-| rtl-arabic.core-html | 0 | 3 | text_unsupported | 2/2 | 34/40 | 20/40 | 2.32 | 424.09 | 0.88/0.97 |
+| reference.showcase-md | 0 | 3 | equation_linearized | 6/6 | 111/118 | 107/118 | 0.33 | 0.05 | 0.11/0.72 |
+| rtl-arabic.core-html | 0 | 3 | text_unsupported | 2/2 | 34/40 | 20/40 | 0.17 | 424.09 | 0.78/0.79 |
 | rtl-arabic.memo-md | 0 | 3 | text_unsupported | 2/2 | 19/22 | 8/22 | 0.11 | 408.53 | 0.80/0.82 |
 | rtl-arabic.nested-json | 0 | 3 | text_unsupported | 2/2 | 73/73 | 62/73 | 0.12 | 352.48 | 0.92/1.00 |
-| rtl-arabic.showcase-md | 0 | 3 | text_unsupported, equation_linearized | 6/6 | 119/143 | 64/143 | 2.19 | 425.20 | 0.84/0.96 |
-| sans-teal.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 1.46 | 0.12 | 0.37/0.74 |
+| rtl-arabic.showcase-md | 0 | 3 | text_unsupported, equation_linearized | 6/6 | 119/143 | 64/143 | 0.45 | 425.20 | 0.84/0.96 |
+| sans-teal.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 0.27 | 0.12 | 0.05/0.09 |
 | sans-teal.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.20 | 0.12 | 0.02/0.03 |
 | sans-teal.nested-json | 0 | 0 |  | 2/2 | 67/67 | 67/67 | 0.20 | 0.12 | 0.04/0.06 |
-| sans-teal.showcase-md | 0 | 3 | equation_linearized | 5/5 | 98/105 | 94/105 | 1.29 | 0.12 | 0.10/0.65 |
-| serif-navy.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 1.87 | 0.12 | 0.38/0.76 |
+| sans-teal.showcase-md | 0 | 3 | equation_linearized | 5/5 | 98/105 | 94/105 | 0.27 | 0.12 | 0.07/0.65 |
+| serif-navy.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 0.25 | 0.12 | 0.09/0.18 |
 | serif-navy.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.19 | 0.12 | 0.06/0.11 |
 | serif-navy.nested-json | 0 | 0 |  | 2/2 | 71/71 | 71/71 | 0.21 | 0.12 | 0.05/0.09 |
-| serif-navy.showcase-md | 0 | 3 | equation_linearized | 5/5 | 99/106 | 95/106 | 1.86 | 0.12 | 0.04/0.77 |
-| us-letter.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 2.14 | 0.12 | 0.50/0.79 |
+| serif-navy.showcase-md | 0 | 3 | equation_linearized | 5/5 | 99/106 | 95/106 | 0.28 | 0.12 | 0.04/0.77 |
+| us-letter.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 0.24 | 0.12 | 0.23/0.25 |
 | us-letter.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.17 | 0.12 | 0.13/0.17 |
 | us-letter.nested-json | 0 | 0 |  | 2/2 | 66/66 | 66/66 | 0.16 | 0.12 | 0.16/0.21 |
-| us-letter.showcase-md | 0 | 3 | equation_linearized | 6/6 | 100/108 | 96/108 | 1.35 | 0.12 | 0.09/0.83 |
+| us-letter.showcase-md | 0 | 3 | equation_linearized | 6/6 | 100/108 | 96/108 | 2.34 | 0.12 | 0.05/0.83 |
 
