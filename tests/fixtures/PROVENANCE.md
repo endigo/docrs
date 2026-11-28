@@ -22,6 +22,9 @@ under `markdown/` are committed `.docx` files, described in
 
 `layout/` holds `docrs layout` snapshots, written by
 `crates/docrs-cli/tests/layout_snapshots.rs` (`tools/pdf/README.md`).
+`layout/taskbox/` holds two `input.docx` files of the `pr-proof` branch's
+corpus (`<name>.core-html`), whose Word baselines `crates/docrs/tests/layout.rs`
+records.
 `pdf/` holds the PDF engine's fixture sources and their reference
 documents (`pdf/README.md`), and images from real encoders
 (`pdf/images/PROVENANCE.md`). `pdf/page-top/` holds 14 minimal documents

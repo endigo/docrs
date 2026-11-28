@@ -2058,6 +2058,41 @@ fn the_space_kept_at_the_top_of_page_2_is_word_s() {
     }
 }
 
+/// Word for Mac 16.115's baselines in two corpus documents, from the item
+/// above a task list's two ballot boxes to the paragraph below them.
+const TASK_LIST_WORD: [(&str, f64); 2] = [("normal-only", 75.12), ("numbered-headings", 58.32)];
+
+#[test]
+fn a_task_list_line_is_as_tall_as_words() {
+    for (name, word) in TASK_LIST_WORD {
+        let path = repo_root().join(format!("tests/fixtures/layout/taskbox/{name}.docx"));
+        let doc = Document::open_path(path, &Limits::default()).unwrap();
+        let txn = Txn::new(&doc);
+        let main = doc.package().main_part_name().to_string();
+        let mut body = Vec::new();
+        docrs::layout::line_records(
+            &txn,
+            &main,
+            Vec::new(),
+            |_, _| Ok(()),
+            |line| {
+                body.push((line.text.clone(), line.baseline));
+                Ok(())
+            },
+        )
+        .unwrap();
+        let first = body
+            .iter()
+            .position(|(text, _)| text.contains('☒'))
+            .unwrap();
+        let span = body[first + 2].1 - body[first - 1].1;
+        assert!(
+            (span - word).abs() <= 0.25,
+            "{name}: {span} against Word's {word}"
+        );
+    }
+}
+
 /// Layout measures variable fonts with `skrifa` and the PDF writer embeds
 /// them with subsetter's: the advances agree only while both link the same
 /// copy.
