@@ -234,7 +234,9 @@ impl<'b> Chain<'b> {
         let substitute = run.source == FaceSource::Substitute;
         if !substitute && face.draws(drawn) {
             let warning = self.own_face(run, drawn);
-            return Some(self.face(face.clone(), drawn, ch.to_string(), warning));
+            let meant = symbol_font(&run.family).then(|| meaning(&run.family, drawn));
+            let text = meant.flatten().unwrap_or(ch).to_string();
+            return Some(self.face(face.clone(), drawn, text, warning));
         }
         if let Some(symbol) = self.symbol(run, drawn, ch, label) {
             return Some(symbol);
