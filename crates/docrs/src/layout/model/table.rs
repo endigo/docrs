@@ -411,6 +411,7 @@ impl Builder<'_> {
         let grid = reader.grid;
         let edges = Edges::resolve(&grid_rows, grid.len());
         border_heights(&mut rows, &edges, grid.len());
+        border_insets(&mut rows, &grid_rows, &edges);
         let tbl_pr = w_child(tree, tbl, "tblPr");
         let pr = |name: &str| tbl_pr.and_then(|p| w_child(tree, p, name));
         let align = match pr("jc").and_then(|jc| w_attr(tree, jc, "val")) {
@@ -493,4 +494,18 @@ pub(crate) fn header_rows(tree: &XmlTree, tbl: NodeId) -> usize {
                 .is_some_and(|h| super::on_off(tree, h))
         })
         .count()
+}
+
+/// A cell's text clears its half of a side border, which a margin narrower
+/// than that does not: in Word for Mac 16.115 a 32 point cell with no
+/// margins between 0.5 point borders breaks a 31.78 point word.
+fn border_insets(rows: &mut [Row], grid_rows: &[Vec<GridCell>], edges: &Edges) {
+    for (index, (row, grid_row)) in rows.iter_mut().zip(grid_rows).enumerate() {
+        for (cell, at) in row.cells.iter_mut().zip(grid_row) {
+            for (side, line) in [(2, at.column), (3, at.column + at.span)] {
+                let half = edges.vertical(index, line).map_or(0.0, |b| b.width / 2.0);
+                cell.margins[side] = cell.margins[side].max(half);
+            }
+        }
+    }
 }
