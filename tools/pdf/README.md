@@ -75,7 +75,17 @@ The share per document is agreeing paragraphs over compared ones, `n/a` when non
 
 **pdflines.** `swiftc -O tools/pdf/pdflines.swift -o pdflines && ./pdflines FILE.pdf` prints, per page, its size and its lines. Each line has its text, `x`, `top`, `width` and `height` (PDFKit's line selection bounds), `baseline` and `page`. All values are points from the page's top-left corner, rounded to 0.01. The baseline comes from the content stream's text matrix: the commonest text origin in the lower half of the line's box, the lowest on a tie. It is null when the line's text is drawn from a form XObject. When several origins fall in the box, `baselines` lists them all, top down: PDFKit sometimes merges lines into one (a `cupsfilter` page comes back as one 723 pt line).
 
-`tools/pdf/checks/run.sh` checks `compare.py` (unit tests) and `pdflines` (Core Text lines 20 pt apart, a paragraph at 0.8 line height, a `cupsfilter` page at a 12 pt pitch). It needs macOS, swiftc and jq.
+`tools/pdf/checks/run.sh` checks `compare.py` and `linecompare.py` (unit tests) and `pdflines` (Core Text lines 20 pt apart, a paragraph at 0.8 line height, a `cupsfilter` page at a 12 pt pitch). It needs macOS, swiftc and jq.
+
+## Corpus PDFs against Word (macOS; not in CI)
+
+`corpus-report.md` holds the last run and its open disagreements. For each case of the `pr-proof` branch's `corpus/`, render `input.docx` with `docrs pdf` and put in one directory `<case>.ours.lines.json` (`pdflines` on that PDF), `<case>.word.lines.json` (the corpus's) and, if wanted, `<case>.raster.txt` (what `rasterdiff` prints). Then:
+
+```
+python3 -I tools/pdf/linecompare.py DIR
+```
+
+prints each case's pages, Word's lines on Word's page and with the same break, the worst baseline and left-edge differences, and rasterdiff's median and maximum.
 
 ## Images against PDFKit (macOS; not in CI)
 
