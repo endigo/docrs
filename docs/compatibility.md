@@ -35,19 +35,32 @@ in [pdf-warnings.md](pdf-warnings.md).
 ### Fidelity
 
 The corpus is 93 documents: 21 reference templates × 4 inputs (Markdown,
-editor HTML, TipTap JSON) and 9 PDF fixtures.
+editor HTML, TipTap JSON) and 9 PDF fixtures. Each was rendered from its
+`.docx` with `docrs pdf` and compared line by line with the PDF Word for Mac
+16.115.2 saves of the same file. Measured 2026-11-29 on the code merged into
+`pdf/engine` at `fbfe0e4`; not measured again since. The changes merged after
+it (several sections, document property fields, soft and no-break hyphens)
+moved no layout snapshot.
 
-| Measure | Agreement with Word |
+| Measure | Result |
 | -- | -- |
-| Paragraphs starting on Word's page | 2,964 of 2,967 |
+| Documents rendered | 93 of 93 |
+| Documents rendered under `--strict` | 69 of 93; 24 refused by design (21 have equations, 4 right-to-left text, one both) |
 | Documents with Word's page count | 93 of 93 |
+| Word's lines on Word's page | 5,065 of 5,251 |
+| Word's lines with the same break | 4,848 of 5,251, a lower bound |
+| Documents with no matched baseline over 0.5 pt off | 51 of 93 |
 
-These compare the page estimates, which also place the PDF's lines, paragraph
-by paragraph; they do not compare glyphs or pixels. Word's contents entries,
-empty and very short paragraphs are not compared
-([method](../tools/pdf/README.md#word-oracle-macos-with-word-not-in-ci)). They
-hold with the fonts Word used. A substituted font, a synthesized style or a
-fallback can break lines differently, and is reported.
+A line counts when it has a letter or digit, and breaks the same when a line
+of ours has the same letters and digits. Some lines that PDFKit, which reads
+both PDFs, merges differently (table cells without margins, equations) count
+as different. The [corpus report](../tools/pdf/corpus-report.md) has the
+table of all 93 cases and the open disagreements, and
+[tools/pdf](../tools/pdf/README.md) the method.
+
+The figures hold with the fonts the report names, Word's own or the copies
+Word for Mac uses. A substituted font, a synthesized style or a fallback can
+break lines differently, and is reported.
 
 Underlines, borders, shading, tab leaders, tables, superscripts, equations,
 links and footnote separators follow measurements of Word for Mac's own PDFs
@@ -74,8 +87,8 @@ differently from both.
 | VML pictures and horizontal rules, links on pictures and shapes | refused (`pdf_not_yet_drawn`) |
 | Positional tabs, run and bar borders, diagonal cell borders, paragraph borders or shading in a table cell | refused (`pdf_not_yet_drawn`) |
 | `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS`, `DOCPROPERTY` naming a property the document does not have as text, or setting one | saved value (`pdf_field_cached`) |
-| Fields other than page fields, contents, hyperlinks, dates and document properties (`REF`, `SEQ`, `MERGEFIELD`, …) | refused (`pdf_not_yet_drawn`) |
-| Footnotes beneath the text, footnote columns, endnotes at several section ends, a note table split across pages | refused (`pdf_footnote_layout_unsupported`) |
+| Fields other than page fields, contents, hyperlinks, dates and document properties (`REF`, `SEQ`, `MERGEFIELD`, …), and the `w:pgNum` page number | refused (`pdf_not_yet_drawn`) |
+| Footnotes beneath the text, footnote columns, endnotes at several section ends, a note table split across pages, a continuation notice with content, a note cited only from another note | refused (`pdf_footnote_layout_unsupported`) |
 | PDF/A, tagged (accessible) PDF, encryption | not written |
 
 ## Known limitations

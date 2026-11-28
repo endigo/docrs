@@ -220,6 +220,10 @@ let (pdf, report) = render(&document, &options)?;
 * Each page's header and footer (first, even, default), with `PAGE`,
   `NUMPAGES`, `SECTIONPAGES` and `PAGEREF` (contents page numbers included)
   computed from the PDF's own pages.
+* Several sections, each with its own paper, headers and footers.
+* `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS` and `DOCPROPERTY` fields, from
+  the document's current properties.
+* Soft and no-break hyphens.
 * Footnotes and endnotes; equations as a line of text.
 * Clickable hyperlinks (`http`, `https`, `mailto`, `tel` and bookmarks),
   named destinations and an outline of the headings.
@@ -234,13 +238,14 @@ report.
 * **Always refused** (`pdf_not_yet_drawn`, the subjects listed in the
   error): positional tabs, run borders (`w:bdr`) and bar borders, diagonal
   cell borders, paragraph borders or shading inside a table cell, links on
-  pictures and shapes, VML pictures and horizontal rules, and fields other
-  than the page fields above, `TOC`, `HYPERLINK`, `DATE`, `TIME`,
-  `PRINTDATE`, `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS` and `DOCPROPERTY`
-  (`REF`, `SEQ`, `MERGEFIELD` and the rest).
+  pictures and shapes, VML pictures and horizontal rules, the `w:pgNum` page
+  number, and fields other than the page and property fields above, `TOC`,
+  `HYPERLINK`, `DATE`, `TIME` and `PRINTDATE` (`REF`, `SEQ`, `MERGEFIELD`
+  and the rest).
 * **Always refused** (`pdf_footnote_layout_unsupported`): footnotes beneath
   the text, footnote columns, endnotes at the end of each of several
-  sections, and a note table that would continue on the next page.
+  sections, a note table that would continue on the next page, a
+  continuation notice with content, and a note cited only from another note.
 * **Left out or approximated** (a warning): charts, SmartArt, embedded
   objects, shapes, text boxes and watermarks are left out; several columns
   are laid out as one; text does not wrap around floating pictures; TIFF,
@@ -250,8 +255,9 @@ report.
   combining-mark text may be drawn wrongly; page borders, line numbers,
   frames, drop caps, floating tables and other layout features are ignored.
 * **Strict** (`--strict`, `PdfOptions::strict`, `strict: true`): any warning
-  refuses with `pdf_not_faithful`. Without it the PDF is written and the
-  warnings are reported.
+  refuses with `pdf_not_faithful`, so a document with equations or
+  right-to-left or complex-script text is refused. Without it the PDF is
+  written and the warnings are reported.
 
 `preflight` (`docrs pdf --preflight`) reports the document's constructs
 without drawing; font warnings appear only when drawing.
