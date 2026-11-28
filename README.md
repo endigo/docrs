@@ -279,8 +279,9 @@ CFF2, WOFF and Type 1 are refused).
 * A font whose licence (`fsType`) forbids embedding is passed over as if
   missing. `--allow-unembedded` (`PdfOptions::allow_unembedded`) instead
   names a font without an embeddable program in the PDF.
-* `pdf::used_fonts` lists the families and styles of the document's text
-  (body, headers, footers and notes), for loading only those. The Node package also loads fonts from a **manifest**
+* `pdf::used_fonts` lists the families and styles a PDF of the document draws
+  (body, headers, footers and notes, field values included), for loading only
+  those. The Node package also loads fonts from a **manifest**
   of https URLs or bytes (`loadFontManifest`).
 
 ### Command line

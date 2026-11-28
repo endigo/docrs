@@ -264,8 +264,8 @@ usedFonts({ html, reference, styles }); // or { markdown } or { json }, with the
 ```
 
 `usedFonts` reads the document without drawing it (a source is converted
-first), headers, footers and notes included, and sorts the faces by family,
-then style.
+first), headers, footers, notes and field values included, and sorts the faces
+by family, then style.
 
 `limits: "serverless"` sets budgets for a 256 MB function: the PDF caps
 above, the [font budgets](#fonts-experimental), and 384 KiB of source and 12

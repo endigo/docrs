@@ -85,7 +85,7 @@ impl<'b> Chain<'b> {
     /// a program, naming every one (`pdf_font_program_missing`), and a
     /// character nothing draws (`pdf_glyph_missing`).
     pub(super) fn check(&mut self, model: &Model) -> Result<()> {
-        let formats: Vec<NumberFormat> = model.sections.iter().map(|s| s.number_format).collect();
+        let formats = number_formats(model);
         each_drawn_para(model, &mut |para| {
             self.count_para(model, para);
             self.decide_fields(model, para, &formats);
@@ -109,13 +109,9 @@ impl<'b> Chain<'b> {
     /// Decides every character `para`'s live fields can show, in the face
     /// the layout writes it in, since pagination writes their values.
     fn decide_fields(&mut self, model: &Model, para: &Para, formats: &[NumberFormat]) {
-        for field in &para.fields {
-            for ch in field.value_chars(formats) {
-                if let Piece::Char { look, .. } = field.pen.piece(ch) {
-                    self.drawn(model, &model.looks[look as usize], ch, false);
-                }
-            }
-        }
+        each_field_char(para, formats, &mut |look, ch| {
+            self.drawn(model, &model.looks[look as usize], ch, false);
+        });
     }
 
     /// Decides every character a mark of `note`'s kind can show, since
@@ -125,13 +121,8 @@ impl<'b> Chain<'b> {
         let Some(shown) = model.notes.note(note).filter(|n| !n.custom) else {
             return;
         };
-        let alphabet = self
-            .mark_alphabets
-            .entry(note.kind)
-            .or_insert_with(|| mark_alphabet(model, note.kind))
-            .clone();
         let appearance = &model.looks[look as usize];
-        for ch in alphabet {
+        for ch in alphabet_of(&mut self.mark_alphabets, model, note.kind).clone() {
             self.drawn(model, appearance, ch, false);
         }
         for ch in shown.mark.chars() {
@@ -418,6 +409,34 @@ impl<'b> Chain<'b> {
             .collect();
         (warnings, self.fonts.clone())
     }
+}
+
+/// Each section's page number format.
+pub(super) fn number_formats(model: &Model) -> Vec<NumberFormat> {
+    model.sections.iter().map(|s| s.number_format).collect()
+}
+
+/// Every character pagination can write into `para`'s live page fields,
+/// with the look of the face that writes it.
+pub(super) fn each_field_char(para: &Para, formats: &[NumberFormat], f: &mut dyn FnMut(u32, char)) {
+    for field in &para.fields {
+        for ch in field.value_chars(formats) {
+            if let Piece::Char { look, .. } = field.pen.piece(ch) {
+                f(look, ch);
+            }
+        }
+    }
+}
+
+/// The characters of every mark of `kind`, kept in `known`.
+pub(super) fn alphabet_of<'a>(
+    known: &'a mut HashMap<NoteKind, BTreeSet<char>>,
+    model: &Model,
+    kind: NoteKind,
+) -> &'a BTreeSet<char> {
+    known
+        .entry(kind)
+        .or_insert_with(|| mark_alphabet(model, kind))
 }
 
 /// The converter's own shape for `drawn` set in `run`'s family, which the

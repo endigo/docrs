@@ -126,8 +126,10 @@ pub(crate) enum Case {
     AsIs,
     Upper,
     Lower,
-    /// `FirstCap` and `Caps`: a page number is one word.
-    Capital,
+    /// The first word's first letter.
+    FirstCap,
+    /// Every word's first letter.
+    Caps,
 }
 
 impl Case {
@@ -137,8 +139,10 @@ impl Case {
             Case::Upper
         } else if is("lower") {
             Case::Lower
-        } else if is("firstcap") || is("caps") {
-            Case::Capital
+        } else if is("firstcap") {
+            Case::FirstCap
+        } else if is("caps") {
+            Case::Caps
         } else {
             return None;
         })
@@ -149,10 +153,58 @@ impl Case {
             Case::AsIs => text,
             Case::Upper => text.to_uppercase(),
             Case::Lower => text.to_lowercase(),
-            Case::Capital => {
-                let mut chars = text.chars();
-                chars.next().map_or(String::new(), |first| {
-                    first.to_uppercase().chain(chars).collect()
+            Case::FirstCap | Case::Caps => {
+                let mut out = String::with_capacity(text.len());
+                let (mut words, mut start) = (0, true);
+                for ch in text.chars() {
+                    if ch.is_whitespace() {
+                        start = true;
+                        out.push(ch);
+                        continue;
+                    }
+                    words += usize::from(start);
+                    if start && (self == Case::Caps || words == 1) {
+                        out.extend(ch.to_uppercase());
+                    } else {
+                        out.push(ch);
+                    }
+                    start = false;
+                }
+                out
+            }
+        }
+    }
+
+    /// Whether Word may write `text` otherwise than [`Case::apply`] does: a
+    /// character whose other case is several (`ß`), a word starting with
+    /// punctuation or a digit, or, for `Caps`, a lower-case letter after
+    /// either inside a word (`well-known`).
+    fn uncertain(self, text: &str) -> bool {
+        let several = |ch: char| match self {
+            Case::AsIs => false,
+            Case::Lower => ch.to_lowercase().count() > 1,
+            Case::Upper | Case::FirstCap | Case::Caps => ch.to_uppercase().count() > 1,
+        };
+        match self {
+            Case::AsIs => false,
+            Case::Upper | Case::Lower => text.chars().any(several),
+            Case::FirstCap | Case::Caps => {
+                let words = if self == Case::Caps { usize::MAX } else { 1 };
+                text.split_whitespace().take(words).any(|word| {
+                    let mut chars = word.chars();
+                    let Some(first) = chars.next() else {
+                        return false;
+                    };
+                    if !first.is_alphabetic() {
+                        return chars.any(char::is_lowercase);
+                    }
+                    let mut previous = first;
+                    several(first)
+                        || self == Case::Caps
+                            && chars.any(|ch| {
+                                let after = std::mem::replace(&mut previous, ch);
+                                !after.is_alphabetic() && ch.is_lowercase()
+                            })
                 })
             }
         }
@@ -251,6 +303,9 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
     let mut case = Case::AsIs;
     let mut operands = Vec::new();
     let mut warnings = Vec::new();
+    // What a document property's text is not formatted by: a number format
+    // or picture, a date picture, a second case, or another switch.
+    let (mut unformatted, mut unread) = (false, false);
     let mut rest = words[1..].iter();
     while let Some((word, quoted)) = rest.next() {
         if *quoted || !word.starts_with('\\') {
@@ -263,10 +318,13 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
                     continue;
                 };
                 if let Some(switch) = Case::of_switch(value) {
+                    unformatted |= case != Case::AsIs && case != switch;
                     case = switch;
                     continue;
                 }
-                match NumberFormat::of_switch(value) {
+                let number = NumberFormat::of_switch(value);
+                unformatted |= number != Ok(None);
+                match number {
                     Ok(Some(f)) => format = f,
                     Err(()) => {
                         format = NumberFormat::Arabic;
@@ -277,15 +335,18 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
             }
             "\\#" => {
                 rest.next();
+                unformatted = true;
                 warnings.push((FIELD_FORMAT_APPROXIMATED, "page field"));
             }
             "\\@" => {
                 rest.next();
+                unformatted = true;
             }
             s if s.eq_ignore_ascii_case("\\p") => {
+                unread = true;
                 warnings.push((FIELD_SWITCH_IGNORED, "page reference"))
             }
-            _ => {}
+            _ => unread = true,
         }
     }
     let kind = match (command.as_str(), operands.as_slice()) {
@@ -318,8 +379,15 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
         },
         _ => return Instruction::default(),
     };
-    if let FieldKind::Text(_) = kind {
+    if let FieldKind::Text(value) = &kind {
+        // The switches above are read as a page number's.
         warnings.clear();
+        if unformatted || case.uncertain(value) {
+            warnings.push((FIELD_FORMAT_APPROXIMATED, PROPERTY));
+        }
+        if unread {
+            warnings.push((FIELD_SWITCH_IGNORED, PROPERTY));
+        }
     }
     Instruction {
         kind: Some(kind),
@@ -394,8 +462,39 @@ pub(crate) const PROPERTY: &str = "document property";
 
 const PROPERTY_FIELDS: [&str; 5] = ["TITLE", "AUTHOR", "SUBJECT", "KEYWORDS", "DOCPROPERTY"];
 
+/// The names `DOCPROPERTY` reads a built-in property by, which a custom
+/// property of the same name does not stand for.
+const BUILT_IN: [&str; 26] = [
+    "author",
+    "bytes",
+    "category",
+    "characters",
+    "characterswithspaces",
+    "comments",
+    "company",
+    "createtime",
+    "hyperlinkbase",
+    "keywords",
+    "lastprinted",
+    "lastsavedby",
+    "lastsavedtime",
+    "lines",
+    "manager",
+    "nameofapplication",
+    "odmadocid",
+    "pages",
+    "paragraphs",
+    "revisionnumber",
+    "security",
+    "subject",
+    "template",
+    "title",
+    "totaleditingtime",
+    "words",
+];
+
 /// Document properties by lower-cased name: the core properties under
-/// their field names, then the custom ones.
+/// their field names, then the custom ones not named as a built-in one.
 pub(crate) type Properties = HashMap<String, String>;
 
 pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
@@ -427,8 +526,9 @@ pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
                 .next()
                 .and_then(|value| tree.local_name(value))
                 .is_some_and(|kind| PLAIN.contains(&kind));
-            if let (Some(name), true) = (tree.attr(property, None, "name"), plain) {
-                out.entry(name.to_lowercase())
+            let name = tree.attr(property, None, "name").map(str::to_lowercase);
+            if let Some(name) = name.filter(|n| plain && !BUILT_IN.contains(&n.as_str())) {
+                out.entry(name)
                     .or_insert_with(|| on_one_line(&tree.text_content(property)));
             }
         }
@@ -493,7 +593,7 @@ impl FieldSpan {
             Case::AsIs => chars,
             Case::Upper => chars.iter().flat_map(|c| c.to_uppercase()).collect(),
             Case::Lower => chars.iter().flat_map(|c| c.to_lowercase()).collect(),
-            Case::Capital => chars
+            Case::FirstCap | Case::Caps => chars
                 .iter()
                 .flat_map(|c| std::iter::once(*c).chain(c.to_uppercase()))
                 .collect(),

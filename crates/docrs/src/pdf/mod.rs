@@ -41,6 +41,7 @@ pub use meta::Info;
 #[doc(hidden)]
 pub use nav::{LinkId, Navigation, Rect};
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -51,7 +52,7 @@ use crate::layout::fonts::{FaceSource, FontBook, bundled};
 use crate::layout::model::{Model, Piece, StoryId};
 use crate::layout::{
     FIELD_CACHED, FIELD_FORMAT_APPROXIMATED, FIELD_SWITCH_IGNORED, Face, FontSet, LayoutTarget,
-    PROPERTY_FIELD, STORY_OVERFLOW, Settled, model_of, settle,
+    PROPERTY_FIELD, STORY_OVERFLOW, Settled, model_of, settle, show_body_properties,
 };
 use crate::package::rels::rt;
 use crate::txn::Txn;
@@ -138,11 +139,11 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         FIELD_SWITCH_IGNORED,
-        "a page reference's \\p switch is ignored: it shows the page number, not \"above\" or \"below\"",
+        "a field switch is ignored: a page reference's \\p shows the page number, not \"above\" or \"below\"",
     ),
     (
         FIELD_FORMAT_APPROXIMATED,
-        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, is shown in arabic digits",
+        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, is shown in arabic digits; a document property is shown without such a format",
     ),
     (
         STORY_OVERFLOW,
@@ -211,6 +212,12 @@ fn message(code: &str, subject: &str) -> &'static str {
         }
         (FIELD_CACHED, PROPERTY_FIELD) => {
             "a field of a document property the document does not have as text, or one that sets a property, shows the value saved in the document"
+        }
+        (FIELD_FORMAT_APPROXIMATED, PROPERTY_FIELD) => {
+            "a document property is shown without its field's number or date format, or in a case Word may write otherwise"
+        }
+        (FIELD_SWITCH_IGNORED, PROPERTY_FIELD) => {
+            "a switch of a document property field is ignored"
         }
         (FIELD_CACHED, "page field in a note") => {
             "a page field in a note or separator is not computed: the PDF shows the number saved in the document"
@@ -590,24 +597,32 @@ fn info(document: &Document) -> Result<meta::Info> {
     })
 }
 
-/// The families and styles `document`'s text is set in (body, headers,
-/// footers and notes), in order of first use, for loading only the fonts a
-/// PDF needs. Reads only.
+/// The families and styles a PDF of `document` draws (body, headers,
+/// footers and notes, with the current document properties and whatever its
+/// page fields and note marks can show), in order of first use, for loading
+/// only the fonts it needs. Reads only.
 pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>> {
     let txn = Txn::new(document);
     let main = document.package().main_part_name();
-    let (model, ..) = model_of(&txn, main, &FontSet::default(), LayoutTarget::Word)?;
+    let (mut model, ..) = model_of(&txn, main, &FontSet::default(), LayoutTarget::Word)?;
+    show_body_properties(&mut model);
+    let formats = chain::number_formats(&model);
+    let mut alphabets = HashMap::new();
     let mut used: Vec<UsedFont> = Vec::new();
     chain::each_drawn_para(&model, &mut |para| {
         chain::each_char(para, &mut |look, ch, label| {
             add_used(&model, &mut used, (look, ch, label))
         });
+        chain::each_field_char(para, &formats, &mut |look, ch| {
+            add_used(&model, &mut used, (look, ch, false))
+        });
         let marks = para.pieces.iter().filter_map(|piece| match piece {
-            Piece::NoteRef { note, look, .. } => Some((model.notes.note(*note)?, *look)),
+            Piece::NoteRef { note, look, .. } => Some((*note, model.notes.note(*note)?, *look)),
             _ => None,
         });
-        for (note, look) in marks {
-            for ch in note.mark.chars() {
+        for (id, note, look) in marks.filter(|(_, note, _)| !note.custom) {
+            let alphabet = chain::alphabet_of(&mut alphabets, &model, id.kind);
+            for ch in alphabet.iter().copied().chain(note.mark.chars()) {
                 add_used(&model, &mut used, (look, ch, false));
             }
         }

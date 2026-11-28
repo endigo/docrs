@@ -221,6 +221,14 @@ fn first_page_number(model: &model::Model) -> i64 {
         .unwrap_or(1)
 }
 
+/// The body's document property fields with their values, as headers,
+/// footers and notes have them from the build; page fields keep their saved
+/// results.
+#[cfg(feature = "pdf")]
+pub(crate) fn show_body_properties(model: &mut model::Model) {
+    show_body(model, &Values::default());
+}
+
 fn show_body(model: &mut model::Model, values: &Values) {
     let context = Context { values, page: None };
     fields::show(&mut model.blocks, &context);

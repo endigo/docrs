@@ -515,8 +515,10 @@ impl Builder<'_> {
                     measurer,
                     link: None,
                 };
+                // A soft hyphen draws nothing in a label, which never breaks.
                 let pieces: Vec<Piece> = text
                     .chars()
+                    .filter(|ch| *ch != SOFT_HYPHEN)
                     .map(|ch| self.char_piece(&label_rpr, &pen, ch))
                     .collect();
                 let measurer = pen.measurer;

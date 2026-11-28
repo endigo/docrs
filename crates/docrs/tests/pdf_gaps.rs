@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use docrs::layout::FontSet;
 use docrs::pdf::{PdfOptions, PdfReport, render, used_fonts};
 use docrs::{Document, Limits};
-use reader::Pdf;
+use reader::{Pdf, Value};
 use support::{RawMember, build_zip};
 use text::{assert_same_places, expected, glyphs, qpdf_check, records};
 
@@ -45,6 +45,10 @@ struct Parts {
     core: String,
     /// `(name, value)` custom text properties.
     custom: Vec<(&'static str, &'static str)>,
+    /// The content of the numbering part.
+    numbering: Option<String>,
+    /// The content of the settings part.
+    settings: Option<String>,
 }
 
 fn document(body: &str, parts: &Parts) -> Document {
@@ -76,6 +80,12 @@ fn document(body: &str, parts: &Parts) -> Document {
             r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:id="1">{note}</w:footnote>"#
         );
         part("footnotes", "footnotes", "w:footnotes", &content);
+    }
+    if let Some(numbering) = &parts.numbering {
+        part("numbering", "numbering", "w:numbering", numbering);
+    }
+    if let Some(settings) = &parts.settings {
+        part("settings", "settings", "w:settings", settings);
     }
     members.push((
         "word/styles.xml".to_string(),
@@ -283,6 +293,7 @@ fn property_fields_show_the_document_s_current_properties() {
         footnote: Some(paragraph(&field("DOCPROPERTY &quot;Client&quot;"))),
         core: "<dc:title>Plan</dc:title><dc:creator>Jo</dc:creator><dc:subject>roof</dc:subject><cp:keywords>a, b</cp:keywords>".to_string(),
         custom: vec![("Client", "Acme")],
+        ..Parts::default()
     };
     let drawn = pages(&document(&body, &parts)).concat();
     assert!(!drawn.contains("saved"), "{drawn}");
@@ -392,4 +403,316 @@ fn used_fonts_lists_the_stories_and_notes_too() {
         .map(|used| used.family)
         .collect();
     assert_eq!(families, ["Liberation Serif", "Inter", "Source Sans 3"]);
+}
+
+/// The text a PDF that may warn draws, and its warnings.
+fn rendered(document: &Document) -> (String, Vec<(&'static str, &'static str)>) {
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (bytes, report) = render(document, &options).unwrap();
+    let drawn = glyphs(&Pdf::parse(&bytes).unwrap());
+    let text = drawn.concat().iter().map(|g| g.text.as_str()).collect();
+    let warnings = report.warnings.iter().map(|w| (w.code, w.subject));
+    (text, warnings.collect())
+}
+
+fn refused_under_strict(document: &Document) -> bool {
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    options.strict = true;
+    render(document, &options).is_err_and(|error| error.reason() == "pdf_not_faithful")
+}
+
+fn with_properties(instruction: &str) -> Document {
+    let body = paragraph(&field(instruction)) + &section(12000, 8000, "");
+    let parts = Parts {
+        core: "<dc:title>annual plan report</dc:title>".to_string(),
+        custom: vec![
+            ("Amount", "1234.5"),
+            ("Maker", "ACME Co"),
+            ("Kind", "well-known (draft)"),
+            ("Street", "straße"),
+            ("Company", "custom"),
+        ],
+        ..Parts::default()
+    };
+    document(&body, &parts)
+}
+
+#[test]
+fn a_property_field_takes_its_case_switches() {
+    for (instruction, drawn) in [
+        ("TITLE \\* Caps", "Annual Plan Report"),
+        ("TITLE \\* FirstCap", "Annual plan report"),
+        ("TITLE \\* Upper", "ANNUAL PLAN REPORT"),
+        ("DOCPROPERTY Maker \\* Lower", "acme co"),
+        ("DOCPROPERTY Maker \\* Caps", "ACME Co"),
+        ("DOCPROPERTY Kind \\* FirstCap", "Well-known (draft)"),
+        ("TITLE \\* MERGEFORMAT", "annual plan report"),
+        ("DOCPROPERTY Amount \\* CHARFORMAT", "1234.5"),
+    ] {
+        let document = with_properties(instruction);
+        assert_eq!(pages(&document), [drawn], "{instruction}");
+    }
+}
+
+#[test]
+fn a_property_field_s_format_it_is_not_written_in_warns() {
+    const FORMAT: &str = "pdf_field_format_approximated";
+    for (instruction, code) in [
+        ("DOCPROPERTY Amount \\# &quot;0.00&quot;", FORMAT),
+        ("DOCPROPERTY Amount \\#0.00", FORMAT),
+        ("DOCPROPERTY Amount \\* Roman", FORMAT),
+        ("DOCPROPERTY Amount \\* CardText", FORMAT),
+        ("DOCPROPERTY Amount \\* Arabic", FORMAT),
+        ("DOCPROPERTY Amount \\@ &quot;yyyy&quot;", FORMAT),
+        ("TITLE \\* Lower \\* FirstCap", FORMAT),
+        ("DOCPROPERTY Kind \\* Caps", FORMAT),
+        ("DOCPROPERTY Street \\* Upper", FORMAT),
+        ("TITLE \\x", "pdf_field_switch_ignored"),
+    ] {
+        let document = with_properties(instruction);
+        let (drawn, warnings) = rendered(&document);
+        assert!(!drawn.contains("saved"), "{instruction}: {drawn}");
+        assert_eq!(warnings, [(code, "document property")], "{instruction}");
+        assert!(refused_under_strict(&document), "{instruction}");
+    }
+}
+
+#[test]
+fn docproperty_reads_a_built_in_name_never_a_custom_property() {
+    // `Company` is a built-in property the PDF does not read.
+    let (drawn, warnings) = rendered(&with_properties("DOCPROPERTY Company"));
+    assert_eq!(drawn, "saved");
+    assert_eq!(warnings, [("pdf_field_cached", "document property")]);
+}
+
+#[test]
+fn a_soft_hyphen_in_a_list_label_draws_nothing() {
+    let numbering = r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1&#xAD;."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#;
+    let item = format!(
+        r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>{}"#,
+        run("x")
+    );
+    let body = paragraph(&item) + &section(6000, 8000, "");
+    let parts = Parts {
+        numbering: Some(numbering.to_string()),
+        ..Parts::default()
+    };
+    assert_eq!(pages(&document(&body, &parts)), ["1.x"]);
+}
+
+#[test]
+fn used_fonts_lists_every_face_a_pdf_asks_for() {
+    let in_fonts = |fonts: &str, content: &str| {
+        format!(r#"<w:r><w:rPr><w:rFonts {fonts}/></w:rPr>{content}</w:r>"#)
+    };
+    let latin = |family: &str| format!(r#"w:ascii="{family}" w:hAnsi="{family}""#);
+    let complex = |fonts: &str, instruction: &str, result: &str| {
+        let part = |content: &str| in_fonts(fonts, content);
+        [
+            part(r#"<w:fldChar w:fldCharType="begin"/>"#),
+            part(&format!("<w:instrText> {instruction} </w:instrText>")),
+            part(r#"<w:fldChar w:fldCharType="separate"/>"#),
+            result.to_string(),
+            part(r#"<w:fldChar w:fldCharType="end"/>"#),
+        ]
+        .concat()
+    };
+    let accented = r#"w:hAnsi="MS Mincho""#;
+    let body = [
+        paragraph(&complex(&latin("Inter"), "TITLE", "")),
+        // The saved result is ASCII; the property takes the other font slot.
+        paragraph(&complex(
+            accented,
+            "SUBJECT",
+            &in_fonts(accented, "<w:t>saved</w:t>"),
+        )),
+        section(
+            6000,
+            8000,
+            r#"<w:footerReference w:type="default" r:id="number"/>"#,
+        ),
+    ]
+    .concat();
+    let parts = Parts {
+        stories: vec![(
+            "number",
+            "footer",
+            paragraph(&complex(&latin("Source Sans 3"), "PAGE", "")),
+        )],
+        core: "<dc:title>Plan</dc:title><dc:subject>été</dc:subject>".to_string(),
+        ..Parts::default()
+    };
+    let document = document(&body, &parts);
+    let mut used: Vec<(String, bool, bool)> = used_fonts(&document)
+        .unwrap()
+        .into_iter()
+        .filter(|u| !u.embedded && !u.optional)
+        .map(|u| (u.family, u.bold, u.italic))
+        .collect();
+    used.sort();
+    let error = render(&document, &PdfOptions::default()).unwrap_err();
+    assert_eq!(error.reason(), "pdf_font_program_missing");
+    let missing: Vec<(String, bool, bool)> = error.to_json()["error"]["details"]["missing_fonts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|font| {
+            (
+                font["family"].as_str().unwrap().to_string(),
+                font["bold"].as_bool().unwrap(),
+                font["italic"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(used, missing);
+    let families: Vec<&str> = used.iter().map(|(family, ..)| family.as_str()).collect();
+    for family in ["Inter", "MS Mincho", "Source Sans 3"] {
+        assert!(families.contains(&family), "{family}: {families:?}");
+    }
+}
+
+#[test]
+fn a_continuous_section_takes_its_margins_on_the_same_page() {
+    let wide = section(6000, 8000, r#"<w:type w:val="continuous"/>"#)
+        .replace(r#"w:left="1000""#, r#"w:left="2000""#);
+    let body = [
+        paragraph(&run("a")),
+        ending(&section(6000, 8000, "")),
+        paragraph(&run("b")),
+        wide,
+    ]
+    .concat();
+    let document = document(&body, &Parts::default());
+    let drawn = glyphs(&Pdf::parse(&strict(&document).0).unwrap());
+    assert_same_places(
+        "continuous",
+        &drawn,
+        &expected(&records(&document, &fonts())),
+    );
+    assert_eq!(drawn.len(), 1);
+    let x: Vec<f64> = drawn[0].iter().map(|g| g.x).collect();
+    assert_eq!(x, [50.0, 100.0]);
+}
+
+#[test]
+fn an_even_page_section_leaves_a_blank_odd_page() {
+    let footer = r#"<w:footerReference w:type="default" r:id="number"/>"#;
+    let even = format!(r#"{footer}<w:type w:val="evenPage"/>"#);
+    let broken = r#"<w:r><w:br w:type="page"/></w:r>"#;
+    let body = [
+        paragraph(&format!("{}{broken}{}", run("a"), run("b"))),
+        ending(&section(6000, 8000, footer)),
+        paragraph(&run("c")),
+        section(6000, 8000, &even),
+    ]
+    .concat();
+    let parts = Parts {
+        stories: vec![("number", "footer", paragraph(&field("PAGE")))],
+        ..Parts::default()
+    };
+    assert_eq!(pages(&document(&body, &parts)), ["1a", "2b", "", "4c"]);
+}
+
+#[test]
+fn title_and_even_headers_carry_into_the_next_section() {
+    let headers = r#"<w:headerReference w:type="default" r:id="odd"/><w:headerReference w:type="even" r:id="even"/><w:headerReference w:type="first" r:id="first"/><w:titlePg/>"#;
+    let broken = r#"<w:r><w:br w:type="page"/></w:r>"#;
+    let paged = |texts: &[&str]| {
+        let runs: Vec<String> = texts.iter().map(|text| run(text)).collect();
+        paragraph(&runs.join(broken))
+    };
+    let body = [
+        paged(&["a", "b", "c"]),
+        ending(&section(6000, 8000, headers)),
+        paged(&["d", "e"]),
+        section(6000, 8000, "<w:titlePg/>"),
+    ]
+    .concat();
+    let parts = Parts {
+        stories: vec![
+            ("odd", "header", paragraph(&run("O"))),
+            ("even", "header", paragraph(&run("E"))),
+            ("first", "header", paragraph(&run("F"))),
+        ],
+        settings: Some("<w:evenAndOddHeaders/>".to_string()),
+        ..Parts::default()
+    };
+    assert_eq!(
+        pages(&document(&body, &parts)),
+        ["Fa", "Eb", "Oc", "Fd", "Oe"]
+    );
+}
+
+#[test]
+fn links_and_the_outline_use_each_page_s_own_height() {
+    let link = format!(
+        r#"<w:hyperlink w:anchor="there">{}</w:hyperlink>"#,
+        run("go")
+    );
+    let heading = format!(
+        r#"<w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:bookmarkStart w:id="0" w:name="there"/><w:bookmarkEnd w:id="0"/>{}"#,
+        run("Head")
+    );
+    let body = [
+        paragraph(&link),
+        ending(&section(6000, 8000, "")),
+        paragraph(&heading),
+        section(8000, 6000, ""),
+    ]
+    .concat();
+    let document = document(&body, &Parts::default());
+    let pdf = Pdf::parse(&strict(&document).0).unwrap();
+    let heading_y = glyphs(&pdf)[1][0].y;
+    let root = pdf.resolve(&pdf.catalog().unwrap()["Outlines"]);
+    let first = pdf.resolve(&root.dict().unwrap()["First"]);
+    let Value::Array(dest) = pdf.get(first.dict().unwrap(), "Dest") else {
+        panic!("no destination");
+    };
+    assert_eq!(pdf.page_index(&dest[0]).unwrap(), 1);
+    // From the bottom of the second page, 300 pt high: just above the
+    // heading's baseline, 50 pt down.
+    let top = dest[3].number().unwrap();
+    assert!((top - 250.0).abs() < 1.0, "{top}, baseline {heading_y}");
+    let Value::Array(links) = pdf.get(pdf.pages().unwrap()[0], "Annots") else {
+        panic!("no link");
+    };
+    let rect = pdf.resolve(&links[0]).dict().unwrap();
+    let Value::Array(rect) = pdf.get(rect, "Rect") else {
+        panic!("no rect");
+    };
+    // The first page is 400 pt high and the link on its first line.
+    let bottom = rect[1].number().unwrap();
+    assert!(bottom > 330.0 && bottom < 350.0, "{bottom}");
+}
+
+#[test]
+fn a_soft_hyphen_breaks_justified_underlined_and_linked_lines() {
+    let justified = format!(
+        r#"<w:pPr><w:jc w:val="both"/></w:pPr>{}"#,
+        run("nn nn nnnnn\u{AD}nnnnnnnn")
+    );
+    assert_eq!(lines(&justified), ["nn nn nnnnn-", "nnnnnnnn"]);
+    let text = "nnnnnnmmmmm\u{AD}oooooo";
+    let broken = ["nnnnnnmmmmm-", "oooooo"];
+    let underlined = format!(r#"<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>{text}</w:t></w:r>"#);
+    assert_eq!(lines(&underlined), broken);
+    let linked = format!(
+        r#"<w:hyperlink w:anchor="here"><w:bookmarkStart w:id="0" w:name="here"/><w:bookmarkEnd w:id="0"/>{}</w:hyperlink>"#,
+        run(text)
+    );
+    assert_eq!(lines(&linked), broken);
+}
+
+#[test]
+fn a_soft_hyphen_in_a_field_value_breaks_its_line() {
+    let body = paragraph(&field("DOCPROPERTY Long")) + &section(4000, 8000, "");
+    let parts = Parts {
+        custom: vec![("Long", "nnnnnnmmmmm&#xAD;oooooo")],
+        ..Parts::default()
+    };
+    assert_eq!(pages(&document(&body, &parts)), ["nnnnnnmmmmm-oooooo"]);
+    let (_, report) = strict(&document(&body, &parts));
+    assert_eq!(report.warnings, []);
 }
