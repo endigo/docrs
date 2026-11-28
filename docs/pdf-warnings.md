@@ -50,16 +50,18 @@ it with `DOCRS_UPDATE_SNAPSHOTS=1 cargo test -p docrs --test pdf_warning_docs`.
 A picture reported as `pdf_image_unsupported` is drawn as a grey box with a
 cross.
 
-## Refusals that are not warnings
+## Errors that are not warnings
 
-| Reason | When |
-| -- | -- |
-| `pdf_not_faithful` | `strict` is set and the report has a warning |
-| `pdf_font_program_missing` | no font program for a family and style; `details.missing_fonts` lists every one |
-| `pdf_glyph_missing` | no font in the chain has a character (when a fallback has it, a warning instead) |
-| `pdf_font_embedding_restricted` | a font's licence (`fsType`) forbids embedding it |
-| `pdf_font_embedding_unsupported` | a CID-keyed CFF font that must be embedded whole |
-| `pdf_font_no_outlines` | a font without outlines |
-| `pdf_page_size` | a page side outside 3 to 14,400 pt |
-| `pdf_layout_not_converged` | page numbers and page breaks do not settle |
-| `max_pdf_pages`, `max_output_bytes`, `max_pdf_content_bytes`, `max_image_pixels`, `max_document_pixels`, `max_layout_work` | a resource limit |
+A refusal exits 3 on the command line, a resource limit 4 and an invalid
+argument 2.
+
+| Reason | Kind | When |
+| -- | -- | -- |
+| `pdf_not_faithful` | refusal | `strict` is set and the report has a warning |
+| `pdf_font_program_missing` | refusal | no font program that may be embedded for a family and style, a font whose licence (`fsType`) forbids embedding counting as missing; `details.missing_fonts` lists every one |
+| `pdf_glyph_missing` | refusal | no font in the chain has a character (when a fallback has it, a warning instead) |
+| `pdf_page_size` | refusal | a page side outside 3 to 14,400 pt |
+| `pdf_layout_not_converged` | refusal | page numbers and page breaks do not settle |
+| `max_pdf_pages`, `max_output_bytes`, `max_pdf_content_bytes`, `max_image_pixels`, `max_document_pixels`, `max_layout_work` | resource limit | a budget is passed |
+| `pdf_font_embedding_unsupported` | invalid argument | a CID-keyed CFF font whose licence forbids subsetting, which would have to be embedded whole |
+| `pdf_font_embedding_restricted`, `pdf_font_no_outlines` | invalid argument | the font embedder's own checks of a licence that forbids embedding and of a font without outlines; a render passes such fonts over or refuses them before it gets there |

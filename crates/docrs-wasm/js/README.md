@@ -228,19 +228,23 @@ text decorations and colour, paragraph borders and shading, tables (styles,
 merges, rows across pages, repeated headers), inline and anchored pictures
 (JPEG, PNG, GIF, BMP), headers and footers with page numbers from the PDF's
 own pages, footnotes and endnotes, equations (as a line of text), links,
-bookmarks and an outline of the headings.
+bookmarks and an outline of the headings, several sections, document property
+fields (`TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS`, `DOCPROPERTY`) and soft and
+no-break hyphens.
 
 A PDF never silently leaves something out:
 
 * **Always refused**, `pdf_not_yet_drawn` (`error.details.warnings` counts
   them): positional tabs, run and bar borders, diagonal cell borders,
   paragraph borders or shading inside a table cell, links on pictures and
-  shapes, VML pictures and horizontal rules, and fields other than `PAGE`,
-  `NUMPAGES`, `SECTIONPAGES`, `PAGEREF`, `TOC`, `HYPERLINK`, `DATE`, `TIME`,
-  `PRINTDATE`, `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS` and `DOCPROPERTY`.
+  shapes, VML pictures and horizontal rules, the `w:pgNum` page number, and
+  fields other than `PAGE`, `NUMPAGES`, `SECTIONPAGES`, `PAGEREF`, `TOC`,
+  `HYPERLINK`, `DATE`, `TIME`, `PRINTDATE`, `TITLE`, `AUTHOR`, `SUBJECT`,
+  `KEYWORDS` and `DOCPROPERTY`.
 * **Always refused**, `pdf_footnote_layout_unsupported`: footnotes beneath
-  the text, footnote columns, endnotes at the ends of several sections, and a
-  note table that would continue on the next page.
+  the text, footnote columns, endnotes at the ends of several sections, a
+  note table that would continue on the next page, a continuation notice with
+  content, and a note cited only from another note.
 * **A warning** in `pdfReport.warnings`: charts, SmartArt, embedded objects,
   shapes, text boxes and watermarks are left out; columns become one; text
   does not wrap around floating pictures; TIFF, EMF, WMF and other unread
@@ -250,8 +254,9 @@ A PDF never silently leaves something out:
   layout features (page borders, frames, drop caps, floating tables, …) are
   ignored. Every code is listed in
   [PDF warning codes](https://github.com/endigo/docrs/blob/main/docs/pdf-warnings.md).
-* **`strict`** refuses any warning with `pdf_not_faithful`; without it the
-  PDF is returned with the warnings.
+* **`strict`** refuses any warning with `pdf_not_faithful`, so a document
+  with equations or right-to-left or complex-script text is refused; without
+  it the PDF is returned with the warnings.
 
 ### Fonts a document needs, and serverless use
 
@@ -265,7 +270,8 @@ usedFonts({ html, reference, styles }); // or { markdown } or { json }, with the
 
 `usedFonts` reads the document without drawing it (a source is converted
 first), headers, footers, notes and field values included, and sorts the faces
-by family, then style.
+by family, then style. It is the library's `pdf::used_fonts` without the faces
+the document embeds and those the built-in symbol font draws.
 
 `limits: "serverless"` sets budgets for a 256 MB function: the PDF caps
 above, the [font budgets](#fonts-experimental), and 384 KiB of source and 12
