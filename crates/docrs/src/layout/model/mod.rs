@@ -476,6 +476,8 @@ pub struct Table {
     /// line, drawn here to the right of ours, so cell text sits this far in.
     pub shift: f64,
     pub align: TableAlign,
+    /// Neither a fixed layout nor a preferred width.
+    pub auto_width: bool,
     pub edges: Edges,
 }
 
