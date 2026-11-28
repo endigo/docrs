@@ -3,8 +3,13 @@ use std::collections::{HashMap, HashSet};
 use super::Align;
 use super::colour::Palette;
 use super::props::{PPr, RPr, read_ppr, read_rpr};
+use crate::layout::fields::{MAX_REPEATS, roman};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
+
+/// Word keeps `w:start` and `w:startOverride` at 0 or more; the schema's
+/// type is a 32-bit integer.
+const MAX_START: i64 = i32::MAX as i64;
 
 pub(super) struct Level {
     format: String,
@@ -28,12 +33,16 @@ pub(super) struct Numbering {
     used: HashSet<String>,
 }
 
+fn read_start(value: &str) -> Option<i64> {
+    value.parse::<i64>().ok().map(|v| v.clamp(0, MAX_START))
+}
+
 fn read_level(tree: &XmlTree, lvl: NodeId, palette: &Palette) -> Level {
     let val = |name: &str| w_child(tree, lvl, name).and_then(|n| w_attr(tree, n, "val"));
     Level {
         format: val("numFmt").unwrap_or("decimal").to_string(),
         text: val("lvlText").unwrap_or("").to_string(),
-        start: val("start").and_then(|v| v.parse().ok()).unwrap_or(1),
+        start: val("start").and_then(read_start).unwrap_or(1),
         ppr: read_ppr(tree, w_child(tree, lvl, "pPr"), palette),
         rpr: read_rpr(tree, w_child(tree, lvl, "rPr"), palette),
         suffix: val("suff").unwrap_or("tab").to_string(),
@@ -80,7 +89,7 @@ impl Numbering {
                 };
                 if let Some(start) = w_child(tree, o, "startOverride")
                     .and_then(|s| w_attr(tree, s, "val"))
-                    .and_then(|v| v.parse().ok())
+                    .and_then(read_start)
                 {
                     starts.insert(ilvl, start);
                 }
@@ -181,59 +190,60 @@ pub(super) fn writes_format(format: &str) -> bool {
     )
 }
 
+/// Roman numerals past 3999, and letters or note symbols past
+/// [`MAX_REPEATS`] repeats, are written in arabic, so a label stays short.
 pub(super) fn format_number(value: i64, format: &str) -> String {
-    match format {
-        "chicago" => {
-            let n = value.max(1) - 1;
-            let symbol = ['*', '\u{2020}', '\u{2021}', '\u{00A7}'][(n % 4) as usize];
-            std::iter::repeat_n(symbol, (n / 4 + 1) as usize).collect()
-        }
-        "lowerLetter" | "upperLetter" => {
-            let n = value.max(1) - 1;
-            let letter = (b'a' + (n % 26) as u8) as char;
-            let s: String = std::iter::repeat_n(letter, (n / 26 + 1) as usize).collect();
-            if format == "upperLetter" {
-                s.to_uppercase()
-            } else {
-                s
-            }
-        }
-        "lowerRoman" | "upperRoman" => {
-            let s = roman(value);
-            if format == "upperRoman" {
-                s.to_uppercase()
-            } else {
-                s
-            }
-        }
-        "decimalZero" => format!("{value:02}"),
-        "none" => String::new(),
-        _ => value.to_string(),
-    }
+    let text = match format {
+        "chicago" => repeated(value, 4, |i| ['*', '\u{2020}', '\u{2021}', '\u{00A7}'][i]),
+        "lowerLetter" => repeated(value, 26, letter),
+        "upperLetter" => repeated(value, 26, letter).map(|s| s.to_uppercase()),
+        "lowerRoman" => (value < 4000).then(|| roman(value)),
+        "upperRoman" => (value < 4000).then(|| roman(value).to_uppercase()),
+        "decimalZero" => Some(format!("{value:02}")),
+        "none" => Some(String::new()),
+        _ => None,
+    };
+    text.unwrap_or_else(|| value.to_string())
 }
 
-fn roman(mut value: i64) -> String {
-    let table = [
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    let mut out = String::new();
-    for (n, s) in table {
-        while value >= n {
-            out.push_str(s);
-            value -= n;
+fn letter(index: usize) -> char {
+    char::from(b'a' + index as u8)
+}
+
+/// The `value`th of `cycle` symbols, written once more each time round:
+/// y, z, aa, bb.
+fn repeated(value: i64, cycle: i64, symbol: impl Fn(usize) -> char) -> Option<String> {
+    let n = value.max(1) - 1;
+    let repeats = n / cycle + 1;
+    (repeats <= MAX_REPEATS)
+        .then(|| std::iter::repeat_n(symbol((n % cycle) as usize), repeats as usize).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_number;
+
+    #[test]
+    fn every_format_at_the_extremes_is_written_short() {
+        let formats = [
+            "decimal",
+            "decimalZero",
+            "lowerLetter",
+            "upperLetter",
+            "lowerRoman",
+            "upperRoman",
+            "chicago",
+            "ordinal",
+            "cardinalText",
+            "ordinalText",
+            "none",
+        ];
+        let extremes = [0, -1, i64::MIN, i32::MAX.into(), u32::MAX.into(), i64::MAX];
+        for format in formats {
+            for value in extremes {
+                let written = format_number(value, format);
+                assert!(written.chars().count() <= 32, "{format} {value}: {written}");
+            }
         }
     }
-    out
 }

@@ -85,8 +85,9 @@ impl NoteNumbering {
         if let Some(format) = val("numFmt") {
             out.format = format.to_string();
         }
-        if let Some(start) = val("numStart").and_then(|v| v.parse().ok()) {
-            out.start = start;
+        // Word reads `w:numStart` as an unsignedShort (MS-OI29500).
+        if let Some(start) = val("numStart").and_then(|v| v.parse::<i64>().ok()) {
+            out.start = start.clamp(0, u16::MAX.into()) as u32;
         }
         match val("numRestart") {
             Some("eachSect") => out.restart = Restart::Section,

@@ -652,6 +652,90 @@ fn a_label_aligns_on_the_first_line_indent() {
     assert_eq!(drawn[0], "I.ItemI.ItemI.Item");
 }
 
+/// Word keeps a list's start at 0 or more; the schema's type is a 32-bit
+/// integer. A label past a format's longest is written in arabic.
+#[test]
+fn a_list_label_at_an_extreme_start_stays_short() {
+    let formats = [
+        "decimal",
+        "decimalZero",
+        "lowerLetter",
+        "upperLetter",
+        "lowerRoman",
+        "upperRoman",
+        "chicago",
+        "ordinal",
+        "cardinalText",
+        "none",
+    ];
+    let starts = [
+        "0",
+        "-1",
+        "-9223372036854775808",
+        "2147483647",
+        "4294967295",
+        "9223372036854775807",
+    ];
+    for format in formats {
+        for start in starts {
+            for overridden in [false, true] {
+                let (level_start, start_override) = if overridden {
+                    (
+                        "1",
+                        format!(
+                            r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="{start}"/></w:lvlOverride>"#
+                        ),
+                    )
+                } else {
+                    (start, String::new())
+                };
+                let numbering = format!(
+                    r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="{level_start}"/><w:numFmt w:val="{format}"/><w:lvlText w:val="%1."/><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/>{start_override}</w:num>"#
+                );
+                let item = format!(
+                    r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>{}</w:p>"#,
+                    text("Item")
+                );
+                let document = raw(&item.repeat(2), &numbering, "");
+                let (lines, _) = records(&document, &fonts());
+                for line in &lines {
+                    let label = &line.label.as_ref().unwrap().text;
+                    assert!(label.chars().count() <= 32, "{format} {start}: {label}");
+                }
+                pdf_of(&document);
+            }
+        }
+    }
+}
+
+/// Letters and note symbols repeat up to 30 times, and roman numerals
+/// run to 3999, before a label is written in arabic.
+#[test]
+fn a_list_label_past_its_format_is_written_in_arabic() {
+    let labels = |format: &str, start: i64| {
+        let numbering = format!(
+            r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="{start}"/><w:numFmt w:val="{format}"/><w:lvlText w:val="%1"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#
+        );
+        let item = format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>{}</w:p>"#,
+            text("Item")
+        );
+        let (lines, _) = records(&raw(&item.repeat(2), &numbering, ""), &fonts());
+        lines
+            .iter()
+            .map(|line| line.label.as_ref().unwrap().text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels("lowerLetter", 780), ["z".repeat(30), "781".into()]);
+    assert_eq!(labels("chicago", 120), ["\u{a7}".repeat(30), "121".into()]);
+    assert_eq!(labels("upperRoman", 3999), ["MMMCMXCIX", "4000"]);
+    assert_eq!(
+        labels("decimal", 9_999_999_999),
+        ["2147483647", "2147483648"]
+    );
+    assert_eq!(labels("lowerLetter", -5), ["a", "a"]);
+}
+
 /// Word spreads a justified line that ends in a line break, unless the
 /// document sets `w:doNotExpandShiftReturn`.
 #[test]
