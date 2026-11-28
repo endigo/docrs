@@ -11,6 +11,7 @@
 //! below the text (see [`boxes`]).
 
 mod boxes;
+mod merge;
 mod notes;
 mod split;
 
@@ -19,6 +20,7 @@ use std::ops::Range;
 
 use boxes::Joins;
 pub(crate) use boxes::ParaBox;
+use merge::Merges;
 
 use super::fields::Values;
 use super::furniture::{Furniture, PageAt, Pages};
@@ -1043,6 +1045,13 @@ fn cell_layout<'m>(
     let mut previous: Option<&Para> = None;
     for (index, block) in blocks.iter().enumerate() {
         match block {
+            Block::Para(para) if cell && closes_nested_table(blocks, index) => {
+                out.paras.push(ParaOffset {
+                    node: para.node,
+                    offset: y,
+                    row_end: false,
+                });
+            }
             Block::Para(para) => {
                 y += match column {
                     Column::Cell(left) if index == 0 => cell_top(left, para),
@@ -1089,8 +1098,9 @@ fn cell_layout<'m>(
                     y += previous.after_spacing();
                 }
                 let left = table.left(width);
+                let mut merges = Merges::default();
                 for (row_index, row) in table.rows.iter().enumerate() {
-                    let layout = row_layout(table, row_index, metrics, default_tab);
+                    let layout = row_layout(table, row_index, metrics, default_tab, &mut merges);
                     out.work += layout.work;
                     out.paras
                         .extend(layout.paras.iter().map(|para| para.shifted(y)));
@@ -1155,6 +1165,15 @@ fn cell_layout<'m>(
     out
 }
 
+/// Word gives the empty paragraph that has to follow a cell's last nested
+/// table no height (Word for Mac 16.115, `table-merged-nested`).
+fn closes_nested_table(blocks: &[Block], index: usize) -> bool {
+    let empty = |para: &Para| para.pieces.is_empty() && para.label.is_none();
+    index + 1 == blocks.len()
+        && matches!(&blocks[index], Block::Para(para) if empty(para) && para.anchors.is_empty())
+        && matches!(blocks[..index].last(), Some(Block::Table(_)))
+}
+
 /// The space above a cell's first paragraph. Word drops a contextual
 /// space before after a paragraph of its style ending the cell to its left
 /// (Word for Mac 16.115, `banded-table-style` corpus).
@@ -1181,6 +1200,9 @@ struct CellPart<'m> {
 /// the row top.
 struct RowLayout<'m> {
     height: f64,
+    /// How far a vertical merge's line starting in the row reaches below
+    /// it.
+    overhang: f64,
     paras: Vec<ParaOffset>,
     cells: Vec<CellPart<'m>>,
     work: u64,
@@ -1188,12 +1210,13 @@ struct RowLayout<'m> {
 
 fn row_layout<'m>(
     table: &'m Table,
-    row: usize,
+    index: usize,
     metrics: &[Metric],
     default_tab: f64,
+    merges: &mut Merges<'m>,
 ) -> RowLayout<'m> {
-    let lefts = table.cell_lefts(row);
-    let row = &table.rows[row];
+    let lefts = table.cell_lefts(index);
+    let row = &table.rows[index];
     let mut height = 0.0f64;
     let mut cells = Vec::new();
     let mut work = 1;
@@ -1211,9 +1234,10 @@ fn row_layout<'m>(
             Some(Block::Para(para)) => Some(para),
             _ => None,
         };
+        work += layout.work;
+        let layout = merges.start(table, index, cell, layout);
         // A merged-up cell's own paragraph mark still holds its row open.
         height = height.max(layout.content + cell.margins[0] + cell.margins[1]);
-        work += layout.work;
         cells.push(CellPart {
             layout,
             top: row.border_top + cell.margins[0],
@@ -1221,9 +1245,13 @@ fn row_layout<'m>(
             x: x + table.shift + cell.margins[2],
         });
     }
-    if let Some((value, exact)) = row.height {
+    height = height.max(merges.needed(table, index));
+    let exact = matches!(row.height, Some((_, true)));
+    if let Some((value, _)) = row.height {
         height = if exact { value } else { height.max(value) };
     }
+    let outer = height + row.border_top + row.border_bottom;
+    let overhang = merges.share(table, index, outer, &mut cells);
     let mut paras = Vec::new();
     for (part, cell) in cells.iter_mut().zip(&row.cells) {
         if cell.vmerge == 0 {
@@ -1237,9 +1265,9 @@ fn row_layout<'m>(
                 .map(|para| para.shifted(part.top + part.shift)),
         );
     }
-    height += row.border_top + row.border_bottom;
     RowLayout {
-        height,
+        height: outer,
+        overhang: if exact { 0.0 } else { overhang },
         paras,
         cells,
         work,
@@ -1485,8 +1513,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(lines)
     }
 
-    fn row_layout(&mut self, table: &'m Table, row: usize) -> Result<RowLayout<'m>> {
-        let layout = row_layout(table, row, self.metrics(), self.model.default_tab);
+    fn row_layout(
+        &mut self,
+        table: &'m Table,
+        row: usize,
+        merges: &mut Merges<'m>,
+    ) -> Result<RowLayout<'m>> {
+        let layout = row_layout(table, row, self.metrics(), self.model.default_tab, merges);
         self.charge(layout.work)?;
         Ok(layout)
     }
@@ -1945,17 +1978,20 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.close_box(after, after, None)?;
         self.y += after;
         let headers = table.rows.iter().take_while(|r| r.header).count();
+        let mut header_merges = Merges::default();
         let header_layouts = (0..headers)
-            .map(|row| self.row_layout(table, row))
+            .map(|row| self.row_layout(table, row, &mut header_merges))
             .collect::<Result<Vec<_>>>()?;
         let header_height: f64 = header_layouts.iter().map(|layout| layout.height).sum();
+        let mut merges = Merges::default();
         for (row_index, row) in table.rows.iter().enumerate() {
-            let layout = self.row_layout(table, row_index)?;
+            let layout = self.row_layout(table, row_index, &mut merges)?;
             let headers = (row_index >= headers && headers > 0)
                 .then_some((header_layouts.as_slice(), header_height));
             let refs = notes::row_refs(&layout, |_, _| true);
             let splittable = !row.cant_split && !row.header && layout.height > 0.0;
-            let (whole, going_on) = self.row_admits(&refs, self.y + layout.height)?;
+            let reach = layout.height + layout.overhang;
+            let (whole, going_on) = self.row_admits(&refs, self.y + reach)?;
             if !whole || (splittable && going_on) {
                 if splittable && self.split_row(table, row_index, &layout, headers)? {
                     continue;
@@ -1965,7 +2001,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     if let Some(headers) = headers {
                         self.repeat_headers(table, headers)?;
                     }
-                    let (whole, going_on) = self.row_admits(&refs, self.y + layout.height)?;
+                    let (whole, going_on) = self.row_admits(&refs, self.y + reach)?;
                     if splittable
                         && (!whole || going_on)
                         && self.split_row(table, row_index, &layout, headers)?
@@ -2051,7 +2087,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             && !table.rows.is_empty()
         {
             let after = previous.map_or(0.0, |p| p.after_spacing());
-            need += after + self.row_layout(table, 0)?.height;
+            need += after + self.row_layout(table, 0, &mut Merges::default())?.height;
         }
         if !self.at_top && self.y + need > self.bottom + EPSILON && need <= self.body_height() {
             self.new_page()?;
@@ -2900,6 +2936,51 @@ mod tests {
         let lines = lines(&p, &METRICS, 100.0, 36.0);
         assert_eq!(lines.len(), 2);
         assert_eq!((lines[0].pieces.clone(), lines[0].gaps), (0..3, 0));
+    }
+
+    #[test]
+    fn a_merge_leaves_its_first_row_one_line_and_grows_only_its_last() {
+        let cell = |vmerge: u8, column: usize, lines: usize| super::super::model::Cell {
+            width: 50.0,
+            blocks: (0..lines).map(|_| Block::Para(para(1, 10.0))).collect(),
+            vmerge,
+            column,
+            ..Default::default()
+        };
+        let row = |cells| Row {
+            cells,
+            ..Row::default()
+        };
+        let table = Table {
+            rows: vec![
+                row(vec![cell(1, 0, 5), cell(0, 1, 0)]),
+                row(vec![cell(2, 0, 0), cell(0, 1, 1)]),
+                row(vec![cell(2, 0, 0), cell(0, 1, 1)]),
+            ],
+            ..Table::default()
+        };
+        #[derive(Default)]
+        struct Heights(Vec<f64>);
+        impl Sink for Heights {
+            fn row(&mut self, _: Point, _: &Table, _: usize, slice: &RowSlice) -> Result<()> {
+                self.0.push(slice.height);
+                Ok(())
+            }
+        }
+        let mut sink = Heights::default();
+        paginate(
+            &model(vec![Block::Table(table)], 500.0),
+            &Values::default(),
+            &mut sink,
+        )
+        .unwrap();
+        let line = sink.0[0];
+        assert!(line > 0.0);
+        assert!(
+            close(sink.0[1], line) && close(sink.0[2], 3.0 * line),
+            "{:?}",
+            sink.0
+        );
     }
 
     #[test]

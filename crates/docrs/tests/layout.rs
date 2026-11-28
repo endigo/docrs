@@ -1355,6 +1355,135 @@ fn a_nested_table_of_automatic_width_shrinks_to_its_cells_content() {
     }
 }
 
+#[test]
+fn a_merge_and_a_nested_table_s_closing_paragraph_add_no_height() {
+    let path = repo_root()
+        .join("tests/fixtures/upstream/generated/feature-isolated/table-merged-nested.docx");
+    let doc = Document::open_bytes(&std::fs::read(path).unwrap(), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    // Word for Mac 16.115's line tops, 0.07 below ours on the first line.
+    for (text, y) in [
+        ("R1C2", 146.47),
+        ("R2C0", 171.43),
+        ("R2C2", 171.43),
+        ("N00", 196.15),
+        ("N10", 221.11),
+        ("Paragraph after the tables.", 245.83),
+    ] {
+        let line = text_lines(&records).find(|l| l.text == text).unwrap();
+        assert!((line.y - y + 0.07).abs() < 0.1, "{text}: {}", line.y);
+    }
+}
+
+/// `filler` lines, then a table whose first column merges `merged` down
+/// `rows + 1` rows beside one-line cells with `ppr`, and a row after it.
+fn merge_at_page_bottom(filler: usize, merged: &str, rows: usize, ppr: &str) -> Vec<Record> {
+    let cell = |merge: &str, content: String| {
+        format!(
+            "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/>{merge}</w:tcPr>{content}</w:tc>"
+        )
+    };
+    let row = |first: String, second: String| format!("<w:tr>{first}{second}</w:tr>");
+    let mut table = row(
+        cell("<w:vMerge w:val=\"restart\"/>", merged.to_string()),
+        cell("", para("A", ppr)),
+    );
+    for i in 0..rows {
+        table += &row(
+            cell("<w:vMerge/>", para("", "")),
+            cell("", para(&format!("B{i}"), ppr)),
+        );
+    }
+    table += &row(cell("", para("Left", "")), cell("", para("Right", "")));
+    let filler: String = (0..filler).map(|i| para(&format!("F{i}"), "")).collect();
+    let body = format!(
+        "{filler}<w:tbl><w:tblPr><w:tblBorders><w:insideH w:val=\"single\" w:sz=\"4\"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>{table}</w:tbl>{}",
+        para("End", "")
+    );
+    let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+    records_of(&doc)
+}
+
+/// Nothing is below the page body (to 720 points), no line is drawn over
+/// another, and no row part is shorter than a line.
+fn assert_pages_hold(records: &[Record], filler: usize) {
+    let lines: Vec<&LineRecord> = text_lines(records).filter(|l| !l.text.is_empty()).collect();
+    for (index, a) in lines.iter().enumerate() {
+        assert!(a.y + a.height < 720.05, "{filler}: {} at {}", a.text, a.y);
+        for b in &lines[index + 1..] {
+            let apart = a.page != b.page
+                || (a.x - b.x).abs() > 1.0
+                || a.y + a.height < b.y + 0.05
+                || b.y + b.height < a.y + 0.05;
+            assert!(apart, "{filler}: {} over {}", a.text, b.text);
+        }
+    }
+    for row in row_parts(records) {
+        assert!(
+            row.y + row.height < 720.05 && row.height > 5.0,
+            "{filler}: row {} on page {}, {} high at {}",
+            row.row,
+            row.page,
+            row.height,
+            row.y
+        );
+    }
+}
+
+fn merged_lines(count: usize) -> String {
+    (1..=count).map(|i| para(&format!("M{i}"), "")).collect()
+}
+
+#[test]
+fn a_merge_s_last_row_split_over_a_page_holds_its_last_line() {
+    for filler in 36..57 {
+        let records = merge_at_page_bottom(filler, &merged_lines(12), 1, "");
+        assert_pages_hold(&records, filler);
+    }
+}
+
+#[test]
+fn a_merged_line_hanging_over_a_row_at_the_page_bottom_keeps_its_height() {
+    let spaced = "<w:spacing w:after=\"100\"/>";
+    for filler in 36..57 {
+        let records = merge_at_page_bottom(filler, &merged_lines(12), 8, spaced);
+        assert_pages_hold(&records, filler);
+    }
+}
+
+#[test]
+fn a_nested_table_in_a_merge_s_first_cell_breaks_with_its_lines() {
+    let cell = |content: String| {
+        format!("<w:tc><w:tcPr><w:tcW w:w=\"1200\" w:type=\"dxa\"/></w:tcPr>{content}</w:tc>")
+    };
+    let nested: String = (0..2)
+        .map(|row| {
+            let tall: String = (0..3).map(|i| para(&format!("N{row}.{i}"), "")).collect();
+            let short = para(&format!("S{row}"), "");
+            format!("<w:tr>{}{}</w:tr>", cell(tall), cell(short))
+        })
+        .collect();
+    let merged = format!(
+        "{}<w:tbl><w:tblGrid><w:gridCol w:w=\"1200\"/><w:gridCol w:w=\"1200\"/></w:tblGrid>{nested}</w:tbl>{}",
+        para("M1", ""),
+        para("Mend", "")
+    );
+    for filler in 36..57 {
+        let records = merge_at_page_bottom(filler, &merged, 2, "");
+        assert_pages_hold(&records, filler);
+        // Each nested line is inside a part of a nested row on its page.
+        for line in text_lines(&records).filter(|l| l.text.starts_with(['N', 'S'])) {
+            let held = row_parts(&records).any(|row| {
+                row.width < 130.0
+                    && row.page == line.page
+                    && row.y < line.y + 0.05
+                    && line.y + line.height < row.y + row.height + 0.05
+            });
+            assert!(held, "{filler}: {} on page {}", line.text, line.page);
+        }
+    }
+}
+
 /// A one-row table: a cell of `tall` paragraphs with exactly 800-point
 /// lines beside a cell of `lines` one-line paragraphs.
 fn tall_lines_table(tall: usize, lines: usize) -> String {
@@ -1931,6 +2060,27 @@ fn a_cut_rows_top_border_takes_its_height_on_the_next_page() {
     assert!((line.baseline - 85.44).abs() < 0.2, "{}", line.baseline);
     let next = row_parts(&records).find(|r| r.row == 2).unwrap();
     assert!((next.y - (part.y + part.height)).abs() < 0.01);
+}
+
+#[test]
+fn a_merge_runs_on_across_the_page_break_into_its_last_row() {
+    let records = table_fixture("seams.docx");
+    let at = |text: &str| {
+        let line = text_lines(&records).find(|l| l.text == text).unwrap();
+        (line.page, line.y)
+    };
+    let top = at("Line 9").1;
+    // Word for Mac 16.115's line tops on page 2, from "Line 9".
+    for (text, below) in [
+        ("Line 13", 79.5),
+        ("Line 14", 99.4),
+        ("Line 16", 139.2),
+        ("Last row", 160.1),
+    ] {
+        let (page, y) = at(text);
+        assert_eq!(page, 2, "{text}");
+        assert!((y - top - below).abs() < 0.35, "{text}: {}", y - top);
+    }
 }
 
 #[test]
