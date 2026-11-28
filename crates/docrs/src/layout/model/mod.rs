@@ -71,7 +71,7 @@ use props::twips;
 #[cfg(feature = "pdf")]
 pub(crate) use props::{Frame, RPr, horizontal};
 #[cfg(feature = "pdf")]
-pub(crate) use table::{TableCtx, header_rows};
+pub(crate) use table::{TableCtx, header_rows, row_deleted};
 use theme::read_font_kinds;
 
 /// Page geometry in points.
@@ -448,6 +448,8 @@ pub struct Row {
     /// the row's height.
     pub border_top: f64,
     pub border_bottom: f64,
+    /// The border above the row's part on a page it continues on.
+    pub border_cut: f64,
     pub cant_split: bool,
     pub header: bool,
     pub node: Option<NodeId>,

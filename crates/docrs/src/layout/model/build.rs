@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
 use super::object::{self, Drawing, Placement};
 use super::props::{BODY_TEXT, FontRef, RPr, length, number, read_rpr};
-use super::table::TableCtx;
+use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing, Metric,
     Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN,
@@ -274,7 +274,9 @@ impl Builder<'_> {
                     self.depth += 1;
                     let table = self.table(tree, child);
                     self.depth -= 1;
-                    out.push(Block::Table(table));
+                    if !table.rows.is_empty() {
+                        out.push(Block::Table(table));
+                    }
                 }
                 "tbl" => self.flattened(tree, child, table, out),
                 "sdt" => {
@@ -311,6 +313,8 @@ impl Builder<'_> {
             }
             match tree.local_name(node).unwrap_or("") {
                 "p" => out.push(Block::Para(self.paragraph(tree, node, table))),
+                "tr" if row_deleted(tree, node) => self.loose_bookmarks(tree, node),
+                "tc" if cell_deleted(tree, node) => self.loose_bookmarks(tree, node),
                 "bookmarkStart" | "del" | "moveFrom" => self.loose_bookmarks(tree, node),
                 "tbl" | "tr" | "tc" | "sdt" | "sdtContent" | "customXml" | "ins" | "moveTo" => {
                     let children: Vec<NodeId> = tree.child_elements(node).collect();

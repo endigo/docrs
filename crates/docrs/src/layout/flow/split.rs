@@ -6,15 +6,16 @@ use super::{
 };
 use super::{RowSlice, Table};
 use crate::Result;
-use crate::layout::model::Cell;
 use crate::layout::model::NoteId;
+use crate::layout::model::{Cell, Row};
 
 /// What is left of a cell's content: from `start`, the content offset at
 /// the top of this page's part.
 struct Rest<'a, 'm> {
     part: &'a CellPart<'m>,
-    /// The cell's top margin: where its content starts on a later page.
-    margin_top: f64,
+    /// Where the content starts on a later page: below the border drawn at
+    /// the cut and the cell's top margin.
+    continued_top: f64,
     start: f64,
     /// The next of the cell's lines, drawn items and top-down paragraphs.
     line: usize,
@@ -28,13 +29,13 @@ struct Rest<'a, 'm> {
 }
 
 impl<'a, 'm> Rest<'a, 'm> {
-    fn new(part: &'a CellPart<'m>, cell: &Cell) -> Rest<'a, 'm> {
+    fn new(part: &'a CellPart<'m>, row: &Row, cell: &Cell) -> Rest<'a, 'm> {
         let offsets = &part.layout.paras;
         let mut paras: Vec<usize> = (0..offsets.len()).collect();
         paras.sort_by(|&a, &b| offsets[a].offset.total_cmp(&offsets[b].offset));
         Rest {
             part,
-            margin_top: cell.margins[0],
+            continued_top: row.border_cut + cell.margins[0],
             start: 0.0,
             line: 0,
             item: 0,
@@ -72,7 +73,19 @@ impl<'a, 'm> Rest<'a, 'm> {
         if first {
             self.part.top
         } else {
-            self.margin_top
+            self.continued_top + self.open_borders()
+        }
+    }
+
+    /// The borders drawn above the open nested rows' parts on a later page.
+    fn open_borders(&self) -> f64 {
+        self.open.iter().map(|&index| self.border_cut(index)).sum()
+    }
+
+    fn border_cut(&self, index: usize) -> f64 {
+        match &self.part.layout.drawn[index].item {
+            Item::Row(table, row, _) => table.rows[*row].border_cut,
+            Item::Line(..) => 0.0,
         }
     }
 
@@ -118,9 +131,9 @@ impl<'a, 'm> Rest<'a, 'm> {
         cut.map_or(self.part.layout.content, |k| self.part.layout.lines[k].cut)
     }
 
-    /// The content left from `start`, the cell's margins added.
+    /// A later page's part holding all that is left.
     fn height(&self, cell: &Cell) -> f64 {
-        self.part.layout.content - self.start + cell.margins[0] + cell.margins[1]
+        self.top(false) + self.part.layout.content - self.start + cell.margins[1]
     }
 
     /// Paragraphs above `end`, in document order.
@@ -156,7 +169,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             .cells
             .iter()
             .zip(&row.cells)
-            .map(|(part, cell)| Rest::new(part, cell))
+            .map(|(part, cell)| Rest::new(part, row, cell))
             .collect();
         self.charge(rests.iter().map(|rest| rest.paras.len() as u64).sum())?;
         let mut first = true;
@@ -328,9 +341,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     /// at `origin`: nested rows begun above first, as parts.
     fn draw_rest(&mut self, rest: &mut Rest<'_, 'm>, origin: Point, end: f64) -> Result<()> {
         let drawn = &rest.part.layout.drawn;
+        let mut above = rest.open_borders();
         let open = std::mem::take(&mut rest.open);
         for index in open {
-            self.draw_part(rest, index, origin, end)?;
+            self.draw_part(rest, index, origin, end, above)?;
+            above -= rest.border_cut(index);
         }
         while let Some(item) = drawn.get(rest.item).filter(|d| d.offset < end - EPSILON) {
             let at = Point {
@@ -339,7 +354,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             };
             match &item.item {
                 Item::Line(para, line) => self.line(at, para, line)?,
-                Item::Row(..) => self.draw_part(rest, rest.item, origin, end)?,
+                Item::Row(..) => self.draw_part(rest, rest.item, origin, end, 0.0)?,
             }
             rest.item += 1;
         }
@@ -347,13 +362,15 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     /// Draw the part of the nested row `drawn[index]` between `rest.start`
-    /// and `end`; it stays open when it continues below `end`.
+    /// and `end`, `above` points of cut borders over its content; it stays
+    /// open when it continues below `end`.
     fn draw_part(
         &mut self,
         rest: &mut Rest<'_, 'm>,
         index: usize,
         origin: Point,
         end: f64,
+        above: f64,
     ) -> Result<()> {
         let drawn = &rest.part.layout.drawn[index];
         let Item::Row(table, row, whole) = &drawn.item else {
@@ -363,9 +380,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let to = (end - drawn.offset).min(whole.height);
         let at = Point {
             x: origin.x + drawn.x,
-            y: origin.y + drawn.offset + from,
+            y: origin.y + drawn.offset + from - above,
         };
-        self.row(at, table, *row, &whole.part(&table.rows[*row], from, to))?;
+        let mut slice = whole.part(&table.rows[*row], from, to);
+        slice.height += above;
+        self.row(at, table, *row, &slice)?;
         if to < whole.height - EPSILON {
             rest.open.push(index);
         }
