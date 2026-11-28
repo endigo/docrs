@@ -380,6 +380,22 @@ fn table_rows_add_their_borders_and_cells_drop_contextual_space_after() {
 }
 
 #[test]
+fn a_cells_last_line_is_as_tall_as_its_paragraph_mark() {
+    let small = "<w:p><w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:t>code</w:t></w:r></w:p>";
+    let cell = format!("<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>{small}</w:tc>");
+    let body = format!(
+        "<w:tbl><w:tblPr><w:tblW w:w=\"4000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr>{cell}</w:tr></w:tbl>{small}{}",
+        para("after", "")
+    );
+    let placed = estimate(&body, "").placed;
+    let arial = |size: f64| 2355.0 / 2048.0 * size;
+    let y = |index: usize| placed[index].y;
+    // The cell's paragraph, its row end, then two body paragraphs.
+    assert!((y(2) - y(0) - arial(11.0)).abs() < 0.01, "{placed:?}");
+    assert!((y(3) - y(2) - arial(8.0)).abs() < 0.01, "{placed:?}");
+}
+
+#[test]
 fn a_table_style_based_on_a_later_style_takes_no_cell_margins_from_it() {
     // Word reads "Early" (which has table properties) before its base:
     // its cells get no left and right margins. 4000-twip cells hold 200

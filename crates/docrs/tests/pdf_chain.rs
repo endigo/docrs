@@ -627,6 +627,45 @@ fn other_symbols_warn_and_extract_as_what_they_stand_for() {
     );
 }
 
+/// `font` with every family name record rewritten to `family`, which is no
+/// longer than the font's own.
+fn renamed(mut font: Vec<u8>, family: &str) -> Vec<u8> {
+    let be16 = |f: &[u8], at: usize| usize::from(u16::from_be_bytes([f[at], f[at + 1]]));
+    let record = (0..be16(&font, 4))
+        .map(|n| 12 + 16 * n)
+        .find(|&at| &font[at..at + 4] == b"name")
+        .unwrap();
+    let table = be16(&font, record + 8) << 16 | be16(&font, record + 10);
+    let strings = table + be16(&font, table + 4);
+    for n in 0..be16(&font, table + 2) {
+        let at = table + 6 + 12 * n;
+        if !matches!(be16(&font, at + 6), 1 | 16) {
+            continue;
+        }
+        let name: Vec<u8> = if be16(&font, at) == 1 {
+            family.bytes().collect()
+        } else {
+            family.encode_utf16().flat_map(u16::to_be_bytes).collect()
+        };
+        assert!(name.len() <= be16(&font, at + 8));
+        let start = strings + be16(&font, at + 10);
+        font[start..start + name.len()].copy_from_slice(&name);
+        font[at + 8..at + 10].copy_from_slice(&(name.len() as u16).to_be_bytes());
+    }
+    font
+}
+
+#[test]
+fn a_symbol_fonts_own_glyphs_extract_as_what_they_stand_for() {
+    let document = runs(&[("Symbol", "<w:t>p</w:t>")]);
+    let symbol = set(vec![renamed(font(SANS), "Symbol")], |_| {});
+    let (_, report, drawn) = pdf(&document, &options(&symbol));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert_eq!(drawn.len(), 1);
+    assert!(!built_in(&drawn[0].font));
+    assert_eq!(drawn[0].text, "\u{3C0}");
+}
+
 #[test]
 fn more_than_255_distinct_symbols_start_another_built_in_font() {
     let symbols: String = (0x21..=0x7E)
