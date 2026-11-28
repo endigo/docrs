@@ -58,6 +58,8 @@ pub(crate) use marks::{approximated, diagonal, patterned};
 pub(crate) use math::MathScripts;
 #[cfg(feature = "pdf")]
 pub(crate) use math::{CAMBRIA_MATH, linear_text, linearize};
+#[cfg(feature = "pdf")]
+pub(crate) use notes::custom_mark_follows;
 pub use notes::{NoteCounter, NoteId, NoteKind, NoteSettings, Notes};
 #[cfg(feature = "pdf")]
 pub(crate) use notes::{NoteNumbering, NotePosition, Restart};

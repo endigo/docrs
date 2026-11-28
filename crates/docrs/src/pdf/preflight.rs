@@ -9,8 +9,8 @@ use super::nav::{LINK_SCHEMES, bookmark_key, is_document_start, scheme};
 use super::{FOOTNOTE_LAYOUT_UNSUPPORTED, NOT_YET_DRAWN, PdfLocation, PdfReport, Tally};
 use crate::layout::model::{
     self, CAMBRIA_MATH, Formatting, Frame, Link, NoteKind, NotePosition, NoteSettings, ParaFormat,
-    Parts, RPr, StoryRef, TableCtx, approximated, diagonal, field_link, horizontal, linear_text,
-    linearize, on_off, patterned, section_properties, story_references,
+    Parts, RPr, StoryRef, TableCtx, approximated, custom_mark_follows, diagonal, field_link,
+    horizontal, linear_text, linearize, on_off, patterned, section_properties, story_references,
 };
 use crate::layout::{
     FIELD_FORMAT_APPROXIMATED, FieldShown, Properties, field_locked, field_properties, field_shown,
@@ -380,7 +380,10 @@ impl<'s, 'd> Scan<'s, 'd> {
             (NoteKind::Footnote, "footnoteReference"),
             (NoteKind::Endnote, "endnoteReference"),
         ] {
-            if referenced(local) && sections.iter().any(|s| !s.get(kind).writes_format()) {
+            let numbered = tree
+                .descendants(body)
+                .any(|n| tree.is(n, W, local) && !custom_mark_follows(tree, n));
+            if numbered && sections.iter().any(|s| !s.get(kind).writes_format()) {
                 self.note_at(NUMBER_FORMAT, "note number format", false, None);
             }
         }

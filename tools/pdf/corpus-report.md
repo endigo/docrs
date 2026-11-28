@@ -5,6 +5,7 @@ The 93 cases of the `pr-proof` branch's `corpus/` (84 conversions of `tools/pdf/
 ## How it was run
 
 - Fonts, given with `--font-dir`: macOS's Arial, Times New Roman, Georgia, Courier New and Helvetica (the copies Word for Mac uses when both it and macOS have one); Word's Aptos, Calibri, Cambria, Consolas, Garamond, MS Gothic, Symbol and Wingdings; `tests/fixtures/fonts/inter`. Word's own `times.ttf` has no line gap, unlike macOS's, so supplying it moves Times lines (up to 50 pt in `pdf-memo-times-new-roman`).
+- With macOS's Symbol and Wingdings in place of Word's, 50 documents instead of 83 have no matched baseline over 0.5 pt off (a run in #87's review).
 - `pdflines.swift` on our PDF, then `linecompare.py` against `word.lines.json`; `rasterdiff.swift` per page.
 - Lines are those with a letter or digit, pieces PDFKit splits off on one baseline joined. "Same break" also counts lines PDFKit merges differently (table cells without margins, equations), so it is a lower bound. Δ is in points, over lines with the same text on the same page; where PDFKit merges text on several baselines into one line, it is taken at the baseline picked for Word's.
 

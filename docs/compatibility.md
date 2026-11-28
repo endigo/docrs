@@ -34,7 +34,7 @@ in [pdf-warnings.md](pdf-warnings.md).
 
 ### Fidelity
 
-The corpus is 93 documents: 21 reference templates × 4 inputs (Markdown,
+The corpus is 93 documents: 21 reference templates × 4 inputs (two Markdown,
 editor HTML, TipTap JSON) and 9 PDF fixtures. Each was rendered from its
 `.docx` with `docrs pdf` and compared line by line with the PDF Word for Mac
 16.115.2 saves of the same file. Measured 2026-11-29 on `pdf/engine` at

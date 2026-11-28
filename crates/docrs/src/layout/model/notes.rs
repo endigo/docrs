@@ -364,6 +364,12 @@ impl<'t> NoteState<'t> {
     }
 }
 
+/// Whether a note reference takes its mark from the text after it, not a
+/// number.
+pub(crate) fn custom_mark_follows(tree: &XmlTree, reference: NodeId) -> bool {
+    w_attr(tree, reference, "customMarkFollows").is_some_and(|v| matches!(v, "1" | "true" | "on"))
+}
+
 impl Builder<'_> {
     /// `w:footnoteReference`/`w:endnoteReference`, or (in a note's own
     /// text) `w:footnoteRef`/`w:endnoteRef`: the note and its mark.
@@ -382,8 +388,7 @@ impl Builder<'_> {
             return None;
         }
         let id = w_attr(tree, node, "id")?;
-        let custom = w_attr(tree, node, "customMarkFollows")
-            .is_some_and(|v| matches!(v, "1" | "true" | "on"));
+        let custom = custom_mark_follows(tree, node);
         let section = self.sections_seen;
         self.notes.reference(kind, id, custom, section)
     }

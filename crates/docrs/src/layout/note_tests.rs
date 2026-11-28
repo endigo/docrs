@@ -256,7 +256,8 @@ fn a_reference_line_that_fits_without_its_note_moves_with_it() {
 #[test]
 fn multiple_spacing_s_extra_runs_into_the_notes() {
     // The double-spaced line's text ends above the separator at 155.85,
-    // its extra height below it.
+    // its extra height below it. Extrapolated: Word is measured only to
+    // 1.5 pt of intrusion.
     let double =
         r#"<w:p><w:pPr><w:spacing w:line="480"/></w:pPr><w:r><w:t>Double</w:t></w:r></w:p>"#;
     let body = cited("Cited", &[1]) + &filler(7) + double;
