@@ -27,13 +27,15 @@ def joined(page):
 
 
 def lines(document):
-    """Each line with a letter or digit, as (page, baseline, left, letters and digits)."""
+    """Each line with a letter or digit, as (page, baseline, left, letters and digits, every
+    baseline in it)."""
     out = []
     for page in document["pages"]:
         for line in joined(page):
             text = "".join(ch for ch in line["text"].lower() if ch.isalnum())
             if text:
-                out.append((page["page"], line["baseline"], line["x"], text))
+                every = line.get("baselines") or [line["baseline"]]
+                out.append((page["page"], line["baseline"], line["x"], text, every))
     return out
 
 
@@ -67,12 +69,25 @@ def matches(ours, word):
     return found
 
 
+def baseline_gap(mine, theirs):
+    """Points between two lines' baselines. Where PDFKit merges text on several, such as two
+    cells' in one row, it picks the one it reports by how each PDF writes the spaces, so lines
+    with as many baselines are compared at the one picked for Word's."""
+    if mine[1] is None or theirs[1] is None:
+        return 0.0
+    at = mine[1]
+    if len(mine[4]) == len(theirs[4]):
+        at = mine[4][theirs[4].index(theirs[1])]
+    return abs(at - theirs[1])
+
+
 def compare(ours, word):
     a, b = lines(ours), lines(word)
     result = {"pages_ours": len(ours["pages"]), "pages_word": len(word["pages"]), "lines": len(b),
               "on_page": 0, "same_break": 0, "dy": 0.0, "dx": 0.0, "first": ""}
     found = matches(a, b)
-    for index, (page, baseline, left, text) in enumerate(b):
+    for index, theirs in enumerate(b):
+        page, _, left, text, _ = theirs
         mine = a[found[index]] if index in found else None
         if mine and mine[0] == page:
             result["on_page"] += 1
@@ -81,8 +96,7 @@ def compare(ours, word):
             result["same_break"] += 1
             if mine[0] == page:
                 result["dx"] = max(result["dx"], abs(mine[2] - left))
-                if baseline is not None and mine[1] is not None:
-                    result["dy"] = max(result["dy"], abs(mine[1] - baseline))
+                result["dy"] = max(result["dy"], baseline_gap(mine, theirs))
         if not result["first"] and not (same and mine[0] == page):
             result["first"] = f"p{page} {text[:30]}"
     return result
