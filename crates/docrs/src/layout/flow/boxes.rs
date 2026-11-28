@@ -214,7 +214,7 @@ impl ParaBox {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{METRICS, model, para};
-    use super::super::{Line, PageStart, Point, Sink, Values, cell_layout, paginate};
+    use super::super::{Column, Line, PageStart, Point, Sink, Values, cell_layout, paginate};
     use super::*;
     use crate::Result;
     use crate::layout::model::{BorderStyle, Colour, ParaBorders};
@@ -560,7 +560,7 @@ mod tests {
             ..ParaBorders::default()
         };
         let blocks = [with(ruled, para(1, 20.0)), with(ruled, para(1, 20.0))].map(Block::Para);
-        let layout = cell_layout(&blocks, &METRICS, 100.0, 36.0, false);
+        let layout = cell_layout(&blocks, &METRICS, 100.0, 36.0, Column::Story);
         assert_eq!(layout.content, 21.75);
     }
 }

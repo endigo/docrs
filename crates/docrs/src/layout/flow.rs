@@ -808,7 +808,7 @@ pub(super) fn story_layout<'m>(
     width: f64,
     default_tab: f64,
 ) -> CellLayout<'m> {
-    cell_layout(blocks, metrics, width, default_tab, false)
+    cell_layout(blocks, metrics, width, default_tab, Column::Story)
 }
 
 impl Para {
@@ -930,15 +930,24 @@ pub(super) struct CellLayout<'m> {
     pub work: u64,
 }
 
-/// Lay out blocks as one column (a cell when `cell`: automatic spacing at
-/// its top and bottom is dropped).
+/// What a column of blocks is laid out as.
+#[derive(Clone, Copy)]
+enum Column<'m> {
+    Story,
+    /// A cell: automatic spacing at its top and bottom is dropped. With
+    /// the last paragraph of the cell before it in the row.
+    Cell(Option<&'m Para>),
+}
+
+/// Lay out blocks as one column.
 fn cell_layout<'m>(
     blocks: &'m [Block],
     metrics: &[Metric],
     width: f64,
     default_tab: f64,
-    cell: bool,
+    column: Column<'m>,
 ) -> CellLayout<'m> {
+    let cell = matches!(column, Column::Cell(_));
     let mut out = CellLayout {
         lines: Vec::new(),
         paras: Vec::new(),
@@ -951,10 +960,9 @@ fn cell_layout<'m>(
     for (index, block) in blocks.iter().enumerate() {
         match block {
             Block::Para(para) => {
-                y += if index == 0 && cell && para.before_auto {
-                    0.0
-                } else {
-                    gap(previous, para)
+                y += match column {
+                    Column::Cell(left) if index == 0 => cell_top(left, para),
+                    _ => gap(previous, para),
                 };
                 let (lead, tail) = Joins::of(blocks, index).extents(para);
                 y += lead;
@@ -1060,6 +1068,18 @@ fn cell_layout<'m>(
     out
 }
 
+/// The space above a cell's first paragraph. Word drops a contextual
+/// space before after a paragraph of its style ending the cell to its left
+/// (Word for Mac 16.115, `banded-table-style` corpus).
+fn cell_top(left: Option<&Para>, para: &Para) -> f64 {
+    let contextual = para.contextual && left.is_some_and(|left| left.style == para.style);
+    if para.before_auto || contextual {
+        0.0
+    } else {
+        para.before_spacing()
+    }
+}
+
 /// A cell's layout and its content's offset from the row's top-left.
 struct CellPart<'m> {
     layout: CellLayout<'m>,
@@ -1090,12 +1110,22 @@ fn row_layout<'m>(
     let mut height = 0.0f64;
     let mut cells = Vec::new();
     let mut work = 1;
+    let mut left = None;
     for (cell, x) in row.cells.iter().zip(lefts) {
         let width = (cell.width - cell.margins[2] - cell.margins[3]).max(1.0);
-        let layout = cell_layout(&cell.blocks, metrics, width, default_tab, true);
-        if cell.vmerge != 2 {
-            height = height.max(layout.content + cell.margins[0] + cell.margins[1]);
-        }
+        let layout = cell_layout(
+            &cell.blocks,
+            metrics,
+            width,
+            default_tab,
+            Column::Cell(left),
+        );
+        left = match cell.blocks.last() {
+            Some(Block::Para(para)) => Some(para),
+            _ => None,
+        };
+        // A merged-up cell's own paragraph mark still holds its row open.
+        height = height.max(layout.content + cell.margins[0] + cell.margins[1]);
         work += layout.work;
         cells.push(CellPart {
             layout,

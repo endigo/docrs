@@ -159,8 +159,12 @@ pub(super) struct Position {
     pub(super) column: usize,
     pub(super) columns: usize,
     /// The table's leading `w:tblHeader` rows: Word gives each of them the
-    /// first row's look, so with two or more the first row spans them.
+    /// first row's look, so with two or more the first row spans them...
     pub(super) heads: usize,
+    /// ...when they are grouped (`differentiateMultirowTableHeaders`);
+    /// otherwise each is its own first row, edges included (Word for Mac
+    /// 16.115, `compat-word2007` corpus).
+    pub(super) grouped_heads: bool,
 }
 
 /// The cells a conditional format covers, inclusive.
@@ -267,9 +271,13 @@ impl TableLook {
             bottom: index,
             ..rows
         };
-        let heading = Region {
-            bottom: heads - 1,
-            ..rows
+        let heading = if at.grouped_heads {
+            Region {
+                bottom: heads - 1,
+                ..rows
+            }
+        } else {
+            row(at.row)
         };
         let cell = Region {
             top: at.row,
@@ -333,6 +341,7 @@ mod tests {
             column,
             columns: 4,
             heads: 0,
+            grouped_heads: true,
         };
         look.parts(at, (1, 1))
             .into_iter()
@@ -394,6 +403,7 @@ mod tests {
             column: 1,
             columns: 3,
             heads: 3,
+            grouped_heads: true,
         };
         let heading = Region {
             top: 0,
@@ -416,6 +426,29 @@ mod tests {
     }
 
     #[test]
+    fn ungrouped_header_rows_are_each_a_first_row() {
+        let all = look(r#"w:val="04A0""#);
+        let at = |row| Position {
+            row,
+            rows: 8,
+            column: 1,
+            columns: 3,
+            heads: 3,
+            grouped_heads: false,
+        };
+        for row in 0..3 {
+            let own = Region {
+                top: row,
+                bottom: row,
+                left: 0,
+                right: 2,
+            };
+            assert_eq!(all.parts(at(row), (1, 1)), [(Part::FirstRow, own)]);
+        }
+        assert_eq!(all.parts(at(3), (1, 1))[0].0, Part::Band1Horz);
+    }
+
+    #[test]
     fn a_band_of_two_rows_covers_both() {
         let at = |row| Position {
             row,
@@ -423,6 +456,7 @@ mod tests {
             column: 0,
             columns: 1,
             heads: 0,
+            grouped_heads: true,
         };
         let look = look(r#"w:val="0420""#);
         let bands: Vec<_> = (1..7)
@@ -464,6 +498,7 @@ mod tests {
             column: 0,
             columns: 1,
             heads: 0,
+            grouped_heads: true,
         };
         let band = look(r#"w:val="0420""#).parts(at, (usize::MAX, 1))[0];
         assert_eq!(

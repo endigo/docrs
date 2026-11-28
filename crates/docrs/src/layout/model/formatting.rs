@@ -21,6 +21,9 @@ pub(crate) struct Formatting {
     /// `overrideTableStyleFontSizeAndJustification`: the standard's style
     /// order in tables, without Word 2007's exception for Normal.
     table_style_order: bool,
+    /// `differentiateMultirowTableHeaders`: the leading header rows form
+    /// one first row; without it each header row is a first row of its own.
+    pub(super) grouped_heads: bool,
 }
 
 /// A paragraph's style, its direct properties, and its effective paragraph
@@ -46,6 +49,9 @@ impl Formatting {
             theme,
             table_style_order: settings
                 .and_then(|s| compat_setting(s, "overrideTableStyleFontSizeAndJustification"))
+                .is_some_and(|v| matches!(v, "1" | "true" | "on")),
+            grouped_heads: settings
+                .and_then(|s| compat_setting(s, "differentiateMultirowTableHeaders"))
                 .is_some_and(|v| matches!(v, "1" | "true" | "on")),
         }
     }

@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{CellLayout, EPSILON, Flow, Item, Line, Point, RowLayout, Sink, cell_layout};
+use super::{CellLayout, Column, EPSILON, Flow, Item, Line, Point, RowLayout, Sink, cell_layout};
 use crate::Result;
 use crate::layout::model::{Block, Model, NoteCounter, NoteId, NoteKind, Para, Piece, StoryId};
 
@@ -368,7 +368,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             &model.metrics,
             self.text_width(),
             model.default_tab,
-            false,
+            Column::Story,
         );
         self.charge(layout.work)?;
         Ok(layout)
