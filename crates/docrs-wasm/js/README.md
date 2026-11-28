@@ -3,7 +3,8 @@
 Markdown, rich-text editor HTML or TipTap JSON to Word (`.docx`) with a
 reference document, compiled to WebAssembly for Node.js. Your template supplies every style, the lists'
 numbering, page setup, headers, footers and branding; the Markdown supplies
-the body. No native binaries, no pandoc, no LibreOffice.
+the body. No native binaries, no pandoc, no LibreOffice. It also draws
+documents as [PDF](#pdf-experimental) (beta, experimental).
 
 ```js
 const { fromMarkdown } = require("docrs-wasm");
@@ -121,8 +122,10 @@ const { docx, report } = fromHtml(html, { reference, toc: true, fonts: brand, li
 brand.free(); // when the tenant's fonts change
 ```
 
-`loadFonts` reads TTF, OTF, TTC and OTC files, variable fonts included (the
-default instance is measured). One file it cannot read refuses them all,
+`loadFonts` reads TTF, OTF, TTC and OTC files, variable fonts included
+(measured at weight 400, or 700 for bold, as a PDF embeds them). CFF2, WOFF
+and Type 1 are refused. `aliases` (`{ Arial: "Inter" }`, an option of both
+loaders) lays one family out in another. One file it cannot read refuses them all,
 with the file's index in `error.file`. The set keeps its own copy of the
 bytes and outlives the module's instance: after a panic, or after the
 package replaces an instance whose memory grew past 128 MiB, it is loaded
@@ -170,6 +173,12 @@ its content (a tenant id and a content hash, for example).
 
 ## PDF (experimental)
 
+A beta: the options, the report and the output may change in any release.
+docrs draws the PDF with its own engine (no Word, no LibreOffice), placing
+lines where the estimates that number the contents put them. How close that
+is to Word, and what is missing, is in
+[compatibility](https://github.com/endigo/docrs/blob/main/docs/compatibility.md#pdf-export-against-word-for-mac).
+
 Every conversion also draws its document as a PDF with `pdf`, and `toPdf`
 draws a `.docx` as `docrs pdf` does:
 
@@ -199,9 +208,53 @@ them as options of its own. A cap only ever lowers the `limits` profile's:
 Each character is drawn in the face that measured it: a font the document
 embeds, else one of `fonts`. A family and style with neither refuses with
 `pdf_font_program_missing`, and `error.details.missing_fonts` lists each `{
-family, bold, italic }`. While the engine is incomplete, a construct it
-does not draw yet refuses with `pdf_not_yet_drawn` (`error.details.warnings`
-counts them), so a PDF never silently leaves something out.
+family, bold, italic }`. Supply the files yourself: the package ships none.
+A bold or italic the family lacks entirely is synthesized, as Word does; a
+character its font lacks is drawn by another face of the family or its alias
+if one has it, else refused (`pdf_glyph_missing`). A font whose licence
+forbids embedding counts as missing. An alias is reported as
+`pdf_font_substituted`, except the metric-compatible Liberation pairs (Arial
+to Liberation Sans, Times New Roman to Liberation Serif, Courier New to
+Liberation Mono). The package has no options for fallbacks by kind,
+unembedded fonts, or leaving out links and the outline, which the
+[command line and library](https://github.com/endigo/docrs/blob/main/README.md#fonts) have.
+`pdfReport.fonts` says what drew each family. Task-list boxes and bullets in
+Symbol and Wingdings come from a built-in symbol font.
+
+### What is drawn, refused and approximated
+
+Drawn: paragraphs and their formatting, headings, lists, tabs and leaders,
+text decorations and colour, paragraph borders and shading, tables (styles,
+merges, rows across pages, repeated headers), inline and anchored pictures
+(JPEG, PNG, GIF, BMP), headers and footers with page numbers from the PDF's
+own pages, footnotes and endnotes, equations (as a line of text), links,
+bookmarks and an outline of the headings.
+
+A PDF never silently leaves something out:
+
+* **Always refused**, `pdf_not_yet_drawn` (`error.details.warnings` counts
+  them): a section break inside the document, soft and no-break hyphens,
+  positional tabs, run and bar borders, diagonal cell borders, paragraph
+  borders or shading inside a table cell, links on pictures and shapes, VML
+  pictures and horizontal rules, and fields other than `PAGE`, `NUMPAGES`,
+  `SECTIONPAGES`, `PAGEREF`, `TOC`, `HYPERLINK`, `DATE`, `TIME` and
+  `PRINTDATE`.
+* **Always refused**, `pdf_footnote_layout_unsupported`: footnotes beneath
+  the text, footnote columns, endnotes at the ends of several sections, and a
+  note table that would continue on the next page.
+* **A warning** in `pdfReport.warnings`: charts, SmartArt, embedded objects,
+  shapes, text boxes and watermarks are left out; columns become one; text
+  does not wrap around floating pictures; TIFF, EMF, WMF and other unread
+  pictures become a grey box; tracked changes show as accepted, without
+  comments; date fields keep their saved value; right-to-left,
+  complex-script, CJK and combining-mark text may be drawn wrongly; some
+  layout features (page borders, frames, drop caps, floating tables, …) are
+  ignored. Every code is listed in
+  [PDF warning codes](https://github.com/endigo/docrs/blob/main/docs/pdf-warnings.md).
+* **`strict`** refuses any warning with `pdf_not_faithful`; without it the
+  PDF is returned with the warnings.
+
+### Fonts a document needs, and serverless use
 
 `usedFonts` lists the faces a PDF of a document needs and its template does
 not embed, so a server fetches only those from its font storage:
@@ -214,7 +267,11 @@ usedFonts({ html, reference, styles }); // or { markdown } or { json }, with the
 For now `usedFonts` draws the PDF with no fonts and reads the faces off its
 refusal: it costs a full conversion and layout, and it refuses with
 `pdf_not_yet_drawn` wherever `toPdf` would. Both go once it reads the
-document without drawing it (issue #64).
+document without drawing it.
+
+`limits: "serverless"` sets budgets for a 256 MB function: the PDF caps
+above, the [font budgets](#fonts-experimental), and 384 KiB of source and 12
+MiB of reference and images per call.
 
 A call that draws a PDF leaves the instance's memory where its peak was,
 like any other: the package replaces an instance past 128 MiB after the
