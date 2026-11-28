@@ -461,6 +461,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 .get(note.kind)
                 .mark(number)
         };
+        self.charge(mark.len() as u64)?;
         self.sink.note(note, &mark)
     }
 

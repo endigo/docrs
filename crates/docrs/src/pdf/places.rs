@@ -18,23 +18,34 @@ pub(super) struct Places {
     links: bool,
     outline: bool,
     pub(super) navigation: Navigation,
-    /// The hyperlink the last linked piece painted belongs to.
-    open: Option<Occurrence>,
-    /// Each hyperlink's id by its paragraph and first piece, so a repeated
-    /// header row's links and a page header's keep theirs.
+    /// Each hyperlink's id by its paragraph and its order among the
+    /// paragraph's links, so a repeated header row's links and a page
+    /// header's keep theirs whatever a page number before them shows.
     occurrences: HashMap<(ParaKey, u32), LinkId>,
+    /// Where each paragraph's painting reached in counting its links.
+    counts: HashMap<ParaKey, LinkCount>,
     lines: usize,
     /// A repeated header row paints its paragraphs again.
     outlined: HashSet<*const Para>,
 }
 
-/// One hyperlink in the document: consecutive pieces of a paragraph with
-/// the same link.
-struct Occurrence {
-    para: ParaKey,
+/// The hyperlinks a paragraph starts before `piece`, each a run of
+/// consecutive pieces with the same link, and the link of the piece before.
+#[derive(Clone, Copy, Default)]
+struct LinkCount {
     piece: u32,
-    link: u32,
-    id: LinkId,
+    starts: u32,
+    last: Option<u32>,
+}
+
+impl LinkCount {
+    fn step(&mut self, link: Option<u32>) {
+        if link.is_some() && link != self.last {
+            self.starts += 1;
+        }
+        self.last = link;
+        self.piece += 1;
+    }
 }
 
 /// A paragraph by its story and its node in the story's part: a header or
@@ -97,12 +108,17 @@ impl Places {
             Piece::Tab { .. } | Piece::Object { .. } | Piece::NoteRef { .. } => true,
             Piece::LineBreak { .. } | Piece::PageBreak | Piece::Separator { .. } => false,
         });
+        let key = (para.story, para.node);
+        let mut count = self.count_to(model, para, first);
         let mut parts: Vec<(LinkId, u32, f64, f64)> = Vec::new();
         for (at, piece) in pieces.iter().enumerate() {
-            let Some(link) = link_of(model, piece) else {
+            let link = link_of(model, piece);
+            count.step(link);
+            let Some(link) = link else {
                 continue;
             };
-            let id = self.occurrence(para, first + at as u32, link);
+            let next = LinkId(self.occurrences.len());
+            let id = *self.occurrences.entry((key, count.starts)).or_insert(next);
             let end = match piece_end(line, &origins, first, at, piece) {
                 Some(end) if drawn.is_some_and(|last| at <= last) => end,
                 _ => continue,
@@ -112,6 +128,7 @@ impl Places {
                 _ => parts.push((id, link, origins[at], end)),
             }
         }
+        self.counts.insert(key, count);
         let continued = continued_link(model, para, line);
         let top = painted.height - painted.at.y;
         let after = if line.pieces.end as usize >= para.pieces.len() {
@@ -142,27 +159,20 @@ impl Places {
         }
     }
 
-    /// The hyperlink piece `piece` of `para` belongs to: the open one when
-    /// it continues it.
-    fn occurrence(&mut self, para: &Para, piece: u32, link: u32) -> LinkId {
-        let para = (para.story, para.node);
-        if let Some(open) = self
-            .open
-            .as_mut()
-            .filter(|open| open.para == para && open.link == link && open.piece + 1 == piece)
-        {
-            open.piece = piece;
-            return open.id;
+    /// The links `para` starts before `piece`, counted on from where its
+    /// last painted line ended unless this line is a new copy's.
+    fn count_to(&self, model: &Model, para: &Para, piece: u32) -> LinkCount {
+        let mut count = self
+            .counts
+            .get(&(para.story, para.node))
+            .copied()
+            .filter(|count| count.piece <= piece)
+            .unwrap_or_default();
+        let skipped = para.pieces.get(count.piece as usize..piece as usize);
+        for skipped in skipped.unwrap_or_default() {
+            count.step(link_of(model, skipped));
         }
-        let next = LinkId(self.occurrences.len());
-        let id = *self.occurrences.entry((para, piece)).or_insert(next);
-        self.open = Some(Occurrence {
-            para,
-            piece,
-            link,
-            id,
-        });
-        id
+        count
     }
 
     /// The bookmarks before a piece of the line, and on its last line those

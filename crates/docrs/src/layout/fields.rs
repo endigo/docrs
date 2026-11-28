@@ -24,8 +24,9 @@ pub(crate) const FIELD_SWITCH_IGNORED: &str = "pdf_field_switch_ignored";
 /// A number format layout does not write is written in arabic.
 pub(crate) const FIELD_FORMAT_APPROXIMATED: &str = "pdf_field_format_approximated";
 
-/// Letters are written up to this many repeats (zz…z, 780), arabic past it.
-const MAX_LETTER_REPEATS: i64 = 30;
+/// Letters and note symbols are written up to this many repeats (zz…z,
+/// 780), arabic past it.
+pub(crate) const MAX_REPEATS: i64 = 30;
 
 /// How a page number is written (`\*` switches, `w:pgNumType w:fmt`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -100,7 +101,7 @@ impl NumberFormat {
                 }
             }
             NumberFormat::LowerLetter | NumberFormat::UpperLetter
-                if (1..=26 * MAX_LETTER_REPEATS).contains(&n) =>
+                if (1..=26 * MAX_REPEATS).contains(&n) =>
             {
                 let base = if self == NumberFormat::UpperLetter {
                     b'A'
@@ -158,7 +159,7 @@ impl Case {
     }
 }
 
-fn roman(mut n: i64) -> String {
+pub(crate) fn roman(mut n: i64) -> String {
     const DIGITS: [(i64, &str); 13] = [
         (1000, "m"),
         (900, "cm"),
@@ -810,6 +811,27 @@ mod tests {
         assert_eq!(write(NumberFormat::LowerLetter, 28), "bb");
         assert_eq!(write(NumberFormat::UpperLetter, 26), "Z");
         assert_eq!(write(NumberFormat::LowerLetter, 0), "0");
+    }
+
+    #[test]
+    fn numbers_at_the_extremes_are_written_short() {
+        let formats = [
+            NumberFormat::Section,
+            NumberFormat::Arabic,
+            NumberFormat::LowerRoman,
+            NumberFormat::UpperRoman,
+            NumberFormat::LowerLetter,
+            NumberFormat::UpperLetter,
+            NumberFormat::NumberInDash,
+            NumberFormat::DecimalZero,
+        ];
+        let extremes = [0, -1, i64::MIN, i32::MAX.into(), u32::MAX.into(), i64::MAX];
+        for format in formats {
+            for n in extremes {
+                let written = format.write(n);
+                assert!(written.chars().count() <= 32, "{format:?} {n}: {written}");
+            }
+        }
     }
 
     #[test]

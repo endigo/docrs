@@ -652,6 +652,90 @@ fn a_label_aligns_on_the_first_line_indent() {
     assert_eq!(drawn[0], "I.ItemI.ItemI.Item");
 }
 
+/// Word keeps a list's start at 0 or more; the schema's type is a 32-bit
+/// integer. A label past a format's longest is written in arabic.
+#[test]
+fn a_list_label_at_an_extreme_start_stays_short() {
+    let formats = [
+        "decimal",
+        "decimalZero",
+        "lowerLetter",
+        "upperLetter",
+        "lowerRoman",
+        "upperRoman",
+        "chicago",
+        "ordinal",
+        "cardinalText",
+        "none",
+    ];
+    let starts = [
+        "0",
+        "-1",
+        "-9223372036854775808",
+        "2147483647",
+        "4294967295",
+        "9223372036854775807",
+    ];
+    for format in formats {
+        for start in starts {
+            for overridden in [false, true] {
+                let (level_start, start_override) = if overridden {
+                    (
+                        "1",
+                        format!(
+                            r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="{start}"/></w:lvlOverride>"#
+                        ),
+                    )
+                } else {
+                    (start, String::new())
+                };
+                let numbering = format!(
+                    r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="{level_start}"/><w:numFmt w:val="{format}"/><w:lvlText w:val="%1."/><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/>{start_override}</w:num>"#
+                );
+                let item = format!(
+                    r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>{}</w:p>"#,
+                    text("Item")
+                );
+                let document = raw(&item.repeat(2), &numbering, "");
+                let (lines, _) = records(&document, &fonts());
+                for line in &lines {
+                    let label = &line.label.as_ref().unwrap().text;
+                    assert!(label.chars().count() <= 32, "{format} {start}: {label}");
+                }
+                pdf_of(&document);
+            }
+        }
+    }
+}
+
+/// Letters and note symbols repeat up to 30 times, and roman numerals
+/// run to 3999, before a label is written in arabic.
+#[test]
+fn a_list_label_past_its_format_is_written_in_arabic() {
+    let labels = |format: &str, start: i64| {
+        let numbering = format!(
+            r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="{start}"/><w:numFmt w:val="{format}"/><w:lvlText w:val="%1"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#
+        );
+        let item = format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>{}</w:p>"#,
+            text("Item")
+        );
+        let (lines, _) = records(&raw(&item.repeat(2), &numbering, ""), &fonts());
+        lines
+            .iter()
+            .map(|line| line.label.as_ref().unwrap().text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels("lowerLetter", 780), ["z".repeat(30), "781".into()]);
+    assert_eq!(labels("chicago", 120), ["\u{a7}".repeat(30), "121".into()]);
+    assert_eq!(labels("upperRoman", 3999), ["MMMCMXCIX", "4000"]);
+    assert_eq!(
+        labels("decimal", 9_999_999_999),
+        ["2147483647", "2147483648"]
+    );
+    assert_eq!(labels("lowerLetter", -5), ["a", "a"]);
+}
+
 /// Word spreads a justified line that ends in a line break, unless the
 /// document sets `w:doNotExpandShiftReturn`.
 #[test]
@@ -1164,14 +1248,39 @@ fn sectioned(body: String, refs: &str, extra: &str) -> String {
 /// page; each one's link to a missing bookmark is counted once.
 #[test]
 fn a_broken_link_in_a_header_and_a_footer_with_a_field_is_counted_once_each() {
-    let story = |target: &str| {
-        let link = format!(
-            r#"<w:hyperlink w:anchor="{target}">{}</w:hyperlink>"#,
-            text("Link")
-        );
-        exact("", &[link, serif_field("PAGE", "1")].concat())
-    };
-    let body: String = (1..=4)
+    let story = |target: &str| [link(target), serif_field("PAGE", "1")].concat();
+    assert_eq!(
+        missing_link_counts(&story("nowhere"), &story("elsewhere")),
+        [2]
+    );
+}
+
+/// A page number before a link shows more digits from page 10 on, which
+/// moves the link's pieces in the copy laid out for that page.
+#[test]
+fn a_broken_link_after_a_page_number_is_counted_once_on_every_page() {
+    let header = [serif_field("PAGE", "1"), link("nowhere")].concat();
+    let footer = [
+        serif_field("PAGE", "1"),
+        link("elsewhere"),
+        text(" "),
+        link("further"),
+    ]
+    .concat();
+    assert_eq!(missing_link_counts(&header, &footer), [3]);
+}
+
+fn link(target: &str) -> String {
+    format!(
+        r#"<w:hyperlink w:anchor="{target}">{}</w:hyperlink>"#,
+        text("Link")
+    )
+}
+
+/// The `pdf_link_target_missing` counts of twelve pages under `header`
+/// and `footer`.
+fn missing_link_counts(header: &str, footer: &str) -> Vec<usize> {
+    let body: String = (1..=12)
         .map(|n| exact(r#"<w:pageBreakBefore/>"#, &text(&format!("Page {n}"))))
         .collect();
     let body = sectioned(
@@ -1182,21 +1291,20 @@ fn a_broken_link_in_a_header_and_a_footer_with_a_field_is_counted_once_each() {
     let document = package(
         &body,
         &[
-            ("header1", "header", "hdr", &story("nowhere")),
-            ("footer1", "footer", "ftr", &story("elsewhere")),
+            ("header1", "header", "hdr", &exact("", header)),
+            ("footer1", "footer", "ftr", &exact("", footer)),
         ],
     );
     let mut options = PdfOptions::default();
     options.fonts = fonts();
     let (bytes, report) = render_unchecked_for_tests(&document, &options).unwrap();
-    assert_eq!(page_lines(&bytes).len(), 4);
-    let missing: Vec<_> = report
+    assert_eq!(page_lines(&bytes).len(), 12);
+    report
         .warnings
         .iter()
         .filter(|w| w.code == "pdf_link_target_missing")
         .map(|w| w.count)
-        .collect();
-    assert_eq!(missing, [2]);
+        .collect()
 }
 
 #[test]

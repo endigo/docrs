@@ -382,6 +382,74 @@ fn footnote_numbers_restart_on_each_page_when_settings_say_so() {
     assert_eq!(find(&records, "a Second.").page, 2);
 }
 
+/// Word reads `w:numStart` as an unsignedShort: a larger start is kept at
+/// 65535, which a format past its longest mark writes in arabic.
+#[test]
+fn a_note_mark_at_an_extreme_start_stays_short() {
+    let formats = [
+        "decimal",
+        "decimalZero",
+        "lowerLetter",
+        "upperLetter",
+        "lowerRoman",
+        "upperRoman",
+        "chicago",
+        "ordinal",
+        "cardinalText",
+        "none",
+    ];
+    let starts = [
+        "0",
+        "-1",
+        "-9223372036854775808",
+        "2147483647",
+        "4294967295",
+        "9223372036854775807",
+    ];
+    for format in formats {
+        for start in starts {
+            let settings = format!(
+                r#"<w:footnotePr><w:numFmt w:val="{format}"/><w:numStart w:val="{start}"/></w:footnotePr>"#
+            );
+            let doc = document(Parts {
+                body: &cited("One", &[1, 2]),
+                footnotes: &(footnote(1, &["First."]) + &footnote(2, &["Second."])),
+                settings: &settings,
+                ..NONE
+            });
+            let records = records(&doc);
+            let cited = records.iter().find(|r| r.text.starts_with("One")).unwrap();
+            assert!(
+                cited.text.chars().count() <= 20,
+                "{format} {start}: {}",
+                cited.text
+            );
+        }
+    }
+    let marks = |format: &str, start: &str| {
+        let settings = format!(
+            r#"<w:footnotePr><w:numFmt w:val="{format}"/><w:numStart w:val="{start}"/></w:footnotePr>"#
+        );
+        let doc = document(Parts {
+            body: &cited("One", &[1]),
+            footnotes: &footnote(1, &["First."]),
+            settings: &settings,
+            ..NONE
+        });
+        records(&doc)
+            .into_iter()
+            .find(|r| r.text.starts_with("One"))
+            .unwrap()
+            .text
+    };
+    assert_eq!(marks("chicago", "4294967295"), "One65535");
+    assert_eq!(
+        marks("chicago", "120"),
+        format!("One{}", "\u{a7}".repeat(30))
+    );
+    assert_eq!(marks("lowerLetter", "-1"), "Onea");
+}
+
 #[test]
 fn a_custom_mark_is_its_own_text_and_takes_no_number() {
     let body = format!(

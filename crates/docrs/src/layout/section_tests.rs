@@ -92,6 +92,49 @@ fn a_landscape_section_between_portrait_ones_has_its_own_paper() {
     );
 }
 
+/// A page number at an extreme start stays short in every format: the
+/// start is kept within 0 and the largest 32-bit integer.
+#[test]
+fn a_page_number_at_an_extreme_start_stays_short() {
+    let formats = [
+        "decimal",
+        "decimalZero",
+        "lowerLetter",
+        "upperLetter",
+        "lowerRoman",
+        "upperRoman",
+        "numberInDash",
+        "chicago",
+        "ordinal",
+    ];
+    let starts = [
+        "0",
+        "-1",
+        "-9223372036854775808",
+        "2147483647",
+        "4294967295",
+        "9223372036854775807",
+    ];
+    for format in formats {
+        for start in starts {
+            let doc = Doc {
+                body: body(
+                    lines(LINES_PER_PAGE + 1),
+                    sect(
+                        &["footer:default:f1"],
+                        &format!(r#"<w:pgNumType w:fmt="{format}" w:start="{start}"/>"#),
+                    ),
+                ),
+                stories: vec![("f1", para(&field("PAGE", "1")))],
+                even_and_odd: false,
+            };
+            for shown in doc.story_text("footer") {
+                assert!(shown.chars().count() <= 32, "{format} {start}: {shown}");
+            }
+        }
+    }
+}
+
 #[test]
 fn roman_front_matter_is_followed_by_decimal_pages_from_1() {
     let footer = para(

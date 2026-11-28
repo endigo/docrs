@@ -789,6 +789,43 @@ fn note_marks_are_counted_as_each_section_numbers_them() {
     assert_eq!(codes(&report), [("pdf_font_substituted", marks)]);
 }
 
+/// Word reads `w:numStart` as an unsignedShort: chicago marks from the
+/// largest 32-bit start are drawn from 65535, in arabic.
+#[test]
+fn note_marks_from_an_extreme_start_are_drawn_short() {
+    let cite = |id: u32| {
+        run(
+            "",
+            SUPERSCRIPT,
+            &format!(r#"<w:footnoteReference w:id="{id}"/>"#),
+        )
+    };
+    let body = format!(
+        r#"<w:p>{}{}{}</w:p><w:sectPr><w:footnotePr><w:numFmt w:val="chicago"/><w:numStart w:val="4294967295"/></w:footnotePr>{LETTER}</w:sectPr>"#,
+        run("", "", "<w:t>One</w:t>"),
+        cite(1),
+        cite(2),
+    );
+    let notes: String = (1..=2)
+        .map(|id| {
+            format!(
+                r#"<w:footnote w:id="{id}"><w:p>{}{}</w:p></w:footnote>"#,
+                run("", SUPERSCRIPT, "<w:footnoteRef/>"),
+                run("", "", "<w:t>A note.</w:t>"),
+            )
+        })
+        .collect();
+    let document = with_footnotes(&body, &notes);
+    let fonts = set(vec![font(SERIF)], |_| {});
+    let (bytes, _) = render_unchecked_for_tests(&document, &options(&fonts)).unwrap();
+    let texts: String = glyphs(&Pdf::parse(&bytes).unwrap())
+        .concat()
+        .iter()
+        .map(|g| g.text.as_str())
+        .collect();
+    assert!(texts.contains("One6553565536"), "{texts}");
+}
+
 /// "Plain line", an upright equation of `equation`, and a `TITLE` field showing
 /// `title`, all in Liberation Serif.
 fn equation_and_title(equation: &str, title: &str) -> Document {
