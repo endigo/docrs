@@ -258,32 +258,27 @@ impl Area {
     }
 }
 
-/// Where a line at `top` ends for the notes below it. Without notes on
-/// its page, multiple spacing's extra may run past the bottom margin;
-/// above notes it may not, and a line citing footnotes keeps its
-/// paragraph's space after too (Word for Mac 16.115).
-fn note_bottom(area: &Area, refs: &[NoteId], para: &Para, line: &Line, top: f64) -> f64 {
-    let cites = refs.iter().any(|n| n.kind == NoteKind::Footnote);
-    if area.height == 0.0 && !cites {
+/// Where a line at `top` ends for the notes below it. Multiple spacing's
+/// extra may run past the bottom margin or into the notes, but a line
+/// citing footnotes keeps it and its paragraph's space after above them
+/// (Word for Mac 16.115).
+fn note_bottom(refs: &[NoteId], para: &Para, line: &Line, top: f64) -> f64 {
+    if refs.iter().all(|n| n.kind != NoteKind::Footnote) {
         return top + line.fit;
     }
-    citing_bottom(para, line, top, cites)
+    citing_bottom(para, line, top)
 }
 
-fn citing_bottom(para: &Para, line: &Line, top: f64, cites: bool) -> f64 {
+fn citing_bottom(para: &Para, line: &Line, top: f64) -> f64 {
     let ends = line.pieces.end as usize >= para.pieces.len();
-    let after = if cites && ends {
-        para.after_spacing()
-    } else {
-        0.0
-    };
+    let after = if ends { para.after_spacing() } else { 0.0 };
     top + line.height + after
 }
 
 /// The footnotes a line at `top` cites, each with the line's bottom above
 /// the notes.
 pub(super) fn citations(para: &Para, line: &Line, top: f64) -> Vec<(f64, NoteId)> {
-    let bottom = citing_bottom(para, line, top, true);
+    let bottom = citing_bottom(para, line, top);
     line_refs(para, line)
         .into_iter()
         .filter(|note| note.kind == NoteKind::Footnote)
@@ -403,14 +398,14 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         line_bottom: f64,
     ) -> Result<bool> {
         let refs = self.refs(para, line);
-        let bottom = note_bottom(area, &refs, para, line, line_bottom - line.fit);
+        let bottom = note_bottom(&refs, para, line, line_bottom - line.fit);
         self.admit(area, &refs, bottom)
     }
 
     /// `reserve` for a paragraph's line placed at `top`.
     pub(super) fn reserve_line(&mut self, para: &Para, line: &Line, top: f64) -> Result<()> {
         let refs = self.refs(para, line);
-        let bottom = note_bottom(&self.notes.area, &refs, para, line, top);
+        let bottom = note_bottom(&refs, para, line, top);
         self.reserve(&refs, bottom)
     }
 
