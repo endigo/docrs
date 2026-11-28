@@ -379,6 +379,19 @@ impl Face {
         (self.ascender + self.descender + self.line_gap) / self.units_per_em
     }
 
+    /// The height and ascent a run's line takes, in ems. Word for Mac adds
+    /// 0.3 of MS Gothic's height, half above and half below (the corpus's
+    /// task-list lines; no other East Asian font is measured).
+    pub(crate) fn line_box(&self) -> (f64, f64) {
+        let (height, ascent) = (self.line_height(), self.ascent());
+        let lead = if self.family.eq_ignore_ascii_case("MS Gothic") {
+            0.15 * height
+        } else {
+            0.0
+        };
+        (height + 2.0 * lead, ascent + lead)
+    }
+
     /// Superscript (`true`) or subscript size in ems.
     pub(crate) fn script_size(&self, superscript: bool) -> f64 {
         self.script_sizes[usize::from(!superscript)]

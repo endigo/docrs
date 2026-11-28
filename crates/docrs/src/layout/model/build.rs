@@ -360,7 +360,8 @@ impl Builder<'_> {
         let size = rpr.size.unwrap_or(DEFAULT_SIZE);
         let [(ascii, face), (hansi, face_hansi)] = faces;
         let (small, _) = script(size, rpr.vert, &face.face);
-        let metric = self.metric(face.face.line_height() * size, face.face.ascent() * size);
+        let (height, ascent) = face.face.line_box();
+        let metric = self.metric(height * size, ascent * size);
         let faces = [
             self.run_face(ascii, style, &face),
             self.run_face(hansi, style, &face_hansi),

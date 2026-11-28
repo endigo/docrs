@@ -254,6 +254,24 @@ fn a_reference_line_that_fits_without_its_note_moves_with_it() {
 }
 
 #[test]
+fn multiple_spacing_s_extra_runs_into_the_notes() {
+    // The double-spaced line's text ends above the separator at 155.85,
+    // its extra height below it.
+    let double =
+        r#"<w:p><w:pPr><w:spacing w:line="480"/></w:pPr><w:r><w:t>Double</w:t></w:r></w:p>"#;
+    let body = cited("Cited", &[1]) + &filler(7) + double;
+    let doc = document(Parts {
+        body: &body,
+        footnotes: &footnote(1, &["The note."]),
+        ..NONE
+    });
+    let records = records(&doc);
+    let double = find(&records, "Double");
+    assert_eq!(double.page, 1);
+    assert!(double.y + double.height > of_story(&records, "footnotes")[0].y);
+}
+
+#[test]
 fn a_long_note_goes_on_under_the_continuation_separator_each_line_once() {
     let lines: Vec<String> = (1..=30).map(|n| format!("Note line {n}.")).collect();
     let texts: Vec<&str> = lines.iter().map(String::as_str).collect();
