@@ -363,6 +363,21 @@ fn an_aligned_separator_is_placed_by_its_alignment() {
     }
 }
 
+/// A right or centre tab aligns a separator by its rule's length.
+#[test]
+fn a_tab_aligns_the_separator_after_it() {
+    for (align, pos, left) in [("right", 9360, 396.0), ("center", 4680, 234.0)] {
+        let separator = format!(
+            r#"<w:p><w:pPr><w:tabs><w:tab w:val="{align}" w:pos="{pos}"/></w:tabs></w:pPr><w:r><w:tab/></w:r><w:r><w:separator/></w:r></w:p>"#
+        );
+        let (bytes, _) = render(&with_separator(&separator), &liberation_and_inter()).unwrap();
+        let rules = rules(&Pdf::parse(&bytes).unwrap());
+        assert_eq!(rules.len(), 1, "{align}: {rules:?}");
+        assert!(near(rules[0].left, left, 0.01), "{align}: {rules:?}");
+        assert!(near(rules[0].width, 144.0, 0.01), "{align}: {rules:?}");
+    }
+}
+
 /// Text after a separator starts where its rule ends.
 #[test]
 fn text_after_a_separator_follows_its_rule() {
@@ -404,7 +419,7 @@ fn the_rule_is_as_thick_as_its_run_s_strikeout_on_word_s_grid() {
 
 /// What layout cannot draw as Word does is reported, so strict refuses it:
 /// a page field in a note, a reference to a note the document lacks or in
-/// a header, a number format marks are not written in, and a continuation
+/// a header, a number format a numbered mark is not written in, and a continuation
 /// notice with text (refused in either mode).
 #[test]
 fn notes_drawn_otherwise_are_reported() {
@@ -441,6 +456,14 @@ fn notes_drawn_otherwise_are_reported() {
             Some("pdf_field_format_approximated"),
         ),
         (roman, cites("1"), footnote.clone(), None),
+        (
+            hebrew,
+            para(&superscript(
+                r#"<w:footnoteReference w:customMarkFollows="1" w:id="1"/><w:t>*</w:t>"#,
+            )),
+            footnote.clone(),
+            None,
+        ),
         (
             "",
             cites("1"),

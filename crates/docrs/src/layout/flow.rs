@@ -402,6 +402,10 @@ fn segment_width(pieces: &[Piece], decimal: bool) -> f64 {
             Piece::Char { width: w, .. }
             | Piece::Object { width: w, .. }
             | Piece::NoteRef { width: w, .. } => width += w,
+            Piece::Separator {
+                continuation: false,
+                ..
+            } => width += SEPARATOR_LENGTH,
             Piece::SoftHyphen { .. } => {}
             _ => break,
         }
