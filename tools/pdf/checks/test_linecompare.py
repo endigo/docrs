@@ -33,6 +33,16 @@ class LineCompare(unittest.TestCase):
         result = linecompare.compare(ours, word)
         self.assertEqual((result["lines"], result["same_break"]), (2, 2))
 
+    def test_a_merged_line_is_compared_baseline_by_baseline(self):
+        # us-letter.showcase-md page 3: two cells of one row, "tables" in Consolas 10 and
+        # "done" in Cambria 12, read as one line. PDFKit reports the lower baseline for ours
+        # and the upper for Word's.
+        ours = document([("tables done", 613.86, 77.4)])
+        word = document([("tables done", 611.52, 77.28)])
+        ours["pages"][0]["lines"][0]["baselines"] = [611.6, 613.86]
+        word["pages"][0]["lines"][0]["baselines"] = [611.52, 613.92]
+        self.assertAlmostEqual(linecompare.compare(ours, word)["dy"], 0.08)
+
 
 if __name__ == "__main__":
     unittest.main()

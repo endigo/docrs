@@ -395,6 +395,56 @@ fn a_cells_last_line_is_as_tall_as_its_paragraph_mark() {
     assert!((y(3) - y(2) - arial(8.0)).abs() < 0.01, "{placed:?}");
 }
 
+/// The lines of `word` in bold, in a cell `twips` wide with `margin` twips
+/// left and right, between 0.5-point side borders when `bordered`.
+fn broken_in_a_cell(
+    word: &str,
+    font: &str,
+    half_points: u32,
+    cell: (u32, u32, bool),
+) -> Vec<String> {
+    let (twips, margin, bordered) = cell;
+    let borders = if bordered {
+        "<w:tblBorders><w:left w:val=\"single\" w:sz=\"4\"/><w:right w:val=\"single\" w:sz=\"4\"/></w:tblBorders>"
+    } else {
+        ""
+    };
+    let run = format!(
+        "<w:r><w:rPr><w:rFonts w:ascii=\"{font}\" w:hAnsi=\"{font}\"/><w:b/><w:sz w:val=\"{half_points}\"/></w:rPr><w:t>{word}</w:t></w:r>"
+    );
+    let body = format!(
+        "<w:tbl><w:tblPr>{borders}<w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"{margin}\" w:type=\"dxa\"/><w:right w:w=\"{margin}\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"{twips}\"/></w:tblGrid><w:tr><w:tc><w:p>{run}</w:p></w:tc></w:tr></w:tbl>"
+    );
+    let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+    text_lines(&records_of(&doc))
+        .map(|line| line.text.clone())
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
+#[test]
+fn a_word_wider_than_its_cell_breaks_where_words_does() {
+    // Word for Mac 16.115's lines in the corpus's `nested-json` tables.
+    // "nlan" is 0.003 points wider than paragraph-style's cell, "To" 0.008
+    // wider than reference's.
+    let broken = |word, font, size, cell| broken_in_a_cell(word, font, size, cell).join("|");
+    assert_eq!(
+        broken("Mainland", "Garamond", 23, (640, 108, false)),
+        "Mai|nla|nd"
+    );
+    assert_eq!(broken("Total", "Georgia", 21, (493, 108, false)), "T|ot|al");
+    // builtin-table-style-only: "Mainla", 31.78 points, does not fit a
+    // 32-point cell with no margins between borders.
+    assert_eq!(
+        broken("Mainland", "Calibri", 22, (640, 0, true)),
+        "Mainl|and"
+    );
+    assert_eq!(
+        broken("Mainland", "Calibri", 22, (640, 0, false)),
+        "Mainla|nd"
+    );
+}
+
 #[test]
 fn a_table_style_based_on_a_later_style_takes_no_cell_margins_from_it() {
     // Word reads "Early" (which has table properties) before its base:
@@ -1156,11 +1206,12 @@ fn a_nested_table_splits_with_the_cell_holding_it() {
     }
     // The nested row's second part starts at the top of the outer cell's.
     assert_eq!((nested[1].y, outer[1].y), (72.0, 72.0));
-    // No style sets cell margins: the text starts at the cell's edge.
+    // No style sets cell margins: the text starts at the cell's edge, or
+    // clear of its half of a 0.5-point border there.
     let x = |text: &str| text_lines(&records).find(|l| l.text == text).unwrap().x;
     assert_eq!(
         (x("Inner 8"), x("Side 1"), x("Outer cell")),
-        (72.0, 182.0, 306.0)
+        (72.25, 182.25, 306.0)
     );
 }
 

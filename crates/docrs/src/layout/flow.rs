@@ -270,6 +270,9 @@ fn gap_pieces(pieces: &[Piece], from: usize) -> Vec<bool> {
 }
 
 pub(super) const EPSILON: f64 = 0.01;
+/// Word for Mac 16.115 breaks a cell's word 0.003 points wider than the
+/// cell, so text gets only float error's slack.
+const TEXT_EPSILON: f64 = 0.001;
 
 /// How much of its width each space of a justified line may give up for
 /// the line to fit (Word for Mac, measured between 0.235 and 0.240).
@@ -655,7 +658,7 @@ impl Breaker<'_> {
         } else {
             0.0
         };
-        self.line.x + width <= self.right_limit + EPSILON + shrink
+        self.line.x + width <= self.right_limit + TEXT_EPSILON + shrink
     }
 
     /// A break after a word, where its hyphen fits.
