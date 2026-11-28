@@ -64,4 +64,4 @@ argument 2.
 | `pdf_layout_not_converged` | refusal | page numbers and page breaks do not settle |
 | `max_pdf_pages`, `max_output_bytes`, `max_pdf_content_bytes`, `max_image_pixels`, `max_document_pixels`, `max_layout_work` | resource limit | a budget is passed |
 | `pdf_font_embedding_unsupported` | invalid argument | a CID-keyed CFF font whose licence forbids subsetting, which would have to be embedded whole |
-| `pdf_font_embedding_restricted`, `pdf_font_no_outlines` | invalid argument | the font embedder's own checks of a licence that forbids embedding and of a font without outlines; a render passes such fonts over or refuses them before it gets there |
+| `pdf_font_embedding_restricted`, `pdf_font_no_outlines` | invalid argument | the font embedder's own checks of a licence that forbids embedding and of a font without outlines; a render passes such fonts over or rejects them before it gets there |

@@ -16,7 +16,9 @@ use docrs::anchor::BlockTarget;
 use docrs::clock::Timestamp;
 use docrs::layout::{FontKind, FontSet, FontSetBuilder, LayoutTarget};
 use docrs::markdown::{InputFormat, MarkdownOptions, insert_source_with};
-use docrs::pdf::{PdfOptions, PdfReport, render, render_unchecked_for_tests, used_fonts};
+use docrs::pdf::{
+    PdfLimits, PdfOptions, PdfReport, render, render_unchecked_for_tests, used_fonts,
+};
 use docrs::{Document, Limits, Tolerance};
 use reader::{Pdf, Value};
 use text::{
@@ -172,6 +174,19 @@ fn a_metric_alias_breaks_lines_as_words_font_does() {
         sources(&report),
         "bundled names are public"
     );
+}
+
+/// What the READMEs say of `--metric-aliases` and `--trusted`.
+#[test]
+fn times_is_a_metric_alias_and_trusted_output_stays_capped() {
+    let aliased = set(vec![font(SERIF)], |b| {
+        b.metric_aliases();
+    });
+    let (_, report, _) = pdf(&html(&para("Times", "Times")), &options(&aliased));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let alias = ("Times".into(), Some("Liberation Serif".into()), "alias");
+    assert!(sources(&report).contains(&alias), "{:?}", sources(&report));
+    assert_eq!(PdfLimits::trusted().max_output_bytes, 4 << 30);
 }
 
 #[test]

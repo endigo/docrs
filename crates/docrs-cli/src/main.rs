@@ -369,8 +369,8 @@ struct FontArgs {
     /// contents page numbers ignore it.
     #[arg(long = "fallback", value_name = "KIND=FAMILY")]
     fallbacks: Vec<String>,
-    /// Lay out Arial, Times New Roman and Courier New in the Liberation
-    /// fonts given, whose advances equal theirs.
+    /// Lay out Arial, Times New Roman, Times and Courier New in the
+    /// Liberation fonts given, whose advances equal theirs.
     #[arg(long)]
     metric_aliases: bool,
 }

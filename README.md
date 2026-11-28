@@ -274,14 +274,15 @@ CFF2, WOFF and Type 1 are refused).
   (`details.missing_fonts`). A bold or italic the family has none of is
   synthesized, as Word does.
 * **Aliases** draw one family in another: `--metric-aliases` (Arial, Times
-  New Roman and Courier New in the Liberation fonts you give),
+  New Roman, Times and Courier New in the Liberation fonts you give),
   `FontSet::builder().alias()` in Rust, `aliases` in Node.
 * **Fallbacks** by kind (`--fallback sans=Inter`,
   `FontSetBuilder::fallback`) draw a family nothing else provides, and the
   characters a font lacks. The Node package has no fallbacks.
 * Substitutions are reported (`pdf_font_substituted`, `pdf_glyph_missing`),
-  except the metric-compatible Liberation aliases; `report.fonts` says what
-  drew each family.
+  except the metric-compatible Liberation aliases (a U+2010 hyphen drawn
+  through them for Arial or Times is still reported); `report.fonts` says
+  what drew each family.
 * A font whose licence (`fsType`) forbids embedding is passed over as if
   missing. `--allow-unembedded` (`PdfOptions::allow_unembedded`) instead
   names a font without an embeddable program in the PDF.
@@ -305,8 +306,8 @@ CFF2, WOFF and Type 1 are refused).
 
 Refusals exit 3 and resource limits 4; `--json` puts the report under `pdf`.
 A PDF is capped at 2,000 pages, 256 MiB and 32 / 256 million decoded pixels
-per picture / document; `--trusted` lifts these. Output is deterministic for
-a given build.
+per picture / document; `--trusted` lifts these, keeping a 4 GiB file cap.
+Output is deterministic for a given build.
 
 In Node, `toPdf` draws a `.docx`, every conversion takes `pdf: true` (the
 `--format pdf` of the package), and `loadFonts`, `loadFontManifest`,
