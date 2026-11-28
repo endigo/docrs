@@ -46,9 +46,8 @@ fn dark(rgb: Rgb) -> bool {
     luma < 75.0
 }
 
-/// Highlight and shading rectangles from the line's `top` to its bottom,
-/// `height` below; `page` is the page height. Word fills the text's ascent
-/// to descent, which is the same box under single spacing only.
+/// Highlight and shading rectangles from the line's `top`, `height` tall;
+/// `page` is the page height.
 pub(super) fn backgrounds(
     out: &mut Vec<u8>,
     spans: &[Span],

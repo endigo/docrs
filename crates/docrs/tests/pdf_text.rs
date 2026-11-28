@@ -1118,6 +1118,49 @@ fn highlights_and_shading_fill_the_line_behind_the_text() {
 }
 
 #[test]
+fn multiple_spacing_leaves_its_extra_below_a_fill_unfilled() {
+    let shaded = |size: u32, fill: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:sz w:val="{size}"/><w:shd w:val="clear" w:fill="{fill}"/></w:rPr><w:t>shaded</w:t></w:r>"#
+        )
+    };
+    let fills = |spacing: u32| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:line="{spacing}" w:lineRule="auto"/></w:pPr>{}{}{}</w:p>"#,
+            shaded(20, "F2F2F2"),
+            text(" "),
+            shaded(28, "FEF08A")
+        );
+        let document = raw(&body, "", "");
+        let height = records(&document, &fonts()).0[0].height;
+        let fills: Vec<f64> = marks(&pdf_of(&document))
+            .1
+            .iter()
+            .map(|f| f.width)
+            .collect();
+        (height, fills)
+    };
+    let (single, at_single) = fills(240);
+    let (multiple, at_multiple) = fills(360);
+    assert!(multiple > single + 5.0, "{single} {multiple}");
+    for height in at_single.iter().chain(&at_multiple) {
+        assert!((height - single).abs() < 0.002, "{height} {single}");
+    }
+    assert_eq!((at_single.len(), at_multiple.len()), (2, 2));
+}
+
+#[test]
+fn a_cell_mark_taller_than_its_text_leaves_the_difference_unfilled() {
+    let run = r#"<w:r><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:sz w:val="20"/><w:shd w:val="clear" w:fill="F2F2F2"/></w:rPr><w:t>code</w:t></w:r>"#;
+    let para = format!(r#"<w:p><w:pPr><w:rPr><w:sz w:val="40"/></w:rPr></w:pPr>{run}</w:p>"#);
+    let table = format!(
+        r#"<w:tbl><w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid><w:tr><w:tc>{para}</w:tc></w:tr></w:tbl>"#
+    );
+    let height = |body: &str| marks(&pdf_of(&raw(body, "", ""))).1[0].width;
+    assert!((height(&table) - height(&format!("<w:p>{run}</w:p>"))).abs() < 0.002);
+}
+
+#[test]
 fn auto_text_is_white_on_a_dark_fill_and_hidden_text_is_not_drawn() {
     let bytes = pdf_of(&decorations());
     let pdf = Pdf::parse(&bytes).unwrap();
