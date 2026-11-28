@@ -3,7 +3,7 @@ use std::rc::Rc;
 use super::cascade::{Bands, Part, Parts, Position, Region, TableLook, parts_of};
 use super::colour::{Palette, Rgb};
 use super::edges::{Edges, GridCell};
-use super::look::{EDGE_SIDES, Edge, VAlign, read_edge};
+use super::look::{Border, EDGE_SIDES, Edge, VAlign, read_edge};
 use super::props::{side, twips};
 use super::styles::{TableStyle, band_size};
 use super::{Block, Builder, Cell, Row, Table, TableAlign};
@@ -144,6 +144,8 @@ struct TableReader {
     heads: usize,
     /// The fill and alignment of each grid column's open vertical merge.
     merges: Vec<Option<(Option<Rgb>, VAlign)>>,
+    /// By grid column of `w:tblGrid`: a tracked column deletion took it.
+    deleted: Vec<bool>,
 }
 
 impl TableReader {
@@ -171,6 +173,7 @@ impl TableReader {
         set(&mut table_margins, margins(tree, pr("tblCellMar")));
         let mut borders = style.borders;
         set(&mut borders, read_edges(tree, pr("tblBorders"), &palette));
+        let deleted = deleted_columns(tree, tbl);
         TableReader {
             margins: table_margins,
             borders,
@@ -186,12 +189,15 @@ impl TableReader {
                     w_children(tree, g, "gridCol")
                         .map(|c| twips(tree, c, "w").unwrap_or(0.0))
                         .take(MAX_GRID_COLUMNS)
+                        .zip(&deleted)
+                        .filter_map(|(width, &deleted)| (!deleted).then_some(width))
                         .collect()
                 })
                 .unwrap_or_default(),
-            rows: w_children(tree, tbl, "tr").count(),
+            rows: rows(tree, tbl).count(),
             heads: header_rows(tree, tbl),
             merges: vec![None; MAX_GRID_COLUMNS],
+            deleted,
             format,
             palette,
         }
@@ -213,11 +219,9 @@ impl TableReader {
             borders: read_edges(tree, ex("tblBorders"), &self.palette),
         };
         set(&mut exception.margins, margins(tree, ex("tblCellMar")));
-        let tcs: Vec<NodeId> = w_children(tree, tr, "tc").collect();
-        let mut column = prop("gridBefore")
-            .and_then(|g| w_attr(tree, g, "val"))
-            .and_then(|v| v.parse::<usize>().ok())
-            .map_or(0, |before| before.min(MAX_GRID_COLUMNS - 1));
+        let tcs: Vec<NodeId> = cells(tree, tr).collect();
+        let before = grid_before(tree, tr);
+        let mut column = before - self.deleted[..before].iter().filter(|&&d| d).count();
         let mut cells = Vec::with_capacity(tcs.len());
         let mut grid_row = Vec::with_capacity(tcs.len());
         for (cell_index, &tc) in tcs.iter().enumerate() {
@@ -242,6 +246,7 @@ impl TableReader {
             }),
             border_top: 0.0,
             border_bottom: 0.0,
+            border_cut: 0.0,
             cant_split: flag("cantSplit"),
             header: flag("tblHeader"),
             node: Some(tr),
@@ -260,10 +265,7 @@ impl TableReader {
     ) -> (Cell, GridCell) {
         let tc_pr = w_child(tree, tc, "tcPr");
         let prop = |name: &str| tc_pr.and_then(|p| w_child(tree, p, name));
-        let span = prop("gridSpan")
-            .and_then(|s| w_attr(tree, s, "val"))
-            .and_then(|v| v.parse::<usize>().ok())
-            .map_or(1, |span| span.clamp(1, MAX_GRID_COLUMNS));
+        let span = grid_span(tree, tc);
         let width = self.width(column, span, prop("tcW"), tree);
         let vmerge = match prop("vMerge") {
             None => 0,
@@ -395,18 +397,26 @@ impl Builder<'_> {
     pub(super) fn table(&mut self, tree: &XmlTree, tbl: NodeId) -> Table {
         let mut reader = TableReader::new(self, tree, tbl);
         let between = between_rows(tree, tbl);
-        let (mut rows, grid_rows): (Vec<Row>, Vec<Vec<GridCell>>) = w_children(tree, tbl, "tr")
-            .enumerate()
-            .map(|(index, tr)| {
-                for &node in &between[index] {
-                    self.loose_bookmarks(tree, node);
-                }
-                for node in tree.child_elements(tr).filter(|&n| !tree.is(n, W, "tc")) {
-                    self.loose_bookmarks(tree, node);
-                }
-                reader.row(self, tree, tr, index)
-            })
-            .unzip();
+        let mut rows = Vec::new();
+        let mut grid_rows = Vec::new();
+        for (tr, before) in w_children(tree, tbl, "tr").zip(&between) {
+            for &node in before {
+                self.loose_bookmarks(tree, node);
+            }
+            if row_deleted(tree, tr) {
+                self.loose_bookmarks(tree, tr);
+                continue;
+            }
+            for node in tree
+                .child_elements(tr)
+                .filter(|&n| !tree.is(n, W, "tc") || cell_deleted(tree, n))
+            {
+                self.loose_bookmarks(tree, node);
+            }
+            let (row, grid_row) = reader.row(self, tree, tr, rows.len());
+            rows.push(row);
+            grid_rows.push(grid_row);
+        }
         for &node in between.last().into_iter().flatten() {
             self.loose_bookmarks(tree, node);
         }
@@ -456,19 +466,21 @@ impl Builder<'_> {
 }
 
 /// Word adds the widest border above each row, and below the last, to its
-/// height.
+/// height; to a part continued from the page before, the one drawn there.
 fn border_heights(rows: &mut [Row], edges: &Edges, columns: usize) {
-    let widest = |line: usize| {
+    fn widest(columns: usize, edge: impl Fn(usize) -> Option<Border>) -> f64 {
         (0..columns)
-            .filter_map(|column| edges.horizontal(line, column))
+            .filter_map(edge)
             .map(|border| border.width)
             .fold(0.0, f64::max)
-    };
+    }
+    let line = |line| widest(columns, |column| edges.horizontal(line, column));
     let count = rows.len();
     for (index, row) in rows.iter_mut().enumerate() {
-        row.border_top = widest(index);
+        row.border_top = line(index);
+        row.border_cut = widest(columns, |column| edges.cut(index, column, true));
         if index + 1 == count {
-            row.border_bottom = widest(count);
+            row.border_bottom = line(count);
         }
     }
 }
@@ -492,10 +504,72 @@ pub(super) fn margins(tree: &XmlTree, mar: Option<NodeId>) -> [Option<f64>; 4] {
     out
 }
 
+/// The rows of `tbl` the final text keeps.
+fn rows(tree: &XmlTree, tbl: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+    w_children(tree, tbl, "tr").filter(|&tr| !row_deleted(tree, tr))
+}
+
+fn cells(tree: &XmlTree, tr: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+    w_children(tree, tr, "tc").filter(|&tc| !cell_deleted(tree, tc))
+}
+
+/// A tracked deletion of the row, or of every cell in it.
+pub(crate) fn row_deleted(tree: &XmlTree, tr: NodeId) -> bool {
+    marked(tree, tr, "trPr", "del")
+        || (w_child(tree, tr, "tc").is_some() && cells(tree, tr).next().is_none())
+}
+
+pub(super) fn cell_deleted(tree: &XmlTree, tc: NodeId) -> bool {
+    marked(tree, tc, "tcPr", "cellDel")
+}
+
+fn marked(tree: &XmlTree, node: NodeId, properties: &str, mark: &str) -> bool {
+    w_child(tree, node, properties).is_some_and(|p| w_child(tree, p, mark).is_some())
+}
+
+/// The grid columns deleted cells cover and no kept cell does.
+fn deleted_columns(tree: &XmlTree, tbl: NodeId) -> Vec<bool> {
+    let mut deleted = vec![false; MAX_GRID_COLUMNS];
+    let mut kept = [false; MAX_GRID_COLUMNS];
+    for tr in w_children(tree, tbl, "tr").filter(|&tr| !marked(tree, tr, "trPr", "del")) {
+        let mut column = grid_before(tree, tr);
+        for tc in w_children(tree, tr, "tc") {
+            let end = (column + grid_span(tree, tc)).min(MAX_GRID_COLUMNS);
+            let covered = if cell_deleted(tree, tc) {
+                &mut deleted[..]
+            } else {
+                &mut kept[..]
+            };
+            covered[column.min(end)..end].fill(true);
+            column = end;
+        }
+    }
+    for (deleted, kept) in deleted.iter_mut().zip(kept) {
+        *deleted &= !kept;
+    }
+    deleted
+}
+
+fn grid_before(tree: &XmlTree, tr: NodeId) -> usize {
+    w_child(tree, tr, "trPr")
+        .and_then(|pr| w_child(tree, pr, "gridBefore"))
+        .and_then(|g| w_attr(tree, g, "val"))
+        .and_then(|v| v.parse::<usize>().ok())
+        .map_or(0, |before| before.min(MAX_GRID_COLUMNS - 1))
+}
+
+fn grid_span(tree: &XmlTree, tc: NodeId) -> usize {
+    w_child(tree, tc, "tcPr")
+        .and_then(|pr| w_child(tree, pr, "gridSpan"))
+        .and_then(|s| w_attr(tree, s, "val"))
+        .and_then(|v| v.parse::<usize>().ok())
+        .map_or(1, |span| span.clamp(1, MAX_GRID_COLUMNS))
+}
+
 /// The count of `tbl`'s leading rows marked `w:tblHeader`, which Word
 /// repeats on each page and gives the first row's look.
 pub(crate) fn header_rows(tree: &XmlTree, tbl: NodeId) -> usize {
-    w_children(tree, tbl, "tr")
+    rows(tree, tbl)
         .take_while(|&tr| {
             w_child(tree, tr, "trPr")
                 .and_then(|pr| w_child(tree, pr, "tblHeader"))

@@ -492,7 +492,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             "p" => self.paragraph(tree, node),
             "r" => self.run(tree, node),
             "tbl" => self.table(tree, node),
-            "tr" => {
+            "tr" if !model::row_deleted(tree, node) => {
                 if let Some(table) = self.tables.last_mut() {
                     table.rows += 1;
                     table.ctx.parts =
