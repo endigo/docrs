@@ -6,6 +6,7 @@ work=$root/target/pdf-oracle/checks
 mkdir -p "$work"
 python3 -I "$root/tools/pdf/checks/test_compare.py"
 python3 -I "$root/tools/pdf/checks/test_environment.py"
+python3 -I "$root/tools/pdf/checks/test_linecompare.py"
 
 swiftc -O "$root/tools/pdf/pdflines.swift" -o "$work/pdflines"
 swiftc -O "$root/tools/pdf/checks/tight.swift" -o "$work/tight"
