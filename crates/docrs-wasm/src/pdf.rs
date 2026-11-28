@@ -3,7 +3,7 @@
 
 use docrs::layout::FontSet;
 use docrs::pdf::{PdfLimits, PdfOptions};
-use docrs::{Document, Error, ErrorDetails};
+use docrs::{Document, Error};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -161,34 +161,19 @@ pub struct UsedFont {
     pub italic: bool,
 }
 
-/// The families and styles `document` needs font programs for.
-// Until `pdf::used_fonts` lands (#64), read off the refusal of a PDF drawn
-// without fonts: a full layout, and `pdf_not_yet_drawn` wherever `toPdf`
-// refuses so. A refusal without its details is an error, never "no fonts".
-pub fn used_fonts(document: &Document, limits: PdfLimits) -> Result<Vec<UsedFont>, Error> {
-    let mut options = PdfOptions::default();
-    options.limits = limits;
-    match docrs::pdf::render(document, &options) {
-        Ok(_) => Ok(Vec::new()),
-        Err(err) if err.reason() == "pdf_font_program_missing" => {
-            let details: &ErrorDetails = err.details().ok_or_else(|| {
-                Error::internal(
-                    "used_fonts_unlisted",
-                    "pdf_font_program_missing came without the missing fonts",
-                )
-            })?;
-            Ok(details
-                .missing_fonts
-                .iter()
-                .map(|font| UsedFont {
-                    family: font.family.clone(),
-                    bold: font.bold,
-                    italic: font.italic,
-                })
-                .collect())
-        }
-        Err(err) => Err(err),
-    }
+/// The families and styles `document` needs font programs for, sorted.
+pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>, Error> {
+    let mut needed: Vec<UsedFont> = docrs::pdf::used_fonts(document)?
+        .into_iter()
+        .filter(|used| !used.embedded && !used.optional)
+        .map(|used| UsedFont {
+            family: used.family,
+            bold: used.bold,
+            italic: used.italic,
+        })
+        .collect();
+    needed.sort_by(|a, b| (&a.family, a.bold, a.italic).cmp(&(&b.family, b.bold, b.italic)));
+    Ok(needed)
 }
 
 /// Options of `usedFonts` for a `.docx`.
@@ -205,7 +190,7 @@ fn docx_fonts(docx: Vec<u8>, options: &DocxOptions) -> Result<Vec<UsedFont>, Err
     check_sizes(&limits, &input, 0, docx.len() as u64, 0)?;
     let (document, _) = open_reference(Some(&docx), options.strict_package, &limits)?;
     drop(docx);
-    used_fonts(&document, input.pdf)
+    used_fonts(&document)
 }
 
 /// The families and styles converting `source` would draw with no font
@@ -216,9 +201,8 @@ pub fn source_fonts(
     mut options: Options,
     now: docrs::clock::Timestamp,
 ) -> Result<Vec<UsedFont>, Error> {
-    let (_, input) = profile(options.limits.as_deref())?;
     let built = build(source, format, &mut options, now)?;
-    used_fonts(&built.document, input.pdf)
+    used_fonts(&built.document)
 }
 
 pub fn pdf_to_js(pdf: Pdf, result: &js_sys::Object) {
@@ -423,7 +407,7 @@ pub(crate) mod tests {
             ])
         );
         let document = Document::open_bytes(&docx(), &docrs::Limits::default()).unwrap();
-        let used = used_fonts(&document, PdfLimits::default()).unwrap();
+        let used = used_fonts(&document).unwrap();
         assert_eq!(serde_json::json!(used), *missing);
         let used = source_fonts(
             SOURCE,
