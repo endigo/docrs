@@ -177,8 +177,9 @@ impl Case {
 
     /// Whether Word may write `text` otherwise than [`Case::apply`] does: a
     /// character whose other case is several (`ß`), a word starting with
-    /// punctuation or a digit, or, for `Caps`, a lower-case letter after
-    /// either inside a word (`well-known`).
+    /// punctuation or a digit, for `Caps`, a lower-case letter after
+    /// either inside a word (`well-known`), or, for `Caps` and `FirstCap`,
+    /// a capital after a word's first letter, which Word may lower.
     fn uncertain(self, text: &str) -> bool {
         let several = |ch: char| match self {
             Case::AsIs => false,
@@ -190,7 +191,11 @@ impl Case {
             Case::Upper | Case::Lower => text.chars().any(several),
             Case::FirstCap | Case::Caps => {
                 let words = if self == Case::Caps { usize::MAX } else { 1 };
-                text.split_whitespace().take(words).any(|word| {
+                let later_capital = |word: &str| {
+                    let letters = word.chars().skip_while(|ch| !ch.is_alphabetic());
+                    letters.skip(1).any(char::is_uppercase)
+                };
+                let odd_word = text.split_whitespace().take(words).any(|word| {
                     let mut chars = word.chars();
                     let Some(first) = chars.next() else {
                         return false;
@@ -205,7 +210,8 @@ impl Case {
                                 let after = std::mem::replace(&mut previous, ch);
                                 !after.is_alphabetic() && ch.is_lowercase()
                             })
-                })
+                });
+                odd_word || text.split_whitespace().any(later_capital)
             }
         }
     }
