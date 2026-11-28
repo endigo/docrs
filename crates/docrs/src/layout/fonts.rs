@@ -700,7 +700,8 @@ impl Face {
 /// (1331/2048 em), for a face whose OS/2 table gives none.
 const SCRIPT_SIZE: f64 = 1331.0 / 2048.0;
 
-/// Arial's superscript and subscript offsets, for a face without its own.
+/// Arial's superscript and subscript offsets, for a face without its own and
+/// the bundled metrics.
 const SCRIPT_OFFSETS: [f64; 2] = [977.0 / 2048.0, 283.0 / 2048.0];
 
 /// Faces read from one collection; the rest are left unread.
