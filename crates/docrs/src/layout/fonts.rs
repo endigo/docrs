@@ -1135,6 +1135,14 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
         let line_gap = f64::from(le16(at + 6)? as i16);
         let average_width = f64::from(le16(at + 8)?).max(1.0);
         at += 10;
+        // The table's gap for the one-em Helvetica is Word's measured one,
+        // which `hhea` does not give. Other one-em faces' (Consolas, say)
+        // are `hhea`'s own.
+        let hhea_gap = if family == "Helvetica" && ascender + descender == units_per_em {
+            0.0
+        } else {
+            line_gap
+        };
         let mut widths = Vec::with_capacity(codepoints.len());
         for _ in 0..codepoints.len() {
             widths.push(le16(at)?);
@@ -1160,7 +1168,7 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
             ascender,
             descender,
             line_gap,
-            hhea_ascent: ascender + line_gap,
+            hhea_ascent: ascender + hhea_gap,
             average_width,
             // The table has no OS/2 script metrics; every measured Microsoft font's
             // size is this.
@@ -2531,6 +2539,20 @@ mod font_set {
         assert_eq!(file.offset(), 20 + regular.len());
         let regular_face = book.face("Brand", false, false, FontKind::Sans);
         assert_eq!(regular_face.file().unwrap().offset(), 20);
+    }
+
+    #[test]
+    fn only_the_bundled_helvetica_leaves_its_gap_out_of_the_hhea_ascent() {
+        let mut left_out = 0;
+        for face in builtin() {
+            if face.hhea_ascent() == face.ascent() {
+                continue;
+            }
+            assert_eq!(face.family, "Helvetica");
+            assert_eq!(face.hhea_ascent(), face.ascender());
+            left_out += 1;
+        }
+        assert_eq!(left_out, 4);
     }
 
     #[test]

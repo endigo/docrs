@@ -894,6 +894,15 @@ fn super_and_subscript_shift_within_half_a_point_of_word_s() {
 }
 
 #[test]
+fn a_bundled_helvetica_script_leaves_word_s_line_gap_out_of_its_room() {
+    let runs = runs(&script_groups(&[("Helvetica", 10)]));
+    let group = script_group(&runs, "Helvetica", 10);
+    // Word 16.115.2 raises it 2.40 pt and lowers it 0.96 pt (0.24 pt grid).
+    assert_eq!(look(group, "sup").rise, 2.5);
+    assert_eq!(look(group, "sub").rise, -1.0);
+}
+
+#[test]
 fn a_position_shifts_and_a_script_shrinks_in_every_font() {
     let runs = runs(&script_fixture());
     for font in SCRIPT_FONTS {
