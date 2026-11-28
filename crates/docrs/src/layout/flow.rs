@@ -726,6 +726,22 @@ impl Breaker<'_> {
     }
 }
 
+/// Word for Mac 16.115 holds a cell paragraph's last line as tall as its
+/// mark even beside smaller text, the difference below the baseline (the
+/// corpus's cell of inline code alone).
+fn hold_mark(line: &mut Line, para: &Para, metrics: &[Metric]) {
+    let multiple = match para.line {
+        LineSpacing::Exact(_) => return,
+        LineSpacing::Multiple(multiple) => multiple,
+        LineSpacing::AtLeast(_) => 1.0,
+    };
+    let mark = metric(metrics, para.mark).height;
+    let short = (mark * multiple - line.height).max(0.0);
+    line.height += short;
+    line.below += short;
+    line.fit = line.fit.max(mark);
+}
+
 /// Break `para` into lines `width` points wide.
 pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f64) -> Vec<Line> {
     let extra = match para.line {
@@ -971,7 +987,10 @@ fn cell_layout<'m>(
                     offset: y,
                     row_end: false,
                 });
-                let para_lines = lines(para, metrics, width, default_tab);
+                let mut para_lines = lines(para, metrics, width, default_tab);
+                if let Some(last) = para_lines.last_mut().filter(|_| cell) {
+                    hold_mark(last, para, metrics);
+                }
                 let count = para_lines.len();
                 out.work += (para.pieces.len() + count) as u64;
                 let mut above = y;
