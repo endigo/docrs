@@ -1337,7 +1337,7 @@ fn contents_fields_are_drawn_and_mirrored_indents_are_ignored() {
         [("mirrored indents", 2)]
     );
     // One whose entries hold their numbers as text keeps them; one without
-    // numbers (`\n`) is drawn as it is.
+    // numbers (`\n`, or the converter's placeholder) is drawn as it is.
     let plain = |instruction: &str, entry: &str| {
         report(&docx(
             &para(
@@ -1362,6 +1362,10 @@ fn contents_fields_are_drawn_and_mirrored_indents_are_ignored() {
     assert_eq!(subjects(&unnumbered, "pdf_field_cached"), []);
     let numbered = plain(r#" TOC \o "1-3" \n "#, "Intro 2");
     assert_eq!(subjects(&numbered, "pdf_field_cached"), [("TOC", 1)]);
+    let placeholder = plain(r#" TOC \o "1-3" "#, "No headings to list.");
+    assert_eq!(subjects(&placeholder, "pdf_field_cached"), []);
+    let roman = plain(r#" TOC \o "1-3" "#, "Preface</w:t><w:tab/><w:t>iv");
+    assert_eq!(subjects(&roman, "pdf_field_cached"), [("TOC", 1)]);
 }
 
 #[test]

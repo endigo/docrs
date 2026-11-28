@@ -195,7 +195,7 @@ struct Field {
     toc: Option<bool>,
 }
 
-/// A paragraph of a contents' result: whether it has text, a digit, and a
+/// A paragraph of a contents' result: whether it has text, a digit, a tab, a
 /// page reference field, and whether its contents has `\n`.
 #[derive(Default)]
 struct TocEntry {
@@ -203,6 +203,7 @@ struct TocEntry {
     unnumbered: bool,
     text: bool,
     digit: bool,
+    tab: bool,
     page_ref: bool,
     /// The text so far ends in a digit, no tab after it.
     ends_in_digit: bool,
@@ -503,6 +504,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             "tab" if parent == Some("r") => {
                 self.note_once(NOT_YET_DRAWN, "tab");
                 self.toc_entry.ends_in_digit = false;
+                self.toc_entry.tab = true;
             }
             "ptab" => self.note_once(NOT_YET_DRAWN, "positional tab"),
             "br" if matches!(w_attr(tree, node, "type"), Some("page" | "column")) => {
@@ -756,11 +758,12 @@ impl<'s, 'd> Scan<'s, 'd> {
 
     /// A contents entry whose number is not a page reference field, or
     /// that has a number as text before one, shows its saved number. One
-    /// without a number (`\n`, no digit) is drawn as it is.
+    /// without a number (no digit, and no tab or `\n`) is drawn as it is.
     fn toc_entry_end(&mut self) {
         let entry = std::mem::take(&mut self.toc_entry);
         let saved = !entry.page_ref || entry.number_before_ref;
-        if entry.in_toc && entry.text && saved && !(entry.unnumbered && !entry.digit) {
+        let numbered = entry.digit || (entry.tab && !entry.unnumbered);
+        if entry.in_toc && entry.text && saved && numbered {
             self.note(FIELD, "TOC");
         }
     }
