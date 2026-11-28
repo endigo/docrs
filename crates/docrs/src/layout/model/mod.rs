@@ -469,9 +469,12 @@ pub struct Table {
     /// Grid line x positions from the table's left edge: one more than
     /// its columns.
     pub grid: Vec<f64>,
-    /// `w:tblInd`; before Word 2013 less the first cell's left margin, so
-    /// that its text lines up with the body's.
+    /// `w:tblInd`; before Word 2013 less the first cell's left margin and
+    /// `shift`, so that its text lines up with the body's.
     pub indent: f64,
+    /// Half the left border. Word centres a vertical border on its grid
+    /// line, drawn here to the right of ours, so cell text sits this far in.
+    pub shift: f64,
     pub align: TableAlign,
     pub edges: Edges,
 }
@@ -485,8 +488,8 @@ impl Table {
     pub fn left(&self, room: f64) -> f64 {
         match self.align {
             TableAlign::Left => self.indent,
-            TableAlign::Center => (room - self.width()) / 2.0,
-            TableAlign::Right => room - self.width(),
+            TableAlign::Center => (room - self.width()) / 2.0 - self.shift,
+            TableAlign::Right => room - self.width() - self.shift,
         }
     }
 

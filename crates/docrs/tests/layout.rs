@@ -1206,12 +1206,13 @@ fn a_nested_table_splits_with_the_cell_holding_it() {
     }
     // The nested row's second part starts at the top of the outer cell's.
     assert_eq!((nested[1].y, outer[1].y), (72.0, 72.0));
-    // No style sets cell margins: the text starts at the cell's edge, or
-    // clear of its half of a 0.5-point border there.
+    // No style sets cell margins: the text starts clear of half its
+    // 0.5-point border, itself half a border past the line we draw (Word for
+    // Mac 16.115, on its 0.24-point grid: 73.2, 183.36 and 306.48).
     let x = |text: &str| text_lines(&records).find(|l| l.text == text).unwrap().x;
     assert_eq!(
         (x("Inner 8"), x("Side 1"), x("Outer cell")),
-        (72.25, 182.25, 306.0)
+        (72.75, 182.75, 306.25)
     );
 }
 
@@ -1853,10 +1854,11 @@ fn spans_and_merges_draw_no_inner_edges_and_tables_sit_where_aligned() {
         .map(|row| hex(row.cells[0].fill))
         .collect();
     assert_eq!(fills, vec![Some("FFC000".to_string()); 3]);
-    assert_eq!(rows[5].x, 72.0 + (468.0 - 200.0) / 2.0, "centred");
+    // Word centres the table's 1-point border on 206 and draws it from 205.44.
+    assert_eq!(rows[5].x, 72.0 + (468.0 - 200.0) / 2.0 - 0.5, "centred");
     assert_eq!(rows[6].x, 144.0, "indented an inch");
     let text = text_lines(&records).find(|l| l.text == "Indented").unwrap();
-    assert_eq!(text.x, 144.0 + 5.4);
+    assert_eq!(text.x, 144.0 + 0.5 + 5.4);
 }
 
 #[test]

@@ -570,6 +570,40 @@ fn cells_sit_on_the_grid_and_the_table_on_its_indent() {
     );
 }
 
+/// Where Word for Mac 16.115 puts a 0.5-point bordered table's left line
+/// and first cell's text, from the body's left edge.
+#[test]
+fn a_bordered_table_and_its_text_sit_where_word_puts_them() {
+    let place = |mode: &str, margin: u32, style: &str| {
+        let borders: String = ["left", "right", "insideV"]
+            .iter()
+            .map(|side| format!(r#"<w:{side} w:val="{style}" w:sz="4"/>"#))
+            .collect();
+        let body = format!(
+            r#"<w:tbl><w:tblPr><w:tblBorders>{borders}</w:tblBorders><w:tblCellMar><w:left w:w="{margin}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p/>"#
+        );
+        let settings = format!(
+            r#"<w:settings xmlns:w="{W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat></w:settings>"#
+        );
+        let model = model_with(&body, "", &settings, Vec::new());
+        let table = tables(&model)[0];
+        let left = table.left(468.0);
+        let text = left + table.shift + table.rows[0].cells[0].margins[2];
+        (
+            (left * 100.0).round() / 100.0,
+            (text * 100.0).round() / 100.0,
+        )
+    };
+    // Mode 15, 5.4-point margin: Word's line at 0, text at 5.76 (quantised).
+    assert_eq!(place("15", 108, "single"), (0.0, 5.65));
+    // Below 15 the margin as written hangs out: line -5.76, text 0.
+    assert_eq!(place("14", 108, "single"), (-5.65, 0.0));
+    // With no margin, nothing but the line hangs out: line -0.24, text 0.24.
+    assert_eq!(place("12", 0, "single"), (-0.25, 0.25));
+    // A double border takes its drawn 1.5 points.
+    assert_eq!(place("15", 0, "double"), (0.0, 1.5));
+}
+
 #[test]
 fn an_equation_after_a_page_field_keeps_its_pieces_when_the_field_is_shown() {
     use crate::layout::fields::{Context, Number, NumberFormat, Values, show};
