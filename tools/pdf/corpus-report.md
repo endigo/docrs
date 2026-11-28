@@ -37,6 +37,7 @@ The figures assume Word's own Symbol and Wingdings are supplied.
 | A word up to 0.01 pt wider than its cell stayed on the line; Word breaks it | 2 (`paragraph-style` and `reference` `nested-json`) | "Mainlan/d", "To/ta/l" | Word's "Mai/nla/nd", "T/ot/al" |
 | A cell with margins narrower than half its side border gave that half to text | 4 `builtin-table-style-only` | "Mainla/nd" | Word's "Mainl/and" |
 | Text in a table with side borders sat half a border left of Word's: Word centres a border on its grid line, we draw it to the right of ours | 8 (`builtin-table-style-only`, `direct-formatted-table`) | left edges up to 0.36 pt off | 0.11 pt |
+| Superscripts and subscripts were shifted by a fixed share of the size; Word takes the font's OS/2 offset, no further than its ascent or descent | 21 documents had a superscript over 0.6 pt off (`paragraph-style`, `reference`, `sans-teal`, `serif-navy`, `us-letter` among them) | up to 2.3 pt, the script only | 200 of Word's 210 scripts matched (the rest in `rtl-arabic`), each within 0.6 pt; superscript median 0.50 → 0.10 pt |
 
 The 2.3 pt reported for a cell of `us-letter.showcase-md` ("tables done") was the comparison, not the layout: PDFKit reads the two cells as one line and reported the other cell's baseline for each PDF. Both baselines are within 0.1 pt of Word's.
 
@@ -51,8 +52,7 @@ Outside these, `memo-md`, `nested-json` and PDF-fixture cases have every matched
 | 1 | Equations are one line of text | 21 `showcase-md` | most of their unmatched lines; rasterdiff max about 0.8 | the beta's approximation |
 | 2 | Right-to-left and Arabic text | 4 `rtl-arabic` | lines and left edges differ throughout | English only in v1 |
 | 3 | A line break in compatibility mode 11 differs: "sits" after a 432 pt picture fits the line here, Word moves it on | 1 (`compat-word2003-legacy.showcase-md`) | the lines after it, 2.6 pt | one line in one document: the mode and five legacy flags differ from `compat-word2007`, which agrees |
-| 4 | Superscripts and footnote markers sit higher than Word's | 15 (`paragraph-style`, `reference`, `sans-teal`, `serif-navy`, `us-letter`) | 1.3–2.4 pt, the marker only | not in the table's Δ, which takes each line's main baseline |
-| 5 | PDFKit shows a hairline where two rows' fills abut inside a filled vertically merged cell (Word's PDF shows none) | seen in `builtin-table-style-only.nested-json` | cosmetic, antialiasing | the fills abut exactly |
+| 4 | PDFKit shows a hairline where two rows' fills abut inside a filled vertically merged cell (Word's PDF shows none) | seen in `builtin-table-style-only.nested-json` | cosmetic, antialiasing | the fills abut exactly |
 
 Unmeasured: whether small text under a larger paragraph mark holds the mark's height outside table cells. No body or footnote paragraph of the corpus has one, and its one-paragraph headers that do end too far above the body to show it. `builtin-table-style-only.showcase-md`'s same-break count is lower than its lines: PDFKit reads four rows of the narrow table cell by cell where it reads Word's as one line.
 
