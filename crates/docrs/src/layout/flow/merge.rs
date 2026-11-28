@@ -2,10 +2,14 @@
 //! covers. The first of them holds at least its first line, and only the
 //! last grows to hold the rest (Word for Mac 16.115, `table-merged-nested`
 //! and `banded-table-style`).
+//!
+//! The rows are laid out from the unbroken table, so a row split over
+//! pages must end no higher against its merged lines than it does whole,
+//! or the next row's merged lines are drawn over them.
 
 use std::collections::{BTreeMap, VecDeque};
 
-use super::{CellLayout, CellLine, CellPart, Drawn, EPSILON, ParaOffset, Table};
+use super::{CellLayout, CellLine, CellPart, Drawn, EPSILON, Item, ParaOffset, Table};
 use crate::layout::model::Cell;
 
 /// The merges open at a table's next row, rows taken top down.
@@ -19,9 +23,10 @@ pub(super) struct Merges<'m> {
 
 /// What is left of a merge's content, its offsets from the content's top.
 struct Merge<'m> {
-    /// The content's top from the table's first row, and the bottom its
-    /// last row must reach.
+    /// The content's top from the table's first row, its height, and the
+    /// bottom its last row must reach.
     at: f64,
+    content: f64,
     bottom: f64,
     lines: VecDeque<CellLine>,
     paras: VecDeque<ParaOffset>,
@@ -36,6 +41,21 @@ fn cell_at(table: &Table, row: usize, column: usize) -> Option<&Cell> {
 
 fn continues(table: &Table, row: usize, column: usize) -> bool {
     cell_at(table, row + 1, column).is_some_and(|cell| cell.vmerge == 2)
+}
+
+/// `limit` moved down to the end of any nested row begun above it: such a
+/// row stays whole, with all it holds, in the row its top is in, and splits
+/// over pages there.
+fn past_nested_rows(drawn: &VecDeque<Drawn<'_>>, mut limit: f64) -> f64 {
+    for drawn in drawn {
+        if drawn.offset >= limit - EPSILON {
+            break;
+        }
+        if let Item::Row(.., slice) = &drawn.item {
+            limit = limit.max(drawn.offset + slice.height);
+        }
+    }
+    limit
 }
 
 /// Move out the items above `limit`.
@@ -66,6 +86,7 @@ impl<'m> Merges<'m> {
         layout.paras.sort_by(|a, b| a.offset.total_cmp(&b.offset));
         let merge = Merge {
             at,
+            content: layout.content,
             bottom: at + layout.content + cell.margins[1],
             lines: std::mem::take(&mut layout.lines).into(),
             paras: std::mem::take(&mut layout.paras).into(),
@@ -88,8 +109,8 @@ impl<'m> Merges<'m> {
     }
 
     /// Give `row`'s cells the merged content starting above the next row's,
-    /// all of it in a merge's last row; and how far it reaches below the
-    /// row.
+    /// all of it in a merge's last row; and how far its lines and nested
+    /// rows reach below the row.
     pub(super) fn share(
         &mut self,
         table: &Table,
@@ -110,28 +131,38 @@ impl<'m> Merges<'m> {
                 }
                 _ => f64::INFINITY,
             };
+            let limit = past_nested_rows(&merge.drawn, limit);
             let by = merge.at - self.top - part.top;
             let layout = &mut part.layout;
+            // The whole row's bottom, from the content's top.
+            let end = height - part.top - cell.margins[1] - table.rows[row].border_bottom;
             for line in take(&mut merge.lines, limit, |line| line.offset) {
                 let line = line.shifted(by);
-                // A line may hang into the next row: the content only
-                // has to hold its top, so a split row does not grow by it.
-                layout.content = layout.content.max(line.offset + 2.0 * EPSILON);
+                // A line may hang into the next row: a split row holds its
+                // top and does not grow by what hangs.
+                let held = (line.offset + line.height).min(end);
+                layout.content = layout.content.max(held).max(line.offset + 2.0 * EPSILON);
                 overhang = overhang.max(part.top + line.offset + line.height - height);
                 layout.lines.push(line);
+            }
+            for drawn in take(&mut merge.drawn, limit, |drawn| drawn.offset) {
+                let offset = drawn.offset + by;
+                if let Item::Row(.., slice) = &drawn.item {
+                    // A nested row is cut at its cell's content.
+                    layout.content = layout.content.max(offset + slice.height);
+                    overhang = overhang.max(part.top + offset + slice.height - height);
+                }
+                layout.drawn.push(Drawn { offset, ..drawn });
+            }
+            // The last row holds the content's end too: the space below its
+            // last line.
+            if last {
+                layout.content = layout.content.max(by + merge.content);
             }
             layout.paras.extend(
                 take(&mut merge.paras, limit, |para| para.offset)
                     .into_iter()
                     .map(|para| para.shifted(by)),
-            );
-            layout.drawn.extend(
-                take(&mut merge.drawn, limit, |drawn| drawn.offset)
-                    .into_iter()
-                    .map(|drawn| Drawn {
-                        offset: drawn.offset + by,
-                        ..drawn
-                    }),
             );
             layout.lines.sort_by(|a, b| a.offset.total_cmp(&b.offset));
             layout.drawn.sort_by(|a, b| a.offset.total_cmp(&b.offset));

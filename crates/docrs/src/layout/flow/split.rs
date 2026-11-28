@@ -131,9 +131,12 @@ impl<'a, 'm> Rest<'a, 'm> {
         cut.map_or(self.part.layout.content, |k| self.part.layout.lines[k].cut)
     }
 
-    /// A later page's part holding all that is left.
+    /// A later page's part holding all that is left: at least the next
+    /// line, which a merged cell's content need not reach the bottom of.
     fn height(&self, cell: &Cell) -> f64 {
-        self.top(false) + self.part.layout.content - self.start + cell.margins[1]
+        let next = self.part.layout.lines.get(self.line);
+        let bottom = next.map_or(0.0, |line| line.offset + line.height);
+        self.top(false) + self.part.layout.content.max(bottom) - self.start + cell.margins[1]
     }
 
     /// Paragraphs above `end`, in document order.
