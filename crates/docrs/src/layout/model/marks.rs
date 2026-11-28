@@ -17,6 +17,10 @@ pub(crate) struct TableMarks {
     pub(crate) diagonal: bool,
     /// Cell or table shading in a pattern, drawn as its fill.
     pub(crate) patterned: bool,
+    /// Paragraph shading or a paragraph border in a conditional format
+    /// other than the first row's, which the preflight's scan does not
+    /// place; not drawn.
+    pub(crate) boxed_paragraph: bool,
     pub(crate) floating: bool,
     pub(crate) bidi: bool,
 }
@@ -52,6 +56,7 @@ impl TableMarks {
             approximated: self.approximated || other.approximated,
             diagonal: self.diagonal || other.diagonal,
             patterned: self.patterned || other.patterned,
+            boxed_paragraph: self.boxed_paragraph || other.boxed_paragraph,
             floating: self.floating || other.floating,
             bidi: self.bidi || other.bidi,
         }
