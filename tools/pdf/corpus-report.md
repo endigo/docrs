@@ -19,28 +19,31 @@ The 93 cases of the `pr-proof` branch's `corpus/` (84 conversions of `tools/pdf/
 - Documents: 93; with Word's page count: 93
 - Word's lines: 5251; on Word's page: 5065; with the same break: 4848
 - Documents with every line on Word's page: 70
-- Documents with no matched baseline over 0.5 pt off: 42
+- Documents with no matched baseline over 0.5 pt off: 51
 
 ## Fixed in this pass
 
 | Cause | Cases | Before | After |
 | -- | -- | -- | -- |
-| A supplied Helvetica took its one-em `hhea`, not the 1.2007 em Word lays out | 4 | lines up to 129.5 pt off | 1.5 pt |
-| `--strict` refused the converter's "No headings to list." contents as `pdf_field_cached` | 21 | 44 strict refusals | 24 |
+| A supplied Helvetica took its one-em `hhea`, not the 1.2007 em Word lays out | 4 (`sans-teal`) | lines up to 129.5 pt off | 1.5 pt |
+| `--strict` refused the converter's "No headings to list." contents as `pdf_field_cached` | 21 (`nested-json`) | 44 strict refusals | 24 |
 | Symbol and Wingdings bullets extracted as private-use characters | every case with a bulleted list | U+F0B7, U+F0A7 | "•", "▪" |
+| A cell of inline code alone was shorter than Word's: its paragraph mark did not count | 3 `showcase-md` | rows 1.7 pt short | within 0.5 pt |
+
+#83, merged during this pass, removed the table drift the first run showed (contextual spacing across cells and merged-cell row heights, 2–6 pt).
 
 ## Open, ranked by cases touched
+
+Outside these, `memo-md`, `nested-json` and PDF-fixture cases have every matched baseline within 0.9 pt.
 
 | # | Disagreement | Cases | Size | Note |
 | -- | -- | -- | -- | -- |
 | 1 | A line holding a ballot box (MS Gothic) is shorter than Word's, mostly below the baseline | 42 have such lines (`core-html`, `showcase-md`) | the lines after drift 0.5–2.4 pt; no `core-html` line outside `rtl-arabic` changes page | needs a Word measurement over sizes and fonts; one sample per template does not fix the rule |
 | 2 | Equations are one line of text | 21 `showcase-md` | most of their unmatched lines; rasterdiff max about 0.8 | the beta's approximation |
-| 3 | With contextual spacing, Word drops the space before in every cell of a row but the first | 12 (`banded-table-style`, `landscape-a4`, `multi-section-portrait-then-landscape`) | 2 pt in those cells, up to 5.9 pt in `nested-json` | row heights need a Word probe: one header row with a merge continuation keeps 2 pt that the plain form of the rule would remove |
-| 4 | Right-to-left and Arabic text | 4 `rtl-arabic` | lines and left edges differ throughout | English only in v1 |
-| 5 | A word broken inside a narrow cell keeps one more letter ("Mainla/nd", Word "Mainl/and") | 2 (`builtin-table-style-only.nested-json`, `paragraph-style.nested-json`) | those cells | |
-| 6 | Header rows of a table are about 0.5 pt shorter each | 1 (`reference.nested-json`) | 2 pt by the fourth row | |
-| 7 | A line break in compatibility mode 11 differs | 1 (`compat-word2003-legacy.showcase-md`) | the lines after it, 2.6 pt | known from the pictures work |
-| 8 | Viewers show a hairline where two rows' fills abut, inside a filled vertically merged cell (Word shows none) | seen in `builtin-table-style-only.nested-json` | cosmetic, antialiasing | the fills abut exactly |
+| 3 | Right-to-left and Arabic text | 4 `rtl-arabic` | lines and left edges differ throughout | English only in v1 |
+| 4 | A word broken inside a narrow cell breaks one letter later ("Mainla/nd", Word "Mainl/and") | 3 (`builtin-table-style-only`, `paragraph-style` and `reference` `nested-json`) | those cells | |
+| 5 | A line break in compatibility mode 11 differs | 1 (`compat-word2003-legacy.showcase-md`) | the lines after it, 2.6 pt | known from the pictures work |
+| 6 | PDFKit shows a hairline where two rows' fills abut inside a filled vertically merged cell (Word's PDF shows none) | seen in `builtin-table-style-only.nested-json` | cosmetic, antialiasing | the fills abut exactly |
 
 ## Readers
 
@@ -59,21 +62,21 @@ Notes: all-capitals formatting extracts as written ("Table of Contents"; Word's 
 
 | Case | Exit | Strict | Warnings (strict refusal codes) | Pages ours/Word | Lines on Word's page | Same break | Worst baseline Δ | Worst left Δ | Rasterdiff p50/max |
 | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-| banded-table-style.core-html | 0 | 0 |  | 2/2 | 33/33 | 33/33 | 1.38 | 0.11 | 0.10/0.18 |
-| banded-table-style.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 2.03 | 0.11 | 0.04/0.07 |
-| banded-table-style.nested-json | 0 | 0 |  | 2/2 | 77/77 | 77/77 | 5.91 | 0.11 | 0.06/0.10 |
-| banded-table-style.showcase-md | 0 | 3 | equation_linearized | 6/6 | 110/118 | 106/118 | 1.99 | 0.11 | 0.15/0.83 |
+| banded-table-style.core-html | 0 | 0 |  | 2/2 | 33/33 | 33/33 | 0.84 | 0.11 | 0.09/0.17 |
+| banded-table-style.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 0.18 | 0.11 | 0.03/0.04 |
+| banded-table-style.nested-json | 0 | 0 |  | 2/2 | 77/77 | 77/77 | 0.19 | 0.11 | 0.01/0.02 |
+| banded-table-style.showcase-md | 0 | 3 | equation_linearized | 6/6 | 110/118 | 106/118 | 0.84 | 0.11 | 0.15/0.83 |
 | builtin-table-style-only.core-html | 0 | 0 |  | 2/2 | 33/33 | 25/33 | 0.80 | 0.55 | 0.11/0.20 |
 | builtin-table-style-only.memo-md | 0 | 0 |  | 2/2 | 21/21 | 21/21 | 0.20 | 0.48 | 0.05/0.09 |
 | builtin-table-style-only.nested-json | 0 | 0 |  | 2/2 | 65/65 | 36/65 | 0.13 | 32.60 | 0.04/0.07 |
 | builtin-table-style-only.showcase-md | 0 | 3 | equation_linearized | 6/6 | 106/114 | 102/114 | 0.84 | 0.61 | 0.15/0.83 |
 | compat-word2003-legacy.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 2.23 | 0.07 | 0.39/0.76 |
 | compat-word2003-legacy.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.26 | 0.00 | 0.08/0.14 |
-| compat-word2003-legacy.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 1.95 | 0.12 | 0.38/0.73 |
+| compat-word2003-legacy.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 0.28 | 0.12 | 0.10/0.16 |
 | compat-word2003-legacy.showcase-md | 0 | 3 | equation_linearized | 6/6 | 97/105 | 92/105 | 2.64 | 0.00 | 0.15/0.81 |
 | compat-word2007.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 2.23 | 0.07 | 0.39/0.75 |
 | compat-word2007.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.26 | 0.00 | 0.05/0.08 |
-| compat-word2007.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 1.95 | 0.12 | 0.38/0.73 |
+| compat-word2007.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 0.28 | 0.12 | 0.09/0.16 |
 | compat-word2007.showcase-md | 0 | 3 | equation_linearized | 6/6 | 98/106 | 94/106 | 2.25 | 0.00 | 0.15/0.81 |
 | cover-page-sections.core-html | 0 | 0 |  | 2/2 | 29/29 | 29/29 | 0.81 | 0.12 | 0.32/0.62 |
 | cover-page-sections.memo-md | 0 | 0 |  | 2/2 | 17/17 | 17/17 | 0.19 | 0.12 | 0.05/0.09 |
@@ -87,10 +90,10 @@ Notes: all-capitals formatting extracts as written ("Table of Contents"; Word's 
 | direct-run-formatting.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.33 | 0.12 | 0.03/0.05 |
 | direct-run-formatting.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 0.18 | 0.12 | 0.08/0.14 |
 | direct-run-formatting.showcase-md | 0 | 3 | equation_linearized | 6/6 | 97/105 | 92/105 | 2.11 | 0.12 | 0.10/0.81 |
-| landscape-a4.core-html | 0 | 0 |  | 3/3 | 33/33 | 33/33 | 1.42 | 0.09 | 0.18/0.31 |
-| landscape-a4.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 1.97 | 0.06 | 0.24/0.43 |
-| landscape-a4.nested-json | 0 | 0 |  | 2/2 | 44/44 | 44/44 | 3.90 | 0.11 | 0.16/0.22 |
-| landscape-a4.showcase-md | 0 | 3 | equation_linearized | 7/7 | 105/112 | 101/112 | 1.90 | 0.06 | 0.23/0.83 |
+| landscape-a4.core-html | 0 | 0 |  | 3/3 | 33/33 | 33/33 | 0.77 | 0.09 | 0.17/0.31 |
+| landscape-a4.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 0.19 | 0.06 | 0.22/0.43 |
+| landscape-a4.nested-json | 0 | 0 |  | 2/2 | 44/44 | 44/44 | 0.13 | 0.11 | 0.12/0.22 |
+| landscape-a4.showcase-md | 0 | 3 | equation_linearized | 7/7 | 105/112 | 101/112 | 0.77 | 0.06 | 0.23/0.83 |
 | letterhead-header-footer.core-html | 0 | 0 |  | 2/2 | 32/32 | 32/32 | 0.82 | 0.10 | 0.25/0.48 |
 | letterhead-header-footer.memo-md | 0 | 0 |  | 2/2 | 20/20 | 20/20 | 0.20 | 0.06 | 0.06/0.09 |
 | letterhead-header-footer.nested-json | 0 | 0 |  | 2/2 | 51/51 | 51/51 | 0.17 | 0.10 | 0.10/0.18 |
@@ -103,10 +106,10 @@ Notes: all-capitals formatting extracts as written ("Table of Contents"; Word's 
 | localised-style-ids-de.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.19 | 0.12 | 0.05/0.09 |
 | localised-style-ids-de.nested-json | 0 | 0 |  | 2/2 | 63/63 | 63/63 | 0.13 | 0.12 | 0.06/0.10 |
 | localised-style-ids-de.showcase-md | 0 | 3 | equation_linearized | 6/6 | 99/107 | 95/107 | 0.84 | 0.12 | 0.18/0.83 |
-| multi-section-portrait-then-landscape.core-html | 0 | 0 |  | 3/3 | 33/33 | 33/33 | 1.87 | 0.11 | 0.10/0.15 |
-| multi-section-portrait-then-landscape.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 2.03 | 0.11 | 0.07/0.08 |
-| multi-section-portrait-then-landscape.nested-json | 0 | 0 |  | 2/2 | 45/45 | 45/45 | 4.02 | 0.11 | 0.14/0.19 |
-| multi-section-portrait-then-landscape.showcase-md | 0 | 3 | equation_linearized | 7/7 | 106/114 | 102/114 | 2.04 | 0.11 | 0.14/0.85 |
+| multi-section-portrait-then-landscape.core-html | 0 | 0 |  | 3/3 | 33/33 | 33/33 | 0.84 | 0.11 | 0.10/0.15 |
+| multi-section-portrait-then-landscape.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 0.18 | 0.11 | 0.06/0.08 |
+| multi-section-portrait-then-landscape.nested-json | 0 | 0 |  | 2/2 | 45/45 | 45/45 | 0.19 | 0.11 | 0.10/0.19 |
+| multi-section-portrait-then-landscape.showcase-md | 0 | 3 | equation_linearized | 7/7 | 106/114 | 102/114 | 0.83 | 0.11 | 0.14/0.85 |
 | normal-only.core-html | 0 | 0 |  | 2/2 | 27/27 | 27/27 | 2.43 | 0.12 | 0.48/0.76 |
 | normal-only.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.34 | 0.12 | 0.23/0.31 |
 | normal-only.nested-json | 0 | 0 |  | 2/2 | 68/68 | 68/68 | 0.19 | 0.12 | 0.06/0.10 |
@@ -134,7 +137,7 @@ Notes: all-capitals formatting extracts as written ("Table of Contents"; Word's 
 | pdf-toc-inter | 0 | 0 |  | 5/5 | 151/151 | 151/151 | 0.26 | 0.00 | 0.52/0.58 |
 | reference.core-html | 0 | 0 |  | 2/2 | 31/31 | 31/31 | 2.09 | 0.05 | 0.41/0.78 |
 | reference.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 0.19 | 0.05 | 0.16/0.20 |
-| reference.nested-json | 0 | 0 |  | 2/2 | 63/63 | 60/63 | 2.00 | 0.12 | 0.40/0.73 |
+| reference.nested-json | 0 | 0 |  | 2/2 | 63/63 | 60/63 | 0.20 | 0.12 | 0.11/0.15 |
 | reference.showcase-md | 0 | 3 | equation_linearized | 6/6 | 111/118 | 107/118 | 2.09 | 0.05 | 0.14/0.72 |
 | rtl-arabic.core-html | 0 | 3 | text_unsupported | 2/2 | 34/40 | 20/40 | 2.32 | 424.09 | 0.88/0.97 |
 | rtl-arabic.memo-md | 0 | 3 | text_unsupported | 2/2 | 19/22 | 8/22 | 0.11 | 408.53 | 0.80/0.82 |
