@@ -494,10 +494,10 @@ fn a_nested_table_is_drawn_in_its_cell_over_the_cells_fill() {
     assert!(position(outer_fill) < position(inner_fill));
     let lines = coloured(page, 0x4472C4);
     assert!(!lines.is_empty());
-    // The nested table is as wide as the outer cell and starts clear of its
-    // half of that cell's 1-point border, so its right line ends past it.
+    // As wide as the outer cell, the nested table gives up what that cell's
+    // borders push past its right edge.
     for shape in lines.iter().chain([&inner_fill]) {
-        assert!(shape.left >= outer_fill.left && shape.right <= outer_fill.right + 1.5);
+        assert!(shape.left >= outer_fill.left && shape.right <= outer_fill.right + 0.001);
         assert!(shape.top >= outer_fill.top && shape.bottom <= outer_fill.bottom);
     }
     let nested = records.iter().filter(|r| r.width < 200.0).count();

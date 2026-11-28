@@ -1218,7 +1218,7 @@ fn row_layout<'m>(
             layout,
             top: row.border_top + cell.margins[0],
             shift: 0.0,
-            x: x + cell.margins[2],
+            x: x + table.shift + cell.margins[2],
         });
     }
     if let Some((value, exact)) = row.height {
