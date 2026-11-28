@@ -705,3 +705,200 @@ fn the_content_cap_counts_border_bytes_as_they_are_written() {
         "stopped within a run of the cap, not at the page's close: {limit:?}"
     );
 }
+
+const MARK: &str = r#"w:id="1" w:author="A" w:date="2026-06-01T00:00:00Z""#;
+
+/// `para`, its run inside a tracked `w:{kind}`, its mark tracked with it.
+fn tracked_para(kind: &str, text: &str) -> String {
+    let t = if matches!(kind, "del") {
+        "delText"
+    } else {
+        "t"
+    };
+    format!(
+        r#"<w:p><w:pPr><w:rPr><w:{kind} {MARK}/></w:rPr></w:pPr><w:{kind} {MARK}><w:r><w:rPr><w:rFonts w:ascii="Inter" w:hAnsi="Inter"/></w:rPr><w:{t}>{text}</w:{t}></w:r></w:{kind}></w:p>"#
+    )
+}
+
+/// A row marked `w:{mark}` whose content is tracked as `w:{content}`.
+fn tracked_row(mark: &str, content: &str, texts: [&str; 2]) -> String {
+    row(
+        &format!("<w:{mark} {MARK}/>"),
+        &texts.map(|text| cell("", &tracked_para(content, text))),
+    )
+}
+
+fn plain_row(texts: &[&str]) -> String {
+    let cells: Vec<String> = texts.iter().map(|t| cell("", &para(t))).collect();
+    row("", &cells)
+}
+
+fn deleted_cell(text: &str) -> String {
+    cell(&format!("<w:cellDel {MARK}/>"), &tracked_para("del", text))
+}
+
+/// Columns of `widths` twips, every border drawn.
+fn ruled(widths: &[u32], rows: &[String]) -> String {
+    let grid: String = widths
+        .iter()
+        .map(|w| format!(r#"<w:gridCol w:w="{w}"/>"#))
+        .collect();
+    format!(
+        r#"<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/>{}</w:tblPr><w:tblGrid>{grid}</w:tblGrid>{}</w:tbl>"#,
+        all_borders("single", 8, "404040"),
+        rows.concat()
+    )
+}
+
+/// The PDF of `tracked` is the PDF of `accepted`, and preflight says the
+/// changes are flattened.
+fn assert_draws_as(tracked: &str, accepted: &str) {
+    let body = |table: &str| para("before") + table + &para("after");
+    let tracked = document(&body(tracked));
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (bytes, report) = render(&tracked, &options).unwrap();
+    let codes: Vec<&str> = report.warnings.iter().map(|w| w.code).collect();
+    assert!(!codes.is_empty(), "no revision reported");
+    assert!(
+        codes.iter().all(|code| *code == "pdf_revisions_flattened"),
+        "{codes:?}"
+    );
+    let accepted = document(&body(accepted));
+    assert_eq!(page_texts(&bytes), page_texts(&pdf(&accepted)));
+    assert!(bytes == pdf(&accepted), "drawn differently");
+}
+
+#[test]
+fn a_deleted_row_vanishes_from_the_start_middle_and_end_of_its_table() {
+    let gone = tracked_row("del", "del", ["gone", "gone too"]);
+    let kept = [plain_row(&["a", "b"]), plain_row(&["c", "d"])];
+    let accepted = ruled(&[2400, 2400], &kept);
+    for at in 0..=kept.len() {
+        let mut rows = kept.to_vec();
+        rows.insert(at, gone.clone());
+        assert_draws_as(&ruled(&[2400, 2400], &rows), &accepted);
+    }
+}
+
+#[test]
+fn a_deleted_header_row_is_not_repeated() {
+    let header = |mark: &str, text: &str| row(mark, &[cell("", &para(text))]);
+    let body: Vec<String> = (0..80).map(|n| plain_row(&[&format!("row {n}")])).collect();
+    let deleted = header(&format!("<w:tblHeader/><w:del {MARK}/>"), "old head");
+    let head = header("<w:tblHeader/>", "head");
+    let accepted = [vec![head.clone()], body.clone()].concat();
+    assert_draws_as(
+        &ruled(&[2400], &[vec![deleted, head], body].concat()),
+        &ruled(&[2400], &accepted),
+    );
+}
+
+#[test]
+fn an_inserted_row_is_kept() {
+    let rows = [
+        plain_row(&["a", "b"]),
+        tracked_row("ins", "ins", ["new", "row"]),
+    ];
+    assert_draws_as(
+        &ruled(&[2400, 2400], &rows),
+        &ruled(
+            &[2400, 2400],
+            &[plain_row(&["a", "b"]), plain_row(&["new", "row"])],
+        ),
+    );
+}
+
+#[test]
+fn a_moved_row_shows_only_where_it_moved_to() {
+    let rows = [
+        tracked_row("del", "moveFrom", ["moved", "row"]),
+        plain_row(&["a", "b"]),
+        tracked_row("ins", "moveTo", ["moved", "row"]),
+    ];
+    assert_draws_as(
+        &ruled(&[2400, 2400], &rows),
+        &ruled(
+            &[2400, 2400],
+            &[plain_row(&["a", "b"]), plain_row(&["moved", "row"])],
+        ),
+    );
+}
+
+#[test]
+fn a_deleted_column_leaves_the_grid() {
+    let rows = [
+        row(
+            "",
+            &[
+                cell("", &para("a")),
+                deleted_cell("x"),
+                cell("", &para("b")),
+            ],
+        ),
+        row(
+            "",
+            &[
+                cell("", &para("c")),
+                deleted_cell("y"),
+                cell("", &para("d")),
+            ],
+        ),
+    ];
+    assert_draws_as(
+        &ruled(&[2400, 1200, 3600], &rows),
+        &ruled(
+            &[2400, 3600],
+            &[plain_row(&["a", "b"]), plain_row(&["c", "d"])],
+        ),
+    );
+}
+
+#[test]
+fn a_deleted_cell_lets_the_rest_of_its_row_move_left() {
+    let full = plain_row(&["a", "b", "c"]);
+    let rows = [
+        full.clone(),
+        row(
+            "",
+            &[
+                cell("", &para("d")),
+                deleted_cell("x"),
+                cell("", &para("f")),
+            ],
+        ),
+    ];
+    assert_draws_as(
+        &ruled(&[2400; 3], &rows),
+        &ruled(&[2400; 3], &[full, plain_row(&["d", "f"])]),
+    );
+}
+
+#[test]
+fn a_row_of_deleted_cells_vanishes() {
+    let rows = [
+        plain_row(&["a", "b"]),
+        row("", &[deleted_cell("x"), deleted_cell("y")]),
+    ];
+    assert_draws_as(
+        &ruled(&[2400, 2400], &rows),
+        &ruled(&[2400, 2400], &[plain_row(&["a", "b"])]),
+    );
+}
+
+#[test]
+fn a_table_whose_every_row_is_deleted_vanishes_nested_or_not() {
+    let gone = ruled(
+        &[2400, 2400],
+        &[
+            tracked_row("del", "del", ["a", "b"]),
+            tracked_row("del", "del", ["c", "d"]),
+        ],
+    );
+    assert_draws_as(&gone, "");
+    let holding = |inner: &str| {
+        let content = para("outer") + inner + &para("still outer");
+        ruled(&[4800], &[row("", &[cell("", &content)])])
+    };
+    assert_draws_as(&holding(&gone), &holding(""));
+}

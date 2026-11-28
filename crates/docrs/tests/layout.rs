@@ -1204,8 +1204,11 @@ fn a_nested_table_splits_with_the_cell_holding_it() {
     ] {
         assert_eq!(page_of(&records, text), page, "{text}");
     }
-    // The nested row's second part starts at the top of the outer cell's.
-    assert_eq!((nested[1].y, outer[1].y), (72.0, 72.0));
+    // The nested row's second part starts below the outer cell's top border,
+    // and its text below its own (Word for Mac 16.115: baseline 83.28).
+    assert_eq!((nested[1].y, outer[1].y), (72.5, 72.0));
+    let line = text_lines(&records).find(|l| l.text == "Inner 8").unwrap();
+    assert_eq!(line.y, 73.0);
     // No style sets cell margins: the text starts clear of half its
     // 0.5-point border, itself half a border past the line we draw (Word for
     // Mac 16.115, on its 0.24-point grid: 73.2, 183.36 and 306.48).
@@ -1914,6 +1917,20 @@ fn a_cut_row_closes_on_its_page_and_opens_on_the_next_and_its_merge_keeps_its_fi
     }
     let top = row_parts(&records).find(|r| r.row == 0).unwrap();
     assert_eq!(horizontal_at(top, top.y)[0].2, "C00000", "the table's top");
+}
+
+#[test]
+fn a_cut_rows_top_border_takes_its_height_on_the_next_page() {
+    let records = table_fixture("seams.docx");
+    let part = row_parts(&records)
+        .find(|r| r.row == 1 && r.page == 2)
+        .unwrap();
+    let line = text_lines(&records).find(|l| l.text == "Line 9").unwrap();
+    // Word's PDF puts this baseline at 85.44: below the 3-point red border.
+    assert_eq!(line.y, part.y + 3.0);
+    assert!((line.baseline - 85.44).abs() < 0.2, "{}", line.baseline);
+    let next = row_parts(&records).find(|r| r.row == 2).unwrap();
+    assert!((next.y - (part.y + part.height)).abs() < 0.01);
 }
 
 #[test]
