@@ -37,10 +37,8 @@ in [pdf-warnings.md](pdf-warnings.md).
 The corpus is 93 documents: 21 reference templates × 4 inputs (Markdown,
 editor HTML, TipTap JSON) and 9 PDF fixtures. Each was rendered from its
 `.docx` with `docrs pdf` and compared line by line with the PDF Word for Mac
-16.115.2 saves of the same file. Measured 2026-11-29 on the code merged into
-`pdf/engine` at `fbfe0e4`; not measured again since. The changes merged after
-it (several sections, document property fields, soft and no-break hyphens)
-moved no layout snapshot.
+16.115.2 saves of the same file. Measured 2026-11-29 on `pdf/engine` at
+`9257e92`.
 
 | Measure | Result |
 | -- | -- |
@@ -49,7 +47,7 @@ moved no layout snapshot.
 | Documents with Word's page count | 93 of 93 |
 | Word's lines on Word's page | 5,065 of 5,251 |
 | Word's lines with the same break | 4,848 of 5,251, a lower bound |
-| Documents with no matched baseline over 0.5 pt off | 51 of 93 |
+| Documents with no matched baseline over 0.5 pt off | 83 of 93 |
 
 A line counts when it has a letter or digit, and breaks the same when a line
 of ours has the same letters and digits. Some lines that PDFKit, which reads
@@ -59,7 +57,9 @@ table of all 93 cases and the open disagreements, and
 [tools/pdf](../tools/pdf/README.md) the method.
 
 The figures hold with the fonts the report names, Word's own or the copies
-Word for Mac uses. A substituted font, a synthesized style or a fallback can
+Word for Mac uses, Word's Symbol and Wingdings among them: with macOS's
+versions of those two, 50 documents instead of 83 have no matched baseline
+over 0.5 pt off. A substituted font, a synthesized style or a fallback can
 break lines differently, and is reported.
 
 Underlines, borders, shading, tab leaders, tables, superscripts, equations,

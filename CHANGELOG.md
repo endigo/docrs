@@ -15,10 +15,11 @@ and the [warning codes](docs/pdf-warnings.md).
   pictures, headers, footers and page fields, footnotes and endnotes,
   equations (as a line of text), links and an outline.
 * Against Word for Mac 16.115.2 on 93 documents (measured 2026-11-29 at
-  `pdf/engine` `fbfe0e4`): all 93 render and have Word's page count, and
-  5,065 of Word's 5,251 lines are on Word's page, 4,848 with the same break.
-  `strict` passes 69 and refuses 24, by design, for equations and
-  right-to-left text.
+  `pdf/engine` `9257e92`): all 93 render and have Word's page count, 5,065
+  of Word's 5,251 lines are on Word's page, 4,848 with the same break, and 83
+  documents have no matched baseline over 0.5 pt off, with Word's Symbol and
+  Wingdings fonts supplied. `strict` passes 69 and refuses 24, by design, for
+  equations and right-to-left text.
 * Not drawn yet, and refused: among others, positional tabs, links on
   pictures and fields such as `REF` and `SEQ`.
 * Page estimates changed in many places to match Word, so contents page
