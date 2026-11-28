@@ -20,7 +20,7 @@ The figures assume Word's own Symbol and Wingdings are supplied.
 ## Agreement
 
 - Documents: 93; with Word's page count: 93
-- Word's lines: 5251; on Word's page: 5065; with the same break: 4888
+- Word's lines: 5251; on Word's page: 5065; with the same break: 4892
 - Documents with every line on Word's page: 70
 - Documents with no matched baseline over 0.5 pt off: 83
 
@@ -36,6 +36,7 @@ The figures assume Word's own Symbol and Wingdings are supplied.
 | A cell of inline code alone was shorter than Word's: its paragraph mark did not count | 3 `showcase-md` | rows 1.7 pt short | within 0.5 pt |
 | A word up to 0.01 pt wider than its cell stayed on the line; Word breaks it | 2 (`paragraph-style` and `reference` `nested-json`) | "Mainlan/d", "To/ta/l" | Word's "Mai/nla/nd", "T/ot/al" |
 | A cell with margins narrower than half its side border gave that half to text | 4 `builtin-table-style-only` | "Mainla/nd" | Word's "Mainl/and" |
+| Text in a table with side borders sat half a border left of Word's: Word centres a border on its grid line, we draw it to the right of ours | 8 (`builtin-table-style-only`, `direct-formatted-table`) | left edges up to 0.36 pt off | 0.11 pt |
 
 The 2.3 pt reported for a cell of `us-letter.showcase-md` ("tables done") was the comparison, not the layout: PDFKit reads the two cells as one line and reported the other cell's baseline for each PDF. Both baselines are within 0.1 pt of Word's.
 
@@ -51,8 +52,7 @@ Outside these, `memo-md`, `nested-json` and PDF-fixture cases have every matched
 | 2 | Right-to-left and Arabic text | 4 `rtl-arabic` | lines and left edges differ throughout | English only in v1 |
 | 3 | A line break in compatibility mode 11 differs: "sits" after a 432 pt picture fits the line here, Word moves it on | 1 (`compat-word2003-legacy.showcase-md`) | the lines after it, 2.6 pt | one line in one document: the mode and five legacy flags differ from `compat-word2007`, which agrees |
 | 4 | Superscripts and footnote markers sit higher than Word's | 15 (`paragraph-style`, `reference`, `sans-teal`, `serif-navy`, `us-letter`) | 1.3–2.4 pt, the marker only | not in the table's Δ, which takes each line's main baseline |
-| 5 | Text in a table with side borders sits left of Word's | `builtin-table-style-only`, `direct-formatted-table` | 0.2–0.4 pt | |
-| 6 | PDFKit shows a hairline where two rows' fills abut inside a filled vertically merged cell (Word's PDF shows none) | seen in `builtin-table-style-only.nested-json` | cosmetic, antialiasing | the fills abut exactly |
+| 5 | PDFKit shows a hairline where two rows' fills abut inside a filled vertically merged cell (Word's PDF shows none) | seen in `builtin-table-style-only.nested-json` | cosmetic, antialiasing | the fills abut exactly |
 
 Unmeasured: whether small text under a larger paragraph mark holds the mark's height outside table cells. No body or footnote paragraph of the corpus has one, and its one-paragraph headers that do end too far above the body to show it. `builtin-table-style-only.showcase-md`'s same-break count is lower than its lines: PDFKit reads four rows of the narrow table cell by cell where it reads Word's as one line.
 
@@ -77,10 +77,10 @@ Notes: all-capitals formatting extracts as written ("Table of Contents"; Word's 
 | banded-table-style.memo-md | 0 | 0 |  | 2/2 | 19/19 | 19/19 | 0.18 | 0.11 | 0.03/0.04 |
 | banded-table-style.nested-json | 0 | 0 |  | 2/2 | 77/77 | 77/77 | 0.19 | 0.11 | 0.01/0.02 |
 | banded-table-style.showcase-md | 0 | 3 | equation_linearized | 6/6 | 110/118 | 106/118 | 0.56 | 0.11 | 0.09/0.83 |
-| builtin-table-style-only.core-html | 0 | 0 |  | 2/2 | 33/33 | 33/33 | 0.22 | 0.30 | 0.05/0.08 |
-| builtin-table-style-only.memo-md | 0 | 0 |  | 2/2 | 21/21 | 21/21 | 0.20 | 0.30 | 0.05/0.09 |
-| builtin-table-style-only.nested-json | 0 | 0 |  | 2/2 | 65/65 | 65/65 | 0.13 | 0.35 | 0.03/0.04 |
-| builtin-table-style-only.showcase-md | 0 | 3 | equation_linearized | 6/6 | 106/114 | 98/114 | 0.56 | 0.36 | 0.11/0.83 |
+| builtin-table-style-only.core-html | 0 | 0 |  | 2/2 | 33/33 | 33/33 | 0.22 | 0.05 | 0.04/0.07 |
+| builtin-table-style-only.memo-md | 0 | 0 |  | 2/2 | 21/21 | 21/21 | 0.20 | 0.07 | 0.04/0.06 |
+| builtin-table-style-only.nested-json | 0 | 0 |  | 2/2 | 65/65 | 65/65 | 0.13 | 0.10 | 0.02/0.02 |
+| builtin-table-style-only.showcase-md | 0 | 3 | equation_linearized | 6/6 | 106/114 | 102/114 | 0.56 | 0.11 | 0.10/0.83 |
 | compat-word2003-legacy.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 0.31 | 0.07 | 0.05/0.08 |
 | compat-word2003-legacy.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.26 | 0.00 | 0.08/0.14 |
 | compat-word2003-legacy.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 0.28 | 0.12 | 0.10/0.16 |
@@ -93,10 +93,10 @@ Notes: all-capitals formatting extracts as written ("Table of Contents"; Word's 
 | cover-page-sections.memo-md | 0 | 0 |  | 2/2 | 17/17 | 17/17 | 0.19 | 0.12 | 0.05/0.09 |
 | cover-page-sections.nested-json | 0 | 0 |  | 2/2 | 65/65 | 65/65 | 0.13 | 0.12 | 0.06/0.10 |
 | cover-page-sections.showcase-md | 0 | 3 | equation_linearized | 6/6 | 109/117 | 105/117 | 0.56 | 0.12 | 0.11/0.80 |
-| direct-formatted-table.core-html | 0 | 0 |  | 2/2 | 33/33 | 33/33 | 0.25 | 0.35 | 0.04/0.06 |
-| direct-formatted-table.memo-md | 0 | 0 |  | 2/2 | 21/21 | 21/21 | 0.15 | 0.35 | 0.03/0.05 |
-| direct-formatted-table.nested-json | 0 | 0 |  | 2/2 | 86/86 | 86/86 | 0.15 | 0.35 | 0.04/0.04 |
-| direct-formatted-table.showcase-md | 0 | 3 | equation_linearized | 5/5 | 113/120 | 109/120 | 0.31 | 0.35 | 0.06/0.80 |
+| direct-formatted-table.core-html | 0 | 0 |  | 2/2 | 33/33 | 33/33 | 0.25 | 0.10 | 0.03/0.04 |
+| direct-formatted-table.memo-md | 0 | 0 |  | 2/2 | 21/21 | 21/21 | 0.15 | 0.10 | 0.02/0.03 |
+| direct-formatted-table.nested-json | 0 | 0 |  | 2/2 | 86/86 | 86/86 | 0.15 | 0.10 | 0.02/0.03 |
+| direct-formatted-table.showcase-md | 0 | 3 | equation_linearized | 5/5 | 113/120 | 109/120 | 0.31 | 0.10 | 0.06/0.80 |
 | direct-run-formatting.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 0.22 | 0.12 | 0.09/0.16 |
 | direct-run-formatting.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.33 | 0.12 | 0.03/0.05 |
 | direct-run-formatting.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 0.18 | 0.12 | 0.08/0.14 |
