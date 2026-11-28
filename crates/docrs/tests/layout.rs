@@ -1315,6 +1315,9 @@ fn cell_side_margins_and_the_table_edge_follow_word() {
     assert_eq!(table_x(&styles, "Plain", None), (72.0, 72.0));
     // One based on it inherits its 5.4 (67.0, 72.0).
     assert_eq!(table_x(&styles, "PlainBased", None), (66.6, 72.0));
+    // Word's 5.4 reaches it where Table Normal sets none (67.0, 72.0).
+    let styles = format!("{bare_normal}{plain_based}");
+    assert_eq!(table_x(&styles, "PlainBased", None), (66.6, 72.0));
     // Table Normal's 108 twips: no settings and mode 14 move the table
     // left (67.0, 72.0); mode 15 keeps its edge at the margin (72.0, 77.76).
     assert_eq!(table_x(&normal, "", None), (66.6, 72.0));
@@ -1333,6 +1336,20 @@ fn cell_side_margins_and_the_table_edge_follow_word() {
     let records = records_of(&doc);
     let inner = text_lines(&records).find(|l| l.text == "Inner").unwrap().x;
     assert_eq!(round(inner), 77.4);
+}
+
+#[test]
+fn a_nested_table_of_automatic_width_shrinks_to_its_cells_content() {
+    // Two 72 point columns in a 144 point cell with 5.4 point margins. Word
+    // for Mac 16.115 draws their text at 95.28 and 162.0.
+    let path = repo_root()
+        .join("tests/fixtures/upstream/generated/feature-isolated/table-merged-nested.docx");
+    let doc = Document::open_bytes(&std::fs::read(path).unwrap(), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    for (text, x) in [("N00", 95.4), ("N01", 162.0), ("N10", 95.4), ("N11", 162.0)] {
+        let line = text_lines(&records).find(|l| l.text == text).unwrap();
+        assert_eq!(round(line.x), x, "{text}");
+    }
 }
 
 /// A one-row table: a cell of `tall` paragraphs with exactly 800-point

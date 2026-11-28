@@ -258,6 +258,11 @@ impl Styles {
         })
     }
 
+    /// Whether `id` is `base` or based on it.
+    pub(super) fn inherits<'s>(&'s self, id: &'s str, base: &str) -> bool {
+        self.lineage_ids(id).contains(&base)
+    }
+
     /// The style and its bases, nearest first.
     fn lineage(&self, id: &str) -> Vec<&StyleDef> {
         self.lineage_ids(id)

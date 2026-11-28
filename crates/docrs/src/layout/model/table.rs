@@ -154,14 +154,16 @@ impl TableReader {
         let format = builder.fmt.table(tree, tbl);
         let style = format.style.clone();
         let mut table_margins = style.margins;
-        // Word for Mac 16.115: a table on the default table style has 5.4
-        // points each side unless that style sets them; one on a style of
-        // its own, or in a document with no default table style, has none.
-        let default = builder.fmt.styles.default_table.as_deref();
-        let own_style = pr("tblStyle")
-            .and_then(|s| w_attr(tree, s, "val"))
-            .is_some_and(|id| default != Some(id));
-        if !own_style && default.is_some() {
+        // Word for Mac 16.115: a table on the default table style, or on one
+        // based on it, has 5.4 points each side where no style sets them;
+        // any other, or one in a document with no default, has none.
+        let styles = &builder.fmt.styles;
+        let id = pr("tblStyle").and_then(|s| w_attr(tree, s, "val"));
+        let on_default = styles
+            .default_table
+            .as_deref()
+            .is_some_and(|default| id.is_none_or(|id| styles.inherits(id, default)));
+        if on_default {
             for slot in &mut table_margins[2..] {
                 slot.get_or_insert(5.4);
             }
@@ -438,10 +440,13 @@ impl Builder<'_> {
                 x
             }))
             .collect();
+        let auto_width = pr("tblLayout").is_none_or(|l| w_attr(tree, l, "type") != Some("fixed"))
+            && pr("tblW").is_none_or(|w| !matches!(w_attr(tree, w, "type"), Some("dxa" | "pct")));
         Table {
             story: self.story,
             rows,
             grid: lines,
+            auto_width,
             indent,
             shift,
             align,
@@ -519,8 +524,9 @@ fn border_insets(rows: &mut [Row], grid_rows: &[Vec<GridCell>], edges: &Edges) {
     }
 }
 
-/// A nested table no wider than its cell gives up from its last column what
-/// the borders would push past the cell's right edge. Unmeasured in Word.
+/// Fits a nested table no wider than its cell. Word for Mac 16.115 shrinks
+/// one of automatic width to the cell's content; for any other, unmeasured,
+/// the last column gives up what the borders push past the cell's edge.
 fn fit_nested(cell: &mut Cell, shift: f64) {
     let (width, left) = (cell.width, shift + cell.margins[2]);
     let room = width - cell.margins[2] - cell.margins[3];
@@ -530,12 +536,34 @@ fn fit_nested(cell: &mut Cell, shift: f64) {
         {
             let columns = nested.grid.len().saturating_sub(1);
             let border = 2.0 * half_border(&nested.edges, 0, columns);
-            nested.narrow(left + nested.left(room) + nested.width() + border - width);
+            let right = nested.left(room) + nested.width() + border;
+            if nested.auto_width {
+                nested.shrink(right - room);
+            } else {
+                nested.narrow(left + right - width);
+            }
         }
     }
 }
 
 impl Table {
+    /// Takes `excess` from the columns in proportion to their widths.
+    fn shrink(&mut self, excess: f64) {
+        let width = self.width();
+        if excess <= 0.0 || excess >= width {
+            return;
+        }
+        let scale = (width - excess) / width;
+        for line in &mut self.grid {
+            *line *= scale;
+        }
+        let shift = self.shift;
+        for cell in self.rows.iter_mut().flat_map(|row| &mut row.cells) {
+            cell.width *= scale;
+            fit_nested(cell, shift);
+        }
+    }
+
     /// Takes `excess` from the last column, if it is wider than that.
     fn narrow(&mut self, excess: f64) {
         let [.., before, right] = self.grid[..] else {
