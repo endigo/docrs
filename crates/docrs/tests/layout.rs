@@ -1355,6 +1355,26 @@ fn a_nested_table_of_automatic_width_shrinks_to_its_cells_content() {
     }
 }
 
+#[test]
+fn a_merge_and_a_nested_table_s_closing_paragraph_add_no_height() {
+    let path = repo_root()
+        .join("tests/fixtures/upstream/generated/feature-isolated/table-merged-nested.docx");
+    let doc = Document::open_bytes(&std::fs::read(path).unwrap(), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    // Word for Mac 16.115's line tops, 0.07 below ours on the first line.
+    for (text, y) in [
+        ("R1C2", 146.47),
+        ("R2C0", 171.43),
+        ("R2C2", 171.43),
+        ("N00", 196.15),
+        ("N10", 221.11),
+        ("Paragraph after the tables.", 245.83),
+    ] {
+        let line = text_lines(&records).find(|l| l.text == text).unwrap();
+        assert!((line.y - y + 0.07).abs() < 0.1, "{text}: {}", line.y);
+    }
+}
+
 /// A one-row table: a cell of `tall` paragraphs with exactly 800-point
 /// lines beside a cell of `lines` one-line paragraphs.
 fn tall_lines_table(tall: usize, lines: usize) -> String {
@@ -1931,6 +1951,27 @@ fn a_cut_rows_top_border_takes_its_height_on_the_next_page() {
     assert!((line.baseline - 85.44).abs() < 0.2, "{}", line.baseline);
     let next = row_parts(&records).find(|r| r.row == 2).unwrap();
     assert!((next.y - (part.y + part.height)).abs() < 0.01);
+}
+
+#[test]
+fn a_merge_runs_on_across_the_page_break_into_its_last_row() {
+    let records = table_fixture("seams.docx");
+    let at = |text: &str| {
+        let line = text_lines(&records).find(|l| l.text == text).unwrap();
+        (line.page, line.y)
+    };
+    let top = at("Line 9").1;
+    // Word for Mac 16.115's line tops on page 2, from "Line 9".
+    for (text, below) in [
+        ("Line 13", 79.5),
+        ("Line 14", 99.4),
+        ("Line 16", 139.2),
+        ("Last row", 160.1),
+    ] {
+        let (page, y) = at(text);
+        assert_eq!(page, 2, "{text}");
+        assert!((y - top - below).abs() < 0.35, "{text}: {}", y - top);
+    }
 }
 
 #[test]
