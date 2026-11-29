@@ -12,7 +12,7 @@ mod text;
 use std::path::PathBuf;
 
 use docrs::layout::FontSet;
-use docrs::pdf::{PdfOptions, PdfReport, render, used_fonts};
+use docrs::pdf::{PdfOptions, PdfReport, preflight, render, used_fonts};
 use docrs::{Document, Limits};
 use reader::{Pdf, Value};
 use support::{RawMember, build_zip};
@@ -382,6 +382,86 @@ fn body_property_fields_keep_their_saved_results() {
     let current = field("KEYWORDS") + &complex_field("TITLE", None);
     let body = paragraph(&current) + &section(12000, 8000, "");
     assert_eq!(pages(&document(&body, &named_properties())), ["a, bPlan"]);
+}
+
+/// Word was not measured on these: the PDF shows the current property, as
+/// before, and `strict` refuses.
+#[test]
+fn an_unmeasured_body_property_field_shows_the_current_property_and_warns() {
+    let mark = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+    let begin = |extra: &str, result: &str| {
+        format!(
+            r#"<w:r><w:fldChar w:fldCharType="begin"{extra}/></w:r><w:r><w:instrText> TITLE </w:instrText></w:r>{}{result}{}"#,
+            mark("separate"),
+            mark("end")
+        )
+    };
+    let simple = |extra: &str, result: &str| {
+        format!(r#"<w:fldSimple w:instr=" TITLE "{extra}>{result}</w:fldSimple>"#)
+    };
+    let update = |value: &str| Parts {
+        settings: Some(format!("<w:updateFields{value}/>")),
+        ..named_properties()
+    };
+    let dirty = r#" w:dirty="true""#;
+    let warning = vec![("pdf_field_cached", "unmeasured document property")];
+    let cases = [
+        (begin(dirty, &run("saved")), named_properties()),
+        (simple(dirty, &run("saved")), named_properties()),
+        (field("TITLE"), update(r#" w:val="true""#)),
+        (complex_field("TITLE", Some("saved")), update("")),
+        (simple("", ""), named_properties()),
+        (simple("", &run("")), named_properties()),
+        (begin("", ""), named_properties()),
+        (begin("", "<w:r/>"), named_properties()),
+    ];
+    for (content, parts) in cases {
+        let body = paragraph(&content) + &section(12000, 8000, "");
+        let unmeasured = document(&body, &parts);
+        assert_eq!(
+            rendered(&unmeasured),
+            ("Plan".to_string(), warning.clone()),
+            "{content}"
+        );
+        assert!(refused_under_strict(&unmeasured), "{content}");
+    }
+    // Measured: neither mark is set, and a nested field is a result.
+    let page = complex_field("PAGE", None);
+    for (content, parts, shown) in [
+        (
+            begin(r#" w:dirty="false""#, &run("saved")),
+            named_properties(),
+            "saved",
+        ),
+        (field("TITLE"), update(r#" w:val="false""#), "saved"),
+        (begin("", &page), named_properties(), "1"),
+    ] {
+        let body = paragraph(&content) + &section(12000, 8000, "");
+        let measured = document(&body, &parts);
+        assert_eq!(
+            rendered(&measured),
+            (shown.to_string(), vec![]),
+            "{content}"
+        );
+    }
+    // A locked field keeps its result, dirty or not.
+    let locked = simple(r#" w:dirty="true" w:fldLock="true""#, &run("saved"));
+    let body = paragraph(&locked) + &section(12000, 8000, "");
+    let locked = document(&body, &named_properties());
+    assert_eq!(rendered(&locked), ("saved".to_string(), vec![]));
+    // The current property, shown, is checked for what the PDF draws.
+    let parts = Parts {
+        core: "<dc:title>\u{8a08}\u{753b}</dc:title>".to_string(),
+        ..Parts::default()
+    };
+    let body = paragraph(&simple("", "")) + &section(6000, 8000, "");
+    let report = preflight(&document(&body, &parts)).unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.code == "pdf_text_unsupported")
+    );
 }
 
 #[test]

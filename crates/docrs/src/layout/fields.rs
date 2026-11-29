@@ -13,7 +13,8 @@ use crate::coreprops::{CoreProperty, read_core_properties};
 use crate::fields::fieldcode;
 use crate::package::rels::rt;
 use crate::txn::Txn;
-use crate::xml::NodeId;
+use crate::wml::{M, W, first_choice_children, w_attr, w_child};
+use crate::xml::{NodeId, XmlTree};
 
 const CUSTOM_PROPERTIES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties";
@@ -158,7 +159,7 @@ pub(crate) enum Case {
     Lower,
     /// The first word's first letter.
     FirstCap,
-    /// Every word's first letter.
+    /// Title case, as [`Case::apply`] has it.
     Caps,
 }
 
@@ -501,7 +502,8 @@ pub(crate) fn lock_holds(code: &str, story: &str) -> bool {
 
 /// The property fields Word for Mac's PDF export leaves as saved in the
 /// body, updating them in headers. `KEYWORDS`, and footers and notes, are
-/// unmeasured and show the current property.
+/// unmeasured and show the current property. So do the fields [`Unmeasured`]
+/// names, with a warning.
 const SAVED_IN_BODY: [&str; 4] = ["TITLE", "SUBJECT", "AUTHOR", "DOCPROPERTY"];
 
 /// Whether a PDF shows the saved result of the field of `code` in a `story`
@@ -512,6 +514,113 @@ pub(crate) fn saved_in_body(code: &str, story: &str, properties: &Properties) ->
             .and_then(|words| command(&words))
             .is_some_and(|command| SAVED_IN_BODY.contains(&command.as_str()))
         && matches!(instruction(code, properties).kind, Some(FieldKind::Text(_)))
+}
+
+/// The subject of a body property field that shows the current property
+/// because Word's result for it was not measured.
+pub(crate) const UNMEASURED_PROPERTY: &str = "unmeasured document property";
+
+/// Which of the body's fields with a saved result Word was not measured on:
+/// one marked `w:dirty`, any in a document with `w:updateFields`, and one
+/// whose saved result is empty.
+#[derive(Debug, Default)]
+pub(crate) struct Unmeasured {
+    update_all: bool,
+    empty: HashSet<NodeId>,
+}
+
+impl Unmeasured {
+    pub(crate) fn read(body: &XmlTree, settings: Option<&XmlTree>) -> Unmeasured {
+        let update_all = settings.is_some_and(|s| {
+            w_child(s, s.root(), "updateFields")
+                .is_some_and(|n| w_attr(s, n, "val").is_none_or(crate::styles::on_off))
+        });
+        let mut empty = HashSet::new();
+        empty_results(body, body.root(), &mut Vec::new(), &mut empty);
+        Unmeasured { update_all, empty }
+    }
+
+    /// Of the field begun by `node` (`w:fldChar` or `w:fldSimple`) in the
+    /// tree read.
+    pub(crate) fn holds(&self, tree: &XmlTree, node: NodeId) -> bool {
+        self.update_all
+            || self.empty.contains(&node)
+            || w_attr(tree, node, "dirty").is_some_and(crate::styles::on_off)
+    }
+}
+
+/// A complex field open in [`empty_results`].
+struct Open {
+    begin: NodeId,
+    separated: bool,
+    shown: bool,
+}
+
+/// Something a result can show: it is in every field whose result is open.
+fn shows_something(open: &mut [Open]) {
+    for field in open.iter_mut().filter(|f| f.separated) {
+        field.shown = true;
+    }
+}
+
+/// Adds to `empty` the fields under `node` whose saved result shows nothing.
+/// A field without a `separate` has no saved result and is not one.
+fn empty_results(tree: &XmlTree, node: NodeId, open: &mut Vec<Open>, empty: &mut HashSet<NodeId>) {
+    for child in first_choice_children(tree, node) {
+        if tree.is(child, M, "t") {
+            shows_something(open);
+        }
+        if tree.ns_uri(child) != Some(W) {
+            empty_results(tree, child, open, empty);
+            continue;
+        }
+        match tree.local_name(child).unwrap_or("") {
+            "del" | "moveFrom" | "pPr" | "rPr" | "instrText" => {}
+            "fldSimple" => {
+                shows_something(open);
+                open.push(Open {
+                    begin: child,
+                    separated: true,
+                    shown: false,
+                });
+                empty_results(tree, child, open, empty);
+                if open.pop().is_some_and(|f| !f.shown) {
+                    empty.insert(child);
+                }
+            }
+            "fldChar" => match w_attr(tree, child, "fldCharType") {
+                Some("begin") => {
+                    shows_something(open);
+                    open.push(Open {
+                        begin: child,
+                        separated: false,
+                        shown: false,
+                    });
+                }
+                Some("separate") => {
+                    if let Some(field) = open.last_mut() {
+                        field.separated = true;
+                    }
+                }
+                Some("end") => {
+                    if let Some(field) = open.pop().filter(|f| f.separated && !f.shown) {
+                        empty.insert(field.begin);
+                    }
+                }
+                _ => {}
+            },
+            "t" => {
+                if !tree.text_content(child).is_empty() {
+                    shows_something(open);
+                }
+            }
+            "tab" | "ptab" | "br" | "cr" | "sym" | "noBreakHyphen" | "softHyphen" | "pgNum"
+            | "drawing" | "pict" | "object" | "footnoteReference" | "endnoteReference" => {
+                shows_something(open)
+            }
+            _ => empty_results(tree, child, open, empty),
+        }
+    }
 }
 
 /// How a PDF shows a field.

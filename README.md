@@ -224,7 +224,10 @@ let (pdf, report) = render(&document, &options)?;
 * Several sections, each with its own paper, headers and footers.
 * `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS` and `DOCPROPERTY` fields, as
   Word for Mac exports them: headers show the document's current properties,
-  and the body keeps the saved results (`KEYWORDS` excepted).
+  and the body keeps the saved results (`KEYWORDS` excepted). A body field
+  marked dirty, in a document that updates fields on open, or with an empty
+  saved result shows the current property with a warning, which `strict`
+  refuses (unmeasured in Word).
 * Soft and no-break hyphens.
 * Footnotes and endnotes; equations as a line of text.
 * Clickable hyperlinks (`http`, `https`, `mailto`, `tel` and bookmarks),

@@ -12,7 +12,8 @@ use super::{
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
-    Case, FieldKind, FieldSpan, LayoutWarning, instruction, lock_holds, locked, saved_in_body,
+    Case, FIELD_CACHED, FieldKind, FieldSpan, LayoutWarning, UNMEASURED_PROPERTY, instruction,
+    lock_holds, locked, saved_in_body,
 };
 use crate::layout::fonts::{Face, FaceSource, FontKind, Resolved};
 use crate::layout::variation::Style;
@@ -44,6 +45,8 @@ struct Field {
     live: Option<LiveField>,
     /// `w:fldLock`.
     locked: bool,
+    /// [`Unmeasured`](crate::layout::fields::Unmeasured).
+    unmeasured: bool,
 }
 
 /// A field layout computes, open: where its result starts in its
@@ -174,9 +177,28 @@ impl Builder<'_> {
     }
 
     /// Whether a field with a saved result shows it, not its value.
-    fn keeps_result(&self, code: &str, locked: bool) -> bool {
-        self.lock_keeps_result(code, locked)
-            || self.fonts.draws_pdf() && saved_in_body(code, self.story.kind(), &self.properties)
+    fn keeps_result(&mut self, code: &str, locked: bool, unmeasured: bool) -> bool {
+        if self.lock_keeps_result(code, locked) {
+            return true;
+        }
+        let saved =
+            self.fonts.draws_pdf() && saved_in_body(code, self.story.kind(), &self.properties);
+        if saved && unmeasured {
+            self.warn(FIELD_CACHED, UNMEASURED_PROPERTY);
+        }
+        saved && !unmeasured
+    }
+
+    fn warn(&mut self, code: &'static str, subject: &'static str) {
+        let warning = LayoutWarning {
+            code,
+            subject,
+            story: self.story,
+            page: None,
+        };
+        if !self.warnings.contains(&warning) {
+            self.warnings.push(warning);
+        }
     }
 
     /// Reads a field's instruction where its result shows: its warning,
@@ -184,15 +206,7 @@ impl Builder<'_> {
     fn field_kind(&mut self, code: &str) -> Option<(FieldKind, Case)> {
         let read = instruction(code, &self.properties);
         for (code, subject) in read.warnings {
-            let warning = LayoutWarning {
-                code,
-                subject,
-                story: self.story,
-                page: None,
-            };
-            if !self.warnings.contains(&warning) {
-                self.warnings.push(warning);
-            }
+            self.warn(code, subject);
         }
         let kind = read.kind.filter(|kind| self.shows(kind))?;
         Some((kind, read.case))
@@ -654,12 +668,13 @@ impl Builder<'_> {
                     };
                     let shown = !fields.iter().any(|f| f.part == FieldPart::Code);
                     let live = match w_attr(tree, child, "instr") {
-                        Some(code)
-                            if name == "fldSimple"
-                                && shown
-                                && !self.keeps_result(code, locked(tree, child)) =>
-                        {
-                            self.field_kind(code)
+                        Some(code) if name == "fldSimple" && shown => {
+                            let unmeasured = self.unmeasured.holds(tree, child);
+                            if self.keeps_result(code, locked(tree, child), unmeasured) {
+                                None
+                            } else {
+                                self.field_kind(code)
+                            }
                         }
                         _ => None,
                     };
@@ -730,6 +745,7 @@ impl Builder<'_> {
                         link: None,
                         live: None,
                         locked: locked(tree, child),
+                        unmeasured: self.unmeasured.holds(tree, child),
                     }),
                     Some("separate") => {
                         let Some((last, outer)) = fields.split_last_mut() else {
@@ -738,8 +754,8 @@ impl Builder<'_> {
                         last.part = FieldPart::Result;
                         let target = field_link(&last.code);
                         last.link = target.map(|t| self.link(t));
-                        if self.keeps_result(&last.code, last.locked)
-                            || outer.iter().any(|f| f.part == FieldPart::Code)
+                        if outer.iter().any(|f| f.part == FieldPart::Code)
+                            || self.keeps_result(&last.code, last.locked, last.unmeasured)
                         {
                             continue;
                         }
