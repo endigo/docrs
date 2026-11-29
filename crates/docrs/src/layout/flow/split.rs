@@ -164,9 +164,9 @@ impl<'a, 'm> Rest<'a, 'm> {
         Some(top - self.start + line.offset + line.height)
     }
 
-    /// Moves `cut` up to the first line ending below `limit`; true where
-    /// Word was not measured: that line mostly above `limit`, widow control
-    /// moving one more, or no line left to keep (`cut` then stays).
+    /// Moves `cut` up to the first line ending below `limit`; true where no
+    /// line is left, which Word's rows close up after and these do not
+    /// (`leftovers-c1`), or widow control moves one more (unmeasured).
     fn cut_below(&self, top: f64, limit: f64, cut: &mut Option<usize>) -> bool {
         let lines = &self.part.layout.lines;
         let shift = top - self.start;
@@ -176,11 +176,8 @@ impl<'a, 'm> Rest<'a, 'm> {
             return false;
         };
         let moved = self.widowed(k);
-        if moved == self.line {
-            return true;
-        }
         *cut = Some(moved);
-        moved != k || shift + lines[k].offset + lines[k].height / 2.0 <= limit
+        moved != k || moved == self.line
     }
 
     /// Whether a drawn item at `offset` is in this page's part up to `cut`.
@@ -235,10 +232,10 @@ fn rests<'a, 'm>(
         .collect()
 }
 
-/// Where a row splits, a merge going on below it keeps no line below what
-/// the other cells keep (Word for Mac 16.115, `leftovers-t1` E and F,
-/// `row-move/q4-6`); one ending in the row keeps what fits (`q7`). True
-/// where Word was not measured.
+/// Where a row splits, a merge going on below it keeps no line ending below
+/// what the other cells keep, even if it then keeps none (Word for Mac
+/// 16.115, `leftovers-t1` E and F, `leftovers-c1`); one ending in the row
+/// keeps what fits (`row-move/q7`). True where that is not followed.
 fn cut_running_merges(rests: &[Rest<'_, '_>], cuts: &mut [Option<usize>], first: bool) -> bool {
     let others = || {
         rests
@@ -331,7 +328,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         loop {
             let available = self.bottom - self.y - row.border_close;
             let mut cuts = self.cuts_with_notes(layout, &rests, first, (self.y, available))?;
-            let unmeasured = cut_running_merges(&rests, &mut cuts, first);
             if self.at_top {
                 // Headers and footers leave each page its own room. A line
                 // taller than any page's room is placed now; else, as a
@@ -350,6 +346,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             } else if !every_cell_lets_split(&rests, &cuts) {
                 return Ok(false);
             }
+            // Not before the row is known to split: a merge it leaves no
+            // line does not move it whole.
+            let unmeasured = cut_running_merges(&rests, &mut cuts, first);
             let last = cuts.iter().all(Option::is_none);
             if first && last {
                 // No line can move on, only padding: Word moves the row whole.
