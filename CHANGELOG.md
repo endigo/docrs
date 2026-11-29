@@ -42,7 +42,8 @@ and the [warning codes](docs/pdf-warnings.md).
 * Paragraphs share one copy of the default paragraph style's id, and a
   `w:numId` or `w:abstractNumId` longer than 255 bytes is not read, so long
   ones no longer cost memory or time for each paragraph or list item.
-* A `clear` tab in the document defaults is no longer a tab stop.
+* A `clear` tab in the document defaults is no longer a tab stop. As in
+  Word, it removes no stop the defaults set at the same position.
 * A document property longer than 4,096 bytes is not read, so its fields
   keep their saved results. Past 1,000,000 bytes of property text shown in
   one document, layout and PDF export fail with `resource_limit`

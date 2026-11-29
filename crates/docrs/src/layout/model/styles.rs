@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::LineRule;
 use super::cascade::{Bands, Part, PartLook, Parts};
 use super::colour::{Palette, Rgb};
 use super::look::Edge;
@@ -10,6 +9,7 @@ use super::look::Edge;
 use super::marks::TableMarks;
 use super::props::{FontRef, PPr, RPr, read_ppr, read_rpr};
 use super::table::{CellProps, margins, read_cell_props, read_edges};
+use super::{LineRule, TabKind};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
@@ -116,8 +116,11 @@ impl Styles {
             let rpr = w_child(tree, defaults, "rPrDefault").and_then(|d| w_child(tree, d, "rPr"));
             let ppr = w_child(tree, defaults, "pPrDefault").and_then(|d| w_child(tree, d, "pPr"));
             styles.default_rpr = read_rpr(tree, rpr, palette);
-            // Merged, so a `clear` tab is dropped: nothing is below to clear.
-            styles.default_ppr.merge(&read_ppr(tree, ppr, palette));
+            let mut ppr = read_ppr(tree, ppr, palette);
+            // As Word does (measured): nothing is below to clear, so a
+            // `clear` removes no stop set beside it.
+            ppr.tabs.retain(|tab| tab.kind != TabKind::Clear);
+            styles.default_ppr.merge(&ppr);
         }
         for (order, style) in w_children(tree, root, "style").enumerate() {
             let Some(id) = w_attr(tree, style, "styleId") else {

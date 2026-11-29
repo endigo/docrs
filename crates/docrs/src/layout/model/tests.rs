@@ -865,14 +865,18 @@ fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
 }
 
 #[test]
-fn a_clear_tab_in_the_document_defaults_is_no_stop() {
+fn a_clear_tab_in_the_document_defaults_is_no_stop_and_removes_none() {
     let tab = |kind: &str| format!(r#"<w:tab w:val="{kind}" w:pos="5000"/>"#);
-    for tabs in [tab("clear"), tab("left") + &tab("clear")] {
+    for (tabs, stops) in [
+        (tab("clear"), vec![]),
+        (tab("left") + &tab("clear"), vec![250.0]),
+    ] {
         let defaults = format!(
             "<w:docDefaults><w:pPrDefault><w:pPr><w:tabs>{tabs}</w:tabs></w:pPr></w:pPrDefault></w:docDefaults>"
         );
         let model = model("<w:p/>", &defaults);
-        assert_eq!(paras(&model.blocks)[0].tabs.len(), 0, "{tabs}");
+        let found: Vec<f64> = paras(&model.blocks)[0].tabs.iter().map(|t| t.pos).collect();
+        assert_eq!(found, stops, "{tabs}");
     }
 }
 
