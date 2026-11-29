@@ -706,6 +706,12 @@ impl Breaker<'_> {
             && matches!(self.para.pieces[index - 1], Piece::Object { .. })
     }
 
+    /// Below compatibility mode 15, Word for Mac 16.115 starts the next line
+    /// with a picture or tab that does not fit after a line's leading spaces.
+    fn after_leading_spaces(&self, index: usize) -> bool {
+        !self.para.mode_15 && !self.line.has_content && index > self.line.first_piece
+    }
+
     /// The piece to go on with.
     fn char(&mut self, index: usize, ch: char, width: f64, metric: u32) -> usize {
         let is_space = is_space(ch);
@@ -747,7 +753,8 @@ impl Breaker<'_> {
     }
 
     fn object(&mut self, index: usize, width: f64, height: f64) {
-        if self.line.x + width > self.right_limit + EPSILON && self.line.has_content {
+        let wraps = self.line.has_content || self.after_leading_spaces(index);
+        if self.line.x + width > self.right_limit + EPSILON && wraps {
             self.close(Ending::Wrap, index, self.line.end());
         }
         let line = &mut self.line;
@@ -805,9 +812,14 @@ impl Breaker<'_> {
             TabKind::Center => (stop.pos - segment_width(pieces, false) / 2.0).max(x),
             _ => stop.pos,
         };
+        let past = target > self.right_limit + EPSILON && kind == TabKind::Left;
+        if past && self.after_leading_spaces(index) {
+            self.close(Ending::Wrap, index, self.line.end());
+            return self.tab(index, metric);
+        }
         self.line.text.add(self.metrics, metric, self.extra);
         self.line.ink = true;
-        if target > self.right_limit + EPSILON && self.line.has_content && kind == TabKind::Left {
+        if past && self.line.has_content {
             self.line.tabs.push(TabPlace {
                 piece: index as u32,
                 from: x,
@@ -2880,6 +2892,37 @@ mod tests {
         p.pieces[0] = picture(101.0);
         p.mode_15 = true;
         assert_eq!(ranges(&p), [0..2, 2..7]);
+    }
+
+    #[test]
+    fn a_picture_or_tab_not_fitting_after_leading_spaces_starts_the_next_line_below_mode_15() {
+        // `y1-after-picture` cases F, K and L: a 36.4 pt picture on a 25.6 pt
+        // line, the default tab stop past the line.
+        let picture = |width| Piece::Object {
+            width,
+            height: 20.0,
+            object: 0,
+        };
+        let ranges = |p: &Para| -> Vec<Range<u32>> {
+            let lines = lines(p, &METRICS, 30.0, 36.0);
+            lines.into_iter().map(|line| line.pieces).collect()
+        };
+        let mut p = para(0, 0.0);
+        p.pieces = text("x x", 5.0);
+        p.pieces[0] = picture(31.0);
+        p.pieces[2] = picture(31.0);
+        assert_eq!(ranges(&p), [0..1, 1..2, 2..3]);
+        p.pieces = text(" x v", 5.0);
+        p.pieces[1] = picture(30.0);
+        let lines = lines(&p, &METRICS, 30.0, 36.0);
+        let ranges_k: Vec<_> = lines.iter().map(|line| line.pieces.clone()).collect();
+        assert_eq!(ranges_k, [0..1, 1..3, 3..4]);
+        assert!(close(lines[2].start, 0.0));
+        p.pieces = text(" \tv", 5.0);
+        p.pieces.insert(0, picture(31.0));
+        assert_eq!(ranges(&p), [0..1, 1..2, 2..3, 3..4]);
+        p.mode_15 = true;
+        assert_eq!(ranges(&p), [0..3, 3..4]);
     }
 
     #[test]
