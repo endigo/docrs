@@ -60,10 +60,12 @@ impl Edges {
     }
 
     pub(super) fn resolve(rows: &[Vec<GridCell>], columns: usize) -> Edges {
+        let covering = covering(rows, columns + 1);
         let at = |row: usize, column: usize| {
-            rows.get(row)?
-                .iter()
-                .find(|cell| (cell.column..cell.column + cell.span).contains(&column))
+            covering
+                .get(row * (columns + 1) + column)
+                .copied()
+                .flatten()
         };
         let mut horizontal = Vec::with_capacity((rows.len() + 1) * columns);
         for line in 0..=rows.len() {
@@ -104,6 +106,21 @@ impl Edges {
             vertical,
         }
     }
+}
+
+/// Per row, the cell over each of `width` columns: the grid's and one past
+/// them, which only a cell past the grid covers.
+fn covering(rows: &[Vec<GridCell>], width: usize) -> Vec<Option<&GridCell>> {
+    let mut out = vec![None; rows.len() * width];
+    for (row, cells) in out.chunks_mut(width).zip(rows) {
+        for cell in cells {
+            let end = (cell.column + cell.span).min(width);
+            for slot in &mut row[cell.column.min(end)..end] {
+                slot.get_or_insert(cell);
+            }
+        }
+    }
+    out
 }
 
 /// The border drawn between two candidates, the first in reading order

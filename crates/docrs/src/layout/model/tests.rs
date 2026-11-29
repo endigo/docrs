@@ -837,3 +837,64 @@ fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
     assert_eq!(para.equations[0].pieces, end as usize - 3..end as usize);
     assert_eq!(para.fields[199].pieces, 597..600);
 }
+
+#[test]
+fn deleted_cells_add_no_grid_columns_past_word_s_63() {
+    // Each row deletes one cell, so the cells after it end where no other
+    // row's do.
+    let widths: Vec<usize> = (0..15).map(|n| 400 + n * n * 7).collect();
+    let grid: String = widths
+        .iter()
+        .map(|w| format!(r#"<w:gridCol w:w="{w}"/>"#))
+        .collect();
+    let rows: String = (0..200)
+        .map(|row| {
+            let cells: String = (0..15)
+                .map(|column| {
+                    let deleted = if column == row % 14 || column == row / 14 % 14 {
+                        "<w:tcPr><w:cellDel/></w:tcPr>"
+                    } else {
+                        ""
+                    };
+                    format!("<w:tc>{deleted}<w:p/></w:tc>")
+                })
+                .collect();
+            format!("<w:tr>{cells}</w:tr>")
+        })
+        .collect();
+    let model = model(
+        &format!("<w:tbl><w:tblGrid>{grid}</w:tblGrid>{rows}</w:tbl>"),
+        "",
+    );
+    let [table] = tables(&model)[..] else {
+        panic!()
+    };
+    let columns = table.grid.len() - 1;
+    assert!(columns <= 63, "{columns} grid columns");
+}
+
+#[test]
+fn merges_past_the_63rd_column_keep_their_own_look() {
+    let row = |merge: &str, fills: [&str; 2]| {
+        let cells = fills.map(|fill| {
+            format!(
+                r#"<w:tc><w:tcPr><w:vMerge{merge}/><w:shd w:val="clear" w:fill="{fill}"/></w:tcPr><w:p/></w:tc>"#
+            )
+        });
+        format!(
+            r#"<w:tr><w:tc><w:tcPr><w:gridSpan w:val="63"/></w:tcPr><w:p/></w:tc>{}</w:tr>"#,
+            cells.concat()
+        )
+    };
+    let body = format!(
+        "<w:tbl>{}{}</w:tbl>",
+        row(r#" w:val="restart""#, ["FF0000", "0000FF"]),
+        row("", ["auto", "auto"])
+    );
+    let model = model(&body, "");
+    let [table] = tables(&model)[..] else {
+        panic!()
+    };
+    let fills: Vec<_> = table.rows[1].cells[1..].iter().map(|c| c.fill).collect();
+    assert_eq!(fills, [Some(rgb("FF0000")), Some(rgb("0000FF"))]);
+}
