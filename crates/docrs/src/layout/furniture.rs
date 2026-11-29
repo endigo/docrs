@@ -2,15 +2,15 @@
 //! the section's text width with the page's field values, and the body
 //! area they leave.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use super::FEATURE_IGNORED;
 use super::fields::{self, Context, LayoutWarning, Number, Values};
 use super::flow::{
     CellLayout, Drawn, EPSILON, Item, MergeKey, Placement, Point, Sink, story_layout,
 };
-use super::model::{Model, Piece, Section, Slots};
+use super::model::{Block, Model, Para, Piece, Section, Slots};
 use crate::Result;
 
 /// A story overflows its half of the page.
@@ -188,7 +188,7 @@ impl<'m> Furniture<'m> {
         let model = self.model;
         let page = &model.sections[at.section].page;
         let story = &model.stories[index];
-        let shown;
+        let mut shown = Vec::new();
         let owned;
         let layout: &CellLayout<'_> = if story.fields {
             let mut blocks = story.blocks.clone();
@@ -217,7 +217,8 @@ impl<'m> Furniture<'m> {
         // Word for Mac draws a header's lines while their top is less than
         // half the page less 10 pt below the header distance, whatever the
         // margins; the body then starts below the last one's space after.
-        let cap = page.height / 2.0 - STORY_CAP_MARGIN;
+        let half = page.height / 2.0;
+        let cap = half - STORY_CAP_MARGIN;
         let room = match side {
             Side::Header => f64::INFINITY,
             Side::Footer(room) => room.max(0.0),
@@ -234,13 +235,28 @@ impl<'m> Furniture<'m> {
                 }
         };
         // Below compatibility mode 15, Word for Mac 16.115 ends a story
-        // before a line whose inline object reaches past the cap, and the
-        // rest takes no room (`leftovers-f1` to `f3`).
+        // before a line whose inline object reaches past half the page, and
+        // the rest takes no room (`leftovers-f1` to `f3`, `pr124`).
+        let blocks = if story.fields { &shown } else { &story.blocks };
+        let paras: HashSet<*const Para> = blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Para(para) => Some(std::ptr::from_ref(para)),
+                Block::Table(_) => None,
+            })
+            .collect();
+        let in_table = |drawn: &&Drawn<'_>| match drawn.item {
+            Item::Line(para, _) => !paras.contains(&std::ptr::from_ref(para)),
+            Item::Row(..) => false,
+        };
+        let past_half = |drawn: &&Drawn<'_>| {
+            model.page_break_keeps_space && holds_object(drawn) && bottom(drawn, false) > half
+        };
         let end = layout
             .drawn
             .iter()
-            .filter(|drawn| model.page_break_keeps_space && holds_object(drawn))
-            .find(|drawn| bottom(drawn, false) > cap)
+            .filter(|drawn| !in_table(drawn))
+            .find(past_half)
             .map_or(f64::INFINITY, |drawn| drawn.offset);
         let shown = |drawn: &&Drawn<'_>| {
             drawn.offset < end
@@ -283,7 +299,13 @@ impl<'m> Furniture<'m> {
                 page: Some(at.page),
             });
         }
-        if clipped {
+        // Leaving out what follows such a picture is Word's layout; what
+        // it does with one in a story's table is unmeasured.
+        let unfaithful = layout
+            .drawn
+            .iter()
+            .any(|d| d.offset < end && (!shown(&d) || in_table(&d) && past_half(&d)));
+        if unfaithful {
             self.warnings.push(LayoutWarning {
                 code: STORY_OVERFLOW,
                 subject: story.id.kind(),

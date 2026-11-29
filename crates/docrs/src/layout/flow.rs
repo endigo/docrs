@@ -675,7 +675,7 @@ impl Breaker<'_> {
     /// Whether `width` more fits on the line, its spaces shrunk when
     /// justified.
     fn fits(&self, width: f64) -> bool {
-        let shrink = if self.para.align.justified() && self.para.shrinks_spaces {
+        let shrink = if self.para.align.justified() && self.para.mode_15 {
             JUSTIFIED_SHRINK * self.line.spaces
         } else {
             0.0
@@ -697,9 +697,22 @@ impl Breaker<'_> {
         }
     }
 
+    /// Below compatibility mode 15, Word for Mac 16.115 hangs no space
+    /// beside a picture wider than its line: the space starts the next one.
+    fn after_overflowing_object(&self, index: usize) -> bool {
+        !self.para.mode_15
+            && self.line.x > self.right_limit + EPSILON
+            && index > self.line.first_piece
+            && matches!(self.para.pieces[index - 1], Piece::Object { .. })
+    }
+
     /// The piece to go on with.
     fn char(&mut self, index: usize, ch: char, width: f64, metric: u32) -> usize {
         let is_space = is_space(ch);
+        if is_space && self.after_overflowing_object(index) {
+            self.close(Ending::Wrap, index, self.line.end());
+            return index;
+        }
         let line = &self.line;
         if !is_space && !self.fits(width) && line.has_content {
             let (restart, end) = match line.last_break {
@@ -2813,7 +2826,7 @@ mod tests {
         p.align = Align::Both;
         // Below compatibility mode 15 they give up nothing.
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 2);
-        p.shrinks_spaces = true;
+        p.mode_15 = true;
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 1);
         assert_eq!(lines(&p, &METRICS, 98.0, 36.0).len(), 2);
     }
@@ -2837,6 +2850,36 @@ mod tests {
         // One word of four 62.5-point characters breaks between them.
         assert_eq!(lines(&para(1, 250.0), &METRICS, 100.0, 36.0).len(), 4);
         assert_eq!(lines(&para(0, 0.0), &METRICS, 100.0, 36.0).len(), 1);
+    }
+
+    #[test]
+    fn a_space_after_a_picture_wider_than_its_line_starts_the_next_below_mode_15() {
+        let picture = |width| Piece::Object {
+            width,
+            height: 20.0,
+            object: 0,
+        };
+        let ranges = |p: &Para| -> Vec<Range<u32>> {
+            let lines = lines(p, &METRICS, 100.0, 36.0);
+            lines.into_iter().map(|line| line.pieces).collect()
+        };
+        let mut p = para(0, 0.0);
+        p.pieces = text(" abcd", 18.0);
+        p.pieces.insert(0, picture(101.0));
+        assert_eq!(ranges(&p), [0..1, 1..6]);
+        // The space stays alone when the word does not fit after it.
+        p.pieces.truncate(2);
+        p.pieces.extend(text("abcde", 18.0));
+        assert_eq!(ranges(&p), [0..1, 1..2, 2..7]);
+        // A paragraph ending in the space ends on a line of its own.
+        p.pieces.truncate(2);
+        assert_eq!(ranges(&p), [0..1, 1..2]);
+        p.pieces.extend(text("abcde", 18.0));
+        p.pieces[0] = picture(100.0);
+        assert_eq!(ranges(&p), [0..2, 2..7]);
+        p.pieces[0] = picture(101.0);
+        p.mode_15 = true;
+        assert_eq!(ranges(&p), [0..2, 2..7]);
     }
 
     #[test]
@@ -3010,7 +3053,7 @@ mod tests {
             }
         }
         p.align = Align::Both;
-        p.shrinks_spaces = true;
+        p.mode_15 = true;
         let lines = lines(&p, &METRICS, 100.0, 36.0);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].pieces, 0..30);
