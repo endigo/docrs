@@ -604,8 +604,17 @@ pub fn refresh_toc_page_numbers_with(
     Ok(TocRefresh { changed, layout })
 }
 
-/// [`refresh_toc_page_numbers`], except that page numbers which do not
-/// settle (`pdf_layout_not_converged`) keep their stored values, Word is
+/// Whether `error` means contents page numbers are not estimated: the
+/// document passes a bound of layout's, or its page numbers do not settle.
+pub(crate) fn leaves_toc_to_word(error: &Error) -> bool {
+    matches!(
+        error.reason(),
+        "max_layout_work" | "max_property_text" | "max_xml_nodes" | NOT_CONVERGED
+    )
+}
+
+/// [`refresh_toc_page_numbers`], except that page numbers which are not
+/// estimated ([`leaves_toc_to_word`]) keep their stored values, Word is
 /// asked to update fields when it opens the document, and `None` is
 /// returned. Internal to docrs-wasm, not covered by semver.
 #[doc(hidden)]
@@ -625,7 +634,7 @@ pub fn refresh_toc_page_numbers_if_settled_with(
     fonts: &FontSet,
 ) -> Result<Option<TocRefresh>> {
     match refresh_toc_page_numbers_with(document, converted_only, fonts) {
-        Err(error) if error.reason() == NOT_CONVERGED => {
+        Err(error) if leaves_toc_to_word(&error) => {
             let mut txn = Txn::new(document);
             crate::fields::set_update_fields_on_open(&mut txn)?;
             let staged = txn.finish()?;

@@ -227,6 +227,36 @@ impl Error {
         }
     }
 
+    /// `max_xml_nodes` passed by the table grid slots layout builds, not
+    /// by the nodes of a part.
+    pub(crate) fn grid_slots(allowed: u64, observed: u64) -> Self {
+        let message = format!(
+            "resource budget max_xml_nodes exceeded by table grid slots (rows times grid \
+             columns and one, over all tables): allowed {allowed}, observed at least \
+             {observed}; this is a configured policy limit, not evidence the input is malformed"
+        );
+        Error {
+            message,
+            ..Error::limit("max_xml_nodes", allowed, observed)
+        }
+    }
+
+    /// `max_xml_nodes` passed by the empty table cells a conversion would
+    /// write.
+    #[cfg(feature = "markdown")]
+    pub(crate) fn empty_cells(allowed: u64, observed: u64) -> Self {
+        let message = format!(
+            "resource budget max_xml_nodes exceeded by empty table cells (short rows are \
+             padded to the table's columns), at four nodes each: allowed {allowed}, observed \
+             at least {observed}; this is a configured policy limit, not evidence the input \
+             is malformed"
+        );
+        Error {
+            message,
+            ..Error::limit("max_xml_nodes", allowed, observed)
+        }
+    }
+
     /// Memory for `what` could not be reserved: the input needs more than
     /// this process has, which no budget names (no [`LimitExceeded`]).
     #[cfg(feature = "pdf")]

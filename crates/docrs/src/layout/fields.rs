@@ -2,13 +2,14 @@
 //! page references and document properties. Every other field shows the
 //! result stored in the document; nothing is fetched or evaluated.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
 use super::flow::Placed;
 use super::furniture::Pages;
-use super::model::{Block, Model, Para, StoryId};
+use super::model::{Block, Model, Para, Piece, StoryId};
 use crate::coreprops::{CoreProperty, read_core_properties};
 use crate::fields::fieldcode;
 use crate::package::rels::rt;
@@ -901,14 +902,16 @@ pub(crate) fn show(blocks: &mut [Block], context: &Context<'_>) -> Doubts {
 }
 
 /// Rebuilds the paragraph's pieces in one forward pass and gives how many
-/// it moved into the new list, and what is unmeasured about any value.
+/// pieces it took or made doing so, and what is unmeasured about any value.
 pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubts) {
     let mut doubts = Doubts::default();
     if para.fields.is_empty() {
         return (0, doubts);
     }
     let length = para.pieces.len();
-    let mut stored = std::mem::take(&mut para.pieces).into_iter();
+    let moved = Cell::new(0);
+    let count = |_: &Piece| moved.set(moved.get() + 1);
+    let mut stored = std::mem::take(&mut para.pieces).into_iter().inspect(count);
     let mut pieces = Vec::with_capacity(length);
     // Of the stored pieces, how many are moved or replaced.
     let mut done = 0;
@@ -930,7 +933,7 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubt
                 doubts |= doubt;
                 result.for_each(drop);
                 let text = span.case.apply(text);
-                pieces.extend(text.chars().map(|ch| span.pen.piece(ch)));
+                pieces.extend(text.chars().map(|ch| span.pen.piece(ch)).inspect(count));
                 shifts.push((end, pieces.len() as i64 - end as i64));
             }
             None => pieces.extend(result),
@@ -940,7 +943,7 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubt
     pieces.extend(stored);
     para.pieces = pieces;
     shift_marks(para, &shifts);
-    (para.pieces.len(), doubts)
+    (moved.get(), doubts)
 }
 
 /// Moves the equations, bookmarks and anchors after each replaced result.

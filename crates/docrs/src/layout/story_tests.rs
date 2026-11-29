@@ -1,11 +1,11 @@
 //! Headers, footers and their fields per page, and the settled layout.
 
 use super::*;
-use crate::Document;
 use crate::layout::fonts::FontKind;
 use crate::package::ct;
 use crate::txn::RelTarget;
 use crate::xml::parse_str;
+use crate::{Document, Limits};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -563,6 +563,38 @@ fn a_contents_refresh_with_supplied_fonts_also_keeps_numbers_that_do_not_settle(
     let refresh = refresh_toc_page_numbers_if_settled_with(&mut document, false, &fonts).unwrap();
     assert!(refresh.is_none());
     assert_eq!(body(&document), before);
+    let settings = document
+        .package()
+        .part_related_by(&main, rt::SETTINGS)
+        .unwrap()
+        .unwrap();
+    let settings = document.package().xml(&settings).unwrap();
+    assert!(w_child(settings, settings.root(), "updateFields").is_some());
+}
+
+#[test]
+fn a_contents_refresh_past_a_layout_bound_asks_word_to_update() {
+    // 2,344 empty rows of 63 columns: one row past the serverless slots.
+    let table = format!(
+        "<w:tbl><w:tblGrid>{}</w:tblGrid>{}</w:tbl>",
+        r#"<w:gridCol w:w="100"/>"#.repeat(63),
+        "<w:tr/>".repeat(2_344)
+    );
+    let wide = Doc {
+        body: body(table, sect(&[], "")),
+        stories: Vec::new(),
+        even_and_odd: false,
+    }
+    .document();
+    let bytes = wide.patch_bytes().unwrap().0;
+    let mut document = Document::open_bytes(&bytes, &Limits::serverless()).unwrap();
+    let error = refresh_toc_page_numbers(&mut document, false)
+        .err()
+        .unwrap();
+    assert_eq!(error.reason(), "max_xml_nodes");
+    let refresh = refresh_toc_page_numbers_if_settled(&mut document, false).unwrap();
+    assert!(refresh.is_none());
+    let main = document.package().main_part_name().to_string();
     let settings = document
         .package()
         .part_related_by(&main, rt::SETTINGS)

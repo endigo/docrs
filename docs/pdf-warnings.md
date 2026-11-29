@@ -62,6 +62,6 @@ argument 2.
 | `pdf_glyph_missing` | refusal | no font in the chain has a character (when a fallback has it, a warning instead) |
 | `pdf_page_size` | refusal | a page side outside 3 to 14,400 pt |
 | `pdf_layout_not_converged` | refusal | page numbers and page breaks do not settle |
-| `max_pdf_pages`, `max_output_bytes`, `max_pdf_content_bytes`, `max_image_pixels`, `max_document_pixels`, `max_layout_work`, `max_property_text` | resource limit | a budget is passed |
+| `max_pdf_pages`, `max_output_bytes`, `max_pdf_content_bytes`, `max_image_pixels`, `max_document_pixels`, `max_layout_work`, `max_property_text`, `max_xml_nodes` (also the table grid slots layout builds: rows times grid columns and one) | resource limit | a budget is passed |
 | `pdf_font_embedding_unsupported` | invalid argument | a CID-keyed CFF font whose licence forbids subsetting, which would have to be embedded whole |
 | `pdf_font_embedding_restricted`, `pdf_font_no_outlines` | invalid argument | the font embedder's own checks of a licence that forbids embedding and of a font without outlines; a render passes such fonts over or rejects them before it gets there |

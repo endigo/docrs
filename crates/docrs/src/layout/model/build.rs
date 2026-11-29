@@ -192,6 +192,15 @@ impl Builder<'_> {
         Some((kind, read.case))
     }
 
+    /// Counts a table's grid slots, which its borders take memory for,
+    /// before they are resolved; past `max_xml_nodes` they are not and the
+    /// build fails.
+    pub(super) fn charge_grid(&mut self, rows: usize, columns: usize) -> bool {
+        let slots = (rows as u64).saturating_mul(columns as u64 + 1);
+        self.grid_slots = self.grid_slots.saturating_add(slots);
+        self.grid_slots <= self.max_grid_slots
+    }
+
     /// Counts a property's text before it is copied into the pieces; past
     /// the bound the field is not read and the build fails.
     fn shows(&mut self, kind: &FieldKind) -> bool {
@@ -219,15 +228,16 @@ impl Builder<'_> {
         }
     }
 
-    /// `stops` in order, shared with the paragraph before when it has the
-    /// same.
+    /// `stops` in order, shared by every paragraph with the same.
     fn shared_tabs(&mut self, stops: &[TabStop]) -> Arc<[TabStop]> {
         let mut sorted = stops.to_vec();
         sorted.sort_by(|a, b| a.pos.total_cmp(&b.pos));
-        if self.tabs[..] != sorted[..] {
-            self.tabs = sorted.into();
+        if let Some(shared) = self.tabs.get(sorted.as_slice()) {
+            return shared.clone();
         }
-        self.tabs.clone()
+        let shared: Arc<[TabStop]> = sorted.into();
+        self.tabs.insert(shared.clone());
+        shared
     }
 
     /// The pen for a field of `kind`, with the face of the chain that
