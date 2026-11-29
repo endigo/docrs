@@ -4,13 +4,18 @@
 //! below the separator when they are the page's first; when they don't fit,
 //! the line moves on with them. The line's last note may instead start
 //! here and go on under the continuation separator, when one of its lines
-//! fits. The notes sit on the body's bottom edge (`w:pos` `pageBottom`).
+//! fits. The notes sit on the body's bottom edge (`w:pos` `pageBottom`), a
+//! page whose note goes on keeping room for the continuation notice below.
 
 use std::collections::{HashMap, HashSet};
 
 use super::{CellLayout, Column, EPSILON, Flow, Item, Line, Point, RowLayout, Sink, cell_layout};
 use crate::Result;
-use crate::layout::model::{Block, Model, NoteCounter, NoteId, NoteKind, Para, Piece, StoryId};
+use crate::layout::FEATURE_IGNORED;
+use crate::layout::fields::LayoutWarning;
+use crate::layout::model::{
+    Block, Model, NoteCounter, NoteId, NoteKind, NoteStory, Para, Piece, SeparatorSpacing, StoryId,
+};
 
 /// Lines `from..to` of a note.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,7 +29,7 @@ struct Part {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Area {
     parts: Vec<Part>,
-    /// The separator's and the parts'.
+    /// The separator's, the parts' and the continuation notice's.
     height: f64,
     /// The separator's share of `height`.
     separator: f64,
@@ -76,12 +81,61 @@ impl Laid<'_> {
     }
 }
 
+/// The footnote separator or continuation separator, laid out as its
+/// paragraphs.
+struct Separator<'m> {
+    layout: CellLayout<'m>,
+    spacing: SeparatorSpacing,
+}
+
+impl Separator<'_> {
+    /// Its line's single height down from the top of its first line.
+    fn end(&self) -> f64 {
+        self.layout
+            .lines
+            .last()
+            .map_or(0.0, |line| line.offset + self.fit())
+    }
+
+    /// The last line's height without multiple spacing's extra.
+    fn fit(&self) -> f64 {
+        let last = self.layout.drawn.iter().rev();
+        let fit = last.filter_map(|drawn| match &drawn.item {
+            Item::Line(_, line) => Some(line.fit),
+            Item::Row(..) => None,
+        });
+        fit.into_iter().next().unwrap_or(0.0)
+    }
+
+    /// How far down its share of the note area it starts. Word keeps its
+    /// own spacing where the paragraph has it, after and multiple spacing's
+    /// extra below the rule; inherited spacing goes above, the line's
+    /// single height ending on the notes.
+    fn down(&self, share: f64) -> f64 {
+        if self.spacing == SeparatorSpacing::Inherited || share < self.layout.content - EPSILON {
+            share - self.end()
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Whether Word was measured to place a footnote separator this way.
+fn measured(spacing: SeparatorSpacing, legacy: bool) -> bool {
+    match spacing {
+        SeparatorSpacing::Plain | SeparatorSpacing::Inherited => true,
+        SeparatorSpacing::Direct => !legacy,
+        SeparatorSpacing::Mixed => false,
+    }
+}
+
 pub(super) struct Notes<'m> {
     any: bool,
     laid: HashMap<NoteId, Laid<'m>>,
-    /// The separator and the continuation separator, laid out as their
-    /// paragraphs.
-    separators: [Option<CellLayout<'m>>; 2],
+    /// The separator and the continuation separator.
+    separators: [Option<Separator<'m>>; 2],
+    /// The continuation notice's height.
+    notice: f64,
     placed: HashSet<NoteId>,
     unplaced: HashSet<NoteId>,
     counter: NoteCounter,
@@ -97,6 +151,7 @@ pub(super) struct Notes<'m> {
     /// reference and compat-word2003/2007 showcases need this; its mode-15
     /// showcases (builtin-table-style-only and seven more) need the spacing.
     legacy: bool,
+    pub(super) warnings: Vec<LayoutWarning>,
 }
 
 impl<'m> Notes<'m> {
@@ -106,6 +161,7 @@ impl<'m> Notes<'m> {
             any: !notes.footnotes.notes.is_empty() || !notes.endnotes.notes.is_empty(),
             laid: HashMap::new(),
             separators: [None, None],
+            notice: 0.0,
             placed: HashSet::new(),
             unplaced: HashSet::new(),
             counter: NoteCounter::new(&model.sections[0].notes),
@@ -114,21 +170,27 @@ impl<'m> Notes<'m> {
             endnotes: Vec::new(),
             in_endnotes: false,
             legacy: model.page_break_keeps_space,
+            warnings: Vec::new(),
         }
     }
 
     /// The separator's height, its paragraph spacing included (Word for
-    /// Mac 16.115, corpus and Word checks): the continuation separator's
-    /// line alone, and below mode 15 the separator's while the page's notes
-    /// fit whole.
+    /// Mac 16.115, corpus and Word checks) except: the continuation
+    /// separator's inherited spacing, and below mode 15 the separator's
+    /// while the page's notes fit whole.
     fn separator_height(&self, continued: bool, going_on: bool) -> f64 {
-        let Some(layout) = self.separators[usize::from(continued)].as_ref() else {
+        let Some(separator) = self.separators[usize::from(continued)].as_ref() else {
             return 0.0;
         };
-        if continued || (self.legacy && !going_on) {
-            layout.lines.iter().map(|l| l.height).sum()
+        let line_alone = if continued {
+            separator.spacing == SeparatorSpacing::Inherited
         } else {
-            layout.content
+            self.legacy && !going_on
+        };
+        if line_alone {
+            separator.layout.lines.iter().map(|l| l.height).sum()
+        } else {
+            separator.layout.content
         }
     }
 
@@ -178,7 +240,7 @@ impl Area {
             return false;
         };
         let opening = self.opening(notes, refs, true);
-        let room = room - opening - (whole - last_height);
+        let room = room - opening - (whole - last_height) - notes.notice;
         let laid = notes.laid(*last);
         let fit = laid.fitting(0, room);
         if room <= 0.0 || fit == 0 {
@@ -186,7 +248,7 @@ impl Area {
         }
         self.open(opening);
         self.take_whole(earlier, whole - last_height);
-        self.split(*last, laid, 0, fit, line_bottom);
+        self.split(notes, *last, 0, fit, line_bottom);
         true
     }
 
@@ -207,8 +269,12 @@ impl Area {
                 self.take_whole(&[note], laid.whole());
                 room -= laid.whole();
             } else {
-                let fit = if room > 0.0 { laid.fitting(0, room) } else { 0 };
-                self.split(note, laid, 0, fit, line_bottom);
+                let fit = if room > notes.notice {
+                    laid.fitting(0, room - notes.notice)
+                } else {
+                    0
+                };
+                self.split(notes, note, 0, fit, line_bottom);
             }
         }
         if !self.parts.is_empty() {
@@ -240,7 +306,15 @@ impl Area {
     }
 
     /// Lines `from..from + fit` of `note` here, the rest on the next page.
-    fn split(&mut self, note: NoteId, laid: &Laid<'_>, from: usize, fit: usize, line_bottom: f64) {
+    fn split(
+        &mut self,
+        notes: &Notes<'_>,
+        note: NoteId,
+        from: usize,
+        fit: usize,
+        line_bottom: f64,
+    ) {
+        let laid = notes.laid(note);
         let to = from + fit;
         let rest = to < laid.len();
         if fit > 0 || !rest {
@@ -248,6 +322,9 @@ impl Area {
             self.height += laid.height(from, to);
         }
         if rest {
+            if fit > 0 {
+                self.height += notes.notice;
+            }
             self.carry.push(Part {
                 note,
                 from: to,
@@ -349,11 +426,34 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if self.notes.separators[0].is_none() {
             let story = &self.model.notes.footnotes;
             self.notes.separators = [
-                Some(self.stack(&story.separator)?),
-                Some(self.stack(&story.continuation)?),
+                Some(self.separator(&story.separator, story.separator_spacing)?),
+                Some(self.separator(&story.continuation, story.continuation_spacing)?),
             ];
+            self.notes.notice = self.stack(&story.notice)?.content;
         }
         Ok(())
+    }
+
+    fn separator(
+        &mut self,
+        blocks: &'m [Block],
+        spacing: SeparatorSpacing,
+    ) -> Result<Separator<'m>> {
+        let layout = self.stack(blocks)?;
+        Ok(Separator { layout, spacing })
+    }
+
+    /// Report what this page draws that Word was not measured on.
+    fn doubt(&mut self, story: StoryId, subject: &'static str) {
+        let known = |w: &LayoutWarning| w.story == story && w.subject == subject;
+        if !self.notes.warnings.iter().any(known) {
+            self.notes.warnings.push(LayoutWarning {
+                code: FEATURE_IGNORED,
+                subject,
+                story,
+                page: Some(self.page),
+            });
+        }
     }
 
     fn stack(&mut self, blocks: &'m [Block]) -> Result<CellLayout<'m>> {
@@ -512,9 +612,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             } else {
                 // Each page takes at least one line of a note going on.
                 let fit = laid
-                    .fitting(part.from, room)
+                    .fitting(part.from, room - self.notes.notice)
                     .max(usize::from(area.parts.is_empty()));
-                area.split(part.note, laid, part.from, fit, self.top);
+                area.split(&self.notes, part.note, part.from, fit, self.top);
             }
         }
         let full = area.full_at.is_some();
@@ -522,6 +622,31 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.bottom = self.notes.body_bottom();
         self.report_split_tables()?;
         Ok(full)
+    }
+
+    /// Before a section starting a new page, with a note still going on:
+    /// Word finishes a note that needs two or more pages on pages of its
+    /// own. One page's rest goes on the page an odd or even start leaves
+    /// blank; elsewhere that is not measured.
+    pub(super) fn end_section_notes(&mut self, blank: impl Fn(&Self) -> bool) -> Result<()> {
+        let carry = &self.notes.area.carry;
+        if carry.is_empty() {
+            return Ok(());
+        }
+        let rest: f64 = carry
+            .iter()
+            .map(|part| self.notes.laid(part.note).height(part.from, part.to))
+            .sum();
+        let room = self.notes.page_bottom - self.top - self.notes.separator_height(true, true);
+        if rest > room + EPSILON {
+            self.new_page()?;
+        } else if !blank(self) {
+            self.doubt(
+                StoryId::Footnotes,
+                "a footnote going on into the next section",
+            );
+        }
+        Ok(())
     }
 
     /// Draw the page's notes on the body's bottom edge.
@@ -533,26 +658,48 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let laid = std::mem::take(&mut self.notes.laid);
         let slot = usize::from(self.notes.area.continued);
         let separator = self.notes.separators[slot].take();
+        if let Some(separator) = &separator {
+            self.check_separator(separator, slot);
+        }
         let drawn = self.draw_notes(&laid, separator.as_ref(), &parts);
         self.notes.laid = laid;
         self.notes.separators[slot] = separator;
         drawn
     }
 
+    fn check_separator(&mut self, separator: &Separator<'m>, slot: usize) {
+        if !measured(separator.spacing, self.notes.legacy) {
+            self.doubt(StoryId::Footnotes, "a note separator's spacing");
+        }
+        // Below mode 15 the continuation rule was measured without indents.
+        let indented = separator
+            .layout
+            .drawn
+            .iter()
+            .any(|drawn| match &drawn.item {
+                Item::Line(para, line) => {
+                    line.rules.iter().any(|rule| rule.full)
+                        && [para.left, para.right, para.first] != [0.0; 3]
+                }
+                Item::Row(..) => false,
+            });
+        if slot == 1 && indented {
+            self.doubt(StoryId::Footnotes, "an indented continuation separator");
+        }
+    }
+
     fn draw_notes(
         &mut self,
         laid: &HashMap<NoteId, Laid<'m>>,
-        separator: Option<&CellLayout<'m>>,
+        separator: Option<&Separator<'m>>,
         parts: &[Part],
     ) -> Result<()> {
         let left = self.column_left();
         // A line taller than the page runs past its bottom, not its top.
         let mut y = (self.notes.page_bottom - self.notes.area.height).max(self.top);
         if let Some(separator) = separator {
-            // Word puts the separator's counted spacing above its rule.
-            let lines = separator.lines.last().map_or(0.0, |l| l.offset + l.height);
-            let above = (self.notes.area.separator - lines).max(0.0);
-            self.draw_separator(separator, left, y + above)?;
+            let down = separator.down(self.notes.area.separator);
+            self.draw_separator(&separator.layout, left, y + down)?;
             y += self.notes.area.separator;
         }
         for part in parts {
@@ -607,12 +754,29 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let story = &self.model.notes.endnotes;
         self.notes.in_endnotes = true;
         self.place_blocks(&story.separator)?;
+        self.check_endnote_separator(story);
+        let first = self.page;
         for note in order {
             if let Some(note) = story.notes.get(note.index as usize) {
                 self.place_blocks(&note.blocks)?;
             }
         }
+        if self.page != first && !story.notice.is_empty() {
+            self.doubt(StoryId::Endnotes, "an endnote continuation notice");
+        }
         Ok(())
+    }
+
+    /// Word was measured on the separator's own spacing in mode 15.
+    fn check_endnote_separator(&mut self, story: &NoteStory) {
+        let measured = match story.separator_spacing {
+            SeparatorSpacing::Plain => true,
+            SeparatorSpacing::Direct => !self.notes.legacy,
+            SeparatorSpacing::Inherited | SeparatorSpacing::Mixed => false,
+        };
+        if !measured {
+            self.doubt(StoryId::Endnotes, "a note separator's spacing");
+        }
     }
 
     /// Pages for the notes still going on after the last block.

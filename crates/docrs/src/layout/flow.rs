@@ -53,10 +53,13 @@ pub(crate) struct RulePlace {
     pub piece: u32,
     pub from: f64,
     pub to: f64,
+    /// `from` is in the column, whatever comes before the piece and however
+    /// the line is aligned.
+    pub full: bool,
 }
 
-/// Word's note separator is a 2-inch rule; the continuation separator
-/// runs to the right indent. Either is cut at the right indent.
+/// Word's note separator is a 2-inch rule, cut at the right indent; so is
+/// the continuation separator in compatibility mode 15.
 pub(crate) const SEPARATOR_LENGTH: f64 = 144.0;
 
 /// A tab's leader as drawn: its character, in the tab's look, at each x
@@ -180,7 +183,9 @@ impl Line {
             };
             match (piece, tab) {
                 (Piece::Tab { .. }, Some(tab)) => tab.to,
-                (Piece::Separator { .. }, _) => x + rule().map_or(0.0, |r| r.to - r.from),
+                (Piece::Separator { .. }, _) => {
+                    x + rule().filter(|r| !r.full).map_or(0.0, |r| r.to - r.from)
+                }
                 _ if gaps[at] => x + width(piece) + share,
                 _ => x + width(piece),
             }
@@ -410,10 +415,7 @@ fn segment_width(pieces: &[Piece], decimal: bool) -> f64 {
             Piece::Char { width: w, .. }
             | Piece::Object { width: w, .. }
             | Piece::NoteRef { width: w, .. } => width += w,
-            Piece::Separator {
-                continuation: false,
-                ..
-            } => width += SEPARATOR_LENGTH,
+            Piece::Separator { full: false, .. } => width += SEPARATOR_LENGTH,
             Piece::SoftHyphen { .. } => {}
             _ => break,
         }
@@ -733,29 +735,33 @@ impl Breaker<'_> {
 
     /// A note separator: a rule that advances like a word, so alignment
     /// places it and text after it follows it. A separator that does not
-    /// fit after other content starts the next line.
-    fn separator(&mut self, index: usize, continuation: bool, metric: u32) {
-        if !continuation
+    /// fit after other content starts the next line. A `full` one runs
+    /// from indent to indent and moves nothing.
+    fn separator(&mut self, index: usize, full: bool, metric: u32) {
+        if !full
             && self.line.has_content
             && self.line.x + SEPARATOR_LENGTH > self.right_limit + EPSILON
         {
             self.close(Ending::Wrap, index, self.line.end());
         }
         let line = &mut self.line;
-        let room = (self.right_limit - line.x).max(0.0);
-        let length = if continuation {
-            room
+        let (from, to) = if full {
+            (self.para.left, self.right_limit.max(self.para.left))
         } else {
-            SEPARATOR_LENGTH.min(room)
+            let room = (self.right_limit - line.x).max(0.0);
+            (line.x, line.x + SEPARATOR_LENGTH.min(room))
         };
         line.text.add(self.metrics, metric, self.extra);
         line.ink = true;
         line.rules.push(RulePlace {
             piece: index as u32,
-            from: line.x,
-            to: line.x + length,
+            from,
+            to,
+            full,
         });
-        line.x += length;
+        if !full {
+            line.x = to;
+        }
         line.word();
         line.mark_break(index + 1);
     }
@@ -849,12 +855,8 @@ pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f6
                 ch, width, metric, ..
             } => b.char(index, ch, width, metric),
             Piece::NoteRef { width, metric, .. } => b.char(index, '0', width, metric),
-            Piece::Separator {
-                continuation,
-                metric,
-                ..
-            } => {
-                b.separator(index, continuation, metric);
+            Piece::Separator { full, metric, .. } => {
+                b.separator(index, full, metric);
                 index + 1
             }
             Piece::Object { width, height, .. } => {
@@ -1844,6 +1846,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             held.end = Some(mark);
         }
         self.section_end = self.previous;
+        self.end_section_notes(|flow| flow.needs_blank_page(section))?;
         let blank = self.needs_blank_page(section);
         self.close_page()?;
         self.section = next;
@@ -2193,10 +2196,10 @@ fn paginate_within<S: Sink>(
     flow.endnotes()?;
     flow.finish_document()?;
     flow.merges.retain(|_, placement| placement.crosses());
-    Ok(Pages {
-        merges: flow.merges,
-        ..flow.furniture.finish()
-    })
+    let mut pages = flow.furniture.finish();
+    pages.warnings.append(&mut flow.notes.warnings);
+    pages.merges = flow.merges;
+    Ok(pages)
 }
 
 #[cfg(test)]

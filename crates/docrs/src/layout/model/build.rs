@@ -870,7 +870,7 @@ impl Builder<'_> {
                 name @ ("separator" | "continuationSeparator") => {
                     let pen = self.pen(&mut pen, &rpr, link);
                     para.pieces.push(Piece::Separator {
-                        continuation: name == "continuationSeparator",
+                        full: self.legacy && name == "continuationSeparator",
                         metric: pen.measurer.metric,
                         look: pen.look,
                     });
