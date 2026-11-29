@@ -91,6 +91,7 @@ differently from both.
 | A centred or bottom-aligned vertically merged cell a page break cuts inside one of its rows, with content going on to the next page, nested in a cut row, or in a footnote or endnote | aligned to the top (`pdf_layout_feature_ignored`); the preflight does not report it. Between rows with all its content on the first page, it is aligned in that page's part, as Word does |
 | `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS`, `DOCPROPERTY` naming a property the document does not have as text, or setting one | saved value (`pdf_field_cached`) |
 | Fields other than page fields, contents, hyperlinks, dates and document properties (`REF`, `SEQ`, `MERGEFIELD`, …), and the `w:pgNum` page number | refused (`pdf_not_yet_drawn`) |
+| Note separator spacing: from the paragraph itself in a compatibility mode below 15, partly from the paragraph and partly from styles, or from styles on an endnote separator; a full-width continuation separator in an indented paragraph; one page of a note going on into the next section where no blank page takes it; an endnote continuation notice when endnotes cross a page | drawn as the nearest measured case (`pdf_layout_feature_ignored`, found by layout; the preflight does not report it) |
 | Footnotes beneath the text, footnote columns, endnotes at several section ends, a note table split across pages, a continuation notice with content, a note cited only from another note | refused (`pdf_footnote_layout_unsupported`) |
 | PDF/A, tagged (accessible) PDF, encryption | not written |
 
