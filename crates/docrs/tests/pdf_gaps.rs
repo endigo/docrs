@@ -11,7 +11,7 @@ mod text;
 
 use std::path::PathBuf;
 
-use docrs::layout::FontSet;
+use docrs::layout::{FontSet, FontSetBuilder};
 use docrs::pdf::{PdfOptions, PdfReport, preflight, render, used_fonts};
 use docrs::{Document, Limits};
 use reader::{Pdf, Value};
@@ -23,6 +23,10 @@ const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relati
 const WML: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml";
 
 fn fonts() -> FontSet {
+    fonts_with(|_| {})
+}
+
+fn fonts_with(with: impl FnOnce(&mut FontSetBuilder)) -> FontSet {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fonts");
     let mut builder = FontSet::builder();
     for path in [
@@ -32,6 +36,7 @@ fn fonts() -> FontSet {
     ] {
         builder.add(std::fs::read(dir.join(path)).unwrap()).unwrap();
     }
+    with(&mut builder);
     builder.build()
 }
 
@@ -287,6 +292,47 @@ fn a_page_reference_to_page_zero_in_numerals_is_refused_under_strict() {
         [("pdf_field_format_approximated", "page reference to page 0")]
     );
     assert!(refused_under_strict(&document));
+}
+
+/// A page field with no saved result: only painting finds what it draws.
+#[test]
+fn a_font_only_a_footer_s_page_field_uses_is_warned_of() {
+    let footer = r#"<w:footerReference w:type="default" r:id="number"/>"#;
+    let calibri = |content: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/></w:rPr>{content}</w:r>"#
+        )
+    };
+    let page = [
+        calibri(r#"<w:fldChar w:fldCharType="begin"/>"#),
+        calibri("<w:instrText> PAGE </w:instrText>"),
+        calibri(r#"<w:fldChar w:fldCharType="separate"/>"#),
+        calibri(r#"<w:fldChar w:fldCharType="end"/>"#),
+    ]
+    .concat();
+    let parts = Parts {
+        stories: vec![("number", "footer", paragraph(&page))],
+        ..Parts::default()
+    };
+    let body = paragraph(&run("a")) + &section(6000, 8000, footer);
+    let document = document(&body, &parts);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts_with(|fonts| {
+        fonts.alias("Calibri", "Inter");
+    });
+    let (_, report) = render(&document, &options).unwrap();
+    assert!(
+        report.warnings.iter().any(|w| {
+            w.code == "pdf_font_substituted" && w.message.contains("Calibri") && w.count == 1
+        }),
+        "{:?}",
+        report.warnings
+    );
+    options.strict = true;
+    assert_eq!(
+        render(&document, &options).unwrap_err().reason(),
+        "pdf_not_faithful"
+    );
 }
 
 #[test]

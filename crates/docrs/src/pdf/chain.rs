@@ -46,6 +46,8 @@ struct Warning {
     subject: &'static str,
     items: Vec<String>,
     count: usize,
+    /// Glyphs the painter drew so.
+    painted: usize,
 }
 
 /// Items quoted in a warning's message.
@@ -110,7 +112,8 @@ impl<'b> Chain<'b> {
     }
 
     /// Decides every character `para`'s live fields can show, in the face
-    /// the layout writes it in, since pagination writes their values.
+    /// the layout writes it in, since pagination writes their values. Only
+    /// painting counts what they show.
     fn decide_fields(&mut self, model: &Model, para: &Para, formats: &[NumberFormat]) {
         each_field_char(para, formats, &mut |look, ch| {
             self.drawn(model, &model.looks[look as usize], ch, false);
@@ -139,6 +142,21 @@ impl<'b> Chain<'b> {
         if let Some(at) = self.drawn(model, look, ch, label).and_then(|d| d.warning) {
             self.warnings[at].count += 1;
         }
+    }
+
+    /// [`Self::drawn`] for a glyph the painter draws.
+    pub(super) fn paint(
+        &mut self,
+        model: &Model,
+        look: &Appearance,
+        ch: char,
+        label: bool,
+    ) -> Option<Drawn> {
+        let drawn = self.drawn(model, look, ch, label);
+        if let Some(at) = drawn.as_ref().and_then(|d| d.warning) {
+            self.warnings[at].painted += 1;
+        }
+        drawn
     }
 
     fn refusal(&self) -> Option<Error> {
@@ -391,6 +409,7 @@ impl<'b> Chain<'b> {
                     subject,
                     items: Vec::new(),
                     count: 0,
+                    painted: 0,
                 });
                 self.warnings.len() - 1
             }
@@ -404,19 +423,27 @@ impl<'b> Chain<'b> {
 
     /// The warnings and the fonts drawn with.
     pub(super) fn report(&self) -> (Vec<PdfWarning>, Vec<PdfFontUse>) {
-        let warnings = self
-            .warnings
+        (self.warnings_counting(|w| w.count), self.fonts.clone())
+    }
+
+    /// The warnings only painting earned: what a page field or a note mark
+    /// shows that no checked character does.
+    pub(super) fn painted_only(&self) -> Vec<PdfWarning> {
+        self.warnings_counting(|w| if w.count == 0 { w.painted } else { 0 })
+    }
+
+    fn warnings_counting(&self, count: impl Fn(&Warning) -> usize) -> Vec<PdfWarning> {
+        self.warnings
             .iter()
-            .filter(|w| w.count > 0)
+            .filter(|w| count(w) > 0)
             .map(|w| PdfWarning {
                 code: w.code,
                 subject: w.subject,
                 message: format!("{}: {}", super::description(w.code), w.items.join("; ")),
                 locations: Vec::new(),
-                count: w.count,
+                count: count(w),
             })
-            .collect();
-        (warnings, self.fonts.clone())
+            .collect()
     }
 }
 

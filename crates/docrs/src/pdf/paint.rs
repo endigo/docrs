@@ -326,7 +326,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
     ) -> Result<(PdfFont, u16, f64, (bool, bool))> {
         let drawn = self
             .chain
-            .drawn(self.model, look, ch, label)
+            .paint(self.model, look, ch, label)
             .ok_or_else(|| {
                 Error::internal(
                     "pdf_font_unchecked",
