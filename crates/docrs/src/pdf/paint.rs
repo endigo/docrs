@@ -128,12 +128,8 @@ const MAX_CONTENT_RATIO: u64 = 16;
 /// Word for Mac strokes a bar tab 0.24 pt wide, its left edge at the stop.
 const BAR_WIDTH: f64 = 0.24;
 
-/// Word for Mac's note separator rule: its top this share of its line's
-/// height down (corpus and long-note PDFs, within 0.6 pt), as long as
-/// layout made it.
-const SEPARATOR_DROP: f64 = 0.61;
-/// Word for Mac sets lines on a 1/300-inch grid: the rule is its run's
-/// strikeout, rounded to whole steps of this (0.72 pt in Calibri 10 and
+/// Word for Mac sets lines on a 1/300-inch grid: a note separator's rule is
+/// its run's strikeout, rounded to whole steps of this (0.72 pt in Calibri 10 and
 /// 11 pt, 0.48 in Times New Roman, Arial, Cambria, Georgia and Helvetica
 /// at 10 to 12 pt, all 42 memo and showcase corpus PDFs).
 const SEPARATOR_STEP: f64 = 0.24;
@@ -484,11 +480,14 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 continue;
             };
             let length = rule.to - rule.from;
+            let x = if rule.full { rule.from } else { *x };
             let look = &self.model.looks[*look as usize];
             let face = &self.model.faces[look.face('-') as usize].face;
-            let steps = (face.strikeout().thickness * look.size / SEPARATOR_STEP).round();
+            let strikeout = face.strikeout();
+            let steps = (strikeout.thickness * look.size / SEPARATOR_STEP).round();
             let thickness = steps.max(1.0) * SEPARATOR_STEP;
-            let top = at.y + line.height * SEPARATOR_DROP;
+            let above = (strikeout.offset + strikeout.thickness / 2.0) * look.size + look.rise;
+            let top = at.y + line.baseline - above;
             let out = &mut self.content;
             out.extend_from_slice(b"q ");
             decorate::colour(out, decorate::ink(look.colour, look, para.shade))?;

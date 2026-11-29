@@ -456,7 +456,9 @@ impl Builder<'_> {
             .unwrap_or(0.0);
         let first = rows.first().and_then(|row| row.cells.first());
         let shift = first.map_or(0.0, |cell| half_border(&edges, 0, cell.column));
-        if self.outdent_tables && self.depth == 1 && align == TableAlign::Left {
+        // Word before 2013 moves a left-aligned table not nested in another
+        // left by its first cell's left margin.
+        if self.legacy && self.depth == 1 && align == TableAlign::Left {
             indent -= first.map_or(0.0, |cell| cell.margins[2]) + shift;
         }
         border_insets(&mut rows, &grid_rows, &edges);

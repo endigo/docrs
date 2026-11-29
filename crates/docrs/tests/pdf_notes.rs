@@ -128,7 +128,9 @@ fn a_long_note_is_drawn_where_word_draws_it() {
     for (rule, (page, top, width)) in rules.iter().zip(word) {
         assert_eq!(rule.page, page, "{rule:?}");
         assert!(near(rule.left, 62.4, 0.1), "{rule:?}");
-        assert!(near(rule.top, top, 0.3), "{rule:?} against {top}");
+        // The bundled metrics have no strikeout: Georgia's own puts the
+        // rule 0.37 pt higher, within 0.25 pt of Word's.
+        assert!(near(rule.top, top, 0.6), "{rule:?} against {top}");
         assert!(near(rule.width, width, 0.1), "{rule:?} against {width}");
         assert!(near(rule.thickness, 0.48, 0.01), "{rule:?}");
     }
@@ -187,6 +189,25 @@ fn noted(body: &str, footnotes: &str, endnotes: &str) -> Document {
 /// [`noted`], with `section` in the section's properties and each notes
 /// part's whole content given.
 fn noted_with(body: &str, section: &str, footnotes: &str, endnotes: &str) -> Document {
+    package(
+        body,
+        section,
+        footnotes,
+        endnotes,
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>"#,
+        "",
+    )
+}
+
+/// A Letter document of these parts' content.
+fn package(
+    body: &str,
+    section: &str,
+    footnotes: &str,
+    endnotes: &str,
+    styles: &str,
+    settings: &str,
+) -> Document {
     let part = |kind: &str, notes: &str| {
         format!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{kind}s xmlns:w="{W}" xmlns:r="{R}">{notes}</w:{kind}s>"#
@@ -199,14 +220,17 @@ fn noted_with(body: &str, section: &str, footnotes: &str, endnotes: &str) -> Doc
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{body}{section}</w:body></w:document>"#
     );
     let styles = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}">{styles}</w:styles>"#
+    );
+    let settings = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="{W}">{settings}</w:settings>"#
     );
     let wml = "application/vnd.openxmlformats-officedocument.wordprocessingml";
     let types = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="{wml}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="{wml}.styles+xml"/><Override PartName="/word/footnotes.xml" ContentType="{wml}.footnotes+xml"/><Override PartName="/word/endnotes.xml" ContentType="{wml}.endnotes+xml"/></Types>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="{wml}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="{wml}.styles+xml"/><Override PartName="/word/footnotes.xml" ContentType="{wml}.footnotes+xml"/><Override PartName="/word/endnotes.xml" ContentType="{wml}.endnotes+xml"/><Override PartName="/word/settings.xml" ContentType="{wml}.settings+xml"/></Types>"#
     );
     let rels = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rS" Type="{R}/styles" Target="styles.xml"/><Relationship Id="rF" Type="{R}/footnotes" Target="footnotes.xml"/><Relationship Id="rE" Type="{R}/endnotes" Target="endnotes.xml"/></Relationships>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rS" Type="{R}/styles" Target="styles.xml"/><Relationship Id="rF" Type="{R}/footnotes" Target="footnotes.xml"/><Relationship Id="rE" Type="{R}/endnotes" Target="endnotes.xml"/><Relationship Id="rT" Type="{R}/settings" Target="settings.xml"/></Relationships>"#
     );
     let (footnotes, endnotes) = (part("footnote", footnotes), part("endnote", endnotes));
     let members = [
@@ -217,6 +241,7 @@ fn noted_with(body: &str, section: &str, footnotes: &str, endnotes: &str) -> Doc
         RawMember::new("word/styles.xml", styles.as_bytes()),
         RawMember::new("word/footnotes.xml", footnotes.as_bytes()),
         RawMember::new("word/endnotes.xml", endnotes.as_bytes()),
+        RawMember::new("word/settings.xml", settings.as_bytes()),
     ];
     support::open_bytes(&build_zip(&members))
 }
@@ -482,4 +507,371 @@ fn notes_drawn_otherwise_are_reported() {
         let codes: Vec<&str> = report.warnings.iter().map(|w| w.code).collect();
         assert_eq!(codes, Vec::from_iter(code), "{notes}");
     }
+}
+
+/// The documents of the Word checks in Word for Mac 16.115 (`03-separators`,
+/// `04-separator-tab`, `05-footnote-parity`): Letter, 1 in margins, Arial
+/// 11, single lines and no spacing.
+fn word_check(mode: u32, body: &str, footnotes: &str, endnotes: &str, section: &str) -> Document {
+    package(
+        body,
+        section,
+        footnotes,
+        endnotes,
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>"#,
+        &format!(
+            r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
+        ),
+    )
+}
+
+/// A part's two separators, each a paragraph of `properties` holding
+/// `before` ahead of its rule.
+fn ruled(kind: &str, properties: &str, before: &str) -> String {
+    [("separator", -1), ("continuationSeparator", 0)]
+        .map(|(rule, id)| {
+            format!(
+                r#"<w:{kind} w:type="{rule}" w:id="{id}"><w:p><w:pPr>{properties}</w:pPr>{before}<w:r><w:{rule}/></w:r></w:p></w:{kind}>"#
+            )
+        })
+        .concat()
+}
+
+/// `element`, or the documents' spacing when it says none.
+fn spacing(element: &str) -> &str {
+    if element.is_empty() {
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#
+    } else {
+        element
+    }
+}
+
+/// Note `id` of `count` one-line paragraphs.
+fn lined(kind: &str, id: u32, count: usize) -> String {
+    let lines: String = (1..=count)
+        .map(|n| {
+            let mark = if n == 1 {
+                superscript(&format!("<w:{kind}Ref/>"))
+            } else {
+                String::new()
+            };
+            para(&(mark + &text(&format!(" {kind} line {n}"))))
+        })
+        .collect();
+    format!(r#"<w:{kind} w:id="{id}">{lines}</w:{kind}>"#)
+}
+
+fn cites(kind: &str, ids: &[u32]) -> String {
+    let marks: String = ids
+        .iter()
+        .map(|id| superscript(&format!(r#"<w:{kind}Reference w:id="{id}"/>"#)))
+        .collect();
+    para(&(text("cites a note") + &marks))
+}
+
+fn paragraphs(word: &str, count: usize) -> String {
+    (1..=count)
+        .map(|n| para(&text(&format!("{word} {n}"))))
+        .collect()
+}
+
+struct Drawn {
+    rules: Vec<Rule>,
+    pages: Vec<Vec<(String, f64)>>,
+}
+
+impl Drawn {
+    fn of(document: &Document) -> Drawn {
+        let bytes = paint_for_tests(document, &FontSet::default(), &font(LIBERATION)).unwrap();
+        let pdf = Pdf::parse(&bytes).unwrap();
+        Drawn {
+            rules: rules(&pdf),
+            pages: glyphs(&pdf).iter().map(|page| lines(page)).collect(),
+        }
+    }
+
+    /// The baselines of `page`'s lines holding `words`.
+    fn baselines(&self, page: usize, words: &str) -> Vec<f64> {
+        self.pages[page]
+            .iter()
+            .filter(|(text, _)| text.contains(words))
+            .map(|(_, y)| *y)
+            .collect()
+    }
+
+    /// The rules are on `expected`'s pages, at its tops.
+    fn assert_rules(&self, expected: &[(usize, f64)], case: &str) {
+        assert_eq!(self.rules.len(), expected.len(), "{case}: {:?}", self.rules);
+        for (rule, &(page, top)) in self.rules.iter().zip(expected) {
+            assert!(
+                rule.page == page && near(rule.top, top, 0.25),
+                "{case}: {rule:?} against page {page} at {top}"
+            );
+        }
+    }
+}
+
+/// Rows 3c, 3d and 3f: where the separator paragraph's spacing puts the
+/// rule. The footnote's after goes below it; the endnote's before counts
+/// for nothing.
+#[test]
+fn a_separator_s_spacing_places_its_rule_as_in_word() {
+    let cases = [
+        ("", 689.52, 193.20, 208.80),
+        (
+            r#"<w:spacing w:before="480" w:after="240" w:line="240" w:lineRule="auto"/>"#,
+            677.52,
+            193.20,
+            220.80,
+        ),
+        (
+            r#"<w:spacing w:before="0" w:after="480" w:line="240" w:lineRule="auto"/>"#,
+            665.52,
+            193.20,
+            232.80,
+        ),
+        (
+            r#"<w:spacing w:before="480" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+            689.52,
+            193.20,
+            208.80,
+        ),
+        (
+            r#"<w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="auto"/>"#,
+            676.80,
+            193.20,
+            221.28,
+        ),
+        (
+            r#"<w:spacing w:before="0" w:after="0" w:line="600" w:lineRule="exact"/>"#,
+            685.92,
+            206.88,
+            226.08,
+        ),
+        (
+            r#"<w:spacing w:before="0" w:after="0" w:line="600" w:lineRule="atLeast"/>"#,
+            689.52,
+            210.48,
+            226.08,
+        ),
+        (
+            r#"<w:spacing w:before="0" w:after="0" w:line="276" w:lineRule="auto"/>"#,
+            687.60,
+            193.20,
+            210.72,
+        ),
+    ];
+    let body = paragraphs("body", 4)
+        + &cites("footnote", &[1])
+        + &paragraphs("after", 2)
+        + &cites("endnote", &[1, 2])
+        + &para(&text("last body paragraph"));
+    for (attributes, footnote, endnote, first) in cases {
+        let properties = spacing(attributes);
+        let drawn = Drawn::of(&word_check(
+            15,
+            &body,
+            &(ruled("footnote", properties, "") + &lined("footnote", 1, 2)),
+            &(ruled("endnote", properties, "") + &lined("endnote", 1, 2) + &lined("endnote", 2, 1)),
+            "",
+        ));
+        drawn.assert_rules(&[(0, endnote), (0, footnote)], attributes);
+        let line = drawn.baselines(0, "endnote line 1")[0];
+        assert!(
+            near(line, first, 0.25),
+            "{attributes}: {line} against {first}"
+        );
+    }
+}
+
+/// A 150-line footnote cited after 20 paragraphs, 40 more following.
+fn long_footnote(mode: u32, attributes: &str, before: &str, tabs: &str) -> Drawn {
+    let properties = spacing(attributes).to_string() + tabs;
+    let body = paragraphs("body", 20) + &cites("footnote", &[1]) + &paragraphs("after", 40);
+    Drawn::of(&word_check(
+        mode,
+        &body,
+        &(ruled("footnote", &properties, before) + &lined("footnote", 1, 150)),
+        "",
+        "",
+    ))
+}
+
+/// Rows 3a and 3e: the continuation separator is the separator's 2 inches
+/// in mode 15, the column's width below it, and its spacing counts.
+#[test]
+fn a_continuation_separator_is_drawn_and_counted_as_in_word() {
+    let before = r#"<w:spacing w:before="480" w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    let after = r#"<w:spacing w:before="0" w:after="480" w:line="240" w:lineRule="auto"/>"#;
+    let cases = [
+        (15, "", [348.00, 82.32, 82.32, 449.04], 144.0, 50, 97.92),
+        (14, "", [348.00, 82.32, 82.32, 449.04], 468.0, 50, 97.92),
+        (
+            15,
+            before,
+            [373.20, 107.52, 107.52, 373.20],
+            144.0,
+            48,
+            123.12,
+        ),
+        (15, after, [349.20, 83.76, 83.76, 349.20], 144.0, 48, 123.12),
+    ];
+    for (mode, attributes, tops, width, count, first) in cases {
+        let case = format!("mode {mode} {attributes}");
+        let drawn = long_footnote(mode, attributes, "", "");
+        drawn.assert_rules(&[0, 1, 2, 3].map(|page| (page, tops[page])), &case);
+        assert!(near(drawn.rules[0].width, 144.0, 0.01), "{case}");
+        for rule in &drawn.rules[1..] {
+            assert!(
+                near(rule.left, 72.0, 0.01) && near(rule.width, width, 0.01),
+                "{case}: {rule:?}"
+            );
+        }
+        let lines = drawn.baselines(1, "footnote line");
+        assert_eq!(lines.len(), count, "{case}");
+        assert!(near(lines[0], first, 0.25), "{case}: {}", lines[0]);
+    }
+}
+
+/// Rows 4a and 4b: after a tab, mode 15 draws both separators where the
+/// tab puts them; below it the continuation separator spans the column.
+#[test]
+fn a_continuation_separator_after_a_tab_is_drawn_as_in_word() {
+    let tab =
+        |kind: &str, at: u32| format!(r#"<w:tabs><w:tab w:val="{kind}" w:pos="{at}"/></w:tabs>"#);
+    let cases = [
+        (tab("right", 9360), 396.0),
+        (tab("center", 4680), 234.0),
+        (tab("left", 4680), 306.0),
+    ];
+    for (tabs, left) in cases {
+        for mode in [15, 14] {
+            let drawn = long_footnote(mode, "", "<w:r><w:tab/></w:r>", &tabs);
+            let (first, continued) = (drawn.rules[0], drawn.rules[1]);
+            assert!(
+                near(first.left, left, 0.01) && near(first.width, 144.0, 0.01),
+                "{tabs}: {first:?}"
+            );
+            let expected = if mode == 15 {
+                (left, 144.0)
+            } else {
+                (72.0, 468.0)
+            };
+            assert!(
+                near(continued.left, expected.0, 0.01) && near(continued.width, expected.1, 0.01),
+                "mode {mode} {tabs}: {continued:?}"
+            );
+        }
+    }
+}
+
+/// Row 3b: a page whose note goes on keeps room for the continuation
+/// notice under it.
+#[test]
+fn a_note_going_on_leaves_room_for_the_continuation_notice() {
+    let notice = |paragraph: &str| {
+        format!(r#"<w:footnote w:type="continuationNotice" w:id="9">{paragraph}</w:footnote>"#)
+    };
+    let tall = r#"<w:p><w:pPr><w:spacing w:before="480" w:after="480"/><w:rPr><w:sz w:val="72"/></w:rPr></w:pPr></w:p>"#;
+    let cases = [
+        (String::new(), 29, 348.00),
+        (notice("<w:p/>"), 28, 348.00),
+        (notice(tall), 22, 347.04),
+    ];
+    let body = paragraphs("body", 20) + &cites("footnote", &[1]) + &paragraphs("after", 40);
+    for (notice, count, top) in cases {
+        let drawn = Drawn::of(&word_check(
+            15,
+            &body,
+            &(ruled("footnote", spacing(""), "") + &notice + &lined("footnote", 1, 70)),
+            "",
+            "",
+        ));
+        assert_eq!(drawn.baselines(0, "footnote line").len(), count, "{notice}");
+        assert!(near(drawn.rules[0].top, top, 0.25), "{:?}", drawn.rules[0]);
+    }
+}
+
+/// Section one, ending on the line citing a `count`-line footnote, then a
+/// section starting on `start`.
+fn cited_at_a_section_end(count: usize, start: &str) -> Document {
+    let size = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
+    let last = format!(
+        "<w:p><w:pPr><w:sectPr>{size}</w:sectPr></w:pPr>{}{}</w:p>",
+        text("cites, ending section one"),
+        superscript(r#"<w:footnoteReference w:id="1"/>"#)
+    );
+    word_check(
+        15,
+        &(paragraphs("body", 30) + &last + &para(&text("section two"))),
+        &(ruled("footnote", spacing(""), "") + &lined("footnote", 1, count)),
+        "",
+        &format!(r#"<w:type w:val="{start}"/>"#),
+    )
+}
+
+/// Rows 5b to 5d: a note needing two or more further pages is finished on
+/// pages of its own; one page's rest goes on the page an odd start leaves
+/// blank.
+#[test]
+fn a_note_going_on_at_a_section_s_end_is_finished_as_in_word() {
+    for (count, start, pages) in [
+        (40, "oddPage", 3),
+        (100, "oddPage", 5),
+        (100, "nextPage", 4),
+    ] {
+        let drawn = Drawn::of(&cited_at_a_section_end(count, start));
+        let case = format!("{count} {start}");
+        assert_eq!(drawn.pages.len(), pages, "{case}");
+        assert_eq!(drawn.baselines(pages - 1, "section two").len(), 1, "{case}");
+        let noted: usize = (0..pages)
+            .map(|page| drawn.baselines(page, "footnote line").len())
+            .sum();
+        assert_eq!(noted, count, "{case}");
+        assert!(drawn.baselines(1, "body").is_empty(), "{case}");
+    }
+}
+
+/// The subjects a strict export of `document` refuses it for.
+fn doubts(document: &Document) -> Vec<String> {
+    let (_, report) = render(document, &liberation()).unwrap();
+    report
+        .warnings
+        .iter()
+        .filter(|w| w.code == "pdf_layout_feature_ignored")
+        .map(|w| w.subject.to_string())
+        .collect()
+}
+
+/// What Word was not measured on is drawn, and warned about.
+#[test]
+fn unmeasured_separator_placements_warn() {
+    let spaced = r#"<w:spacing w:after="240"/>"#;
+    let body = para(
+        &(text("Cites")
+            + &superscript(r#"<w:footnoteReference w:id="1"/>"#)
+            + &superscript(r#"<w:endnoteReference w:id="1"/>"#)),
+    );
+    let direct = noted_with(
+        &body,
+        "",
+        &(ruled("footnote", spaced, "") + &note("footnote", " Note.")),
+        &(ruled("endnote", spaced, "") + &note("endnote", " Note.")),
+    );
+    let found = doubts(&direct);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0], "a note separator's spacing");
+    assert!(doubts(&both_notes()).is_empty());
+
+    // One page of a note going on into a section starting a new page.
+    let last = format!(
+        "<w:p><w:pPr><w:sectPr/></w:pPr>{}</w:p>",
+        superscript(r#"<w:footnoteReference w:id="1"/>"#)
+    );
+    let next = noted(
+        &(paragraphs("body", 30) + &last + &para(&text("section two"))),
+        &lined("footnote", 1, 40),
+        "",
+    );
+    assert_eq!(doubts(&next), ["a footnote going on into the next section"]);
 }

@@ -62,6 +62,8 @@ struct Parts<'a> {
     settings: &'a str,
     /// The default footer's paragraphs.
     footer: &'a str,
+    /// Styles besides [`STYLES`].
+    styles: &'a str,
 }
 
 const NONE: Parts<'static> = Parts {
@@ -70,6 +72,7 @@ const NONE: Parts<'static> = Parts {
     endnotes: "",
     settings: "",
     footer: "",
+    styles: "",
 };
 
 fn replace(txn: &mut Txn<'_>, rel: &str, name: &str, content_type: &str, xml: String) {
@@ -98,8 +101,11 @@ fn document(parts: Parts<'_>) -> Document {
     ))
     .unwrap();
     let styles = txn.part_related_by(&main, rt::STYLES).unwrap().unwrap();
-    *txn.tree_mut(&styles).unwrap() =
-        parse_str(&format!("<w:styles xmlns:w=\"{W}\">{STYLES}</w:styles>")).unwrap();
+    *txn.tree_mut(&styles).unwrap() = parse_str(&format!(
+        "<w:styles xmlns:w=\"{W}\">{STYLES}{}</w:styles>",
+        parts.styles
+    ))
+    .unwrap();
     replace(
         &mut txn,
         rt::SETTINGS,
@@ -804,23 +810,46 @@ fn below_mode_15_a_separator_s_spacing_counts_only_above_a_note_going_on() {
         (notes[0].page, notes[0].y, notes[1].y)
     };
     let mode_15 = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
-    // A whole one-line note ends at 180: its 12.65-point separator line
-    // sits straight above it, its 12 points after counting above the line
-    // only in mode 15.
-    for settings in ["", mode_15] {
-        let (_, separator, note) = tops(settings, 1);
-        assert!(
-            close(note, 168.5) && close(separator, 155.85),
-            "{separator} {note}"
-        );
-    }
-    // Above a note going on, the separator's spacing counts in either
-    // mode, above its line.
+    // A whole one-line note ends at 180, its 12.65-point separator above
+    // it: in mode 15 the separator's own 12 points go below the rule.
+    let (_, separator, note) = tops(mode_15, 1);
+    assert!(
+        close(note, 168.5) && close(separator, 143.85),
+        "{separator} {note}"
+    );
+    // Below mode 15 they count nothing while the notes fit whole.
+    let (_, separator, note) = tops("", 1);
+    assert!(
+        close(note, 168.5) && close(separator, 155.85),
+        "{separator} {note}"
+    );
+    // Above a note going on, they count in either mode.
     for settings in ["", mode_15] {
         let (page, separator, note) = tops(settings, 20);
         assert_eq!(page, 1);
-        assert!(close(note - separator, 12.65), "{separator} {note}");
+        assert!(close(note - separator, 24.65), "{separator} {note}");
     }
+}
+
+#[test]
+fn a_separator_s_inherited_spacing_goes_above_its_line() {
+    let styled = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:pStyle w:val="Spaced"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>"#;
+    let doc = document(Parts {
+        body: &(filler(5) + &cited("Cited", &[1])),
+        footnotes: &(styled.to_string() + &footnote(1, &["Note."])),
+        settings: r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#,
+        styles: r#"<w:style w:type="paragraph" w:styleId="Spaced"><w:pPr><w:spacing w:after="240" w:line="480" w:lineRule="auto"/></w:pPr></w:style>"#,
+        ..NONE
+    });
+    let records = records(&doc);
+    let notes = of_story(&records, "footnotes");
+    // The line's single height ends on the note.
+    assert!(
+        close(notes[1].y - notes[0].y, 12.65),
+        "{} {}",
+        notes[0].y,
+        notes[1].y
+    );
 }
 
 /// Each paragraph box with its page.

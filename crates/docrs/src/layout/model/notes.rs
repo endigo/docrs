@@ -4,10 +4,11 @@
 use std::collections::HashMap;
 
 use super::numbering::format_number;
-use super::{Block, Builder, StoryId, hyperlinks, related_parts};
+use super::props::read_ppr;
+use super::{Block, Builder, LineSpacing, StoryId, hyperlinks, related_parts};
 use crate::package::rels::rt;
 use crate::txn::Txn;
-use crate::wml::{w_attr, w_child};
+use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -213,6 +214,24 @@ pub struct NoteStory {
     pub notes: Vec<Note>,
     pub separator: Vec<Block>,
     pub continuation: Vec<Block>,
+    /// `w:continuationNotice`, which takes room under a note going on.
+    pub notice: Vec<Block>,
+    pub separator_spacing: SeparatorSpacing,
+    pub continuation_spacing: SeparatorSpacing,
+}
+
+/// Where a separator's space before and after and its line spacing come
+/// from: Word places them differently.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SeparatorSpacing {
+    /// None: no space and single lines.
+    #[default]
+    Plain,
+    /// All from the paragraph's own properties.
+    Direct,
+    /// All from its style or the document's defaults.
+    Inherited,
+    Mixed,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -244,6 +263,7 @@ pub(super) struct NotePart<'t> {
     notes: Vec<NodeId>,
     separator: Option<NodeId>,
     continuation: Option<NodeId>,
+    notice: Option<NodeId>,
 }
 
 impl<'t> NotePart<'t> {
@@ -260,11 +280,13 @@ impl<'t> NotePart<'t> {
             notes: Vec::new(),
             separator: None,
             continuation: None,
+            notice: None,
         };
         for note in tree.child_elements(tree.root()) {
             match w_attr(tree, note, "type") {
                 Some("separator") => part.separator = Some(note),
                 Some("continuationSeparator") => part.continuation = Some(note),
+                Some("continuationNotice") => part.notice = Some(note),
                 None | Some("normal") => {
                     if let Some(id) = w_attr(tree, note, "id") {
                         part.ids.insert(id.to_string(), part.notes.len() as u32);
@@ -408,6 +430,14 @@ impl Builder<'_> {
             let story = &mut stories[slot];
             story.separator = self.note_blocks(tree, part.separator);
             story.continuation = self.note_blocks(tree, part.continuation);
+            story.notice = self.note_blocks(tree, part.notice);
+            story.separator_spacing =
+                self.separator_spacing(tree, part.separator, &story.separator);
+            story.continuation_spacing =
+                self.separator_spacing(tree, part.continuation, &story.continuation);
+            if kind == NoteKind::Endnote {
+                ignore_space_before(&mut story.separator);
+            }
             for (index, node) in part.notes.iter().enumerate() {
                 let note = NoteId {
                     kind,
@@ -438,5 +468,54 @@ impl Builder<'_> {
             super::show_properties(&mut blocks);
         }
         blocks
+    }
+
+    fn separator_spacing(
+        &self,
+        tree: &XmlTree,
+        note: Option<NodeId>,
+        blocks: &[Block],
+    ) -> SeparatorSpacing {
+        let paragraphs = note
+            .into_iter()
+            .flat_map(|note| w_children(tree, note, "p"));
+        let laid = blocks.iter().filter_map(|block| match block {
+            Block::Para(para) => Some(para),
+            Block::Table(_) => None,
+        });
+        let (mut direct, mut inherited) = (false, false);
+        for (p, para) in paragraphs.zip(laid) {
+            let ppr = w_child(tree, p, "pPr");
+            let own = read_ppr(tree, ppr, &self.fmt.theme.palette);
+            let set = [
+                (
+                    para.before > 0.0 || para.before_auto,
+                    own.before.is_some() || own.before_auto.is_some(),
+                ),
+                (
+                    para.after > 0.0 || para.after_auto,
+                    own.after.is_some() || own.after_auto.is_some(),
+                ),
+                (para.line != LineSpacing::Multiple(1.0), own.line.is_some()),
+            ];
+            for (_, own) in set.into_iter().filter(|(shown, _)| *shown) {
+                direct |= own;
+                inherited |= !own;
+            }
+        }
+        match (direct, inherited) {
+            (false, false) => SeparatorSpacing::Plain,
+            (true, false) => SeparatorSpacing::Direct,
+            (false, true) => SeparatorSpacing::Inherited,
+            (true, true) => SeparatorSpacing::Mixed,
+        }
+    }
+}
+
+/// Word for Mac ignores the endnote separator's space before.
+fn ignore_space_before(separator: &mut [Block]) {
+    if let Some(Block::Para(para)) = separator.first_mut() {
+        para.before = 0.0;
+        para.before_auto = false;
     }
 }

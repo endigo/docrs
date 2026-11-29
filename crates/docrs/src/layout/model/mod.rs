@@ -63,7 +63,7 @@ pub(crate) use math::MathScripts;
 pub(crate) use math::{CAMBRIA_MATH, linear_text, linearize};
 #[cfg(feature = "pdf")]
 pub(crate) use notes::custom_mark_follows;
-pub use notes::{NoteCounter, NoteId, NoteKind, NoteSettings, Notes};
+pub use notes::{NoteCounter, NoteId, NoteKind, NoteSettings, NoteStory, Notes, SeparatorSpacing};
 #[cfg(feature = "pdf")]
 pub(crate) use notes::{NoteNumbering, NotePosition, Restart};
 pub use object::{Anchor, Object, ObjectKind};
@@ -306,7 +306,9 @@ pub enum Piece {
     /// The rule above the notes (`w:separator`), or above a note continued
     /// from the page before (`w:continuationSeparator`).
     Separator {
-        continuation: bool,
+        /// The continuation separator below compatibility mode 15, which
+        /// spans the column wherever it stands.
+        full: bool,
         metric: u32,
         #[cfg_attr(
             not(feature = "pdf"),
@@ -713,10 +715,8 @@ pub(super) struct Builder<'a> {
     grid_slots: u64,
     max_grid_slots: u64,
     warnings: Vec<LayoutWarning>,
-    /// Before Word 2013 (compatibility mode under 15, or none), a left-
-    /// aligned table not nested in another moves left by its first cell's
-    /// left margin.
-    outdent_tables: bool,
+    /// Compatibility mode under 15, or none: before Word 2013.
+    legacy: bool,
     spread_breaks: bool,
     /// The last display equation of the paragraph being read.
     display: Option<equation::Display>,
@@ -790,7 +790,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         grid_slots: 0,
         max_grid_slots: txn.document().package().limits().max_xml_nodes,
         warnings: Vec::new(),
-        outdent_tables: settings
+        legacy: settings
             .and_then(crate::wml::compatibility_mode)
             .is_none_or(|mode| mode < 15),
         spread_breaks: !compat("doNotExpandShiftReturn"),
@@ -939,9 +939,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         objects: builder.objects,
         default_tab,
         warnings,
-        page_break_keeps_space: settings
-            .and_then(crate::wml::compatibility_mode)
-            .is_none_or(|mode| mode < 15),
+        page_break_keeps_space: builder.legacy,
         notes,
     })
 }
