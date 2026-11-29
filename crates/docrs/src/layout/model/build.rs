@@ -523,6 +523,14 @@ impl Builder<'_> {
         let (small, _) = script(size, rpr.vert, &ascii, &face.face);
         let (height, ascent) = face.face.line_box();
         let metric = self.metric(height * size, ascent * size);
+        // A character of the `w:hAnsi` slot takes an East Asian font's line
+        // beside another `w:ascii` one (measured).
+        let hansi_metric = if face_hansi.face.takes_east_asian_line() {
+            let (height, ascent) = face_hansi.face.line_box();
+            self.metric(height * size, ascent * size)
+        } else {
+            metric
+        };
         let faces = [
             self.run_face(ascii, style, &face),
             self.run_face(hansi, style, &face_hansi),
@@ -539,6 +547,7 @@ impl Builder<'_> {
             scale: rpr.scale.unwrap_or(100.0) / 100.0,
             kern: rpr.kern.is_some_and(|from| from > 0.0 && size >= from),
             metric,
+            hansi_metric,
         }
     }
 
@@ -574,7 +583,7 @@ impl Builder<'_> {
         Piece::Char {
             ch,
             width: measurer.width(ch),
-            metric: measurer.metric,
+            metric: measurer.metric_of(ch),
             look,
         }
     }
@@ -1192,6 +1201,8 @@ pub(crate) struct Measurer {
     /// Pair kerning on (`w:kern` at or below the size).
     kern: bool,
     pub metric: u32,
+    /// The line of a character of the `w:hAnsi` slot.
+    hansi_metric: u32,
 }
 
 impl Measurer {
@@ -1200,6 +1211,14 @@ impl Measurer {
             &self.ascii
         } else {
             &self.hansi
+        }
+    }
+
+    fn metric_of(&self, ch: char) -> u32 {
+        if is_ascii_slot(ch) {
+            self.metric
+        } else {
+            self.hansi_metric
         }
     }
 

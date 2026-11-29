@@ -438,11 +438,16 @@ impl Face {
         self.east_asian == EastAsian::Unmeasured
     }
 
+    /// Whether its line is the taller East Asian one.
+    pub(crate) fn takes_east_asian_line(&self) -> bool {
+        self.east_asian == EastAsian::Tall
+    }
+
     /// The height and ascent a run's line takes, in ems. For an East Asian
     /// font, Word for Mac drops the line gap and adds 0.3 of the remaining
     /// height, half above and half below.
     pub(crate) fn line_box(&self) -> (f64, f64) {
-        if self.east_asian != EastAsian::Tall {
+        if !self.takes_east_asian_line() {
             return (self.line_height(), self.ascent());
         }
         let height = (self.ascender + self.descender) / self.units_per_em;
