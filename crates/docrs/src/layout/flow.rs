@@ -2046,6 +2046,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         {
             self.section = next;
             self.section_notes();
+            if let Some(start) = section.page_start {
+                self.furniture.restart_after(start);
+            }
             return Ok(());
         }
         // Word gives an empty section-break paragraph ending a page no height.

@@ -60,6 +60,8 @@ pub(super) struct Furniture<'m> {
     numbers: Vec<Number>,
     blank: Vec<u32>,
     warnings: Vec<LayoutWarning>,
+    /// The start of a continuous section on the open page.
+    restarted: Option<i64>,
 }
 
 impl<'m> Furniture<'m> {
@@ -71,6 +73,7 @@ impl<'m> Furniture<'m> {
             numbers: Vec::new(),
             blank: Vec::new(),
             warnings: model.warnings.clone(),
+            restarted: None,
         }
     }
 
@@ -99,6 +102,7 @@ impl<'m> Furniture<'m> {
         let section = &self.model.sections[at.section];
         let number = self.number(at, section);
         self.numbers.push(number);
+        self.restarted = None;
         if at.blank {
             self.blank.push(at.page);
         }
@@ -131,12 +135,19 @@ impl<'m> Furniture<'m> {
         }
     }
 
+    /// A continuous section starting at `start` begins on the open page,
+    /// which keeps its number; Word for Mac numbers the next one as if it
+    /// had shown `start`.
+    pub(super) fn restart_after(&mut self, start: i64) {
+        self.restarted = Some(start);
+    }
+
     /// The number the next page shows: its section's start on the
     /// section's `first` page, else one more than the page before.
     pub(super) fn next_number(&self, first: bool, section: &Section) -> i64 {
         match (self.numbers.last(), first, section.page_start) {
             (_, true, Some(start)) | (None, _, Some(start)) => start,
-            (Some(previous), ..) => previous.shown.saturating_add(1),
+            (Some(previous), ..) => self.restarted.unwrap_or(previous.shown).saturating_add(1),
             (None, ..) => 1,
         }
     }
