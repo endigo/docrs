@@ -8,7 +8,7 @@ use super::{
 use super::{RowSlice, Table};
 use crate::Result;
 use crate::layout::model::NoteId;
-use crate::layout::model::{Cell, Row};
+use crate::layout::model::{Block, Cell, Row};
 
 /// What is left of a cell's content: from `start`, the content offset at
 /// the top of this page's part.
@@ -173,6 +173,35 @@ fn any_places_a_line(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
         .any(|(rest, cut)| rest.places_a_line(*cut))
 }
 
+/// Whether a page ending at `cuts` parts a nested table where Word was not
+/// measured: between two of its rows, or below header rows of its own,
+/// which are not drawn again.
+fn nested_table_split(row: &Row, rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
+    let cells = rests.iter().zip(cuts).zip(&row.cells);
+    cells
+        .filter(|((rest, cut), cell)| {
+            !rest.done && cut.is_some() && cell.blocks.iter().any(|b| matches!(b, Block::Table(_)))
+        })
+        .any(|((rest, cut), _)| {
+            let end = rest.end(*cut);
+            // The headed tables begun above the cut.
+            let mut headed = Vec::new();
+            rest.part.layout.drawn.iter().any(|drawn| {
+                let Item::Row(table, index, slice) = &drawn.item else {
+                    return false;
+                };
+                let above = drawn.offset < end - EPSILON;
+                if *index == 0 && above && table.rows[0].header {
+                    headed.push(std::ptr::from_ref(*table));
+                }
+                *index > 0 && (drawn.offset - end).abs() <= EPSILON
+                    || !table.rows[*index].header
+                        && drawn.offset + slice.height > end + EPSILON
+                        && headed.contains(&std::ptr::from_ref(*table))
+            })
+        })
+}
+
 impl<'m, S: Sink> Flow<'m, '_, S> {
     /// Word for Mac moves, not splits, a row whose set height does not fit
     /// below `y`.
@@ -245,6 +274,14 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 // row whole.
                 return Ok(false);
             }
+            if !last {
+                if matches!(row.height, Some((_, false))) {
+                    self.doubt_table(table, "a row with a set height split across pages");
+                }
+                if nested_table_split(row, &rests, &cuts) {
+                    self.doubt_table(table, "a nested table split across pages");
+                }
+            }
             let refs =
                 notes::row_refs(layout, |cell, offset| rests[cell].holds(offset, cuts[cell]));
             let kept = slice_bottom(layout, &rests, &cuts, first);
@@ -263,9 +300,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     .filter(|(rest, _)| !rest.done)
                     .map(|(rest, cell)| rest.height(cell))
                     .fold(0.0, f64::max);
-                // A continued part is at least the row's set height (measured).
+                // A continued part is at least the row's set height
+                // (measured), no further than the page's bottom.
+                let room = self.bottom - self.y - closing(table, row_index);
                 let set = match row.height {
-                    Some((set, false)) if !first => set + row.border_top + row.border_bottom,
+                    Some((set, false)) if !first => {
+                        (set + row.border_top + row.border_bottom).min(room)
+                    }
                     _ => 0.0,
                 };
                 (content + row.border_bottom).max(set)

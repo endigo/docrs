@@ -124,7 +124,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         "pdf_layout_feature_ignored",
-        "a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on, a header's merged cell running into the rows below a repeated header, the clipping of text below an exact-height row, a page break beside a merged cell's hanging line, the line height of a font with Han, kana or Hangul glyphs that claims no East Asian code page, a picture's position in a table cell, the wider space Word leaves beside a picture under balanced single and double byte widths) is ignored",
+        "a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on, a header's merged cell running into the rows below a repeated header, the clipping of text below an exact-height row, a page break beside a merged cell's hanging line, the line height of a font with Han, kana or Hangul glyphs that claims no East Asian code page, a picture's position in a table cell, the wider space Word leaves beside a picture under balanced single and double byte widths), or is drawn where Word was not measured (a row with a set height or a nested table split across pages, a title page or vertical alignment of a section starting mid-page, styles without document defaults, a theme without a styles part, the line height of PingFang or of a font with CFF outlines and East Asian glyphs) is ignored or approximated",
     ),
     (
         "pdf_revisions_flattened",
@@ -132,7 +132,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         FIELD_CACHED,
-        "a field shows the result saved in the document, not the one Word would compute, or a body document property field shows the current property where what Word shows is unmeasured",
+        "a field shows the result saved in the document, not the one Word would compute, or a body document property field shows the current property where what Word shows is unmeasured, or an endnote's property field or one inside another field's result shows a saved result Word was not measured to keep",
     ),
     (
         "pdf_decoration_approximated",

@@ -87,6 +87,15 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
         related(&txn, main, rt::SETTINGS)?,
     );
     let mut scan = Scan::new(&txn, formatting);
+    let unmeasured_defaults = match related(&txn, main, rt::STYLES)? {
+        Some(styles) => w_child(styles, styles.root(), "docDefaults")
+            .is_none()
+            .then_some("styles without document defaults"),
+        None => related(&txn, main, rt::THEME)?.map(|_| "a theme without a styles part"),
+    };
+    if let Some(subject) = unmeasured_defaults {
+        scan.note_at(LAYOUT, subject, false, None);
+    }
     scan.balances_byte_widths =
         related(&txn, main, rt::SETTINGS)?.is_some_and(balances_byte_widths);
     scan.unmeasured = Unmeasured::read(tree, related(&txn, main, rt::SETTINGS)?);
@@ -837,8 +846,14 @@ impl<'s, 'd> Scan<'s, 'd> {
     fn field(&mut self, instruction: &str, locked: bool, unmeasured: bool, simple: bool) {
         let locked = locked && field_lock_holds(instruction, self.kind);
         let property = field_saved_in_body(instruction, self.kind, &self.properties);
-        // As layout warns: not of a field inside another's instruction.
-        if property && unmeasured && !locked && !self.fields.iter().any(|f| f.open) {
+        // The fields around this one: a complex field is itself the last.
+        let outer = self.fields.len() - usize::from(!simple);
+        let nested = self.fields[..outer].iter().any(|f| !f.open);
+        // Word was not measured on an endnote's property field, nor on one
+        // inside another field's result. As layout warns: not of a field
+        // inside another's instruction.
+        let doubted = unmeasured || nested || self.kind == "endnotes";
+        if property && doubted && !locked && !self.fields.iter().any(|f| f.open) {
             self.note(FIELD, UNMEASURED_PROPERTY);
         }
         // With no saved result such a field shows nothing.
@@ -1148,7 +1163,8 @@ fn char_formatted(instruction: &str) -> bool {
 }
 
 /// Word for Mac was measured to widen the space after an inline picture by
-/// 0.15 em in a document with this setting (`useFELayout` alone does not).
+/// 0.15 em under this setting with the other Word 2003 East Asian ones, and
+/// not under this one alone: the setting is reported either way.
 fn balances_byte_widths(settings: &XmlTree) -> bool {
     w_child(settings, settings.root(), "compat")
         .and_then(|compat| w_child(settings, compat, "balanceSingleByteDoubleByteWidth"))

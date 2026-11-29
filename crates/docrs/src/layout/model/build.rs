@@ -523,14 +523,10 @@ impl Builder<'_> {
         let (small, _) = script(size, rpr.vert, &ascii, &face.face);
         let (height, ascent) = face.face.line_box();
         let metric = self.metric(height * size, ascent * size);
-        // A character of the `w:hAnsi` slot takes an East Asian font's line
-        // beside another `w:ascii` one (measured).
-        let hansi_metric = if face_hansi.face.takes_east_asian_line() {
-            let (height, ascent) = face_hansi.face.line_box();
-            self.metric(height * size, ascent * size)
-        } else {
-            metric
-        };
+        // A character of the `w:hAnsi` slot takes that font's line beside
+        // another `w:ascii` one (measured).
+        let (height, ascent) = face_hansi.face.line_box();
+        let hansi_metric = self.metric(height * size, ascent * size);
         let faces = [
             self.run_face(ascii, style, &face),
             self.run_face(hansi, style, &face_hansi),

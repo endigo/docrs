@@ -102,13 +102,16 @@ enum EastAsian {
     /// A taller one: its `OS/2` claims a Japanese, Chinese or Korean code
     /// page, or it has no `OS/2` and maps Han, kana or Hangul (measured).
     Tall,
+    /// The same, for PingFang and for a font with CFF outlines and such
+    /// characters, which Word was not measured on.
+    TallUnmeasured,
     /// Its `OS/2` claims none of them but it maps such characters, which
     /// Word was not measured on: the ordinary line.
     Unmeasured,
 }
 
 impl EastAsian {
-    fn read(os2: Option<&[u8]>, mapping: &[(u32, u16)]) -> EastAsian {
+    fn read(os2: Option<&[u8]>, mapping: &[(u32, u16)], family: &str, cff: bool) -> EastAsian {
         // Bits 17-21 of `ulCodePageRange1`.
         let claims = os2
             .and_then(|os2| be16(os2, 78))
@@ -117,7 +120,9 @@ impl EastAsian {
         let maps = [0x4E00, 0x3042, 0xAC00]
             .iter()
             .any(|code| mapping.binary_search_by_key(code, |(c, _)| *c).is_ok());
+        let unmeasured = cff && maps || family.starts_with("PingFang");
         match os2 {
+            _ if unmeasured && (claims || os2.is_none() && maps) => EastAsian::TallUnmeasured,
             _ if claims => EastAsian::Tall,
             None if maps => EastAsian::Tall,
             Some(_) if maps => EastAsian::Unmeasured,
@@ -435,19 +440,17 @@ impl Face {
     /// Whether Word may give this face a taller line than it takes here.
     #[cfg(feature = "pdf")]
     pub(crate) fn line_box_unmeasured(&self) -> bool {
-        self.east_asian == EastAsian::Unmeasured
-    }
-
-    /// Whether its line is the taller East Asian one.
-    pub(crate) fn takes_east_asian_line(&self) -> bool {
-        self.east_asian == EastAsian::Tall
+        matches!(
+            self.east_asian,
+            EastAsian::Unmeasured | EastAsian::TallUnmeasured
+        )
     }
 
     /// The height and ascent a run's line takes, in ems. For an East Asian
     /// font, Word for Mac drops the line gap and adds 0.3 of the remaining
     /// height, half above and half below.
     pub(crate) fn line_box(&self) -> (f64, f64) {
-        if !self.takes_east_asian_line() {
+        if !matches!(self.east_asian, EastAsian::Tall | EastAsian::TallUnmeasured) {
             return (self.line_height(), self.ascent());
         }
         let height = (self.ascender + self.descender) / self.units_per_em;
@@ -631,7 +634,7 @@ impl Face {
             bold,
             italic,
             symbol: mapping_is_symbol,
-            east_asian: EastAsian::read(os2, &mapping),
+            east_asian: EastAsian::read(os2, &mapping, family, ttf.table(b"CFF ").is_some()),
             embeddable: licence(ttf).0,
             units_per_em,
             ascender,
@@ -2145,12 +2148,24 @@ mod coverage {
         ] {
             let mapping = [latin[0], (code, 2)];
             assert_eq!(
-                EastAsian::read(table.map(Vec::as_slice), &mapping),
+                EastAsian::read(table.map(Vec::as_slice), &mapping, "Gothic", false),
                 east_asian,
                 "{code:#x}"
             );
         }
-        assert_eq!(EastAsian::read(Some(&silent), &latin), EastAsian::No);
+        assert_eq!(
+            EastAsian::read(Some(&silent), &latin, "Latin", true),
+            EastAsian::No
+        );
+        let han = [latin[0], (0x4E00, 2)];
+        for (family, cff, mapping, east_asian) in [
+            ("Hiragino", true, &han, EastAsian::TallUnmeasured),
+            ("PingFang SC", false, &han, EastAsian::TallUnmeasured),
+            ("Latin", true, &[latin[0], (0x42, 2)], EastAsian::Tall),
+        ] {
+            let found = EastAsian::read(Some(&claims), mapping, family, cff);
+            assert_eq!(found, east_asian, "{family}");
+        }
     }
 
     #[test]

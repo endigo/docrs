@@ -27,20 +27,28 @@ and the [warning codes](docs/pdf-warnings.md).
 * A heading kept with the next paragraph moves with it where that paragraph
   moves whole (keep-lines, or three lines under widow control) or where its
   footnote moves it, as in Word for Mac.
+* A manual page break ends what a heading kept with the next paragraph has
+  to fit, as in Word for Mac.
 * Also from the Word checks: a table style's indent and the cell margins of
   its conditional formats apply; a picture anchored in a table cell is placed
   from the cell; a picture on a line of exact height is clipped to it; a
   merged cell's first line taller than its neighbours' holds none of the
   first row; a row whose set height does not fit moves to the next page, and
-  a split row's continuation keeps it; a cell's paragraph mark holds its row
-  only under contextual spacing; a `w:hAnsi` East Asian font sets its
+  a split row's continuation keeps it; under contextual spacing a cell drops
+  its space after only before its style in the cell to its right (a lone or
+  last cell keeps it, so such rows are taller); a `w:hAnsi` font sets its
   characters' line height; a continuous section's page numbering restart
   applies from the next page; `KEYWORDS` and footnote property fields keep
   their saved results, and one with none shows nothing.
 * `strict` now also refuses a `\* CHARFORMAT` field, a picture beside text
   under `w:balanceSingleByteDoubleByteWidth`, a picture in a table cell placed
-  in an unmeasured way, and a font with East Asian glyphs, an `OS/2` table and
-  no code page claim.
+  in an unmeasured way, a font with East Asian glyphs, an `OS/2` table and no
+  code page claim, PingFang and CFF fonts with East Asian glyphs, a row with a
+  set height or a nested table split across pages, styles without document
+  defaults, a theme without a styles part, a title page or vertical alignment
+  of a section starting mid-page, and an endnote's or a nested property field.
+* A `.docx`'s contents page numbers can change where headings fill pages: a
+  heading now moves with a following paragraph that moves whole.
 * Not drawn yet, and refused: among others, positional tabs, links on
   pictures and fields such as `REF` and `SEQ`.
 * Page estimates changed in many places to match Word, so contents page
