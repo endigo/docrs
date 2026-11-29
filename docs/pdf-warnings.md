@@ -5,7 +5,8 @@ what the PDF leaves out or changes: one warning per code and subject, with a
 message, a count and the first ten locations. Two codes always refuse the
 export: `pdf_not_yet_drawn` and `pdf_footnote_layout_unsupported`. Every
 other code lets the PDF be written, unless `strict` is set, which refuses
-any warning with `pdf_not_faithful`.
+any warning with `pdf_not_faithful`. What raises each code, and why, is in
+[compatibility.md](compatibility.md#what-strict-refuses).
 
 The table is `docrs::pdf::WARNING_CODES`, checked by
 `crates/docrs/tests/pdf_warning_docs.rs`; after changing the codes, rewrite

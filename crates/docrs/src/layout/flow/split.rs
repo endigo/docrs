@@ -113,14 +113,21 @@ impl<'a, 'm> Rest<'a, 'm> {
         }
     }
 
-    /// The borders drawn above the open nested rows' parts on a later page.
+    /// What sits above the open nested rows' content on a later page: the
+    /// borders drawn at the cut and their cells' top margins.
     fn open_borders(&self) -> f64 {
-        self.open.iter().map(|&index| self.border_cut(index)).sum()
+        self.open.iter().map(|&index| self.cut_top(index)).sum()
     }
 
-    fn border_cut(&self, index: usize) -> f64 {
+    /// A nested row's border at the cut and its top margin, which Word
+    /// keeps above its content on a later page (`beta-docs/probe-nested-565`:
+    /// 5.65 pt side and 2.85 pt top margins at both levels).
+    fn cut_top(&self, index: usize) -> f64 {
         match &self.part.layout.drawn[index].item {
-            Item::Row(table, row, _) => table.rows[*row].border_cut,
+            Item::Row(table, row, _) => {
+                let row = &table.rows[*row];
+                row.border_cut + row.cells.first().map_or(0.0, |cell| cell.margins[0])
+            }
             Item::Line(..) => 0.0,
         }
     }
@@ -554,7 +561,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let open = std::mem::take(&mut rest.open);
         for index in open {
             self.draw_part(rest, index, origin, end, above)?;
-            above -= rest.border_cut(index);
+            above -= rest.cut_top(index);
         }
         while let Some(item) = drawn.get(rest.item).filter(|d| d.offset < end - EPSILON) {
             let at = Point {

@@ -572,8 +572,9 @@ impl Builder<'_> {
                 .map_or(0.0, |cell| cell.margins[2]);
             indent -= margin + shift;
         }
-        // Word was measured with a nested table in a cell with no side
-        // margins and no cell to its right.
+        // An automatic nested width was measured in a cell with no side
+        // margins and no cell to its right; set widths everywhere they are
+        // kept.
         let measured: Vec<bool> = rows
             .iter()
             .flat_map(|row| {
@@ -590,7 +591,7 @@ impl Builder<'_> {
             if measured {
                 shrink_nested(cell);
             } else {
-                fit_nested(cell, shift);
+                fit_nested(cell);
             }
         }
         let mut x = 0.0;
@@ -864,24 +865,24 @@ fn shrink_nested(cell: &mut Cell) {
     }
 }
 
-/// Fits a nested table no wider than its cell elsewhere, unmeasured, so that
-/// it covers nothing beside the cell: an automatic width shrinks, and any
-/// other's last column gives up what the borders push past the cell's edge.
-fn fit_nested(cell: &mut Cell, shift: f64) {
-    let (width, left) = (cell.width, shift + cell.margins[2]);
+/// Fits a nested table no wider than its cell elsewhere: an automatic width
+/// shrinks so that it covers nothing beside the cell (unmeasured). A set
+/// width is kept, its last column reaching past the cell's text by the
+/// margins and borders, as in Word (`beta-docs/probe-nested-565`: a fixed
+/// width equal to cells with 5.65 pt side margins, in a row's first and
+/// last cells, every line on Word's page and with Word's break).
+fn fit_nested(cell: &mut Cell) {
+    let width = cell.width;
     let room = width - cell.margins[2] - cell.margins[3];
     for block in &mut cell.blocks {
         if let Block::Table(nested) = block
+            && nested.auto_width
             && nested.width() <= width
         {
             let columns = nested.grid.len().saturating_sub(1);
             let border = 2.0 * half_border(&nested.edges, 0, columns);
             let right = nested.left(room) + nested.width() + border;
-            if nested.auto_width {
-                nested.shrink(right - room);
-            } else {
-                nested.narrow(left + right - width);
-            }
+            nested.shrink(right - room);
         }
     }
 }
@@ -897,32 +898,9 @@ impl Table {
         for line in &mut self.grid {
             *line *= scale;
         }
-        let shift = self.shift;
         for cell in self.rows.iter_mut().flat_map(|row| &mut row.cells) {
             cell.width *= scale;
-            fit_nested(cell, shift);
-        }
-    }
-
-    /// Takes `excess` from the last column, if it is wider than that.
-    fn narrow(&mut self, excess: f64) {
-        let [.., before, right] = self.grid[..] else {
-            return;
-        };
-        if excess <= 0.0 || excess >= right - before {
-            return;
-        }
-        let last = self.grid.len() - 1;
-        self.grid[last] -= excess;
-        let (grid, shift) = (&self.grid, self.shift);
-        for cell in self.rows.iter_mut().flat_map(|row| &mut row.cells) {
-            let reaches = grid
-                .get(cell.column)
-                .is_some_and(|left| left + cell.width > grid[last] + excess / 2.0);
-            if reaches {
-                cell.width -= excess;
-                fit_nested(cell, shift);
-            }
+            fit_nested(cell);
         }
     }
 }

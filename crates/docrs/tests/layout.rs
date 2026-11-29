@@ -3329,6 +3329,35 @@ fn a_running_merge_keeps_no_line_below_the_other_cells() {
 /// `leftovers-t1` H, I and K (Word for Mac 16.115): a nested line needs its
 /// own cell's bottom margin below it too, and a paragraph before a nested
 /// table its space after.
+/// `beta-docs/probe-nested-565` (Word for Mac 16.115): a row split inside a
+/// nested row goes on below the nested cell's top margin as well as the
+/// outer cell's.
+#[test]
+fn a_split_nested_row_goes_on_below_its_own_top_margin() {
+    let first_on_page_two = |margin: u32| {
+        let inner = format!(
+            r#"<w:tr><w:tc><w:tcPr><w:tcMar><w:top w:w="{margin}" w:type="dxa"/></w:tcMar></w:tcPr>{}</w:tc></w:tr>"#,
+            numbered_lines("n", 12)
+        );
+        let outer = format!(
+            "<w:tr><w:tc>{}<w:p/></w:tc></w:tr>",
+            equal_columns(1, &inner)
+        );
+        let filler: String = (0..44).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            "{filler}{}<w:sectPr>{SECT_PR}</w:sectPr>",
+            equal_columns(1, &outer)
+        );
+        let records = records_of(&open(&package_with(&body, "", None)));
+        let line = text_lines(&records)
+            .find(|l| l.page == 2 && l.text.starts_with('n'))
+            .unwrap();
+        (line.text.clone(), line.y)
+    };
+    let (none, with) = (first_on_page_two(0), first_on_page_two(57));
+    assert!((with.1 - none.1 - 2.85).abs() < 0.01, "{none:?} {with:?}");
+}
+
 #[test]
 fn a_split_row_keeps_room_below_nested_lines_and_before_nested_tables() {
     let nested = |margin: u32| {
