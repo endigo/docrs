@@ -1739,6 +1739,26 @@ fn a_page_break_beside_a_merged_cells_hanging_line_warns() {
     }
 }
 
+/// A running merge that a splitting row leaves no line is warned of: Word
+/// closes the rows up after it (`leftovers-c1`, banded).
+#[test]
+fn a_running_merge_left_no_line_warns() {
+    let tall = r#"<w:p><w:pPr><w:spacing w:before="14000"/></w:pPr></w:p>"#;
+    let refused = |first: &str| {
+        let merged = format!(r#"<w:p><w:pPr><w:spacing w:before="{first}"/></w:pPr></w:p>"#)
+            + &para("m").repeat(60);
+        let start = r#"<w:vMerge w:val="restart"/>"#;
+        let rows = [
+            row("", &[cell(start, &merged), cell("", &(para("one") + tall))]),
+            row("", &[cell("<w:vMerge/>", &para("")), cell("", &para("x"))]),
+        ];
+        let body = table(&all_borders("single", 4, "000000"), 2, &rows);
+        refused_for(&document(&body), "merged cell line beside a page break")
+    };
+    assert!(!refused("0"));
+    assert!(refused("400"));
+}
+
 /// A split row's set height is warned of only where the bottom margin cuts
 /// it (`v2-set-short` matches Word otherwise); a nested table broken between
 /// rows is drawn as Word draws it (`r5-nested-table-rows`).

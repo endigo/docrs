@@ -42,6 +42,8 @@ pub(super) struct Styles {
     /// Shared with every paragraph that names no style.
     pub(super) default_para: Option<Arc<str>>,
     pub(super) default_table: Option<String>,
+    /// Whether the package has any table style.
+    pub(super) any_table: bool,
     pub(super) default_ppr: PPr,
     pub(super) default_rpr: RPr,
     chains: HashMap<String, Rc<(PPr, RPr)>>,
@@ -112,6 +114,7 @@ impl Styles {
             defs: HashMap::new(),
             default_para: None,
             default_table: None,
+            any_table: false,
             default_ppr: PPr::default(),
             default_rpr: RPr::default(),
             chains: HashMap::new(),
@@ -151,6 +154,7 @@ impl Styles {
             if default && kind == "paragraph" && styles.default_para.is_none() {
                 styles.default_para = Some(id.into());
             }
+            styles.any_table |= kind == "table";
             if default && kind == "table" && styles.default_table.is_none() {
                 styles.default_table = Some(id.to_string());
             }

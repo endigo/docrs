@@ -3221,3 +3221,140 @@ fn a_split_row_keeps_room_for_a_paragraph_s_space_after() {
     assert_eq!(pages(0), [1, 1]);
     assert_eq!(pages(400), [1, 2]);
 }
+
+/// `row-move/q6` group D and `q7` group S (Word for Mac 16.115): a part
+/// continuing a row and starting with a paragraph keeps its space before
+/// less the space after above it; one starting inside a paragraph, none.
+#[test]
+fn a_continued_part_keeps_its_first_paragraph_s_space_before() {
+    let top = |filler: usize, first: &str, after: u32| {
+        let lines = |names: [&str; 3]| {
+            let [a, b, c] = names;
+            format!("<w:r><w:t>{a}</w:t><w:br/><w:t>{b}</w:t><w:br/><w:t>{c}</w:t></w:r>")
+        };
+        let cell = format!(
+            r#"<w:p><w:pPr><w:spacing w:after="{after}"/></w:pPr>{}</w:p><w:p><w:pPr><w:spacing w:before="200"/></w:pPr>{}</w:p>"#,
+            lines(["w1", "w2", "w3"]),
+            lines(["w4", "w5", "w6"])
+        );
+        let filler: String = (0..filler).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl><w:sectPr>{SECT_PR}</w:sectPr>"#
+        );
+        let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
+        let doc = open(&package_with(&body, "", Some(mode)));
+        let records = records_of(&doc);
+        let line = text_lines(&records).find(|l| l.text == first).unwrap();
+        assert_eq!(line.page, 2, "{first}");
+        line.y
+    };
+    // 51 lines fit the page: three, then two, of the cell's below the filler.
+    let inside = top(49, "w3", 0);
+    for (after, kept) in [(0, 10.0), (80, 6.0), (300, 0.0)] {
+        let first = top(47, "w4", after);
+        assert!((first - inside - kept).abs() < 0.01, "{after}: {first}");
+    }
+}
+
+/// `row-move/q1` to `q3` (Word for Mac 16.115): before 2013, a margin
+/// written on a table does not hang out in a package with no table style.
+#[test]
+fn a_package_with_no_table_style_hangs_no_margin_out() {
+    let body = format!(
+        r#"<w:tbl><w:tblPr><w:tblCellMar><w:left w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4680"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>{}<w:sectPr>{SECT_PR}</w:sectPr>"#,
+        para("Cell", ""),
+        para("", "")
+    );
+    let left = |styles: &str| {
+        let doc = open(&package_with(&body, styles, None));
+        let records = records_of(&doc);
+        round(row_parts(&records).next().unwrap().x)
+    };
+    assert_eq!(left(""), 72.0);
+    let normal = r#"<w:style w:type="table" w:default="1" w:styleId="N"><w:name w:val="Normal Table"/></w:style>"#;
+    assert_eq!(left(normal), 66.6);
+}
+
+/// The page each of `texts` is on in a document of `filler` lines and
+/// `table`, in compatibility mode 14.
+fn pages_after<const N: usize>(filler: usize, table: &str, texts: [&str; N]) -> [u32; N] {
+    let filler: String = (0..filler).map(|n| para(&format!("f{n}"), "")).collect();
+    let body = format!("{filler}{table}<w:sectPr>{SECT_PR}</w:sectPr>");
+    let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
+    let doc = open(&package_with(&body, "", Some(mode)));
+    let records = records_of(&doc);
+    texts.map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
+}
+
+fn equal_columns(columns: usize, rows: &str) -> String {
+    let grid = r#"<w:gridCol w:w="4000"/>"#.repeat(columns);
+    format!("<w:tbl><w:tblPr/><w:tblGrid>{grid}</w:tblGrid>{rows}</w:tbl>")
+}
+
+fn numbered_lines(name: &str, count: usize) -> String {
+    (1..=count)
+        .map(|n| para(&format!("{name}{n}"), ""))
+        .collect()
+}
+
+/// `leftovers-t1` E and F, `row-move/q4-6` and `q7` (Word for Mac 16.115):
+/// where a row splits, a merge going on below it keeps no line below what
+/// the other cells keep; one ending in the row keeps what fits.
+#[test]
+fn a_running_merge_keeps_no_line_below_the_other_cells() {
+    let tall = r#"<w:p><w:pPr><w:spacing w:before="2000"/></w:pPr></w:p>"#;
+    let pages = |rows: usize| {
+        let cell = |properties: &str, content: &str| {
+            format!("<w:tc><w:tcPr>{properties}</w:tcPr>{content}</w:tc>")
+        };
+        let mut table = format!(
+            "<w:tr>{}{}</w:tr>",
+            cell(r#"<w:vMerge w:val="restart"/>"#, &numbered_lines("m", 8)),
+            cell("", &(para("o1", "") + tall)),
+        );
+        for _ in 1..rows {
+            table += &format!(
+                "<w:tr>{}{}</w:tr>",
+                cell("<w:vMerge/>", &para("", "")),
+                cell("", &para("next", "")),
+            );
+        }
+        pages_after(47, &equal_columns(2, &table), ["o1", "m1", "m2", "m4"])
+    };
+    // 51 lines fit the page: four of the merge's below the filler.
+    assert_eq!(pages(2), [1, 1, 2, 2]);
+    assert_eq!(pages(1), [1, 1, 1, 1]);
+}
+
+/// `leftovers-t1` H, I and K (Word for Mac 16.115): a nested line needs its
+/// own cell's bottom margin below it too, and a paragraph before a nested
+/// table its space after.
+#[test]
+fn a_split_row_keeps_room_below_nested_lines_and_before_nested_tables() {
+    let nested = |margin: u32| {
+        let inner = format!(
+            r#"<w:tr><w:tc><w:tcPr><w:tcMar><w:bottom w:w="{margin}" w:type="dxa"/></w:tcMar></w:tcPr>{}</w:tc></w:tr>"#,
+            numbered_lines("n", 6)
+        );
+        let outer = format!(
+            "<w:tr><w:tc>{}<w:p/></w:tc></w:tr>",
+            equal_columns(1, &inner)
+        );
+        equal_columns(1, &outer)
+    };
+    // 51 lines fit the page: three of the cell's below the filler.
+    assert_eq!(pages_after(48, &nested(0), ["n3", "n4"]), [1, 2]);
+    assert_eq!(pages_after(48, &nested(120), ["n2", "n3"]), [1, 2]);
+    let after = |twips: u32| {
+        let inner = format!("<w:tr><w:tc>{}</w:tc></w:tr>", numbered_lines("n", 3));
+        let content = format!(
+            r#"{}<w:p><w:pPr><w:spacing w:after="{twips}"/></w:pPr><w:r><w:t>p3</w:t></w:r></w:p>{}<w:p/>"#,
+            numbered_lines("p", 2),
+            equal_columns(1, &inner)
+        );
+        let table = equal_columns(1, &format!("<w:tr><w:tc>{content}</w:tc></w:tr>"));
+        pages_after(48, &table, ["p2", "p3"])
+    };
+    assert_eq!(after(0), [1, 1]);
+    assert_eq!(after(200), [1, 2]);
+}

@@ -1,6 +1,7 @@
 //! Rows across pages: each cell continues from its own cut, page after
 //! page, and a nested table splits with the cell holding it.
 
+use super::merge::continues;
 use super::{
     CellPart, EPSILON, Flow, HANGING_LINE, Headers, Item, ParaOffset, Placed, Point, RowLayout,
     Sink, TopEdge, closing, notes,
@@ -20,6 +21,8 @@ struct Rest<'a, 'm> {
     end_room: Option<f64>,
     /// The row's bottom margin, which a part needs below its last line.
     below: f64,
+    /// Holds a vertical merge going on below the row.
+    runs_on: bool,
     /// Compatibility mode under 15, or none.
     legacy: bool,
     /// Where the content starts on a later page: below the border drawn at
@@ -38,7 +41,13 @@ struct Rest<'a, 'm> {
 }
 
 impl<'a, 'm> Rest<'a, 'm> {
-    fn new(part: &'a CellPart<'m>, row: &Row, cell: &Cell, legacy: bool) -> Rest<'a, 'm> {
+    fn new(
+        part: &'a CellPart<'m>,
+        row: &Row,
+        cell: &Cell,
+        runs_on: bool,
+        legacy: bool,
+    ) -> Rest<'a, 'm> {
         let offsets = &part.layout.paras;
         let mut paras: Vec<usize> = (0..offsets.len()).collect();
         paras.sort_by(|&a, &b| offsets[a].offset.total_cmp(&offsets[b].offset));
@@ -46,6 +55,7 @@ impl<'a, 'm> Rest<'a, 'm> {
             part,
             end_room: (!part.merged).then(|| part.layout.content + cell.margins[1]),
             below: cell.margins[1],
+            runs_on,
             legacy,
             continued_top: row.border_cut + cell.margins[0],
             start: 0.0,
@@ -80,12 +90,18 @@ impl<'a, 'm> Rest<'a, 'm> {
         let Some(k) = found.or_else(|| trailing.then(|| lines.len() - 1)) else {
             return (None, (lines.len() - self.line) as u64);
         };
+        (Some(self.widowed(k)), (k + 1 - self.line) as u64)
+    }
+
+    /// The first line to move when line `k` is the first that does not
+    /// fit: an earlier one under widow control.
+    fn widowed(&self, k: usize) -> usize {
+        let lines = &self.part.layout.lines;
         let at = lines[k]
             .widow_cut
             .filter(|cut| *cut >= self.start - EPSILON && !self.legacy)
             .unwrap_or(lines[k].offset);
-        let cut = self.line + lines[self.line..k].partition_point(|l| l.offset < at - EPSILON);
-        (Some(cut), (k + 1 - self.line) as u64)
+        self.line + lines[self.line..k].partition_point(|l| l.offset < at - EPSILON)
     }
 
     /// The content's top below the part's top.
@@ -148,6 +164,22 @@ impl<'a, 'm> Rest<'a, 'm> {
         Some(top - self.start + line.offset + line.height)
     }
 
+    /// Moves `cut` up to the first line ending below `limit`; true where no
+    /// line is left, which Word's rows close up after and these do not
+    /// (`leftovers-c1`), or widow control moves one more (unmeasured).
+    fn cut_below(&self, top: f64, limit: f64, cut: &mut Option<usize>) -> bool {
+        let lines = &self.part.layout.lines;
+        let shift = top - self.start;
+        let end = cut.unwrap_or(lines.len());
+        let below = |k: &usize| shift + lines[*k].offset + lines[*k].height > limit + EPSILON;
+        let Some(k) = (self.line..end).find(below).filter(|_| !self.done) else {
+            return false;
+        };
+        let moved = self.widowed(k);
+        *cut = Some(moved);
+        moved != k || moved == self.line
+    }
+
     /// Whether a drawn item at `offset` is in this page's part up to `cut`.
     fn holds(&self, offset: f64, cut: Option<usize>) -> bool {
         !self.done && offset >= self.start - EPSILON && offset < self.end(cut) - EPSILON
@@ -182,13 +214,47 @@ impl<'a, 'm> Rest<'a, 'm> {
     }
 }
 
-fn rests<'a, 'm>(layout: &'a RowLayout<'m>, row: &Row, legacy: bool) -> Vec<Rest<'a, 'm>> {
+fn rests<'a, 'm>(
+    layout: &'a RowLayout<'m>,
+    table: &Table,
+    index: usize,
+    legacy: bool,
+) -> Vec<Rest<'a, 'm>> {
+    let row = &table.rows[index];
     layout
         .cells
         .iter()
         .zip(&row.cells)
-        .map(|(part, cell)| Rest::new(part, row, cell, legacy))
+        .map(|(part, cell)| {
+            let runs_on = part.merged && continues(table, index, cell.column);
+            Rest::new(part, row, cell, runs_on, legacy)
+        })
         .collect()
+}
+
+/// Where a row splits, a merge going on below it keeps no line ending below
+/// what the other cells keep, even if it then keeps none (Word for Mac
+/// 16.115, `leftovers-t1` E and F, `leftovers-c1`); one ending in the row
+/// keeps what fits (`row-move/q7`). True where that is not followed.
+fn cut_running_merges(rests: &[Rest<'_, '_>], cuts: &mut [Option<usize>], first: bool) -> bool {
+    let others = || {
+        rests
+            .iter()
+            .zip(cuts.iter())
+            .filter(|(rest, _)| !rest.runs_on)
+    };
+    let splitting = others().any(|(_, cut)| cut.is_some());
+    let lowest = others()
+        .filter_map(|(rest, cut)| rest.kept_bottom(rest.top(first), *cut))
+        .reduce(f64::max);
+    let Some(lowest) = lowest.filter(|_| splitting) else {
+        return false;
+    };
+    let mut unmeasured = false;
+    for (rest, cut) in rests.iter().zip(cuts).filter(|(rest, _)| rest.runs_on) {
+        unmeasured |= rest.cut_below(rest.top(first), lowest, cut);
+    }
+    unmeasured
 }
 
 /// The row's bottom margin, which all its cells share.
@@ -228,11 +294,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         layout: &RowLayout<'m>,
         y: f64,
     ) -> Result<bool> {
-        let row = &table.rows[row];
+        let index = row;
+        let row = &table.rows[index];
         if self.set_height_overflows(row, y) {
             return Ok(false);
         }
-        let rests = rests(layout, row, self.model.page_break_keeps_space);
+        let rests = rests(layout, table, index, self.model.page_break_keeps_space);
         let available = self.bottom - y - row.border_close;
         let cuts = self.cuts_with_notes(layout, &rests, true, (y, available))?;
         Ok(every_cell_lets_split(&rests, &cuts) && cuts.iter().any(Option::is_some))
@@ -255,7 +322,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if !self.at_top && self.set_height_overflows(row, self.y) {
             return Ok(false);
         }
-        let mut rests = rests(layout, row, self.model.page_break_keeps_space);
+        let mut rests = rests(layout, table, row_index, self.model.page_break_keeps_space);
         self.charge(rests.iter().map(|rest| rest.paras.len() as u64).sum())?;
         let mut first = true;
         loop {
@@ -279,6 +346,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             } else if !every_cell_lets_split(&rests, &cuts) {
                 return Ok(false);
             }
+            // Not before the row is known to split: a merge it leaves no
+            // line does not move it whole.
+            let unmeasured = cut_running_merges(&rests, &mut cuts, first);
             let last = cuts.iter().all(Option::is_none);
             if first && last {
                 // No line can move on, only padding: Word moves the row whole.
@@ -290,7 +360,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.reserve(&refs, self.y + kept)?;
             // An earlier row's merged line reaches below all this part
             // keeps, where the page ends.
-            if !last && self.hanging > self.y + kept + EPSILON {
+            if !last && (unmeasured || self.hanging > self.y + kept + EPSILON) {
                 self.doubt_table(table, HANGING_LINE);
             }
             self.hanging = self.hanging.max(self.y + kept);

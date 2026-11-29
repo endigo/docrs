@@ -917,8 +917,8 @@ fn gap(previous: Option<&Para>, para: &Para) -> f64 {
 }
 
 /// The space above a paragraph a page break moved to a new page (after a
-/// next-page section break, or `pageBreakBefore` before Word 2013): Word
-/// keeps what the previous paragraph's space after did not cover.
+/// next-page section break, `pageBreakBefore` before Word 2013, or a split
+/// table row): Word keeps what the previous paragraph's space after did not cover.
 fn space_after_break(previous: Option<&Para>, para: &Para) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let (after, before) = spacing(previous, para);
@@ -952,15 +952,16 @@ struct CellLine {
     offset: f64,
     height: f64,
     /// Where the content splits when this line is the first to move: its
-    /// top, or a nested row's top for the row's first lines, so the row's
+    /// top less the space its paragraph keeps there, or a nested row's top for the row's first lines, so the row's
     /// top border and end move with them.
     cut: f64,
     /// Where the row splits instead when this is the first line that does
     /// not fit, when widow control would otherwise leave one line of the
     /// paragraph behind or send one ahead: an earlier line's top.
     widow_cut: Option<f64>,
-    /// A paragraph's space after, below its last line where another follows
-    /// in the cell: a split needs room for it too.
+    /// What a split needs below it besides the row's bottom margin: its
+    /// paragraph's space after where something follows in the cell, and a
+    /// nested cell's bottom margin.
     after: f64,
 }
 
@@ -1086,6 +1087,9 @@ fn cell_layout<'m>(
                 if let (Some(previous), Some(line)) = (previous, out.lines.last_mut()) {
                     line.after = spacing(previous, para).0;
                 }
+                // A part continuing a row keeps it above the paragraph
+                // (Word for Mac 16.115, `row-move/q6` and `q7`).
+                let kept = previous.map_or(0.0, |previous| space_after_break(Some(previous), para));
                 y += match column {
                     Column::Cell { left, .. } if index == 0 => cell_top(left, para),
                     _ => gap(previous, para),
@@ -1111,7 +1115,7 @@ fn cell_layout<'m>(
                     out.lines.push(CellLine {
                         offset: y,
                         height,
-                        cut: y,
+                        cut: if index == 0 { y - kept } else { y },
                         // Not between the first two lines, which would
                         // leave one (Word moves the row whole).
                         widow_cut: widow.then_some(if index <= 2 { top } else { above }),
@@ -1131,6 +1135,9 @@ fn cell_layout<'m>(
             }
             Block::Table(table) => {
                 if let Some(previous) = previous {
+                    if let Some(line) = out.lines.last_mut() {
+                        line.after = previous.after_spacing();
+                    }
                     y += previous.after_spacing();
                 }
                 let left = table.left(width);
@@ -1163,7 +1170,9 @@ fn cell_layout<'m>(
                             after: 0.0,
                         });
                     } else {
-                        for part in &layout.cells {
+                        // Word for Mac 16.115 needs the nested cell's
+                        // bottom margin too (`leftovers-t1` H and I).
+                        for (part, cell) in layout.cells.iter().zip(&row.cells) {
                             let top = y + part.top + part.shift;
                             let first = part.layout.lines.first().map_or(0.0, |l| l.offset);
                             out.lines
@@ -1173,6 +1182,7 @@ fn cell_layout<'m>(
                                     } else {
                                         line.cut + top
                                     },
+                                    after: line.after + cell.margins[1],
                                     ..line.shifted(top)
                                 }));
                         }
