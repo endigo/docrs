@@ -27,6 +27,17 @@ and the [warning codes](docs/pdf-warnings.md).
 
 ### Library
 
+#### Bounds on what a small document can make layout do
+
+* A paragraph keeps 64 tab stops, the most [MS-DOC] gives one, and a table
+  whose deleted cells shift others keeps Word's 63 grid columns.
+* A document property longer than 4,096 bytes is not read, so its fields
+  keep their saved results. Past 1,000,000 bytes of property text shown in
+  one document, layout and PDF export fail with `resource_limit`
+  `max_property_text`, and conversion leaves contents page numbers to Word.
+* Showing fields and checking note references take time in proportion to the
+  document. An anchored picture after a field now moves with its text.
+
 #### PDF export: what is drawn (experimental)
 
 - `pdf::render` draws documents of several sections, each page with its own section's paper, headers and footers, the blank page before an odd or even start included; `preflight` no longer reports a section break as not yet drawn.

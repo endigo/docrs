@@ -4,6 +4,7 @@
 //! unsupported in v1.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 use super::nav::{LINK_SCHEMES, bookmark_key, is_document_start, scheme};
 use super::{FOOTNOTE_LAYOUT_UNSUPPORTED, NOT_YET_DRAWN, PdfLocation, PdfReport, Tally};
@@ -326,16 +327,12 @@ impl<'s, 'd> Scan<'s, 'd> {
                 })
                 .collect()
         };
-        let cited = references(tree, body);
+        let cited: HashSet<_> = references(tree, body).into_iter().collect();
         for rel in [rt::FOOTNOTES, rt::ENDNOTES] {
             let Some(notes) = related(txn, main, rel)? else {
                 continue;
             };
-            let nested = references(notes, notes.root())
-                .into_iter()
-                .filter(|reference| !cited.contains(reference))
-                .count();
-            for _ in 0..nested {
+            for _ in 0..uncited(&cited, references(notes, notes.root())) {
                 self.note_at(
                     FOOTNOTE_LAYOUT_UNSUPPORTED,
                     "notes referenced only from a note",
@@ -1164,5 +1161,46 @@ fn unsupported_script(ch: char) -> Option<&'static str> {
             Some("emoji sequence")
         }
         _ => None,
+    }
+}
+
+/// How many of the `nested` references are not among the `cited`.
+fn uncited<T: Eq + Hash>(cited: &HashSet<T>, nested: Vec<T>) -> usize {
+    nested.into_iter().filter(|r| !cited.contains(r)).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::hash::{Hash, Hasher};
+
+    thread_local! {
+        static COMPARISONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[derive(Eq)]
+    struct Counted(u32);
+
+    impl PartialEq for Counted {
+        fn eq(&self, other: &Counted) -> bool {
+            COMPARISONS.set(COMPARISONS.get() + 1);
+            self.0 == other.0
+        }
+    }
+
+    impl Hash for Counted {
+        fn hash<H: Hasher>(&self, state: &mut H) {
+            self.0.hash(state);
+        }
+    }
+
+    #[test]
+    fn note_references_are_matched_without_comparing_every_pair() {
+        let cited: Vec<_> = (0..2_000).map(Counted).collect();
+        let nested: Vec<_> = (1_000..3_000).map(Counted).collect();
+        assert_eq!(uncited(&cited.into_iter().collect(), nested), 1_000);
+        let comparisons = COMPARISONS.get();
+        assert!(comparisons <= 4_000, "{comparisons} comparisons");
     }
 }

@@ -7,8 +7,8 @@ use super::object::{self, Drawing, Placement};
 use super::props::{BODY_TEXT, FontRef, RPr, length, number, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
-    Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing, Metric,
-    Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN,
+    Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
+    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN, TabStop,
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
@@ -188,7 +188,20 @@ impl Builder<'_> {
                 self.warnings.push(warning);
             }
         }
-        read.kind.map(|kind| (kind, read.case))
+        let kind = read.kind.filter(|kind| self.shows(kind))?;
+        Some((kind, read.case))
+    }
+
+    /// Counts a property's text before it is copied into the pieces; past
+    /// the bound the field is not read and the build fails.
+    fn shows(&mut self, kind: &FieldKind) -> bool {
+        let FieldKind::Text(value) = kind else {
+            return true;
+        };
+        if self.property_text <= MAX_PROPERTY_TEXT {
+            self.property_text += value.len() as u64;
+        }
+        self.property_text <= MAX_PROPERTY_TEXT
     }
 
     /// `w:hyperlink`'s target: its relationship's, with its bookmark as the
@@ -204,6 +217,17 @@ impl Builder<'_> {
             (Some(uri), None) => Some(Link::to(uri)),
             (None, anchor) => anchor.map(|a| Link::Anchor(a.to_string())),
         }
+    }
+
+    /// `stops` in order, shared with the paragraph before when it has the
+    /// same.
+    fn shared_tabs(&mut self, stops: &[TabStop]) -> Arc<[TabStop]> {
+        let mut sorted = stops.to_vec();
+        sorted.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+        if self.tabs[..] != sorted[..] {
+            self.tabs = sorted.into();
+        }
+        self.tabs.clone()
     }
 
     /// The pen for a field of `kind`, with the face of the chain that
@@ -227,7 +251,7 @@ impl Builder<'_> {
             .chain('A'..='Z')
             .collect();
         if let FieldKind::Text(text) = kind {
-            shown.extend(case.apply(text.clone()).chars());
+            shown.extend(case.apply(text.to_string()).chars());
         }
         shown.sort_unstable();
         shown.dedup();
@@ -509,7 +533,7 @@ impl Builder<'_> {
             align: ppr.align.unwrap_or_default(),
             spread_breaks: self.spread_breaks,
             style: style.clone(),
-            tabs: ppr.tabs.clone(),
+            tabs: self.shared_tabs(&ppr.tabs),
             mark,
             section_break: None,
             shade: ppr.shd.flatten(),
@@ -517,7 +541,6 @@ impl Builder<'_> {
             borders: ParaBorders::from_sides(ppr.borders.map(Option::flatten)),
             ..Para::default()
         };
-        para.tabs.sort_by(|a, b| a.pos.total_cmp(&b.pos));
         let num = direct.num.clone().or_else(|| ppr.num.clone());
         if let Some((id, ilvl)) = num.filter(|(id, _)| id != "0") {
             let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);

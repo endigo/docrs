@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::cascade::{Bands, Part, Parts, Position, Region, TableLook, parts_of};
@@ -146,7 +147,7 @@ struct TableReader {
     /// Leading `w:tblHeader` rows.
     heads: usize,
     /// The fill and alignment of each grid column's open vertical merge.
-    merges: Vec<Option<(Option<Rgb>, VAlign)>>,
+    merges: HashMap<usize, (Option<Rgb>, VAlign)>,
     /// By kept row and cell.
     places: Vec<Vec<Place>>,
 }
@@ -208,7 +209,7 @@ impl TableReader {
             grid,
             rows: rows(tree, tbl).count(),
             heads: header_rows(tree, tbl),
-            merges: vec![None; MAX_GRID_COLUMNS],
+            merges: HashMap::new(),
             places,
             format,
             palette,
@@ -281,7 +282,7 @@ impl TableReader {
         let tc_pr = w_child(tree, tc, "tcPr");
         let prop = |name: &str| tc_pr.and_then(|p| w_child(tree, p, name));
         let width = self.width(column, span, prop("tcW"), tree);
-        let open = self.merges[column.min(MAX_GRID_COLUMNS - 1)].is_some();
+        let open = self.merges.contains_key(&column);
         // A continuation of no merge, as when its first row is deleted,
         // starts one.
         let vmerge = match prop("vMerge") {
@@ -352,11 +353,14 @@ impl TableReader {
         }
         props.merge(own);
         let look = (props.fill.flatten(), props.valign.unwrap_or_default());
-        let open = &mut self.merges[column.min(MAX_GRID_COLUMNS - 1)];
         match vmerge {
-            1 => *open = Some(look),
-            2 => return open.unwrap_or(look),
-            _ => *open = None,
+            1 => {
+                self.merges.insert(column, look);
+            }
+            2 => return self.merges.get(&column).copied().unwrap_or(look),
+            _ => {
+                self.merges.remove(&column);
+            }
         }
         look
     }
@@ -563,9 +567,10 @@ fn deleted_columns(tree: &XmlTree, tbl: NodeId) -> Vec<bool> {
 }
 
 /// Where each kept row's kept cells sit. Cells after a deleted one move left
-/// and keep their widths, so `grid` gains a line wherever one then ends. A
-/// side past the grid has no position, so its cell takes its own span, and
-/// the cells after it follow by count.
+/// and keep their widths, so `grid` gains a line wherever one then ends, up
+/// to Word's columns; past them a side takes the next line. A side past the
+/// grid has no position, so its cell takes its own span, and the cells after
+/// it follow by count.
 fn places(tree: &XmlTree, tbl: NodeId, deleted: &[bool], grid: &mut Vec<f64>) -> Vec<Vec<Place>> {
     let lines: Vec<f64> = std::iter::once(0.0)
         .chain(grid.iter().scan(0.0, |x, width| {
@@ -605,7 +610,8 @@ fn places(tree: &XmlTree, tbl: NodeId, deleted: &[bool], grid: &mut Vec<f64>) ->
     for &(line, moved) in all.flat_map(|(_, sides)| sides) {
         if moved > 0.0 && line <= end {
             let x = lines[line] - moved;
-            if !split.iter().any(|&at| (at - x).abs() < SAME_LINE) {
+            let full = split.len() > MAX_GRID_COLUMNS;
+            if !full && !split.iter().any(|&at| (at - x).abs() < SAME_LINE) {
                 split.push(x);
             }
         }
@@ -629,7 +635,7 @@ fn places(tree: &XmlTree, tbl: NodeId, deleted: &[bool], grid: &mut Vec<f64>) ->
                 .map(|(span, [left, right])| {
                     let column = if left.0 <= end { index(left) } else { next };
                     let span = if right.0 <= end {
-                        index(right) - column
+                        index(right).saturating_sub(column).max(1)
                     } else {
                         span
                     };

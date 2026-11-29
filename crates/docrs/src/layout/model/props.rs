@@ -13,6 +13,8 @@ const MAX_LENGTH: f64 = 22.0 * 72.0;
 const FONT_SIZES: (f64, f64) = (1.0, 1638.0);
 /// Line spacing in 240ths of a line or twips: 132 lines, or 22 inches.
 const MAX_LINE: f64 = 31680.0;
+/// Tab stops one paragraph sets, and clears: `cTabs` in [MS-DOC] 2.9.179.
+const MAX_TABS: usize = 64;
 
 /// A paragraph frame (`w:framePr`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +95,7 @@ impl PPr {
         merge_sides(&mut self.borders, &other.borders);
         for tab in &other.tabs {
             self.tabs.retain(|t| (t.pos - tab.pos).abs() > 0.01);
-            if tab.kind != TabKind::Clear {
+            if tab.kind != TabKind::Clear && self.tabs.len() < MAX_TABS {
                 self.tabs.push(*tab);
             }
         }
@@ -313,6 +315,7 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
             "contextualSpacing" => out.contextual = Some(on_off(tree, child)),
             "jc" => out.align = Some(Align::read(w_attr(tree, child, "val"))),
             "tabs" => {
+                let (mut sets, mut clears) = (0, 0);
                 for tab in w_children(tree, child, "tab") {
                     let Some(pos) = twips(tree, tab, "pos") else {
                         continue;
@@ -325,6 +328,15 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
                         Some("clear") => TabKind::Clear,
                         _ => TabKind::Left,
                     };
+                    let count = if kind == TabKind::Clear {
+                        &mut clears
+                    } else {
+                        &mut sets
+                    };
+                    if *count == MAX_TABS {
+                        continue;
+                    }
+                    *count += 1;
                     let leader = Leader::read(w_attr(tree, tab, "leader"));
                     out.tabs.push(TabStop { pos, kind, leader });
                 }

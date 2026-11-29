@@ -757,3 +757,144 @@ fn bookmarks_keep_the_piece_they_stand_before() {
         .collect();
     assert_eq!(marks, [("start", 0), ("middle", 2), ("end", 3)]);
 }
+
+#[test]
+fn a_paragraph_keeps_64_tab_stops_shared_with_the_next_alike() {
+    let stops = |from: usize| -> String {
+        (from..from + 200)
+            .map(|n| format!(r#"<w:tab w:val="left" w:pos="{}"/>"#, n * 20))
+            .collect()
+    };
+    let style = format!(
+        r#"<w:style w:type="paragraph" w:styleId="T"><w:pPr><w:tabs>{}</w:tabs></w:pPr></w:style>"#,
+        stops(1)
+    );
+    let styled = r#"<w:p><w:pPr><w:pStyle w:val="T"/></w:pPr></w:p>"#;
+    let direct = format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="T"/><w:tabs>{}</w:tabs></w:pPr></w:p>"#,
+        stops(1000)
+    );
+    let model = model(&format!("{styled}{styled}{direct}"), &style);
+    let [first, second, direct] = paras(&model.blocks)[..] else {
+        panic!()
+    };
+    let counts = [first, second, direct].map(|para| para.tabs.len());
+    assert_eq!(counts, [64, 64, 64]);
+    assert!(std::ptr::eq(first.tabs.as_ptr(), second.tabs.as_ptr()));
+}
+
+#[test]
+fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
+    use crate::layout::fields::{Context, Number, NumberFormat, Values, show_para};
+
+    let body = format!(
+        "<w:p>{}<w:r><w:t>{}</w:t></w:r></w:p>",
+        "<w:r><w:pgNum/></w:r>".repeat(200),
+        "a".repeat(2_000)
+    );
+    let mut model = model(&body, "");
+    let Block::Para(para) = &mut model.blocks[0] else {
+        panic!()
+    };
+    let end = para.pieces.len() as u32;
+    para.bookmarks.push(Bookmark {
+        name: "end".to_string(),
+        piece: end,
+    });
+    let at = Position {
+        from: Relative::Character,
+        place: Place::Offset(0.0),
+    };
+    para.anchors.push(Anchor {
+        object: 0,
+        piece: end - 1,
+        x: at,
+        y: at,
+        behind: false,
+        order: 0,
+    });
+    para.equations.push(Equation {
+        pieces: end as usize - 3..end as usize,
+        text: "aaa".to_string(),
+    });
+    let stored = para.pieces.len() - 2_000;
+    let page = Number {
+        shown: 100,
+        format: NumberFormat::Arabic,
+        section: 0,
+    };
+    let context = Context {
+        values: &Values::default(),
+        page: Some(page),
+    };
+    let moved = show_para(para, &context);
+    let shown = 200 * "100".len() - stored;
+    assert_eq!(para.pieces.len(), end as usize + shown);
+    assert!(moved <= para.pieces.len(), "{moved} pieces moved");
+    let end = end + shown as u32;
+    assert_eq!(para.bookmarks[0].piece, end);
+    assert_eq!(para.anchors[0].piece, end - 1);
+    assert_eq!(para.equations[0].pieces, end as usize - 3..end as usize);
+    assert_eq!(para.fields[199].pieces, 597..600);
+}
+
+#[test]
+fn deleted_cells_add_no_grid_columns_past_word_s_63() {
+    // Each row deletes one cell, so the cells after it end where no other
+    // row's do.
+    let widths: Vec<usize> = (0..15).map(|n| 400 + n * n * 7).collect();
+    let grid: String = widths
+        .iter()
+        .map(|w| format!(r#"<w:gridCol w:w="{w}"/>"#))
+        .collect();
+    let rows: String = (0..200)
+        .map(|row| {
+            let cells: String = (0..15)
+                .map(|column| {
+                    let deleted = if column == row % 14 || column == row / 14 % 14 {
+                        "<w:tcPr><w:cellDel/></w:tcPr>"
+                    } else {
+                        ""
+                    };
+                    format!("<w:tc>{deleted}<w:p/></w:tc>")
+                })
+                .collect();
+            format!("<w:tr>{cells}</w:tr>")
+        })
+        .collect();
+    let model = model(
+        &format!("<w:tbl><w:tblGrid>{grid}</w:tblGrid>{rows}</w:tbl>"),
+        "",
+    );
+    let [table] = tables(&model)[..] else {
+        panic!()
+    };
+    let columns = table.grid.len() - 1;
+    assert!(columns <= 63, "{columns} grid columns");
+}
+
+#[test]
+fn merges_past_the_63rd_column_keep_their_own_look() {
+    let row = |merge: &str, fills: [&str; 2]| {
+        let cells = fills.map(|fill| {
+            format!(
+                r#"<w:tc><w:tcPr><w:vMerge{merge}/><w:shd w:val="clear" w:fill="{fill}"/></w:tcPr><w:p/></w:tc>"#
+            )
+        });
+        format!(
+            r#"<w:tr><w:tc><w:tcPr><w:gridSpan w:val="63"/></w:tcPr><w:p/></w:tc>{}</w:tr>"#,
+            cells.concat()
+        )
+    };
+    let body = format!(
+        "<w:tbl>{}{}</w:tbl>",
+        row(r#" w:val="restart""#, ["FF0000", "0000FF"]),
+        row("", ["auto", "auto"])
+    );
+    let model = model(&body, "");
+    let [table] = tables(&model)[..] else {
+        panic!()
+    };
+    let fills: Vec<_> = table.rows[1].cells[1..].iter().map(|c| c.fill).collect();
+    assert_eq!(fills, [Some(rgb("FF0000")), Some(rgb("0000FF"))]);
+}

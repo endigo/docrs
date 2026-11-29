@@ -2672,7 +2672,7 @@ mod tests {
         // 15 wide, so the tab moves from 15 to 75; one gap after the tab.
         let p = Para {
             pieces: text("a b\tc d", 5.0),
-            tabs: vec![stop(90.0, TabKind::Right)],
+            tabs: vec![stop(90.0, TabKind::Right)].into(),
             ..Para::default()
         };
         let lines = lines(&p, &METRICS, 100.0, 36.0);
@@ -2700,7 +2700,7 @@ mod tests {
         for (number, to) in [("12.50", 50.0), ("1250", 40.0)] {
             let p = Para {
                 pieces: text(&format!("a\t{number}"), 5.0),
-                tabs: vec![stop(60.0, TabKind::Decimal)],
+                tabs: vec![stop(60.0, TabKind::Decimal)].into(),
                 ..Para::default()
             };
             let line = lines(&p, &METRICS, 100.0, 36.0).remove(0);
@@ -2933,7 +2933,7 @@ mod tests {
         // A right stop at 150 on a 100-wide line: "bb" ends at 100, on the line.
         let p = Para {
             pieces: text("a\tbb", 5.0),
-            tabs: vec![stop(150.0, TabKind::Right)],
+            tabs: vec![stop(150.0, TabKind::Right)].into(),
             ..Para::default()
         };
         let lines = lines(&p, &METRICS, 100.0, 36.0);

@@ -4,10 +4,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::flow::Placed;
 use super::furniture::Pages;
-use super::model::{Block, Model, Para, Piece, StoryId};
+use super::model::{Block, Model, Para, StoryId};
 use crate::coreprops::{CoreProperty, read_core_properties};
 use crate::fields::fieldcode;
 use crate::package::rels::rt;
@@ -256,7 +257,7 @@ pub(crate) enum FieldKind {
         format: NumberFormat,
     },
     /// A document property, read when the model is built.
-    Text(String),
+    Text(Arc<str>),
 }
 
 /// A field instruction read: its kind when layout computes it, the case
@@ -444,7 +445,7 @@ pub(crate) enum Shown {
     /// is placed).
     Computed,
     /// A document property's current value.
-    Property(String),
+    Property(Arc<str>),
     /// Its saved result, though Word would compute it: the subject.
     Cached(&'static str),
     /// Its saved result; the PDF engine does not draw it yet.
@@ -514,7 +515,10 @@ const BUILT_IN: [&str; 26] = [
 
 /// Document properties by lower-cased name: the core properties under
 /// their field names, then the custom ones not named as a built-in one.
-pub(crate) type Properties = HashMap<String, String>;
+pub(crate) type Properties = HashMap<String, Arc<str>>;
+
+/// A longer property is not read, so its fields keep their saved results.
+const MAX_PROPERTY_BYTES: usize = 4096;
 
 pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
     let mut out = Properties::new();
@@ -529,7 +533,7 @@ pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
             ("category", CoreProperty::Category),
             ("lastsavedby", CoreProperty::LastModifiedBy),
         ] {
-            out.insert(name.to_string(), on_one_line(core.text(property)));
+            out.insert(name.to_string(), on_one_line(core.text(property)).into());
         }
     }
     if let Some(tree) = related(txn, CUSTOM_PROPERTIES) {
@@ -548,10 +552,11 @@ pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
             let name = tree.attr(property, None, "name").map(str::to_lowercase);
             if let Some(name) = name.filter(|n| plain && !BUILT_IN.contains(&n.as_str())) {
                 out.entry(name)
-                    .or_insert_with(|| on_one_line(&tree.text_content(property)));
+                    .or_insert_with(|| on_one_line(&tree.text_content(property)).into());
             }
         }
     }
+    out.retain(|_, value| value.len() <= MAX_PROPERTY_BYTES);
     out
 }
 
@@ -789,7 +794,7 @@ impl Context<'_> {
             FieldKind::PageRef { bookmark, format } => {
                 values.bookmarks.get(bookmark).map(|p| p.write(*format))
             }
-            FieldKind::Text(text) => Some(text.clone()),
+            FieldKind::Text(text) => Some(text.to_string()),
         }
     }
 }
@@ -798,7 +803,9 @@ impl Context<'_> {
 pub(crate) fn show(blocks: &mut [Block], context: &Context<'_>) {
     for block in blocks {
         match block {
-            Block::Para(para) => show_para(para, context),
+            Block::Para(para) => {
+                show_para(para, context);
+            }
             Block::Table(table) => {
                 for row in &mut table.rows {
                     for cell in &mut row.cells {
@@ -810,45 +817,61 @@ pub(crate) fn show(blocks: &mut [Block], context: &Context<'_>) {
     }
 }
 
-fn show_para(para: &mut Para, context: &Context<'_>) {
-    let mut shift: i64 = 0;
+/// Rebuilds the paragraph's pieces in one forward pass and gives how many
+/// it moved into the new list.
+pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> usize {
+    if para.fields.is_empty() {
+        return 0;
+    }
+    let length = para.pieces.len();
+    let mut stored = std::mem::take(&mut para.pieces).into_iter();
+    let mut pieces = Vec::with_capacity(length);
+    // Of the stored pieces, how many are moved or replaced.
     let mut done = 0;
+    // Each replaced result's stored end, and how far what follows it moved.
+    let mut shifts: Vec<(usize, i64)> = Vec::new();
     for span in &mut para.fields {
-        let (start, end) = (
-            i64::from(span.pieces.start) + shift,
-            i64::from(span.pieces.end) + shift,
-        );
+        let (start, end) = (span.pieces.start as usize, span.pieces.end as usize);
         // Spans are in order and apart; one that is not keeps its result.
-        if start < done || end < start || end > para.pieces.len() as i64 {
+        if start < done || end < start || end > length {
             continue;
         }
-        // Where the previous pass laid the field out.
-        let laid = span.pieces.start;
-        let (start, end) = (start as u32, end as u32);
-        span.pieces = start..end;
-        done = i64::from(end);
-        let Some(text) = context.value(&span.kind, para.node, laid) else {
-            continue;
-        };
-        let text = span.case.apply(text);
-        let pieces: Vec<Piece> = text.chars().map(|ch| span.pen.piece(ch)).collect();
-        let added = pieces.len() as u32;
-        para.pieces.splice(start as usize..end as usize, pieces);
-        let moved = i64::from(added) - i64::from(end - start);
-        for equation in para
-            .equations
-            .iter_mut()
-            .filter(|e| e.pieces.start >= end as usize)
-        {
-            let by = |at: usize| (at as i64 + moved) as usize;
-            equation.pieces = by(equation.pieces.start)..by(equation.pieces.end);
+        pieces.extend(stored.by_ref().take(start - done));
+        done = end;
+        let at = pieces.len() as u32;
+        let result = stored.by_ref().take(end - start);
+        // The span's start is where the previous pass laid the field out.
+        match context.value(&span.kind, para.node, span.pieces.start) {
+            Some(text) => {
+                result.for_each(drop);
+                let text = span.case.apply(text);
+                pieces.extend(text.chars().map(|ch| span.pen.piece(ch)));
+                shifts.push((end, pieces.len() as i64 - end as i64));
+            }
+            None => pieces.extend(result),
         }
-        for bookmark in para.bookmarks.iter_mut().filter(|b| b.piece >= end) {
-            bookmark.piece = (i64::from(bookmark.piece) + moved) as u32;
-        }
-        shift += moved;
-        span.pieces = start..start + added;
-        done = i64::from(start + added);
+        span.pieces = at..pieces.len() as u32;
+    }
+    pieces.extend(stored);
+    para.pieces = pieces;
+    shift_marks(para, &shifts);
+    para.pieces.len()
+}
+
+/// Moves the equations, bookmarks and anchors after each replaced result.
+fn shift_marks(para: &mut Para, shifts: &[(usize, i64)]) {
+    let moved = |at: usize| {
+        let passed = shifts.partition_point(|&(end, _)| end <= at);
+        passed.checked_sub(1).map_or(0, |last| shifts[last].1)
+    };
+    let by = |at: usize, moved: i64| (at as i64 + moved) as usize;
+    for equation in &mut para.equations {
+        let moved = moved(equation.pieces.start);
+        equation.pieces = by(equation.pieces.start, moved)..by(equation.pieces.end, moved);
+    }
+    let bookmarks = para.bookmarks.iter_mut().map(|b| &mut b.piece);
+    for piece in bookmarks.chain(para.anchors.iter_mut().map(|a| &mut a.piece)) {
+        *piece = by(*piece as usize, moved(*piece as usize)) as u32;
     }
 }
 
@@ -916,8 +939,8 @@ mod tests {
 
     fn kind(code: &str) -> Instruction {
         let properties = Properties::from([
-            ("title".to_string(), "Annual report".to_string()),
-            ("client".to_string(), "Acme".to_string()),
+            ("title".to_string(), "Annual report".into()),
+            ("client".to_string(), "Acme".into()),
         ]);
         instruction(code, &properties)
     }
@@ -1052,10 +1075,10 @@ mod tests {
         ] {
             assert_eq!(shown(code, &Properties::new()), want, "{code}");
         }
-        let properties = Properties::from([("title".to_string(), "Plan".to_string())]);
+        let properties = Properties::from([("title".to_string(), "Plan".into())]);
         assert_eq!(
             shown(" TITLE ", &properties),
-            Shown::Property("Plan".to_string())
+            Shown::Property("Plan".into())
         );
     }
 
@@ -1092,14 +1115,24 @@ mod tests {
     }
 
     #[test]
+    fn every_reference_to_a_property_shares_its_text() {
+        let properties = Properties::from([("client".to_string(), "Acme".into())]);
+        let text = || match instruction(" DOCPROPERTY Client ", &properties).kind {
+            Some(FieldKind::Text(value)) => value,
+            kind => panic!("{kind:?}"),
+        };
+        assert!(std::ptr::eq(text().as_ptr(), text().as_ptr()));
+    }
+
+    #[test]
     fn properties_are_read_and_nothing_else_is_computed() {
         assert_eq!(
             kind(" TITLE ").kind,
-            Some(FieldKind::Text("Annual report".to_string()))
+            Some(FieldKind::Text("Annual report".into()))
         );
         assert_eq!(
             kind(" DOCPROPERTY Client ").kind,
-            Some(FieldKind::Text("Acme".to_string()))
+            Some(FieldKind::Text("Acme".into()))
         );
         for code in [
             " TITLE \"New title\" ",
