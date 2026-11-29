@@ -746,6 +746,15 @@ fn ms_gothic_text_without_its_font_is_never_drawn_as_boxes() {
 }
 
 #[test]
+fn u_1680_in_ms_gothic_is_white_space_with_ink() {
+    let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:rPr><w:rFonts w:ascii=\"MS Gothic\" w:hAnsi=\"MS Gothic\"/></w:rPr><w:t>\u{1680}</w:t></w:r></w:p></w:body></w:document>";
+    let package = support::minimal_package_with(xml);
+    let document = Document::open_bytes(&package, &Limits::default()).unwrap();
+    let error = render(&document, &options(&FontSet::default())).unwrap_err();
+    assert_eq!(error.reason(), "pdf_font_program_missing");
+}
+
+#[test]
 fn ms_gothic_text_takes_a_declared_fallback_which_measures_it() {
     let fallback = set(vec![font(INTER)], |b| {
         b.fallback(FontKind::Sans, "Inter");
