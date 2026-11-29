@@ -50,15 +50,18 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
-# The npm package's build (crates/docrs-wasm/build.sh). LTO needs the
-# crate to be a cdylib only. opt-level "s" keeps the wasm with the PDF
-# engine under the 3.9 MB budget (3.12 MB, against 4.09 MB at 3) at about
-# +9 ms on a warm 50-page fromHtml (38 ms against 29); see the CHANGELOG.
+# The npm packages' builds (crates/docrs-wasm/build.sh). LTO needs the
+# crate to be a cdylib only. docrs-wasm builds with "wasm". pdfrs-wasm
+# builds with "wasm-pdf": opt-level "s" keeps the PDF engine under the
+# 3.9 MB budget (4.09 MB at 3) at the cost of slower conversions.
 [profile.wasm]
 inherits = "release"
-opt-level = "s"
 lto = "fat"
 codegen-units = 1
+
+[profile.wasm-pdf]
+inherits = "wasm"
+opt-level = "s"
 
 [profile.dev]
 # The parity and property suites parse thousands of packages; unoptimized

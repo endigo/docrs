@@ -31,6 +31,9 @@ jobs:
       # that only a feature uses is checked without it here.
       - run: cargo clippy -p docrs --lib -- -D warnings
       - run: cargo clippy -p docrs --lib --features markdown -- -D warnings
+      # docrs-wasm is the wasm crate without its default `pdf` feature.
+      - run: cargo clippy -p docrs-wasm --all-targets --no-default-features -- -D warnings
+      - run: cargo test -p docrs-wasm --no-default-features
       - run: cargo test --workspace --no-fail-fast
         env:
           DOCRS_PROPTEST_CASES: "400"
@@ -53,6 +56,7 @@ jobs:
           components: clippy
       - run: cargo check --locked -p docrs --features pdf --target wasm32-unknown-unknown
       - run: cargo clippy --locked -p docrs-wasm --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy --locked -p docrs-wasm --no-default-features --target wasm32-unknown-unknown -- -D warnings
   wasm:
     runs-on: ubuntu-latest
     steps:
