@@ -354,6 +354,16 @@ test("a font manifest caps each file and the set in bytes", async () => {
   );
 });
 
+test("a font manifest refuses too many fonts or font sets before fetching", async () => {
+  const { fetch, asked } = server({});
+  const many = Array.from({ length: 25 }, (_, i) => entry(`m6-${i}`, `https://fonts.example/${i}.ttf`));
+  await assert.rejects(lib.loadFontManifest(many, { fetch, limits: "serverless" }), limited("max_font_faces"));
+  const held = Array.from({ length: 8 }, () => lib.loadFonts([SERIF]));
+  await assert.rejects(lib.loadFontManifest(many.slice(0, 1), { fetch, limits: "serverless" }), limited("max_font_sets"));
+  held.forEach((fonts) => fonts.free());
+  assert.deepEqual(asked, []);
+});
+
 test("a font manifest times out and honours an AbortSignal", async () => {
   const slow = server({ "https://fonts.example/inter.ttf": INTER }, { delay: 5_000 });
   const started = Date.now();

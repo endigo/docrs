@@ -78,7 +78,7 @@ function checkSet(sizes, limits) {
 
 const sizesOf = (files) => ({
   faces: files.length,
-  largest: Math.max(0, ...files.map((file) => file.byteLength)),
+  largest: files.reduce((most, file) => Math.max(most, file.byteLength), 0),
   bytes: files.reduce((sum, file) => sum + file.byteLength, 0),
 });
 
@@ -91,6 +91,10 @@ function release(tally) {
   tally.released = true;
   alive.sets -= 1;
   alive.bytes -= tally.bytes;
+}
+
+function checkHandles(limits) {
+  if (alive.sets >= limits.sets) throw tooLarge("max_font_sets", limits.sets, alive.sets + 1);
 }
 
 const handles = new WeakMap();
@@ -176,7 +180,7 @@ function fontSet(files, options, { owned = false, accept } = {}) {
   const limits = fontLimits(kept?.limits);
   const sizes = sizesOf(files);
   checkSet(sizes, limits);
-  if (alive.sets >= limits.sets) throw tooLarge("max_font_sets", limits.sets, alive.sets + 1);
+  checkHandles(limits);
   const room = limits.sets * limits.setBytes;
   if (alive.bytes + sizes.bytes > room) throw tooLarge("max_font_live_bytes", room, alive.bytes + sizes.bytes);
   const copies = owned ? files : files.map((file) => new Uint8Array(file));
@@ -422,6 +426,9 @@ async function loadFontManifest(entries, options = {}) {
     if (!ids.has(entry.id)) wanted.push(entry);
     ids.add(entry.id);
   }
+  // Refused before anything is fetched.
+  checkSet({ faces: wanted.length, largest: 0, bytes: 0 }, budget);
+  checkHandles(budget);
   const files = await filesOf(wanted, { fetching, signal, timeoutMs, cap, cache: store });
   let fonts;
   try {
