@@ -415,9 +415,10 @@ pub struct Para {
     /// A justified line ending in a line break is spread too, unless the
     /// document sets `w:doNotExpandShiftReturn`.
     pub spread_breaks: bool,
-    /// A justified line may shrink its spaces to fit a word: compatibility
-    /// mode 15 or later.
-    pub shrinks_spaces: bool,
+    /// Compatibility mode 15 or later: a justified line may shrink its
+    /// spaces to fit a word, and a space hangs beside a picture wider than
+    /// its line.
+    pub mode_15: bool,
     pub style: Arc<str>,
     pub tabs: Arc<[TabStop]>,
     pub label: Option<Label>,
