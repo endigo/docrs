@@ -94,6 +94,8 @@ pub(crate) struct Line {
     pub pieces: Range<u32>,
     /// From the line top.
     pub baseline: f64,
+    /// What at-least spacing adds above the text and objects.
+    pub lead: f64,
     /// The largest descent of the line's fonts.
     pub below: f64,
     pub start: f64,
@@ -358,12 +360,18 @@ impl Extent {
 /// below it (Word for Mac 16.115: a 201.6 pt picture at 1.15 spacing makes
 /// a 205.66 pt line).
 fn line_height(para: &Para, text: f64, tail: f64, object: f64) -> f64 {
-    let object = if object > 0.0 { object + tail } else { 0.0 };
+    let natural = natural_height(text, tail, object);
     match para.line {
         LineSpacing::Exact(points) => points,
-        LineSpacing::Multiple(_) => text.max(object),
-        LineSpacing::AtLeast(points) => text.max(points).max(object),
+        LineSpacing::Multiple(_) => natural,
+        LineSpacing::AtLeast(points) => natural.max(points),
     }
+}
+
+/// The height before exact or at-least spacing.
+fn natural_height(text: f64, tail: f64, object: f64) -> f64 {
+    let object = if object > 0.0 { object + tail } else { 0.0 };
+    text.max(object)
 }
 
 /// From the line top (Word for Mac 16.115, the ascent including the line
@@ -606,14 +614,14 @@ impl Breaker<'_> {
         // its line keeps the mark's extra spacing below it, not its descent.
         let alone = open.object > 0.0 && !end.ink && open.text.label.is_none();
         let descent = if alone { heights.below } else { 0.0 };
-        let height = line_height(
-            para,
-            heights.text,
-            heights.text - heights.ascent - descent,
-            open.object,
-        );
+        let tail = heights.text - heights.ascent - descent;
+        let height = line_height(para, heights.text, tail, open.object);
         let fit = line_height(para, heights.single, heights.below - descent, open.object);
         heights.below -= descent;
+        let lead = match para.line {
+            LineSpacing::AtLeast(_) => height - natural_height(heights.text, tail, open.object),
+            _ => 0.0,
+        };
         let slack = self.right_limit - end.content;
         let spread = match ending {
             Ending::Wrap => true,
@@ -644,6 +652,7 @@ impl Breaker<'_> {
             pieces: open.first_piece as u32..next_piece as u32,
             baseline: baseline(para, height, &heights, open.object),
             below: heights.below,
+            lead,
             start: open.start + offset,
             width: end.content - open.start,
             slack,

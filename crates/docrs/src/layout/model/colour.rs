@@ -28,7 +28,7 @@ pub(super) const SCHEME_SLOTS: [&str; 12] = [
     "hlink", "folHlink",
 ];
 
-/// Word's `w:highlight` names and colours.
+/// Word's `w:highlight` names, in the colours Word for Mac's PDF fills.
 const HIGHLIGHTS: [(&str, u32); 16] = [
     ("black", 0x000000),
     ("blue", 0x0000FF),
@@ -38,14 +38,14 @@ const HIGHLIGHTS: [(&str, u32); 16] = [
     ("red", 0xFF0000),
     ("yellow", 0xFFFF00),
     ("white", 0xFFFFFF),
-    ("darkBlue", 0x000080),
-    ("darkCyan", 0x008080),
-    ("darkGreen", 0x008000),
+    ("darkBlue", 0x00008B),
+    ("darkCyan", 0x008B8B),
+    ("darkGreen", 0x006400),
     ("darkMagenta", 0x800080),
-    ("darkRed", 0x800000),
+    ("darkRed", 0x8B0000),
     ("darkYellow", 0x808000),
-    ("darkGray", 0x808080),
-    ("lightGray", 0xC0C0C0),
+    ("darkGray", 0xA9A9A9),
+    ("lightGray", 0xD3D3D3),
 ];
 
 impl std::fmt::Display for Rgb {

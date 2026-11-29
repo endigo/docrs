@@ -752,7 +752,8 @@ impl Sink for Painter<'_, '_, '_, '_> {
         if !is_furniture(para.story) && self.body_at.is_none() {
             self.body_at = Some(self.content.len());
         }
-        decorate::backgrounds(&mut self.content, &spans, height, at.y, filled(para, line))?;
+        let (below_top, tall) = filled(para, line);
+        decorate::backgrounds(&mut self.content, &spans, height, at.y + below_top, tall)?;
         for run in &runs {
             self.draw(run, baseline, para.shade)?;
         }
@@ -875,12 +876,14 @@ fn marks(
     out
 }
 
-/// How far below its top a line's highlight and shading reach. Word for Mac
-/// 16.115 leaves what multiple spacing, or a cell's taller paragraph mark,
-/// adds below the descent unfilled.
-fn filled(para: &Para, line: &Line) -> f64 {
-    match para.line {
-        LineSpacing::Multiple(_) => line.height.min(line.baseline + line.below),
-        _ => line.height,
-    }
+/// Where a line's highlight and shading start below its top, and how tall
+/// they are. Word for Mac 16.115 leaves unfilled what at-least spacing adds
+/// above the text, and what multiple spacing, or a cell's taller paragraph
+/// mark, adds below the descent; an exact line is filled whole.
+fn filled(para: &Para, line: &Line) -> (f64, f64) {
+    let bottom = match para.line {
+        LineSpacing::Exact(_) => line.height,
+        _ => line.height.min(line.baseline + line.below),
+    };
+    (line.lead, bottom - line.lead)
 }
