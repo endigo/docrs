@@ -1378,6 +1378,11 @@ fn a_merge_and_a_nested_table_s_closing_paragraph_add_no_height() {
 /// `filler` lines, then a table whose first column merges `merged` down
 /// `rows + 1` rows beside one-line cells with `ppr`, and a row after it.
 fn merge_at_page_bottom(filler: usize, merged: &str, rows: usize, ppr: &str) -> Vec<Record> {
+    aligned_merge(filler, "top", merged, rows, ppr)
+}
+
+/// [`merge_at_page_bottom`], the merged cell's content aligned `valign`.
+fn aligned_merge(filler: usize, valign: &str, merged: &str, rows: usize, ppr: &str) -> Vec<Record> {
     let cell = |merge: &str, content: String| {
         format!(
             "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/>{merge}</w:tcPr>{content}</w:tc>"
@@ -1385,7 +1390,10 @@ fn merge_at_page_bottom(filler: usize, merged: &str, rows: usize, ppr: &str) -> 
     };
     let row = |first: String, second: String| format!("<w:tr>{first}{second}</w:tr>");
     let mut table = row(
-        cell("<w:vMerge w:val=\"restart\"/>", merged.to_string()),
+        cell(
+            &format!("<w:vMerge w:val=\"restart\"/><w:vAlign w:val=\"{valign}\"/>"),
+            merged.to_string(),
+        ),
         cell("", para("A", ppr)),
     );
     for i in 0..rows {
@@ -1449,6 +1457,189 @@ fn a_merged_line_hanging_over_a_row_at_the_page_bottom_keeps_its_height() {
         let records = merge_at_page_bottom(filler, &merged_lines(12), 8, spaced);
         assert_pages_hold(&records, filler);
     }
+}
+
+fn line_at<'r>(records: &'r [Record], text: &str) -> &'r LineRecord {
+    text_lines(records).find(|l| l.text == text).unwrap()
+}
+
+#[test]
+fn a_merged_cell_aligns_its_content_in_the_whole_merged_box() {
+    let [top, centre, bottom] =
+        ["top", "center", "bottom"].map(|valign| aligned_merge(0, valign, &merged_lines(2), 4, ""));
+    let last = row_parts(&top).find(|r| r.row == 4).unwrap();
+    let ends = line_at(&top, "M2");
+    let room = last.y + last.height - (ends.y + ends.height);
+    assert!(room > 30.0, "{room}");
+    for (records, share) in [(&centre, 0.5), (&bottom, 1.0)] {
+        for text in ["M1", "M2"] {
+            let down = line_at(records, text).y - line_at(&top, text).y;
+            assert!((down - share * room).abs() < 0.01, "{text}: {down}");
+        }
+        // The rows keep their places.
+        assert!(
+            row_parts(records)
+                .map(|r| (r.y, r.height))
+                .eq(row_parts(&top).map(|r| (r.y, r.height)))
+        );
+    }
+}
+
+#[test]
+fn an_aligned_merge_taller_than_its_rows_starts_at_their_top() {
+    for valign in ["center", "bottom"] {
+        let records = aligned_merge(0, valign, &merged_lines(12), 4, "");
+        assert_eq!(line_at(&records, "M1").y, line_at(&records, "A").y);
+    }
+}
+
+/// Where every row part and line breaks.
+fn breaks(records: &[Record]) -> (Vec<String>, Vec<(String, u32)>) {
+    let rows = row_parts(records)
+        .map(|r| {
+            format!(
+                "{} {} {} {} {} {}",
+                r.row, r.page, r.y, r.height, r.first, r.last
+            )
+        })
+        .collect();
+    let mut lines: Vec<(String, u32)> = text_lines(records)
+        .map(|l| (l.text.clone(), l.page))
+        .collect();
+    lines.sort();
+    (rows, lines)
+}
+
+#[test]
+fn an_aligned_merge_across_a_page_is_aligned_in_its_first_page_s_part() {
+    let spaced = "<w:spacing w:after=\"100\"/>";
+    let (mut aligned, mut at_top) = (0, 0);
+    // A merge of 9 rows beside one-line or spaced cells, its rows met by
+    // the page break at every place.
+    for (lines, ppr) in [(1, ""), (3, ""), (3, spaced), (12, spaced)] {
+        for filler in 36..57 {
+            let make = |valign: &str| aligned_merge(filler, valign, &merged_lines(lines), 8, ppr);
+            let top = make("top");
+            let first = row_parts(&top).find(|r| r.row == 0).unwrap().page;
+            let crosses = row_parts(&top).any(|r| r.row < 9 && r.page != first);
+            // The last part of the merge on its first page, and the content.
+            let part = row_parts(&top)
+                .filter(|r| r.row < 9 && r.page == first)
+                .last()
+                .unwrap();
+            let content: Vec<&LineRecord> = text_lines(&top)
+                .filter(|l| l.text.starts_with('M'))
+                .collect();
+            let end = content.iter().map(|l| l.y + l.height).fold(0.0, f64::max);
+            let fits = part.last && content.iter().all(|l| l.page == first);
+            let room = (part.y + part.height - end).max(0.0);
+            for (valign, share) in [("center", 0.5), ("bottom", 1.0)] {
+                let records = make(valign);
+                assert_pages_hold(&records, filler);
+                assert_eq!(breaks(&records), breaks(&top), "{valign} {filler} {lines}");
+                if !crosses {
+                    continue;
+                }
+                for line in &content {
+                    let down = line_at(&records, &line.text).y - line.y;
+                    let expected = if fits { share * room } else { 0.0 };
+                    assert!(
+                        (down - expected).abs() < 0.01,
+                        "{valign} {filler} {lines} {}: {down}, not {expected}",
+                        line.text
+                    );
+                }
+                if fits && room > 1.0 {
+                    aligned += 1;
+                } else if !fits {
+                    at_top += 1;
+                }
+            }
+        }
+    }
+    assert!(aligned > 20 && at_top > 20, "{aligned} {at_top}");
+}
+
+#[test]
+fn a_merge_from_a_header_row_into_the_body_keeps_its_content_in_repeats() {
+    let make = |valign: &str| {
+        let restart = format!("<w:vMerge w:val=\"restart\"/><w:vAlign w:val=\"{valign}\"/>");
+        let cell = |pr: &str, text: &str| {
+            format!(
+                "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/>{pr}</w:tcPr>{}</w:tc>",
+                para(text, "")
+            )
+        };
+        let header = "<w:trPr><w:tblHeader/></w:trPr>";
+        // `H` stays in the header rows; `HM` goes on into the body.
+        let mut rows = format!(
+            "<w:tr>{header}{}{}{}</w:tr><w:tr>{header}{}{}{}</w:tr>",
+            cell(&restart, "H"),
+            cell("", "Head"),
+            cell("", "Head"),
+            cell("<w:vMerge/>", ""),
+            cell(&restart, "HM"),
+            cell("", "Head"),
+        );
+        for i in 0..80 {
+            let merged = if i < 3 { "<w:vMerge/>" } else { "" };
+            rows += &format!(
+                "<w:tr>{}{}{}</w:tr>",
+                cell("", "a"),
+                cell(merged, ""),
+                cell("", &format!("B{i}"))
+            );
+        }
+        let body = format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>{rows}</w:tbl>{}",
+            para("End", "")
+        );
+        let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+        records_of(&doc)
+    };
+    let top = make("top");
+    let places = |records: &[Record], text: &str| -> Vec<(u32, f64)> {
+        text_lines(records)
+            .filter(|l| l.text == text)
+            .map(|l| (l.page, l.y))
+            .collect()
+    };
+    let pages = places(&top, "HM").len();
+    assert!(pages > 1, "{pages}");
+    for valign in ["center", "bottom"] {
+        let records = make(valign);
+        assert_eq!(breaks(&records), breaks(&top), "{valign}");
+        let (repeated, drawn) = (places(&records, "HM"), places(&top, "HM"));
+        assert!(repeated[0].1 > drawn[0].1 + 5.0, "{valign}: {repeated:?}");
+        assert_eq!(repeated[1..], drawn[1..], "{valign}");
+        // A merge within the header rows is aligned on every page.
+        let (within, at_top) = (places(&records, "H"), places(&top, "H"));
+        assert_eq!(within.len(), pages);
+        for (aligned, top) in within.iter().zip(&at_top) {
+            assert!(aligned.1 > top.1 + 2.0, "{valign}: {within:?}");
+        }
+    }
+}
+
+#[test]
+fn merges_aligned_in_nested_tables_are_measured_once_a_level() {
+    let merge = |content: String| {
+        format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:vMerge w:val=\"restart\"/><w:vAlign w:val=\"bottom\"/></w:tcPr>{}</w:tc><w:tc>{content}</w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc>{}</w:tc></w:tr></w:tbl><w:p/>",
+            para("Low", ""),
+            para("Second", "")
+        )
+    };
+    // Measured anew at every level above it, the innermost table would be
+    // laid out 2^24 times, past the layout budget.
+    let body = (0..24).fold(para("Deep", ""), |inner, _| merge(inner));
+    let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    let innermost = text_lines(&records)
+        .filter(|l| l.text == "Low")
+        .last()
+        .unwrap();
+    assert!(innermost.y > line_at(&records, "Deep").y, "{}", innermost.y);
 }
 
 #[test]

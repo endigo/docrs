@@ -1441,3 +1441,60 @@ fn each_convert_command_writes_pdf_with_format_pdf() {
         "no font program for the default fonts"
     );
 }
+
+#[test]
+fn pdf_warns_of_an_aligned_merge_across_pages_and_strict_exits_3() {
+    let dir = tempfile::tempdir().unwrap();
+    let html = dir.path().join("merge.html");
+    let rows: String = (1..80)
+        .map(|n| format!("<tr><td>row {n}</td></tr>"))
+        .collect();
+    // More lines than the first page holds: Word was not measured there.
+    let merged = "merged<br>".repeat(60);
+    std::fs::write(
+        &html,
+        format!(
+            r#"<table><tbody><tr><td rowspan="80" style="vertical-align: middle">{merged}</td><td>row 0</td></tr>{rows}</tbody></table>"#
+        ),
+    )
+    .unwrap();
+    let docx = dir.path().join("merge.docx");
+    let output = bin()
+        .arg("from-html")
+        .arg(&html)
+        .arg("--reference")
+        .arg(repo("tests/fixtures/pdf/references/inter.docx"))
+        .arg("--out")
+        .arg(&docx)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let pdf = dir.path().join("merge.pdf");
+    let run = |args: &[&str]| {
+        bin()
+            .args(["--json", "pdf"])
+            .arg(&docx)
+            .arg("--out")
+            .arg(&pdf)
+            .arg("--font-dir")
+            .arg(repo(INTER_DIR))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let output = run(&["--strict"]);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert_eq!(json_of(&output)["error"]["reason"], "pdf_not_faithful");
+    assert!(!pdf.exists());
+    let output = run(&[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let warnings = &json_of(&output)["pdf"]["warnings"];
+    assert!(
+        warnings.as_array().unwrap().iter().any(|w| {
+            w["code"] == "pdf_layout_feature_ignored"
+                && w["subject"] == "merged cell alignment across pages"
+        }),
+        "{warnings}"
+    );
+    assert!(is_pdf(&pdf));
+}

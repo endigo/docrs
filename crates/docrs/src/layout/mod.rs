@@ -64,6 +64,7 @@ pub(crate) use fields::{
     PROPERTY as PROPERTY_FIELD, Properties, Shown as FieldShown, lock_holds as field_lock_holds,
     locked as field_locked, properties as field_properties, shown as field_shown,
 };
+use furniture::Pages;
 #[cfg(feature = "pdf")]
 pub(crate) use furniture::STORY_OVERFLOW;
 use model::StoryId;
@@ -200,8 +201,7 @@ pub fn layout_with(txn: &Txn<'_>, main: &str, fonts: &FontSet) -> Result<Layout>
     let (mut model, book, embedded_names, unread) = model_of(txn, main, fonts, LayoutTarget::Word)?;
     let values = Values::default();
     show_body(&mut model, &values);
-    let mut record = PassRecord::default();
-    let pages = flow::paginate(&model, &values, &mut record)?;
+    let (pages, record) = paginate_merges(&mut model, &values)?;
     Ok(Layout {
         bookmarks: bookmark_pages(&model, &record),
         placed: record.placed,
@@ -318,8 +318,7 @@ pub(crate) fn settle(
     let mut seen: Vec<u64> = Vec::new();
     for passes in 1..=MAX_PASSES {
         show_body(&mut model, &values);
-        let mut record = PassRecord::default();
-        let pages = flow::paginate(&model, &values, &mut record)?;
+        let (pages, record) = paginate_merges(&mut model, &values)?;
         let bookmarks = bookmark_pages(&model, &record);
         let next = Values::of(
             &pages,
@@ -367,6 +366,91 @@ pub(crate) fn settle(
         NOT_CONVERGED,
         format!("page numbers still change after {MAX_PASSES} passes"),
     ))
+}
+
+/// A layout feature the PDF does not show as Word does.
+pub(crate) const FEATURE_IGNORED: &str = "pdf_layout_feature_ignored";
+
+/// [`flow::paginate`], and again when a page break falls inside an aligned
+/// merged box, to draw its content as Word does. Alignment moves no row or
+/// page break, so the second layout breaks where the first did.
+fn paginate_merges(model: &mut model::Model, values: &Values) -> Result<(Pages, PassRecord)> {
+    let paginate = |model: &model::Model| -> Result<(Pages, PassRecord)> {
+        let mut record = PassRecord::default();
+        let pages = flow::paginate(model, values, &mut record)?;
+        Ok((pages, record))
+    };
+    // An earlier pass's breaks may have differed.
+    for (story, blocks) in flowed_stories(model) {
+        place_merges(story, blocks, &HashMap::new(), &mut Vec::new());
+    }
+    let (pages, record) = paginate(model)?;
+    if pages.merges.is_empty() {
+        return Ok((pages, record));
+    }
+    let mut warnings = Vec::new();
+    for (story, blocks) in flowed_stories(model) {
+        place_merges(story, blocks, &pages.merges, &mut warnings);
+    }
+    let (mut pages, record) = paginate(model)?;
+    pages.warnings.append(&mut warnings);
+    Ok((pages, record))
+}
+
+/// The blocks whose tables a page break can fall inside: the body's and
+/// the notes'.
+fn flowed_stories(
+    model: &mut model::Model,
+) -> impl Iterator<Item = (StoryId, &mut Vec<model::Block>)> {
+    let notes = &mut model.notes;
+    let notes = [
+        (StoryId::Footnotes, &mut notes.footnotes),
+        (StoryId::Endnotes, &mut notes.endnotes),
+    ];
+    let notes = notes.into_iter().flat_map(|(id, story)| {
+        let separators = [&mut story.separator, &mut story.continuation];
+        let notes = story.notes.iter_mut().map(|note| &mut note.blocks);
+        separators.into_iter().chain(notes).map(move |b| (id, b))
+    });
+    std::iter::once((StoryId::Body, &mut model.blocks)).chain(notes)
+}
+
+/// Say how far down each merge of `blocks` in `crossing` is drawn: in its
+/// first page's part where Word was measured to, the body; else at the top,
+/// with a warning.
+fn place_merges(
+    story: StoryId,
+    blocks: &mut [model::Block],
+    crossing: &HashMap<flow::MergeKey, flow::Placement>,
+    warnings: &mut Vec<LayoutWarning>,
+) {
+    for block in blocks {
+        let model::Block::Table(table) = block else {
+            continue;
+        };
+        let address = std::ptr::from_ref::<model::Table>(table);
+        for (index, row) in table.rows.iter_mut().enumerate() {
+            for cell in &mut row.cells {
+                let placement = crossing.get(&(address, (index, cell.column)));
+                cell.merge_shift = placement.map(|placement| {
+                    let room = placement.first_page_room();
+                    match room.filter(|_| story == StoryId::Body) {
+                        Some(room) => cell.valign.share() * room,
+                        None => {
+                            warnings.push(LayoutWarning {
+                                code: FEATURE_IGNORED,
+                                subject: "merged cell alignment across pages",
+                                story,
+                                page: Some(placement.page),
+                            });
+                            0.0
+                        }
+                    }
+                });
+                place_merges(story, &mut cell.blocks, crossing, warnings);
+            }
+        }
+    }
 }
 
 fn signature(values: &Values, breaks: u64) -> u64 {

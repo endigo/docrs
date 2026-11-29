@@ -226,6 +226,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 self.bottom - self.y
             };
             let slice = RowSlice {
+                aligned: layout.aligned.clone(),
                 height,
                 first,
                 last,
@@ -353,7 +354,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         while let Some(item) = drawn.get(rest.item).filter(|d| d.offset < end - EPSILON) {
             let at = Point {
                 x: origin.x + item.x,
-                y: origin.y + item.offset,
+                y: origin.y + item.offset + item.down,
             };
             match &item.item {
                 Item::Line(para, line) => self.line(at, para, line)?,
@@ -383,7 +384,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let to = (end - drawn.offset).min(whole.height);
         let at = Point {
             x: origin.x + drawn.x,
-            y: origin.y + drawn.offset + from - above,
+            y: origin.y + drawn.offset + drawn.down + from - above,
         };
         let mut slice = whole.part(&table.rows[*row], from, to);
         slice.height += above;

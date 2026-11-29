@@ -86,6 +86,7 @@ differently from both.
 | Page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, mirrored indents, vertical justification, automatic hyphenation | ignored (`pdf_layout_feature_ignored`) |
 | VML pictures and horizontal rules, links on pictures and shapes | refused (`pdf_not_yet_drawn`) |
 | Positional tabs, run and bar borders, diagonal cell borders, paragraph borders or shading in a table cell | refused (`pdf_not_yet_drawn`) |
+| A centred or bottom-aligned vertically merged cell a page break cuts inside one of its rows, with content going on to the next page, nested in a cut row, or in a footnote or endnote | aligned to the top (`pdf_layout_feature_ignored`); the preflight does not report it. Between rows with all its content on the first page, it is aligned in that page's part, as Word does |
 | `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS`, `DOCPROPERTY` naming a property the document does not have as text, or setting one | saved value (`pdf_field_cached`) |
 | Fields other than page fields, contents, hyperlinks, dates and document properties (`REF`, `SEQ`, `MERGEFIELD`, …), and the `w:pgNum` page number | refused (`pdf_not_yet_drawn`) |
 | Footnotes beneath the text, footnote columns, endnotes at several section ends, a note table split across pages, a continuation notice with content, a note cited only from another note | refused (`pdf_footnote_layout_unsupported`) |

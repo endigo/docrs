@@ -16,11 +16,14 @@ mod notes;
 mod split;
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use boxes::Joins;
 pub(crate) use boxes::ParaBox;
+use merge::MergeRoom;
 use merge::Merges;
+pub(crate) use merge::{MergeKey, Placement};
 
 use super::fields::Values;
 use super::furniture::{Furniture, PageAt, Pages};
@@ -977,6 +980,9 @@ impl CellLine {
 struct ParaOffset {
     node: Option<NodeId>,
     offset: f64,
+    /// Below `offset` where it is drawn: its merged cell's alignment. Rows
+    /// and pages break by `offset` alone.
+    down: f64,
     row_end: bool,
 }
 
@@ -999,6 +1005,8 @@ pub(super) enum Item<'m> {
 /// the content's left edge.
 pub(super) struct Drawn<'m> {
     pub offset: f64,
+    /// As [`ParaOffset`]'s.
+    pub down: f64,
     pub x: f64,
     pub item: Item<'m>,
 }
@@ -1020,8 +1028,12 @@ pub(super) struct CellLayout<'m> {
 enum Column<'m> {
     Story,
     /// A cell: automatic spacing at its top and bottom is dropped. With
-    /// the last paragraph of the cell before it in the row.
-    Cell(Option<&'m Para>),
+    /// the last paragraph of the cell before it in the row, and whether
+    /// only its height is wanted.
+    Cell {
+        left: Option<&'m Para>,
+        measuring: bool,
+    },
 }
 
 /// Lay out blocks as one column.
@@ -1032,7 +1044,7 @@ fn cell_layout<'m>(
     default_tab: f64,
     column: Column<'m>,
 ) -> CellLayout<'m> {
-    let cell = matches!(column, Column::Cell(_));
+    let cell = matches!(column, Column::Cell { .. });
     let mut out = CellLayout {
         lines: Vec::new(),
         paras: Vec::new(),
@@ -1048,12 +1060,13 @@ fn cell_layout<'m>(
                 out.paras.push(ParaOffset {
                     node: para.node,
                     offset: y,
+                    down: 0.0,
                     row_end: false,
                 });
             }
             Block::Para(para) => {
                 y += match column {
-                    Column::Cell(left) if index == 0 => cell_top(left, para),
+                    Column::Cell { left, .. } if index == 0 => cell_top(left, para),
                     _ => gap(previous, para),
                 };
                 let (lead, tail) = Joins::of(blocks, index).extents(para);
@@ -1061,6 +1074,7 @@ fn cell_layout<'m>(
                 out.paras.push(ParaOffset {
                     node: para.node,
                     offset: y,
+                    down: 0.0,
                     row_end: false,
                 });
                 let mut para_lines = lines(para, metrics, width, default_tab);
@@ -1084,6 +1098,7 @@ fn cell_layout<'m>(
                     above = y;
                     out.drawn.push(Drawn {
                         offset: y,
+                        down: 0.0,
                         x: 0.0,
                         item: Item::Line(para, line),
                     });
@@ -1097,7 +1112,13 @@ fn cell_layout<'m>(
                     y += previous.after_spacing();
                 }
                 let left = table.left(width);
-                let mut merges = Merges::default();
+                let mut merges = match column {
+                    Column::Cell {
+                        measuring: true, ..
+                    } => Merges::measuring(),
+                    _ => Merges::of(table, metrics, default_tab),
+                };
+                out.work += merges.work;
                 for (row_index, row) in table.rows.iter().enumerate() {
                     let layout = row_layout(table, row_index, metrics, default_tab, &mut merges);
                     out.work += layout.work;
@@ -1106,6 +1127,7 @@ fn cell_layout<'m>(
                     out.paras.push(ParaOffset {
                         node: row.node,
                         offset: y,
+                        down: 0.0,
                         row_end: true,
                     });
                     let lineless = layout.cells.iter().all(|p| p.layout.lines.is_empty());
@@ -1131,15 +1153,23 @@ fn cell_layout<'m>(
                                 }));
                         }
                     }
+                    let mut slice = RowSlice::whole(&layout);
+                    // No first page's room: a nested merge across pages is
+                    // not measured.
+                    for merge in &mut slice.aligned {
+                        merge.room = f64::NEG_INFINITY;
+                    }
                     out.drawn.push(Drawn {
                         offset: y,
+                        down: 0.0,
                         x: left,
-                        item: Item::Row(table, row_index, RowSlice::whole(&layout)),
+                        item: Item::Row(table, row_index, slice),
                     });
                     for part in layout.cells {
                         out.drawn
                             .extend(part.layout.drawn.into_iter().map(|drawn| Drawn {
                                 offset: drawn.offset + part.top + part.shift + y,
+                                down: drawn.down,
                                 x: drawn.x + part.x + left,
                                 item: drawn.item,
                             }));
@@ -1202,6 +1232,8 @@ struct RowLayout<'m> {
     /// How far a vertical merge's line starting in the row reaches below
     /// it.
     overhang: f64,
+    /// The aligned merges covering the row.
+    aligned: Vec<MergeRoom>,
     paras: Vec<ParaOffset>,
     cells: Vec<CellPart<'m>>,
     work: u64,
@@ -1222,13 +1254,11 @@ fn row_layout<'m>(
     let mut left = None;
     for (cell, x) in row.cells.iter().zip(lefts) {
         let width = (cell.width - cell.margins[2] - cell.margins[3]).max(1.0);
-        let layout = cell_layout(
-            &cell.blocks,
-            metrics,
-            width,
-            default_tab,
-            Column::Cell(left),
-        );
+        let column = Column::Cell {
+            left,
+            measuring: merges.measuring,
+        };
+        let layout = cell_layout(&cell.blocks, metrics, width, default_tab, column);
         left = match cell.blocks.last() {
             Some(Block::Para(para)) => Some(para),
             _ => None,
@@ -1250,7 +1280,7 @@ fn row_layout<'m>(
         height = if exact { value } else { height.max(value) };
     }
     let outer = height + row.border_top + row.border_bottom;
-    let overhang = merges.share(table, index, outer, &mut cells);
+    let (overhang, aligned) = merges.share(table, index, outer, &mut cells);
     let mut paras = Vec::new();
     for (part, cell) in cells.iter_mut().zip(&row.cells) {
         if cell.vmerge == 0 {
@@ -1267,6 +1297,7 @@ fn row_layout<'m>(
     RowLayout {
         height: outer,
         overhang: if exact { 0.0 } else { overhang },
+        aligned,
         paras,
         cells,
         work,
@@ -1317,6 +1348,8 @@ pub(crate) struct RowSlice {
     /// Each cell's content on this page, points from the content's top:
     /// the lines whose top is in the range.
     pub cells: Vec<Range<f64>>,
+    /// The aligned merges covering the row.
+    pub aligned: Vec<MergeRoom>,
 }
 
 impl RowSlice {
@@ -1339,6 +1372,7 @@ impl RowSlice {
                 .iter()
                 .map(|part| 0.0..part.layout.content)
                 .collect(),
+            aligned: layout.aligned.clone(),
         }
     }
 
@@ -1360,6 +1394,7 @@ impl RowSlice {
             last: to >= self.height - EPSILON,
             repeat: self.repeat,
             cells,
+            aligned: self.aligned.clone(),
         }
     }
 }
@@ -1493,6 +1528,10 @@ struct Flow<'m, 's, S: Sink> {
     work: u64,
     budget: u64,
     notes: notes::Notes<'m>,
+    /// Where each aligned merge was drawn.
+    merges: HashMap<MergeKey, Placement>,
+    /// Header rows are being drawn again.
+    repeating: bool,
 }
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
@@ -1676,7 +1715,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.emit(Placed {
             node: para.node,
             page: self.page,
-            y: self.y + para.offset,
+            y: self.y + para.offset + para.down,
             row_end: para.row_end,
         })
     }
@@ -1708,10 +1747,25 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn row(&mut self, origin: Point, table: &'m Table, row: usize, slice: &RowSlice) -> Result<()> {
         self.charge(1)?;
+        self.watch_merges(table, slice);
         if self.hold(|| HeldItem::Row(origin, table, row, slice.clone())) {
             return Ok(());
         }
         self.sink.row(origin, table, row, slice)
+    }
+
+    /// Note the pages of each aligned merge of `slice`. Repeated header
+    /// rows are drawn on many.
+    fn watch_merges(&mut self, table: &Table, slice: &RowSlice) {
+        if self.repeating {
+            return;
+        }
+        for merge in &slice.aligned {
+            let key = (std::ptr::from_ref(table), merge.at);
+            let page = self.page;
+            let placement = self.merges.entry(key).or_insert(Placement::on(page));
+            placement.row(page, merge.room, slice.last);
+        }
     }
 
     /// Draw `table`'s row `row` whole with its top at `y`. Word cuts a
@@ -1739,7 +1793,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             for drawn in &part.layout.drawn {
                 let at = Point {
                     x: left + part.x + drawn.x,
-                    y: y + part.top + part.shift + drawn.offset,
+                    y: y + part.top + part.shift + drawn.offset + drawn.down,
                 };
                 match &drawn.item {
                     Item::Line(para, line) if at.y < paper => self.line(at, para, line)?,
@@ -1760,11 +1814,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             return Ok(());
         }
         let mut y = self.y;
+        self.repeating = true;
         for (row, layout) in layouts.iter().enumerate() {
             self.charge(layout.work)?;
             self.draw_row((table, row), layout, y, true)?;
             y += layout.height;
         }
+        self.repeating = false;
         self.y += height;
         Ok(())
     }
@@ -1977,12 +2033,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.close_box(after, after, None)?;
         self.y += after;
         let headers = table.rows.iter().take_while(|r| r.header).count();
-        let mut header_merges = Merges::default();
+        let mut merges = Merges::of(table, self.metrics(), self.model.default_tab);
+        self.charge(merges.work)?;
+        let mut header_merges = merges.repeated(headers);
         let header_layouts = (0..headers)
             .map(|row| self.row_layout(table, row, &mut header_merges))
             .collect::<Result<Vec<_>>>()?;
         let header_height: f64 = header_layouts.iter().map(|layout| layout.height).sum();
-        let mut merges = Merges::default();
         for (row_index, row) in table.rows.iter().enumerate() {
             let layout = self.row_layout(table, row_index, &mut merges)?;
             let headers = (row_index >= headers && headers > 0)
@@ -2124,6 +2181,8 @@ fn paginate_within<S: Sink>(
         previous: None,
         last: None,
         open_box: None,
+        merges: HashMap::new(),
+        repeating: false,
         work: 0,
         budget,
         notes: notes::Notes::new(model),
@@ -2133,7 +2192,11 @@ fn paginate_within<S: Sink>(
     flow.place_blocks(&model.blocks)?;
     flow.endnotes()?;
     flow.finish_document()?;
-    Ok(flow.furniture.finish())
+    flow.merges.retain(|_, placement| placement.crosses());
+    Ok(Pages {
+        merges: flow.merges,
+        ..flow.furniture.finish()
+    })
 }
 
 #[cfg(test)]

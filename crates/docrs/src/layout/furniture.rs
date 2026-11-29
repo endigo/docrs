@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use super::fields::{self, Context, LayoutWarning, Number, Values};
-use super::flow::{CellLayout, Drawn, EPSILON, Item, Point, Sink, story_layout};
+use super::flow::{
+    CellLayout, Drawn, EPSILON, Item, MergeKey, Placement, Point, Sink, story_layout,
+};
 use super::model::{Model, Section, Slots};
 use crate::Result;
 
@@ -45,6 +47,8 @@ pub(crate) struct Pages {
     /// Blank pages added before odd and even starts, which no section counts.
     pub blank: Vec<u32>,
     pub warnings: Vec<LayoutWarning>,
+    /// The aligned merges a page break falls inside.
+    pub merges: HashMap<MergeKey, Placement>,
 }
 
 pub(super) struct Furniture<'m> {
@@ -75,6 +79,7 @@ impl<'m> Furniture<'m> {
             numbers: self.numbers,
             blank: self.blank,
             warnings: self.warnings,
+            merges: HashMap::new(),
         }
     }
 
@@ -201,6 +206,7 @@ impl<'m> Furniture<'m> {
         };
         let bottom = |drawn: &Drawn<'_>, after: bool| {
             drawn.offset
+                + drawn.down
                 + match &drawn.item {
                     Item::Line(para, line) if after && line.last => {
                         line.height + para.after_spacing()
@@ -209,8 +215,9 @@ impl<'m> Furniture<'m> {
                     Item::Row(_, _, slice) => slice.height,
                 }
         };
-        let shown =
-            |drawn: &&Drawn<'_>| drawn.offset < cap && bottom(drawn, false) <= room + EPSILON;
+        let shown = |drawn: &&Drawn<'_>| {
+            drawn.offset + drawn.down < cap && bottom(drawn, false) <= room + EPSILON
+        };
         let clipped = layout.drawn.iter().any(|d| !shown(&d));
         let height = if clipped {
             layout
@@ -231,7 +238,7 @@ impl<'m> Furniture<'m> {
         for drawn in layout.drawn.iter().filter(shown) {
             let point = Point {
                 x: left + drawn.x,
-                y: top + drawn.offset,
+                y: top + drawn.offset + drawn.down,
             };
             charge(1)?;
             match &drawn.item {
