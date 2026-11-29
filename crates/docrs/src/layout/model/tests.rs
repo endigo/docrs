@@ -782,3 +782,58 @@ fn a_paragraph_keeps_64_tab_stops_shared_with_the_next_alike() {
     assert_eq!(counts, [64, 64, 64]);
     assert!(std::ptr::eq(first.tabs.as_ptr(), second.tabs.as_ptr()));
 }
+
+#[test]
+fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
+    use crate::layout::fields::{Context, Number, NumberFormat, Values, show_para};
+
+    let body = format!(
+        "<w:p>{}<w:r><w:t>{}</w:t></w:r></w:p>",
+        "<w:r><w:pgNum/></w:r>".repeat(200),
+        "a".repeat(2_000)
+    );
+    let mut model = model(&body, "");
+    let Block::Para(para) = &mut model.blocks[0] else {
+        panic!()
+    };
+    let end = para.pieces.len() as u32;
+    para.bookmarks.push(Bookmark {
+        name: "end".to_string(),
+        piece: end,
+    });
+    let at = Position {
+        from: Relative::Character,
+        place: Place::Offset(0.0),
+    };
+    para.anchors.push(Anchor {
+        object: 0,
+        piece: end - 1,
+        x: at,
+        y: at,
+        behind: false,
+        order: 0,
+    });
+    para.equations.push(Equation {
+        pieces: end as usize - 3..end as usize,
+        text: "aaa".to_string(),
+    });
+    let stored = para.pieces.len() - 2_000;
+    let page = Number {
+        shown: 100,
+        format: NumberFormat::Arabic,
+        section: 0,
+    };
+    let context = Context {
+        values: &Values::default(),
+        page: Some(page),
+    };
+    let moved = show_para(para, &context);
+    let shown = 200 * "100".len() - stored;
+    assert_eq!(para.pieces.len(), end as usize + shown);
+    assert!(moved <= para.pieces.len(), "{moved} pieces moved");
+    let end = end + shown as u32;
+    assert_eq!(para.bookmarks[0].piece, end);
+    assert_eq!(para.anchors[0].piece, end - 1);
+    assert_eq!(para.equations[0].pieces, end as usize - 3..end as usize);
+    assert_eq!(para.fields[199].pieces, 597..600);
+}
