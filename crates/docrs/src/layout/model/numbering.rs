@@ -9,6 +9,10 @@ use crate::xml::{NodeId, XmlTree};
 const MAX_REPEATS: i64 = 30;
 const MAX_ROMAN: i64 = i16::MAX as i64;
 
+/// Characters read of a `w:lvlText` and kept of a list label; Word allows
+/// 31 ([MS-OI29500] 17.9.11).
+const MAX_LABEL: usize = 255;
+
 pub(super) struct Level {
     format: String,
     text: String,
@@ -28,11 +32,15 @@ pub(super) struct Numbering {
     counters: HashMap<String, [i64; 9]>,
 }
 
+fn capped(label: &str) -> String {
+    label.chars().take(MAX_LABEL).collect()
+}
+
 fn read_level(tree: &XmlTree, lvl: NodeId) -> Level {
     let val = |name: &str| w_child(tree, lvl, name).and_then(|n| w_attr(tree, n, "val"));
     Level {
         format: val("numFmt").unwrap_or("decimal").to_string(),
-        text: val("lvlText").unwrap_or("").to_string(),
+        text: capped(val("lvlText").unwrap_or("")),
         start: val("start").and_then(|v| v.parse().ok()).unwrap_or(1),
         ppr: read_ppr(tree, w_child(tree, lvl, "pPr")),
         rpr: read_rpr(tree, w_child(tree, lvl, "rPr")),
@@ -133,7 +141,7 @@ impl Numbering {
             }
             out.push(c);
         }
-        Some(out)
+        Some(capped(&out))
     }
 }
 
@@ -209,7 +217,35 @@ fn roman(mut value: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::format_number;
+    use super::{MAX_LABEL, Numbering, format_number};
+    use crate::wml::W;
+
+    fn numbering(format: &str, text: &str) -> Numbering {
+        let xml = format!(
+            r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="32767"/><w:numFmt w:val="{format}"/><w:lvlText w:val="{text}"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+        );
+        Numbering::read(Some(&crate::xml::parse_str(&xml).unwrap()))
+    }
+
+    #[test]
+    fn a_long_level_text_is_read_and_written_short() {
+        let literal = "é".repeat(10_000);
+        let placeholders = "%1".repeat(10_000);
+        for (format, text) in [
+            ("decimal", &literal),
+            ("bullet", &literal),
+            ("lowerRoman", &placeholders),
+            ("none", &placeholders),
+        ] {
+            let mut list = numbering(format, text);
+            let read = &list.level("1", 0).unwrap().text;
+            assert_eq!(read.chars().count(), MAX_LABEL, "{format}");
+            let label = list.label("1", 0).unwrap();
+            assert!(label.chars().count() <= MAX_LABEL, "{format}");
+        }
+        let mut list = numbering("decimal", "Article %1.");
+        assert_eq!(list.label("1", 0).unwrap(), "Article 32767.");
+    }
 
     #[test]
     fn letters_and_roman_numerals_start_over_past_their_limits() {
