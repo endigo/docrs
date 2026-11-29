@@ -76,7 +76,11 @@ and the [warning codes](docs/pdf-warnings.md).
   far down in a header or footer table is reported.
 * Below compatibility mode 15, a space after a picture wider than its line
   starts the next line, as in Word, which can add a line and change a `.docx`'s
-  contents page numbers.
+  contents page numbers. A picture or a tab that does not fit after a line's
+  leading spaces starts the next line too, as in Word, leaving the spaces a
+  line of their own. #125 said a tab, a line break or another picture after
+  such a picture kept the earlier layout; that held only directly after the
+  picture, not after a space.
 * A `.docx`'s contents page numbers can change where headings fill pages: a
   heading now moves with a following paragraph that moves whole.
 * Not drawn yet, and refused: among others, positional tabs, links on
