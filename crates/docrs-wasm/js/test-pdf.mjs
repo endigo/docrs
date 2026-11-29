@@ -364,6 +364,24 @@ test("a font manifest refuses too many fonts or font sets before fetching", asyn
   assert.deepEqual(asked, []);
 });
 
+test("a font manifest cancels a body it does not read, and types a failed read", async () => {
+  let cancelled = 0;
+  const body = (start) => new ReadableStream({ start, cancel: () => void cancelled++ });
+  const answers = [
+    () => new Response(body(), { status: 404 }),
+    () => Object.defineProperty(new Response(body()), "redirected", { value: true }),
+  ];
+  for (const answer of answers) {
+    await assert.rejects(lib.loadFontManifest([entry("m7", "https://fonts.example/a.ttf")], { fetch: async () => answer() }), (err) => err.id === "m7");
+  }
+  assert.equal(cancelled, answers.length);
+  const reset = async () => new Response(body((stream) => stream.error(new TypeError("terminated"))));
+  await assert.rejects(
+    lib.loadFontManifest([entry("m7-reset", "https://fonts.example/a.ttf")], { fetch: reset }),
+    (err) => err.code === "io" && err.reason === "font_fetch_failed" && err.refusal === false && err.cause.message === "terminated",
+  );
+});
+
 test("a font manifest times out and honours an AbortSignal", async () => {
   const slow = server({ "https://fonts.example/inter.ttf": INTER }, { delay: 5_000 });
   const started = Date.now();

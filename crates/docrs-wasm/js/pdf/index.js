@@ -324,22 +324,25 @@ function abortable(promise, signal) {
   });
 }
 
+const fetchFailed = (message, cause) => docrsError(message, { code: "io", reason: "font_fetch_failed", cause });
+
 async function fetchFont(entry, fetching, signal, cap, spent) {
   let response;
   try {
     response = await abortable(Promise.resolve().then(() => fetching(entry.url, { signal, redirect: "error" })), signal);
+    // A fetch that followed a redirect anyway.
+    if (response.redirected || (response.url && response.url !== entry.url)) {
+      throw invalid("font_url_redirected", "fonts are not fetched through redirects");
+    }
+    if (!response.ok) throw fetchFailed(`fetch failed with HTTP ${response.status}`);
+    return await abortable(readCapped(response, cap, spent), signal);
   } catch (error) {
+    // An unread body holds its connection.
+    response?.body?.cancel?.()?.catch(() => {});
     if (signal.aborted) throw signal.reason;
-    throw docrsError(`fetch failed: ${error?.message ?? error}`, { code: "io", reason: "font_fetch_failed", cause: error });
+    // The package's own errors carry `refusal`.
+    throw error?.refusal === undefined ? fetchFailed(`fetch failed: ${error?.message ?? error}`, error) : error;
   }
-  // A fetch that followed a redirect anyway.
-  if (response.redirected || (response.url && response.url !== entry.url)) {
-    throw invalid("font_url_redirected", "fonts are not fetched through redirects");
-  }
-  if (!response.ok) {
-    throw docrsError(`fetch failed with HTTP ${response.status}`, { code: "io", reason: "font_fetch_failed" });
-  }
-  return abortable(readCapped(response, cap, spent), signal);
 }
 
 const timedOut = (timeoutMs) =>
