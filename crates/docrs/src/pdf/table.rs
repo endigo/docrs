@@ -1,14 +1,14 @@
 //! Table cells' fills and border lines. Word for Mac snaps both to its
-//! 1/300-inch device grid and draws each line on one side of its grid line:
-//! below it, right of it, and above the table's bottom and a page cut.
+//! 1/300-inch device grid, draws a horizontal line below its grid line, and
+//! above the table's bottom and a page's end, and centres a vertical one.
 
 use std::cmp::Ordering;
 
 use super::boxes::{self, DEVICE, Edge, Rect};
 use crate::Result;
 use crate::layout::flow::{Point, RowSlice};
-use crate::layout::model::{Table, rank};
-use crate::layout::strokes::Stroke;
+use crate::layout::model::{BorderStyle, Table, rank};
+use crate::layout::strokes::{Stroke, drawn_side};
 
 /// Coordinates closer than this are the same grid line.
 const SAME: f64 = 0.01;
@@ -17,7 +17,8 @@ fn device(value: f64) -> f64 {
     (value / DEVICE).round() * DEVICE
 }
 
-/// The fills of row `row`'s part `slice`, its top-left at `origin`.
+/// The fills of row `row`'s part `slice`, its top-left at `origin`: as in
+/// Word, between the side borders.
 pub(super) fn fills(
     out: &mut Vec<u8>,
     origin: Point,
@@ -30,11 +31,10 @@ pub(super) fn fills(
         let Some(fill) = cell.fill else {
             continue;
         };
-        let left = origin.x + left;
         let rect = Rect {
-            left: device(left),
+            left: device(origin.x + drawn_side(table, row, left).1),
             top,
-            right: device(left + cell.width),
+            right: device(origin.x + drawn_side(table, row, left + cell.width).0),
             bottom,
         };
         out.extend_from_slice(b"q ");
@@ -49,7 +49,9 @@ pub(super) fn fills(
 /// A page's border lines, each maximal run once. The sides are drawn
 /// first, so the horizontal lines draw the corners they cross, as in Word.
 /// `strokes` as runs onto `out`, failing once `out` passes `cap` bytes, so
-/// a page's border bytes are capped as they are written.
+/// a page's border bytes are capped as they are written. Two doubles of one
+/// width open into each other where they meet, as in Word: no line of one
+/// crosses the other's gap.
 pub(super) fn borders(
     out: &mut Vec<u8>,
     strokes: Vec<Stroke>,
@@ -58,11 +60,12 @@ pub(super) fn borders(
 ) -> Result<()> {
     let mut runs = runs(strokes);
     runs.sort_by_key(horizontal);
-    for stroke in runs {
+    let joins = Joins::of(&runs);
+    for stroke in &runs {
         cap.check(out.len())?;
-        let (at, from, to) = span(&stroke);
+        let (at, from, to) = span(stroke);
         let edge = Edge {
-            side: !horizontal(&stroke),
+            side: !horizontal(stroke),
             at: device(at),
             inward: if stroke.up { -1.0 } else { 1.0 },
             span: (device(from), device(to)),
@@ -77,9 +80,105 @@ pub(super) fn borders(
                 .map(|from| (from, from + thick))
                 .collect()
         };
-        boxes::draw(out, &stroke.border, edge, &bands, page_height)?;
+        if stroke.border.style != BorderStyle::Double {
+            boxes::draw(out, &stroke.border, edge, &bands, page_height)?;
+            continue;
+        }
+        for (side, band) in bands.into_iter().enumerate() {
+            for span in joins.open(stroke, edge, side) {
+                let piece = Edge { span, ..edge };
+                boxes::draw(out, &stroke.border, piece, &[band], page_height)?;
+            }
+        }
     }
     cap.check(out.len())
+}
+
+/// A double run as it is drawn: across it, its two lines and the gap.
+#[derive(Debug, Clone, Copy)]
+struct Double {
+    across: (f64, f64),
+    along: (f64, f64),
+    width: f64,
+}
+
+impl Double {
+    fn of(stroke: &Stroke) -> Double {
+        let (at, from, to) = span(stroke);
+        let (at, thick) = (device(at), boxes::drawn(stroke.border.width));
+        let across = if stroke.up {
+            (at - 3.0 * thick, at)
+        } else {
+            (at, at + 3.0 * thick)
+        };
+        Double {
+            across,
+            along: (device(from), device(to)),
+            width: stroke.border.width,
+        }
+    }
+
+    fn gap(self) -> (f64, f64) {
+        let thick = boxes::drawn(self.width);
+        (self.across.0 + thick, self.across.1 - thick)
+    }
+}
+
+/// The double runs of a page, by direction: horizontal ones, then vertical.
+struct Joins([Vec<Double>; 2]);
+
+impl Joins {
+    fn of(runs: &[Stroke]) -> Joins {
+        let doubles = |across: bool| {
+            let mut out: Vec<Double> = runs
+                .iter()
+                .filter(|run| run.border.style == BorderStyle::Double && horizontal(run) == across)
+                .map(Double::of)
+                .collect();
+            out.sort_by(|a, b| a.across.0.total_cmp(&b.across.0));
+            out
+        };
+        Joins([doubles(true), doubles(false)])
+    }
+
+    /// The parts of `stroke`'s line on side `side` (0: at its grid line) that
+    /// cross no gap of a double meeting it from that side.
+    fn open(&self, stroke: &Stroke, edge: Edge, side: usize) -> Vec<(f64, f64)> {
+        let run = Double::of(stroke);
+        let others = &self.0[usize::from(horizontal(stroke))];
+        // The line towards lower coordinates across the run.
+        let low = (side == 0) != stroke.up;
+        // Ends snapped apart by less than this still meet.
+        let slack = boxes::drawn(run.width) / 2.0;
+        let first = others.partition_point(|o| o.across.1 < edge.span.0 - SAME);
+        let mut pieces = Vec::new();
+        let mut from = edge.span.0;
+        for other in others[first..]
+            .iter()
+            .take_while(|o| o.across.0 <= edge.span.1 + SAME)
+            .filter(|o| (o.width - run.width).abs() < SAME)
+        {
+            let leaves = if low {
+                other.along.0 < run.across.0 - slack
+            } else {
+                other.along.1 > run.across.1 + slack
+            };
+            let gap = other.gap();
+            if leaves
+                && other.along.0 <= run.across.1 + slack
+                && other.along.1 >= run.across.0 - slack
+            {
+                if gap.0 > from + SAME {
+                    pieces.push((from, gap.0));
+                }
+                from = from.max(gap.1);
+            }
+        }
+        if edge.span.1 > from + SAME {
+            pieces.push((from, edge.span.1));
+        }
+        pieces
+    }
 }
 
 /// The content budget left for one buffer: `max` bytes in all, `taken`

@@ -7,7 +7,9 @@ use super::edges::{Edges, GridCell};
 use super::look::{Border, EDGE_SIDES, Edge, VAlign, read_edge};
 use super::props::{side, twips};
 use super::styles::{TableStyle, band_size};
-use super::{Block, Builder, Cell, Row, Table, TableAlign};
+use super::{Block, Builder, Cell, Formatting, Row, Table, TableAlign};
+use crate::layout::DECORATION_APPROXIMATED;
+use crate::layout::fields::LayoutWarning;
 use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
@@ -132,6 +134,17 @@ struct Exception {
     borders: [Option<Edge>; 6],
 }
 
+/// A cell as far as its borders take: its width, formats, fill and
+/// alignment, place in a vertical merge (none 0, first 1, later 2) and
+/// candidate edges on the grid.
+struct ReadCell {
+    width: f64,
+    regions: Vec<(Part, Region)>,
+    look: (Option<Rgb>, VAlign),
+    vmerge: u8,
+    grid: GridCell,
+}
+
 /// What reading a table's rows shares: the table-wide properties, and the
 /// grid as the rows extend it.
 struct TableReader {
@@ -160,17 +173,17 @@ struct Place {
 }
 
 impl TableReader {
-    fn new(builder: &mut Builder<'_>, tree: &XmlTree, tbl: NodeId) -> TableReader {
-        let palette = builder.fmt.theme.palette.clone();
+    fn new(fmt: &mut Formatting, tree: &XmlTree, tbl: NodeId) -> TableReader {
+        let palette = fmt.theme.palette.clone();
         let tbl_pr = w_child(tree, tbl, "tblPr");
         let pr = |name: &str| tbl_pr.and_then(|p| w_child(tree, p, name));
-        let format = builder.fmt.table(tree, tbl);
+        let format = fmt.table(tree, tbl);
         let style = format.style.clone();
         let mut table_margins = style.margins;
         // Word for Mac 16.115: a table on the default table style, or on one
         // based on it, has 5.4 points each side where no style sets them;
         // any other, or one in a document with no default, has none.
-        let styles = &builder.fmt.styles;
+        let styles = &fmt.styles;
         let id = pr("tblStyle").and_then(|s| w_attr(tree, s, "val"));
         let on_default = styles
             .default_table
@@ -225,13 +238,7 @@ impl TableReader {
     ) -> (Row, Vec<GridCell>) {
         let tr_pr = w_child(tree, tr, "trPr");
         let prop = |name: &str| tr_pr.and_then(|p| w_child(tree, p, name));
-        let exception = w_child(tree, tr, "tblPrEx");
-        let ex = |name: &str| exception.and_then(|e| w_child(tree, e, name));
-        let mut exception = Exception {
-            margins: self.margins,
-            borders: read_edges(tree, ex("tblBorders"), &self.palette),
-        };
-        set(&mut exception.margins, margins(tree, ex("tblCellMar")));
+        let exception = self.exception(tree, tr);
         let columns = cells(tree, tr).count();
         let mut cells = Vec::with_capacity(columns);
         let mut grid_row = Vec::with_capacity(columns);
@@ -241,14 +248,7 @@ impl TableReader {
                 continue;
             }
             let cell_index = cells.len();
-            let at = Position {
-                row: index,
-                rows: self.rows,
-                column: cell_index,
-                columns,
-                heads: self.heads,
-                grouped_heads: builder.fmt.grouped_heads,
-            };
+            let at = self.position(&builder.fmt, index, (cell_index, columns));
             let place = self.places[index][cell_index];
             let (cell, grid_cell) = self.cell(builder, tree, tc, at, place, &exception);
             cells.push(cell);
@@ -263,11 +263,39 @@ impl TableReader {
             border_top: 0.0,
             border_bottom: 0.0,
             border_cut: 0.0,
+            border_close: 0.0,
             cant_split: flag("cantSplit"),
             header: flag("tblHeader"),
             node: Some(tr),
         };
         (row, grid_row)
+    }
+
+    fn exception(&self, tree: &XmlTree, tr: NodeId) -> Exception {
+        let exception = w_child(tree, tr, "tblPrEx");
+        let ex = |name: &str| exception.and_then(|e| w_child(tree, e, name));
+        let mut exception = Exception {
+            margins: self.margins,
+            borders: read_edges(tree, ex("tblBorders"), &self.palette),
+        };
+        set(&mut exception.margins, margins(tree, ex("tblCellMar")));
+        exception
+    }
+
+    fn position(
+        &self,
+        fmt: &Formatting,
+        row: usize,
+        (column, columns): (usize, usize),
+    ) -> Position {
+        Position {
+            row,
+            rows: self.rows,
+            column,
+            columns,
+            heads: self.heads,
+            grouped_heads: fmt.grouped_heads,
+        }
     }
 
     fn cell(
@@ -281,26 +309,13 @@ impl TableReader {
     ) -> (Cell, GridCell) {
         let tc_pr = w_child(tree, tc, "tcPr");
         let prop = |name: &str| tc_pr.and_then(|p| w_child(tree, p, name));
-        let width = self.width(column, span, prop("tcW"), tree);
-        let open = self.merges.contains_key(&column);
-        // A continuation of no merge, as when its first row is deleted,
-        // starts one.
-        let vmerge = match prop("vMerge") {
-            None => 0,
-            Some(v) if open && w_attr(tree, v, "val") != Some("restart") => 2,
-            Some(_) => 1,
-        };
-        let regions = self.format.look.parts(at, self.bands);
-        let own = read_cell_props(tree, tc_pr, &self.palette);
-        let (fill, valign) = self.look(&regions, &own, column, vmerge);
-        let (edges, cut) = self.edges(&regions, &own, exception, at);
-        let grid_cell = GridCell {
-            column,
-            span,
-            merged_up: vmerge == 2,
-            edges,
-            cut,
-        };
+        let ReadCell {
+            width,
+            regions,
+            look: (fill, valign),
+            vmerge,
+            grid,
+        } = self.grid_cell(tree, tc, at, Place { column, span }, exception);
         let mut cell_margins = exception.margins;
         set(&mut cell_margins, margins(tree, prop("tcMar")));
         let ctx = TableCtx::new(&self.format, parts_of(&regions));
@@ -316,7 +331,46 @@ impl TableReader {
             valign,
             merge_shift: None,
         };
-        (cell, grid_cell)
+        (cell, grid)
+    }
+
+    fn grid_cell(
+        &mut self,
+        tree: &XmlTree,
+        tc: NodeId,
+        at: Position,
+        Place { column, span }: Place,
+        exception: &Exception,
+    ) -> ReadCell {
+        let tc_pr = w_child(tree, tc, "tcPr");
+        let prop = |name: &str| tc_pr.and_then(|p| w_child(tree, p, name));
+        let width = self.width(column, span, prop("tcW"), tree);
+        let open = self.merges.contains_key(&column);
+        // A continuation of no merge, as when its first row is deleted,
+        // starts one.
+        let vmerge = match prop("vMerge") {
+            None => 0,
+            Some(v) if open && w_attr(tree, v, "val") != Some("restart") => 2,
+            Some(_) => 1,
+        };
+        let regions = self.format.look.parts(at, self.bands);
+        let own = read_cell_props(tree, tc_pr, &self.palette);
+        let look = self.look(&regions, &own, column, vmerge);
+        let (edges, cut) = self.edges(&regions, &own, exception, at);
+        let grid_cell = GridCell {
+            column,
+            span,
+            merged_up: vmerge == 2,
+            edges,
+            cut,
+        };
+        ReadCell {
+            width,
+            regions,
+            look,
+            vmerge,
+            grid: grid_cell,
+        }
     }
 
     /// A cell's width from the grid, else its own; the grid grows to hold it.
@@ -402,6 +456,38 @@ impl TableReader {
     }
 }
 
+/// Whether `tbl` has a border join Word was not measured to draw
+/// ([`Edges::unmeasured_join`]), for the preflight, which lays nothing out.
+/// As layout does, it counts the table's grid slots in `slots` and resolves
+/// no borders past `max`, where layout fails.
+#[cfg(feature = "pdf")]
+pub(crate) fn unmeasured_join(
+    fmt: &mut Formatting,
+    tree: &XmlTree,
+    tbl: NodeId,
+    (slots, max): (&mut u64, u64),
+) -> bool {
+    let mut reader = TableReader::new(fmt, tree, tbl);
+    let grid_rows: Vec<Vec<GridCell>> = rows(tree, tbl)
+        .enumerate()
+        .map(|(index, tr)| {
+            let exception = reader.exception(tree, tr);
+            let columns = cells(tree, tr).count();
+            cells(tree, tr)
+                .enumerate()
+                .map(|(cell, tc)| {
+                    let at = reader.position(fmt, index, (cell, columns));
+                    let place = reader.places[index][cell];
+                    reader.grid_cell(tree, tc, at, place, &exception).grid
+                })
+                .collect()
+        })
+        .collect();
+    let columns = reader.grid.len();
+    *slots = slots.saturating_add((grid_rows.len() as u64).saturating_mul(columns as u64 + 1));
+    *slots <= max && Edges::resolve(&grid_rows, columns).unmeasured_join(grid_rows.len())
+}
+
 /// The children of `tbl` before each row, and after the last.
 fn between_rows(tree: &XmlTree, tbl: NodeId) -> Vec<Vec<NodeId>> {
     let mut out = vec![Vec::new()];
@@ -417,7 +503,7 @@ fn between_rows(tree: &XmlTree, tbl: NodeId) -> Vec<Vec<NodeId>> {
 
 impl Builder<'_> {
     pub(super) fn table(&mut self, tree: &XmlTree, tbl: NodeId) -> Table {
-        let mut reader = TableReader::new(self, tree, tbl);
+        let mut reader = TableReader::new(&mut self.fmt, tree, tbl);
         let between = between_rows(tree, tbl);
         let mut rows = Vec::new();
         let mut grid_rows = Vec::new();
@@ -442,6 +528,14 @@ impl Builder<'_> {
         } else {
             Edges::default()
         };
+        if edges.unmeasured_join(rows.len()) {
+            self.warnings.push(LayoutWarning {
+                code: DECORATION_APPROXIMATED,
+                subject: "table border join",
+                story: self.story,
+                page: None,
+            });
+        }
         border_heights(&mut rows, &edges, grid.len());
         let tbl_pr = w_child(tree, tbl, "tblPr");
         let pr = |name: &str| tbl_pr.and_then(|p| w_child(tree, p, name));
@@ -461,9 +555,25 @@ impl Builder<'_> {
         if self.legacy && self.depth == 1 && align == TableAlign::Left {
             indent -= first.map_or(0.0, |cell| cell.margins[2]) + shift;
         }
+        // Word was measured with a nested table in a cell with no side
+        // margins and no cell to its right.
+        let measured: Vec<bool> = rows
+            .iter()
+            .flat_map(|row| {
+                let count = row.cells.len();
+                row.cells.iter().enumerate().map(move |(index, cell)| {
+                    index + 1 == count && cell.margins[2] == 0.0 && cell.margins[3] == 0.0
+                })
+            })
+            .collect();
         border_insets(&mut rows, &grid_rows, &edges);
-        for cell in rows.iter_mut().flat_map(|row| &mut row.cells) {
-            fit_nested(cell, shift);
+        let cells = rows.iter_mut().flat_map(|row| &mut row.cells);
+        for (cell, measured) in cells.zip(measured) {
+            if measured {
+                shrink_nested(cell);
+            } else {
+                fit_nested(cell, shift);
+            }
         }
         let mut x = 0.0;
         let lines = std::iter::once(0.0)
@@ -488,12 +598,13 @@ impl Builder<'_> {
 }
 
 /// Word adds the widest border above each row, and below the last, to its
-/// height; to a part continued from the page before, the one drawn there.
+/// height, at its drawn width; on a page the table continues from or to, the
+/// one drawn there.
 fn border_heights(rows: &mut [Row], edges: &Edges, columns: usize) {
     fn widest(columns: usize, edge: impl Fn(usize) -> Option<Border>) -> f64 {
         (0..columns)
             .filter_map(edge)
-            .map(|border| border.width)
+            .map(|border| border.thickness())
             .fold(0.0, f64::max)
     }
     let line = |line| widest(columns, |column| edges.horizontal(line, column));
@@ -501,6 +612,7 @@ fn border_heights(rows: &mut [Row], edges: &Edges, columns: usize) {
     for (index, row) in rows.iter_mut().enumerate() {
         row.border_top = line(index);
         row.border_cut = widest(columns, |column| edges.cut(index, column, true));
+        row.border_close = widest(columns, |column| edges.cut(index, column, false));
         if index + 1 == count {
             row.border_bottom = line(count);
         }
@@ -701,9 +813,25 @@ fn border_insets(rows: &mut [Row], grid_rows: &[Vec<GridCell>], edges: &Edges) {
     }
 }
 
-/// Fits a nested table no wider than its cell. Word for Mac 16.115 shrinks
-/// one of automatic width to the cell's content; for any other, unmeasured,
-/// the last column gives up what the borders push past the cell's edge.
+/// Fits a nested table no wider than its cell where Word for Mac 16.115 was
+/// measured to: it shrinks one of automatic width to the cell, and narrows
+/// no other, nor any for the borders it pushes past the cell's edge.
+fn shrink_nested(cell: &mut Cell) {
+    // The cell has no margins but those its borders take.
+    let room = cell.width;
+    for block in &mut cell.blocks {
+        if let Block::Table(nested) = block
+            && nested.auto_width
+            && nested.width() <= room
+        {
+            nested.shrink(nested.left(room) + nested.width() - room);
+        }
+    }
+}
+
+/// Fits a nested table no wider than its cell elsewhere, unmeasured, so that
+/// it covers nothing beside the cell: an automatic width shrinks, and any
+/// other's last column gives up what the borders push past the cell's edge.
 fn fit_nested(cell: &mut Cell, shift: f64) {
     let (width, left) = (cell.width, shift + cell.margins[2]);
     let room = width - cell.margins[2] - cell.margins[3];

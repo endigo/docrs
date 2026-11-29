@@ -18,7 +18,7 @@ use crate::layout::model::Table;
 use crate::layout::model::{
     self, Appearance, LineSpacing, Model, NoteId, Para, Piece, Rgb, StoryId, TabKind,
 };
-use crate::layout::strokes::{Stroke, row_strokes};
+use crate::layout::strokes::{Stroke, drawn_strokes};
 use crate::txn::Txn;
 use crate::{Error, Result};
 
@@ -767,7 +767,7 @@ impl Sink for Painter<'_, '_, '_, '_> {
         let height = self.page_height()?;
         let layer = usize::from(is_furniture(table.story));
         super::table::fills(&mut self.cells[layer], origin, (table, row), slice, height)?;
-        self.strokes[layer].extend(row_strokes(origin, table, row, slice));
+        self.strokes[layer].extend(drawn_strokes(origin, table, row, slice));
         self.check_drawn()
     }
 

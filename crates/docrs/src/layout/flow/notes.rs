@@ -415,6 +415,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let blocks = self.model.notes.note(note).map_or(&[][..], |n| &n.blocks);
         let layout = self.stack(blocks)?;
         let table = blocks.iter().any(|b| matches!(b, Block::Table(_)));
+        if layout.overrun {
+            let story = match note.kind {
+                NoteKind::Footnote => StoryId::Footnotes,
+                NoteKind::Endnote => StoryId::Endnotes,
+            };
+            self.doubt(story, "text below an exact-height row");
+        }
         self.notes.laid.insert(note, Laid { layout, table });
         if self.notes.separators[0].is_none() {
             let story = &self.model.notes.footnotes;

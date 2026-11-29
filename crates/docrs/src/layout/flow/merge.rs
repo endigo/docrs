@@ -1,7 +1,8 @@
 //! Vertical merges: the first cell's content runs on through the rows it
-//! covers. The first of them holds at least its first line, and only the
-//! last grows to hold the rest (Word for Mac 16.115, `table-merged-nested`
-//! and `banded-table-style`).
+//! covers. The first of them holds at least the space above its first line
+//! and a line no taller than its other cells' content, and only the last
+//! grows to hold the rest (Word for Mac 16.115, `table-merged-nested`,
+//! `banded-table-style` and a 36 point line beside 11 point rows).
 //!
 //! The rows are laid out from the unbroken table, so a row split over
 //! pages must end no higher against its merged lines than it does whole,
@@ -16,6 +17,21 @@ use std::collections::{BTreeMap, VecDeque};
 
 use super::{CellLayout, CellLine, CellPart, Drawn, EPSILON, Item, ParaOffset, Table, row_layout};
 use crate::layout::model::{Cell, Metric};
+
+/// A merge's first line: the space above it and its height. The default,
+/// for a cell starting none, is no line.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FirstLine {
+    above: f64,
+    height: f64,
+}
+
+impl FirstLine {
+    /// What it holds its row open by, beside cells `others` tall.
+    pub(super) fn holds(self, others: Option<f64>) -> f64 {
+        self.above + others.map_or(self.height, |others| self.height.min(others))
+    }
+}
 
 /// The merges open at a table's next row, rows taken top down.
 #[derive(Default)]
@@ -106,6 +122,8 @@ struct Merge<'m> {
     at: f64,
     content: f64,
     bottom: f64,
+    /// The lowest baseline drawn so far, from the table's first row.
+    baseline: f64,
     lines: VecDeque<CellLine>,
     paras: VecDeque<ParaOffset>,
     drawn: VecDeque<Drawn<'m>>,
@@ -115,6 +133,16 @@ fn cell_at(table: &Table, row: usize, column: usize) -> Option<&Cell> {
     let cells = &table.rows.get(row)?.cells;
     let index = cells.binary_search_by_key(&column, |cell| cell.column);
     Some(&cells[index.ok()?])
+}
+
+/// What a row takes of its merges.
+pub(super) struct Shared {
+    /// How far their lines and nested rows reach below the row.
+    pub overhang: f64,
+    /// The aligned merges covering it.
+    pub aligned: Vec<MergeRoom>,
+    /// A merge ending in it has a line's baseline below it.
+    pub below: bool,
 }
 
 fn continues(table: &Table, row: usize, column: usize) -> bool {
@@ -187,20 +215,23 @@ impl<'m> Merges<'m> {
     }
 
     /// The layout `cell` keeps in `row`: a merge it starts takes all of it,
-    /// leaving the height of its first line.
+    /// leaving its first line's place.
     pub(super) fn start(
         &mut self,
         table: &Table,
         row: usize,
         cell: &Cell,
         mut layout: CellLayout<'m>,
-    ) -> CellLayout<'m> {
+    ) -> (CellLayout<'m>, Option<FirstLine>) {
         if cell.vmerge != 1 || !continues(table, row, cell.column) {
-            return layout;
+            return (layout, None);
         }
         let at = self.top + table.rows[row].border_top + cell.margins[0];
         let first = layout.lines.first();
-        let first_bottom = first.map_or(0.0, |line| line.offset + line.height);
+        let first = FirstLine {
+            above: first.map_or(0.0, |line| line.offset),
+            height: first.map_or(0.0, |line| line.height),
+        };
         let whole = self.shifts.get(&(row, cell.column)).copied();
         let whole = whole.unwrap_or(0.0);
         let leaves_headers = self
@@ -220,13 +251,14 @@ impl<'m> Merges<'m> {
             at,
             content: layout.content,
             bottom: at + layout.content + cell.margins[1],
+            baseline: 0.0,
             lines: std::mem::take(&mut layout.lines).into(),
             paras: std::mem::take(&mut layout.paras).into(),
             drawn: std::mem::take(&mut layout.drawn).into(),
         };
         self.open.insert(cell.column, merge);
-        layout.content = first_bottom;
-        layout
+        layout.content = 0.0;
+        (layout, Some(first))
     }
 
     /// The least height, inside its borders, of `row` for the merges ending
@@ -241,18 +273,18 @@ impl<'m> Merges<'m> {
     }
 
     /// Give `row`'s cells the merged content starting above the next row's,
-    /// all of it in a merge's last row; how far its lines and nested
-    /// rows reach below the row; and the aligned merges covering it.
+    /// all of it in a merge's last row.
     pub(super) fn share(
         &mut self,
         table: &Table,
         row: usize,
         height: f64,
         cells: &mut [CellPart<'m>],
-    ) -> (f64, Vec<MergeRoom>) {
+    ) -> Shared {
         let next_top = self.top + height;
         let mut overhang = 0.0f64;
         let mut aligned = Vec::new();
+        let mut below = false;
         for (part, cell) in cells.iter_mut().zip(&table.rows[row].cells) {
             let Some(merge) = self.open.get_mut(&cell.column) else {
                 continue;
@@ -264,6 +296,7 @@ impl<'m> Merges<'m> {
                 }
                 _ => f64::INFINITY,
             };
+            part.merged = true;
             let limit = past_nested_rows(&merge.drawn, limit);
             let by = merge.at - self.top - part.top;
             let layout = &mut part.layout;
@@ -286,11 +319,15 @@ impl<'m> Merges<'m> {
                     overhang = overhang.max(part.top + offset + slice.height - height);
                 }
                 let down = drawn.down + merge.down;
-                layout.drawn.push(Drawn {
+                let drawn = Drawn {
                     offset,
                     down,
                     ..drawn
-                });
+                };
+                if let Some(baseline) = drawn.baseline() {
+                    merge.baseline = merge.baseline.max(self.top + part.top + baseline);
+                }
+                layout.drawn.push(drawn);
             }
             // The last row holds the content's end too: the space below its
             // last line.
@@ -315,12 +352,17 @@ impl<'m> Merges<'m> {
                 });
             }
             if last {
+                below |= merge.baseline > next_top + EPSILON;
                 let shift = merge.share * room.max(0.0);
                 self.found.insert((merge.first_row, cell.column), shift);
                 self.open.remove(&cell.column);
             }
         }
         self.top = next_top;
-        (overhang, aligned)
+        Shared {
+            overhang,
+            aligned,
+            below,
+        }
     }
 }

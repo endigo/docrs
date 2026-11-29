@@ -374,6 +374,9 @@ pub(crate) fn settle(
 /// A layout feature the PDF does not show as Word does.
 pub(crate) const FEATURE_IGNORED: &str = "pdf_layout_feature_ignored";
 
+/// A decoration the PDF draws only approximately.
+pub(crate) const DECORATION_APPROXIMATED: &str = "pdf_decoration_approximated";
+
 /// [`flow::paginate`], and again when a page break falls inside an aligned
 /// merged box, to draw its content as Word does. Alignment moves no row or
 /// page break, so the second layout breaks where the first did.

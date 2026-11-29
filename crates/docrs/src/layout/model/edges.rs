@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 
 use super::colour::{Colour, Rgb};
-use super::look::{Border, Edge};
+use super::look::{Border, BorderStyle, Edge};
 
 /// A cell's candidate edges and where it sits on the grid.
 #[derive(Debug, Clone, Copy)]
@@ -59,6 +59,21 @@ impl Edges {
             .flatten()
     }
 
+    /// A double or triple border meets a border unlike it, which Word for
+    /// Mac was not measured to draw: only two doubles of one width were.
+    pub(super) fn unmeasured_join(&self, rows: usize) -> bool {
+        (0..=rows).any(|line| {
+            (0..=self.columns).any(|column| {
+                let horizontal = [column.checked_sub(1), Some(column)]
+                    .map(|c| c.filter(|c| *c < self.columns))
+                    .map(|c| c.and_then(|c| self.horizontal(line, c)));
+                let vertical = [line.checked_sub(1), Some(line)]
+                    .map(|row| row.and_then(|row| self.vertical(row, column)));
+                unlike_compound(&horizontal, &vertical)
+            })
+        })
+    }
+
     pub(super) fn resolve(rows: &[Vec<GridCell>], columns: usize) -> Edges {
         let covering = covering(rows, columns + 1);
         let at = |row: usize, column: usize| {
@@ -108,6 +123,19 @@ impl Edges {
     }
 }
 
+/// Whether borders cross at a junction, one of them compound and another of
+/// a different style or width, or a triple at all.
+fn unlike_compound(horizontal: &[Option<Border>], vertical: &[Option<Border>]) -> bool {
+    let present = || horizontal.iter().chain(vertical).flatten();
+    let crossing = horizontal.iter().any(Option::is_some) && vertical.iter().any(Option::is_some);
+    let compound = present().find(|b| matches!(b.style, BorderStyle::Double | BorderStyle::Triple));
+    crossing
+        && compound.is_some_and(|first| {
+            first.style == BorderStyle::Triple
+                || present().any(|b| (b.style, b.width) != (first.style, first.width))
+        })
+}
+
 /// Per row, the cell over each of `width` columns: the grid's and one past
 /// them, which only a cell past the grid covers.
 fn covering(rows: &[Vec<GridCell>], width: usize) -> Vec<Option<&GridCell>> {
@@ -138,21 +166,25 @@ fn conflict(first: Option<Edge>, second: Option<Edge>) -> Option<Border> {
 }
 
 /// Word's ranking: the heavier border, then the earlier style, then the
-/// darker colour.
+/// darker colour. Word for Mac 16.115 draws a double 0.5 point over a single
+/// 1.5 point of the same weight, and under a single 2.25 point.
 pub(crate) fn rank(a: &Border, b: &Border) -> Ordering {
+    let precedence = |style: BorderStyle| match style {
+        BorderStyle::Double => 0,
+        other => other.precedence() + 1,
+    };
     weight(a)
         .cmp(&weight(b))
-        .then(b.style.precedence().cmp(&a.style.precedence()))
+        .then(precedence(b.style).cmp(&precedence(a.style)))
         .then(brightness(b.colour).cmp(&brightness(a.colour)))
 }
 
-/// Drawn width in eighths of a point times the style's number. A double
-/// line is two lines of its width with as wide a gap: Word for Mac 16.115
-/// draws a double 0.5 point (weight 36) over a single 1.5 point (12).
+/// Width in eighths of a point times the style's number.
 fn weight(border: &Border) -> u32 {
-    border.style.number().map_or(1, |number| {
-        (border.thickness() * 8.0).round() as u32 * number
-    })
+    border
+        .style
+        .number()
+        .map_or(1, |number| (border.width * 8.0).round() as u32 * number)
 }
 
 /// Compared in turn: R + B + 2G, then B + 2G, then G.
@@ -168,7 +200,6 @@ fn brightness(colour: Colour) -> (u32, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::model::BorderStyle;
 
     fn line(style: BorderStyle, eighths: f64, colour: &str) -> Edge {
         Edge::Line(Border {
@@ -196,8 +227,8 @@ mod tests {
                 line(Single, 12.0, "000000"),
                 (Single, 12.0),
             ),
-            // A double 4 is drawn 12 wide (two lines and a gap) and weighs
-            // 36: it beats a single 8 and, as Word draws it, a single 12.
+            // A double 4 weighs 12: it beats a single 8 and, as Word draws
+            // it, a single 12 of the same weight, but not a single 18.
             (
                 line(Double, 4.0, "000000"),
                 line(Single, 8.0, "000000"),
@@ -209,9 +240,9 @@ mod tests {
                 (Double, 4.0),
             ),
             (
-                line(Double, 2.0, "000000"),
-                line(Single, 24.0, "000000"),
-                (Single, 24.0),
+                line(Double, 4.0, "000000"),
+                line(Single, 18.0, "000000"),
+                (Single, 18.0),
             ),
             // Dotted weighs 1 at any width.
             (

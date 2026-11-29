@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
+use super::FEATURE_IGNORED;
 use super::fields::{self, Context, LayoutWarning, Number, Values};
 use super::flow::{
     CellLayout, Drawn, EPSILON, Item, MergeKey, Placement, Point, Sink, story_layout,
@@ -71,6 +72,10 @@ impl<'m> Furniture<'m> {
             blank: Vec::new(),
             warnings: model.warnings.clone(),
         }
+    }
+
+    pub(super) fn warn(&mut self, warning: LayoutWarning) {
+        self.warnings.push(warning);
     }
 
     pub(super) fn finish(self) -> Pages {
@@ -247,6 +252,14 @@ impl<'m> Furniture<'m> {
                 Item::Line(para, line) => sink.line(point, para, line)?,
                 Item::Row(table, row, slice) => sink.row(point, table, *row, slice)?,
             }
+        }
+        if layout.overrun {
+            self.warnings.push(LayoutWarning {
+                code: FEATURE_IGNORED,
+                subject: "text below an exact-height row",
+                story: story.id,
+                page: Some(at.page),
+            });
         }
         if clipped {
             self.warnings.push(LayoutWarning {

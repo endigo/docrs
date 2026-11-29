@@ -2,7 +2,8 @@
 //! page, and a nested table splits with the cell holding it.
 
 use super::{
-    CellPart, EPSILON, Flow, Headers, Item, ParaOffset, Placed, Point, RowLayout, Sink, notes,
+    CellPart, EPSILON, Flow, HANGING_LINE, Headers, Item, ParaOffset, Placed, Point, RowLayout,
+    Sink, TopEdge, closing, notes,
 };
 use super::{RowSlice, Table};
 use crate::Result;
@@ -156,29 +157,58 @@ impl<'a, 'm> Rest<'a, 'm> {
     }
 }
 
+fn rests<'a, 'm>(layout: &'a RowLayout<'m>, row: &Row) -> Vec<Rest<'a, 'm>> {
+    layout
+        .cells
+        .iter()
+        .zip(&row.cells)
+        .map(|(part, cell)| Rest::new(part, row, cell))
+        .collect()
+}
+
+fn any_places_a_line(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
+    rests
+        .iter()
+        .zip(cuts)
+        .any(|(rest, cut)| rest.places_a_line(*cut))
+}
+
 impl<'m, S: Sink> Flow<'m, '_, S> {
+    /// Whether [`Self::split_row`] would place a part of the row at `y`
+    /// below other content, leaving the rest for the next page.
+    pub(super) fn splits_at(
+        &mut self,
+        table: &Table,
+        row: usize,
+        layout: &RowLayout<'m>,
+        y: f64,
+    ) -> Result<bool> {
+        let row = &table.rows[row];
+        let rests = rests(layout, row);
+        let available = self.bottom - y - row.border_close;
+        let cuts = self.cuts_with_notes(layout, &rests, true, (y, available))?;
+        Ok(any_places_a_line(&rests, &cuts) && cuts.iter().any(Option::is_some))
+    }
+
     /// Split a row between lines, page after page until all of it is
     /// placed; false, with nothing placed, when no line of it fits here
-    /// or all of them do.
+    /// or all of them do. `top` is drawn above its first part, and each
+    /// part a page ends with keeps room for the table's bottom border.
     pub(super) fn split_row(
         &mut self,
         table: &'m Table,
-        row_index: usize,
-        layout: &RowLayout<'m>,
+        (row_index, layout): (usize, &RowLayout<'m>),
+        mut top: TopEdge,
         headers: Option<Headers<'_, 'm>>,
+        following: Option<&RowLayout<'m>>,
     ) -> Result<bool> {
         let row = &table.rows[row_index];
-        let mut rests: Vec<Rest<'_, 'm>> = layout
-            .cells
-            .iter()
-            .zip(&row.cells)
-            .map(|(part, cell)| Rest::new(part, row, cell))
-            .collect();
+        let mut rests = rests(layout, row);
         self.charge(rests.iter().map(|rest| rest.paras.len() as u64).sum())?;
         let mut first = true;
         loop {
-            let available = self.bottom - self.y;
-            let mut cuts = self.cuts_with_notes(layout, &rests, first, available)?;
+            let available = self.bottom - self.y - row.border_close;
+            let mut cuts = self.cuts_with_notes(layout, &rests, first, (self.y, available))?;
             if self.at_top {
                 // Headers and footers leave each page its own room. A line
                 // taller than any page's room is placed now; else, as a
@@ -191,18 +221,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                         *cut = rest.forced();
                     }
                 }
-                if !rests
-                    .iter()
-                    .zip(&cuts)
-                    .any(|(rest, cut)| rest.places_a_line(*cut))
-                {
+                if !any_places_a_line(&rests, &cuts) {
                     cuts = rests.iter().map(Rest::forced).collect();
                 }
-            } else if !rests
-                .iter()
-                .zip(&cuts)
-                .any(|(rest, cut)| rest.places_a_line(*cut))
-            {
+            } else if !any_places_a_line(&rests, &cuts) {
                 return Ok(false);
             }
             let last = cuts.iter().all(Option::is_none);
@@ -215,15 +237,51 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 notes::row_refs(layout, |cell, offset| rests[cell].holds(offset, cuts[cell]));
             let kept = slice_bottom(layout, &rests, &cuts, first);
             self.reserve(&refs, self.y + kept)?;
-            let height = if last {
-                rests
+            // An earlier row's merged line reaches below all this part
+            // keeps, where the page ends.
+            if !last && self.hanging > self.y + kept + EPSILON {
+                self.doubt_table(table, HANGING_LINE);
+            }
+            self.hanging = self.hanging.max(self.y + kept);
+            let mut height = if last {
+                // With the table's bottom border, below its last row.
+                let content = rests
                     .iter()
                     .zip(&row.cells)
                     .filter(|(rest, _)| !rest.done)
                     .map(|(rest, cell)| rest.height(cell))
-                    .fold(0.0, f64::max)
-            } else {
+                    .fold(0.0, f64::max);
+                content + row.border_bottom
+            } else if row.height.is_some() {
                 self.bottom - self.y
+            } else {
+                // Word closes the part after its content.
+                (self.hanging - self.y + row.border_close).min(self.bottom - self.y)
+            };
+            let ends_page = match following.filter(|_| last) {
+                Some(following) => {
+                    !self.starts_at(table, row_index + 1, following, self.y + height)?
+                }
+                None => !last,
+            };
+            if last
+                && ends_page
+                && (layout.hang > EPSILON || self.hanging > self.y + height + EPSILON)
+            {
+                self.doubt_table(table, HANGING_LINE);
+            }
+            if first && layout.overrun {
+                self.doubt_table(table, "text below an exact-height row");
+            }
+            // The last part's own height has no room for the border yet,
+            // which goes below every line, a merged one hanging included.
+            let closed = match closing(table, row_index) {
+                closing if last && ends_page && closing > 0.0 => {
+                    let unclosed = height;
+                    height = height.max(self.hanging - self.y) + closing;
+                    height - unclosed
+                }
+                _ => 0.0,
             };
             let slice = RowSlice {
                 aligned: layout.aligned.clone(),
@@ -231,6 +289,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 first,
                 last,
                 repeat: false,
+                top,
+                ends_page,
                 cells: rests
                     .iter()
                     .zip(&cuts)
@@ -248,7 +308,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 // Only the row's last part aligns its content vertically.
                 let shift = if last && cell.vmerge == 0 {
-                    cell.valign.share() * (height - rest.height(cell)).max(0.0)
+                    let room = height - closed - row.border_bottom - rest.height(cell);
+                    cell.valign.share() * room.max(0.0)
                 } else {
                     0.0
                 };
@@ -286,16 +347,22 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 break;
             }
             self.new_page()?;
-            if let Some(headers) = headers {
-                self.repeat_headers(table, headers)?;
-            }
+            let headed = match headers {
+                Some(headers) => self.repeat_headers(table, headers)?,
+                None => false,
+            };
+            top = if headed {
+                TopEdge::Header
+            } else {
+                TopEdge::Table
+            };
             first = false;
         }
         self.placed_something();
         Ok(true)
     }
 
-    /// Each cell's cut for a slice of `available` points, moved up until
+    /// Each cell's cut for a slice at `y` of `available` points, moved up until
     /// the notes of what it keeps fit: each retry drops the deepest kept
     /// line, until none is kept. When a note goes on to the next page, the
     /// slice ends at the line citing it, as a paragraph's page does.
@@ -304,7 +371,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         layout: &RowLayout<'m>,
         rests: &[Rest<'_, 'm>],
         first: bool,
-        mut available: f64,
+        (y, mut available): (f64, f64),
     ) -> Result<Vec<Option<usize>>> {
         loop {
             let mut cuts = Vec::with_capacity(rests.len());
@@ -323,7 +390,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             }
             let mut area = self.notes.area.clone();
             let bottom = slice_bottom(layout, rests, &cuts, first);
-            if !self.admit(&mut area, &refs, self.y + bottom)? {
+            if !self.admit(&mut area, &refs, y + bottom)? {
                 available = kept - 2.0 * EPSILON;
                 continue;
             }

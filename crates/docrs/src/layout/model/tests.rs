@@ -1001,3 +1001,62 @@ fn merges_past_the_63rd_column_keep_their_own_look() {
     let fills: Vec<_> = table.rows[1].cells[1..].iter().map(|c| c.fill).collect();
     assert_eq!(fills, [Some(rgb("FF0000")), Some(rgb("0000FF"))]);
 }
+
+#[test]
+fn header_rows_are_one_first_row_in_mode_15_unless_the_setting_says_not() {
+    let style = r#"<w:style w:type="table" w:styleId="H"><w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders><w:bottom w:val="single" w:sz="8" w:color="FF0000"/></w:tcBorders></w:tcPr></w:tblStylePr></w:style>"#;
+    let head = "<w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p/></w:tc></w:tr>";
+    let body = format!(
+        r#"<w:tbl><w:tblPr><w:tblStyle w:val="H"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid>{head}{head}<w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#
+    );
+    let ruled_between = |mode: u32, setting: Option<u32>| {
+        let compat = |name: &str, value: u32| {
+            format!(
+                r#"<w:compatSetting w:name="{name}" w:uri="http://schemas.microsoft.com/office/word" w:val="{value}"/>"#
+            )
+        };
+        let differentiate = setting.map_or_else(String::new, |value| {
+            compat("differentiateMultirowTableHeaders", value)
+        });
+        let settings = format!(
+            "<w:settings xmlns:w=\"{W}\"><w:compat>{}{differentiate}</w:compat></w:settings>",
+            compat("compatibilityMode", mode)
+        );
+        let model = model_with(&body, style, &settings, Vec::new());
+        let Block::Table(table) = &model.blocks[0] else {
+            panic!("a table");
+        };
+        table.edges.horizontal(1, 0).is_some()
+    };
+    // Word for Mac 16.115: the first row's bottom rule is only under the
+    // last header row in mode 15, and under each in mode 12.
+    assert!(!ruled_between(15, None));
+    assert!(ruled_between(12, None));
+    assert!(ruled_between(15, Some(0)));
+    assert!(!ruled_between(12, Some(1)));
+}
+
+#[test]
+fn a_nested_table_as_wide_as_its_bordered_cell_keeps_its_columns() {
+    let rules = ["top", "left", "bottom", "right"]
+        .map(|side| format!(r#"<w:{side} w:val="single" w:sz="24"/>"#))
+        .concat();
+    let table = |layout: &str, content: &str| {
+        format!(
+            r#"<w:tbl><w:tblPr><w:tblBorders>{rules}</w:tblBorders>{layout}</w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{content}</w:tc></w:tr></w:tbl>"#
+        )
+    };
+    // Autofit and fixed, as Word for Mac 16.115 draws them.
+    for layout in ["", r#"<w:tblLayout w:type="fixed"/>"#] {
+        let inner = table(layout, "<w:p/>");
+        let outer = table("", &format!("{inner}<w:p/>"));
+        let model = model_with(&outer, "", "", Vec::new());
+        let Block::Table(outer) = &model.blocks[0] else {
+            panic!("a table");
+        };
+        let Block::Table(inner) = &outer.rows[0].cells[0].blocks[0] else {
+            panic!("a nested table");
+        };
+        assert_eq!(inner.width(), 200.0);
+    }
+}

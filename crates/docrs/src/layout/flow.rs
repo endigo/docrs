@@ -25,7 +25,8 @@ use merge::MergeRoom;
 use merge::Merges;
 pub(crate) use merge::{MergeKey, Placement};
 
-use super::fields::Values;
+use super::FEATURE_IGNORED;
+use super::fields::{LayoutWarning, Values};
 use super::furniture::{Furniture, PageAt, Pages};
 use super::model::{
     Align, Block, Leader, LineSpacing, Metric, Model, NoteId, Para, Piece, Row, Section, TabKind,
@@ -1013,6 +1014,18 @@ pub(super) struct Drawn<'m> {
     pub item: Item<'m>,
 }
 
+impl Drawn<'_> {
+    /// Where a line holding text or an object has its baseline, below the
+    /// content's top.
+    fn baseline(&self) -> Option<f64> {
+        let Item::Line(para, line) = &self.item else {
+            return None;
+        };
+        let labelled = para.label.is_some() && line.pieces.start == 0;
+        (line.width > 0.0 || labelled).then_some(self.offset + self.down + line.baseline)
+    }
+}
+
 pub(super) struct CellLayout<'m> {
     /// Top down.
     lines: Vec<CellLine>,
@@ -1023,6 +1036,8 @@ pub(super) struct CellLayout<'m> {
     pub drawn: Vec<Drawn<'m>>,
     pub content: f64,
     pub work: u64,
+    /// A nested table's row of exact height draws text below itself.
+    pub overrun: bool,
 }
 
 /// What a column of blocks is laid out as.
@@ -1053,6 +1068,7 @@ fn cell_layout<'m>(
         drawn: Vec::new(),
         content: 0.0,
         work: 0,
+        overrun: false,
     };
     let mut y = 0.0;
     let mut previous: Option<&Para> = None;
@@ -1124,6 +1140,7 @@ fn cell_layout<'m>(
                 for (row_index, row) in table.rows.iter().enumerate() {
                     let layout = row_layout(table, row_index, metrics, default_tab, &mut merges);
                     out.work += layout.work;
+                    out.overrun |= layout.overrun;
                     out.paras
                         .extend(layout.paras.iter().map(|para| para.shifted(y)));
                     out.paras.push(ParaOffset {
@@ -1225,6 +1242,8 @@ struct CellPart<'m> {
     /// room its vertical alignment leaves.
     shift: f64,
     x: f64,
+    /// Holds a vertical merge's part.
+    merged: bool,
 }
 
 /// A row's height, its cells' layouts and their paragraphs' offsets from
@@ -1234,11 +1253,55 @@ struct RowLayout<'m> {
     /// How far a vertical merge's line starting in the row reaches below
     /// it.
     overhang: f64,
+    /// The same, in a row of exact height too.
+    hang: f64,
     /// The aligned merges covering the row.
     aligned: Vec<MergeRoom>,
+    /// A row of exact height, this one or one nested in it, draws text
+    /// below itself.
+    overrun: bool,
     paras: Vec<ParaOffset>,
     cells: Vec<CellPart<'m>>,
     work: u64,
+}
+
+impl RowLayout<'_> {
+    /// Moves the content down `by`, for a taller border above it.
+    fn lower(&mut self, by: f64) {
+        self.height += by;
+        for part in &mut self.cells {
+            part.top += by;
+        }
+        for para in &mut self.paras {
+            para.offset += by;
+        }
+    }
+}
+
+fn splittable(row: &Row, layout: &RowLayout<'_>) -> bool {
+    !row.cant_split && !row.header && layout.height > 0.0
+}
+
+const HANGING_LINE: &str = "merged cell line beside a page break";
+
+/// How far below `y` row `row` needs to be on the page there, with merged
+/// lines starting above it reaching `hanging` on the page. A border closing
+/// the table under the row goes below all of them.
+fn reach(table: &Table, row: usize, layout: &RowLayout<'_>, (y, hanging): (f64, f64)) -> f64 {
+    match closing(table, row) {
+        closing if closing > 0.0 => (layout.height + layout.hang).max(hanging - y) + closing,
+        _ => layout.height + layout.overhang,
+    }
+}
+
+/// The height below row `row` a page break after it, or inside it, needs:
+/// the table's bottom border.
+fn closing(table: &Table, row: usize) -> f64 {
+    if row + 1 < table.rows.len() {
+        table.rows[row].border_close
+    } else {
+        0.0
+    }
 }
 
 fn row_layout<'m>(
@@ -1254,6 +1317,8 @@ fn row_layout<'m>(
     let mut cells = Vec::new();
     let mut work = 1;
     let mut left = None;
+    let mut merged = Vec::new();
+    let mut others: Option<f64> = None;
     for (cell, x) in row.cells.iter().zip(lefts) {
         let width = (cell.width - cell.margins[2] - cell.margins[3]).max(1.0);
         let column = Column::Cell {
@@ -1266,15 +1331,27 @@ fn row_layout<'m>(
             _ => None,
         };
         work += layout.work;
-        let layout = merges.start(table, index, cell, layout);
-        // A merged-up cell's own paragraph mark still holds its row open.
-        height = height.max(layout.content + cell.margins[0] + cell.margins[1]);
+        let (layout, first) = merges.start(table, index, cell, layout);
+        let margins = cell.margins[0] + cell.margins[1];
+        match first {
+            Some(first) => merged.push((first, margins)),
+            None => {
+                others = Some(others.unwrap_or(0.0).max(layout.content));
+                // A merged-up cell's own paragraph mark still holds its row
+                // open.
+                height = height.max(layout.content + margins);
+            }
+        }
         cells.push(CellPart {
             layout,
             top: row.border_top + cell.margins[0],
             shift: 0.0,
             x: x + table.shift + cell.margins[2],
+            merged: false,
         });
+    }
+    for (first, margins) in merged {
+        height = height.max(first.holds(others) + margins);
     }
     height = height.max(merges.needed(table, index));
     let exact = matches!(row.height, Some((_, true)));
@@ -1282,7 +1359,9 @@ fn row_layout<'m>(
         height = if exact { value } else { height.max(value) };
     }
     let outer = height + row.border_top + row.border_bottom;
-    let (overhang, aligned) = merges.share(table, index, outer, &mut cells);
+    let shared = merges.share(table, index, outer, &mut cells);
+    let (overhang, aligned) = (shared.overhang, shared.aligned);
+    let mut overrun = exact && shared.below;
     let mut paras = Vec::new();
     for (part, cell) in cells.iter_mut().zip(&row.cells) {
         if cell.vmerge == 0 {
@@ -1295,11 +1374,24 @@ fn row_layout<'m>(
                 .iter()
                 .map(|para| para.shifted(part.top + part.shift)),
         );
+        // A merged cell's text may go on into its next rows: `share`
+        // judges it at the merge's end.
+        overrun |= part.layout.overrun
+            || exact
+                && !part.merged
+                && part
+                    .layout
+                    .drawn
+                    .iter()
+                    .filter_map(Drawn::baseline)
+                    .any(|baseline| part.top + part.shift + baseline > outer + EPSILON);
     }
     RowLayout {
         height: outer,
         overhang: if exact { 0.0 } else { overhang },
+        hang: overhang,
         aligned,
+        overrun,
         paras,
         cells,
         work,
@@ -1338,6 +1430,18 @@ pub(crate) struct PageStart {
     pub section: usize,
 }
 
+/// What is drawn above a row's part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TopEdge {
+    /// The row's own.
+    Row,
+    /// The table's top border, on a page the table continues on.
+    Table,
+    /// Nothing: Word draws a row cut under repeated headers below their
+    /// bottom border alone.
+    Header,
+}
+
 /// The part of a row on one page.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RowSlice {
@@ -1347,6 +1451,9 @@ pub(crate) struct RowSlice {
     pub last: bool,
     /// A header row drawn again on a page the table continues on.
     pub repeat: bool,
+    pub top: TopEdge,
+    /// The page breaks after it, so the table's bottom border closes it.
+    pub ends_page: bool,
     /// Each cell's content on this page, points from the content's top:
     /// the lines whose top is in the range.
     pub cells: Vec<Range<f64>>,
@@ -1369,6 +1476,8 @@ impl RowSlice {
             first: true,
             last: true,
             repeat: false,
+            top: TopEdge::Row,
+            ends_page: false,
             cells: layout
                 .cells
                 .iter()
@@ -1395,6 +1504,12 @@ impl RowSlice {
             first: from <= EPSILON,
             last: to >= self.height - EPSILON,
             repeat: self.repeat,
+            top: if from <= EPSILON {
+                self.top
+            } else {
+                TopEdge::Table
+            },
+            ends_page: self.ends_page || to < self.height - EPSILON,
             cells,
             aligned: self.aligned.clone(),
         }
@@ -1534,6 +1649,9 @@ struct Flow<'m, 's, S: Sink> {
     merges: HashMap<MergeKey, Placement>,
     /// Header rows are being drawn again.
     repeating: bool,
+    /// How far down the page the merged lines of the table's rows placed on
+    /// it reach.
+    hanging: f64,
 }
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
@@ -1562,6 +1680,23 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let layout = row_layout(table, row, self.metrics(), self.model.default_tab, merges);
         self.charge(layout.work)?;
         Ok(layout)
+    }
+
+    /// Report what `table` draws here that Word clips or was not measured
+    /// on.
+    fn doubt_table(&mut self, table: &Table, subject: &'static str) {
+        self.furniture.warn(LayoutWarning {
+            code: FEATURE_IGNORED,
+            subject,
+            story: table.story,
+            page: Some(self.page),
+        });
+    }
+
+    /// Whether a row that does not fit here, needing `needed` below this
+    /// point, would without the merged lines hanging below it.
+    fn hang_alone_breaks(&mut self, refs: &[NoteId], needed: f64, own: f64) -> Result<bool> {
+        Ok(needed > own + EPSILON && self.row_admits(refs, self.y + own)?.0)
     }
 
     fn section(&self) -> usize {
@@ -1625,6 +1760,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         loop {
             self.close_page()?;
             self.turn_page(blank)?;
+            self.hanging = 0.0;
             blank = false;
             if !self.open_notes()? {
                 return Ok(());
@@ -1778,17 +1914,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         (table, row): (&'m Table, usize),
         layout: &RowLayout<'m>,
         y: f64,
-        repeat: bool,
+        slice: RowSlice,
     ) -> Result<()> {
         let left = self.table_left(table);
         let paper = if table.rows[row].header || table.rows[row].cant_split {
             self.model.sections[self.section()].page.height
         } else {
             f64::INFINITY
-        };
-        let slice = RowSlice {
-            repeat,
-            ..RowSlice::whole(layout)
         };
         self.row(Point { x: left, y }, table, row, &slice.cut_at(paper - y))?;
         for part in &layout.cells {
@@ -1809,22 +1941,70 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    fn repeat_headers(&mut self, table: &'m Table, headers: Headers<'_, 'm>) -> Result<()> {
+    /// Draws the headers again atop a page the table continues on; false
+    /// when they are not.
+    fn repeat_headers(&mut self, table: &'m Table, headers: Headers<'_, 'm>) -> Result<bool> {
         let (layouts, height) = headers;
         // Word repeats no header taller than the page body.
         if height > self.body_height() + EPSILON {
-            return Ok(());
+            return Ok(false);
         }
         let mut y = self.y;
+        let mut reach: f64 = 0.0;
         self.repeating = true;
         for (row, layout) in layouts.iter().enumerate() {
             self.charge(layout.work)?;
-            self.draw_row((table, row), layout, y, true)?;
+            let slice = RowSlice {
+                repeat: true,
+                ..RowSlice::whole(layout)
+            };
+            self.draw_row((table, row), layout, y, slice)?;
             y += layout.height;
+            reach = reach.max(y + layout.overhang);
         }
         self.repeating = false;
+        // A merge running on into the body has rows of its own below the
+        // first page's header only; how Word draws it again is unmeasured.
+        if reach > y + EPSILON {
+            self.furniture.warn(LayoutWarning {
+                code: FEATURE_IGNORED,
+                subject: "header cell merged into the rows below",
+                story: table.story,
+                page: Some(self.page),
+            });
+        }
         self.y += height;
-        Ok(())
+        Ok(true)
+    }
+
+    /// Opens the page a table goes on to before its row `row`: under its
+    /// repeated headers, else under its top border.
+    fn continue_table(
+        &mut self,
+        table: &'m Table,
+        headers: Option<Headers<'_, 'm>>,
+    ) -> Result<bool> {
+        self.new_page()?;
+        match headers {
+            Some(headers) => self.repeat_headers(table, headers),
+            None => Ok(false),
+        }
+    }
+
+    /// Whether `table`'s row `row` starts on this page at `y`, whole or in
+    /// part.
+    fn starts_at(
+        &mut self,
+        table: &'m Table,
+        row: usize,
+        layout: &RowLayout<'m>,
+        y: f64,
+    ) -> Result<bool> {
+        let refs = notes::row_refs(layout, |_, _| true);
+        let reach = reach(table, row, layout, (y, self.hanging));
+        let (whole, _) = self.row_admits(&refs, y + reach)?;
+        Ok(whole
+            || splittable(&table.rows[row], layout) && self.splits_at(table, row, layout, y)?)
     }
 
     /// Start section `next` after the current paragraph: on this page when
@@ -2035,6 +2215,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         };
         self.close_box(after, after, None)?;
         self.y += after;
+        self.hanging = 0.0;
         let headers = table.rows.iter().take_while(|r| r.header).count();
         let mut merges = Merges::of(table, self.metrics(), self.model.default_tab);
         self.charge(merges.work)?;
@@ -2043,27 +2224,49 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             .map(|row| self.row_layout(table, row, &mut header_merges))
             .collect::<Result<Vec<_>>>()?;
         let header_height: f64 = header_layouts.iter().map(|layout| layout.height).sum();
+        let mut next = None;
         for (row_index, row) in table.rows.iter().enumerate() {
-            let layout = self.row_layout(table, row_index, &mut merges)?;
+            let mut layout = match next.take() {
+                Some(layout) => layout,
+                None => self.row_layout(table, row_index, &mut merges)?,
+            };
+            if row_index + 1 < table.rows.len() {
+                next = Some(self.row_layout(table, row_index + 1, &mut merges)?);
+            }
             let headers = (row_index >= headers && headers > 0)
                 .then_some((header_layouts.as_slice(), header_height));
+            let mut top = TopEdge::Row;
             let refs = notes::row_refs(&layout, |_, _| true);
-            let splittable = !row.cant_split && !row.header && layout.height > 0.0;
-            let reach = layout.height + layout.overhang;
-            let (whole, going_on) = self.row_admits(&refs, self.y + reach)?;
+            let splittable = splittable(row, &layout);
+            let needed = reach(table, row_index, &layout, (self.y, self.hanging));
+            let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
+            let following = next.as_ref();
+            let own = layout.height + closing(table, row_index);
+            if !whole && self.hang_alone_breaks(&refs, needed, own)? {
+                self.doubt_table(table, HANGING_LINE);
+            }
             if !whole || (splittable && going_on) {
-                if splittable && self.split_row(table, row_index, &layout, headers)? {
+                if splittable
+                    && self.split_row(table, (row_index, &layout), top, headers, following)?
+                {
                     continue;
                 }
                 if !whole && !self.at_top {
-                    self.new_page()?;
-                    if let Some(headers) = headers {
-                        self.repeat_headers(table, headers)?;
+                    let headed = self.continue_table(table, headers)?;
+                    if row_index > 0 && !headed {
+                        layout.lower(row.border_cut - row.border_top);
+                        top = TopEdge::Table;
                     }
-                    let (whole, going_on) = self.row_admits(&refs, self.y + reach)?;
+                    let refs = notes::row_refs(&layout, |_, _| true);
+                    let needed = reach(table, row_index, &layout, (self.y, self.hanging));
+                    let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
+                    let own = layout.height + closing(table, row_index);
+                    if !whole && self.hang_alone_breaks(&refs, needed, own)? {
+                        self.doubt_table(table, HANGING_LINE);
+                    }
                     if splittable
                         && (!whole || going_on)
-                        && self.split_row(table, row_index, &layout, headers)?
+                        && self.split_row(table, (row_index, &layout), top, headers, following)?
                     {
                         continue;
                     }
@@ -2076,10 +2279,33 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.emit(Placed {
                 node: row.node,
                 page: self.page,
-                y: self.y + row.border_top + row.cells.first().map_or(0.0, |c| c.margins[0]),
+                y: self.y + layout.cells.first().map_or(row.border_top, |part| part.top),
                 row_end: true,
             })?;
-            self.draw_row((table, row_index), &layout, self.y, false)?;
+            self.hanging = self.hanging.max(self.y + layout.height + layout.hang);
+            let ends_page = match following {
+                Some(following) => {
+                    !self.starts_at(table, row_index + 1, following, self.y + layout.height)?
+                }
+                None => false,
+            };
+            // The page ends with a merged line below the row's own bottom.
+            if ends_page && self.hanging > self.y + layout.height + EPSILON {
+                self.doubt_table(table, HANGING_LINE);
+            }
+            if layout.overrun {
+                self.doubt_table(table, "text below an exact-height row");
+            }
+            let closing = closing(table, row_index);
+            if ends_page && closing > 0.0 {
+                layout.height = layout.height.max(self.hanging - self.y) + closing;
+            }
+            let slice = RowSlice {
+                top,
+                ends_page,
+                ..RowSlice::whole(&layout)
+            };
+            self.draw_row((table, row_index), &layout, self.y, slice)?;
             self.y += layout.height;
             self.placed_something();
         }
@@ -2186,6 +2412,7 @@ fn paginate_within<S: Sink>(
         open_box: None,
         merges: HashMap::new(),
         repeating: false,
+        hanging: 0.0,
         work: 0,
         budget,
         notes: notes::Notes::new(model),
@@ -3018,7 +3245,7 @@ mod tests {
         };
         let table = Table {
             rows: vec![
-                row(vec![cell(1, 0, 5), cell(0, 1, 0)]),
+                row(vec![cell(1, 0, 5), cell(0, 1, 1)]),
                 row(vec![cell(2, 0, 0), cell(0, 1, 1)]),
                 row(vec![cell(2, 0, 0), cell(0, 1, 1)]),
             ],
