@@ -335,6 +335,44 @@ fn a_font_only_a_footer_s_page_field_uses_is_warned_of() {
     );
 }
 
+/// A page field may show any digit; the message of a warning only painting
+/// earned quotes those drawn.
+#[test]
+fn a_warning_only_painting_earned_quotes_what_was_painted() {
+    let footer = r#"<w:footerReference w:type="default" r:id="number"/>"#;
+    let wingdings = |content: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr>{content}</w:r>"#
+        )
+    };
+    let page = [
+        wingdings(r#"<w:fldChar w:fldCharType="begin"/>"#),
+        wingdings("<w:instrText> PAGE </w:instrText>"),
+        wingdings(r#"<w:fldChar w:fldCharType="separate"/>"#),
+        wingdings(r#"<w:fldChar w:fldCharType="end"/>"#),
+    ]
+    .concat();
+    let parts = Parts {
+        stories: vec![("number", "footer", paragraph(&page))],
+        ..Parts::default()
+    };
+    let body = paragraph(&run("a")) + &section(6000, 8000, footer);
+    let document = document(&body, &parts);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts_with(|_| {});
+    let (_, report) = render(&document, &options).unwrap();
+    let warning = report
+        .warnings
+        .iter()
+        .find(|w| w.code == "pdf_symbol_substituted")
+        .unwrap();
+    assert!(
+        warning.message.ends_with(": U+0031 in Wingdings"),
+        "{}",
+        warning.message
+    );
+}
+
 #[test]
 fn an_odd_page_section_leaves_a_blank_page_with_its_paper() {
     let footer = r#"<w:footerReference w:type="default" r:id="number"/>"#;
