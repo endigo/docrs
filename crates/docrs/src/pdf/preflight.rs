@@ -87,7 +87,8 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
         related(&txn, main, rt::SETTINGS)?,
     );
     let mut scan = Scan::new(&txn, formatting);
-    scan.far_east_layout = related(&txn, main, rt::SETTINGS)?.is_some_and(far_east_layout);
+    scan.balances_byte_widths =
+        related(&txn, main, rt::SETTINGS)?.is_some_and(balances_byte_widths);
     scan.unmeasured = Unmeasured::read(tree, related(&txn, main, rt::SETTINGS)?);
     for (slot, rel) in [rt::FOOTNOTES, rt::ENDNOTES].into_iter().enumerate() {
         if let Some(notes) = related(&txn, main, rel)? {
@@ -235,8 +236,8 @@ struct Scan<'s, 'd> {
     properties: Properties,
     /// Of the body's fields.
     unmeasured: Unmeasured,
-    /// Compatibility settings lay text out as East Asian versions do.
-    far_east_layout: bool,
+    /// `w:balanceSingleByteDoubleByteWidth`.
+    balances_byte_widths: bool,
     part: String,
     kind: &'static str,
     /// The current part's relationships by id.
@@ -272,7 +273,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             formatting,
             properties: field_properties(txn),
             unmeasured: Unmeasured::default(),
-            far_east_layout: false,
+            balances_byte_widths: false,
             part: String::new(),
             kind: "body",
             rels: HashMap::new(),
@@ -919,8 +920,11 @@ impl<'s, 'd> Scan<'s, 'd> {
             self.link(&target, OBJECT_LINK);
         }
         let wraps = ["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"];
-        if self.far_east_layout && tree.is(node, WP, "inline") && beside_text(tree, node) {
-            self.note(LAYOUT, "spacing beside a picture under East Asian layout");
+        if self.balances_byte_widths && tree.is(node, WP, "inline") && beside_text(tree, node) {
+            self.note(
+                LAYOUT,
+                "spacing beside a picture under balanced byte widths",
+            );
         }
         if !self.tables.is_empty() && placed_by_the_cell(tree, node) {
             self.note(LAYOUT, "picture position in a table cell");
@@ -1144,13 +1148,11 @@ fn char_formatted(instruction: &str) -> bool {
 }
 
 /// Word for Mac was measured to widen the space after an inline picture by
-/// 0.15 em under these.
-fn far_east_layout(settings: &XmlTree) -> bool {
-    w_child(settings, settings.root(), "compat").is_some_and(|compat| {
-        ["useFELayout", "balanceSingleByteDoubleByteWidth"]
-            .iter()
-            .any(|name| w_child(settings, compat, name).is_some_and(|n| on_off(settings, n)))
-    })
+/// 0.15 em in a document with this setting (`useFELayout` alone does not).
+fn balances_byte_widths(settings: &XmlTree) -> bool {
+    w_child(settings, settings.root(), "compat")
+        .and_then(|compat| w_child(settings, compat, "balanceSingleByteDoubleByteWidth"))
+        .is_some_and(|n| on_off(settings, n))
 }
 
 /// Whether the paragraph holding `node` has text of its own.
