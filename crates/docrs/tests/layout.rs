@@ -2891,28 +2891,6 @@ fn a_package_with_no_styles_part_gets_words_built_in_spacing() {
     }
 }
 
-#[test]
-fn a_styles_part_without_defaults_keeps_single_spacing() {
-    let run = r#"<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="24"/></w:rPr><w:t>one</w:t></w:r>"#;
-    let document = format!(
-        "<w:document xmlns:w=\"{W}\"><w:body><w:p>{run}</w:p><w:p>{run}</w:p></w:body></w:document>"
-    );
-    let types = CT_XML.replace(
-        "</Types>",
-        "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>",
-    );
-    let rels = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>";
-    let styles = format!("<w:styles xmlns:w=\"{W}\"/>");
-    let found = pitches(&[
-        RawMember::new("[Content_Types].xml", types.as_bytes()),
-        RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
-        RawMember::new("word/document.xml", document.as_bytes()),
-        RawMember::new("word/_rels/document.xml.rels", rels.as_bytes()),
-        RawMember::new("word/styles.xml", styles.as_bytes()),
-    ]);
-    assert!((found[0] - 13.799).abs() < 0.01, "{found:?}");
-}
-
 /// `w1-tables` (Word for Mac 16.115): a table style's indent and the cell
 /// margins of its conditional formats apply.
 #[test]
@@ -3039,6 +3017,87 @@ fn keep_with_next_needs_no_more_than_the_lines_up_to_a_page_break() {
     }
     let head = format!("<w:p><w:pPr><w:keepNext/></w:pPr>{broken}</w:p>");
     assert_eq!(heading_page(&head, &para("end", "")), 1);
+}
+
+/// `r1-row-split-cells` (Word for Mac 16.115): a row splits at a page's
+/// foot only where every cell with a line places one, and no cell places a
+/// paragraph's first line alone; else the row moves whole.
+#[test]
+fn a_row_splits_only_where_every_cell_with_a_line_places_one() {
+    let lines = |name: &str, count: usize| -> String {
+        (0..count)
+            .map(|n| para(&format!("{name}{n}"), ""))
+            .collect()
+    };
+    let wrapped = |count: usize| {
+        let text: String = (0..count)
+            .map(|n| format!("<w:r><w:t>w{n}</w:t><w:br/></w:r>"))
+            .collect();
+        format!("<w:p>{text}<w:r><w:t>end</w:t></w:r></w:p>")
+    };
+    // The page the row's first cell starts on, with room for some lines
+    // below `filler` ones.
+    let starts = |filler: usize, other: &str| {
+        let body = format!(
+            r#"{}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{}</w:tc><w:tc>{other}</w:tc></w:tr></w:tbl>"#,
+            lines("f", filler),
+            lines("c", 6),
+        );
+        let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+        let records = records_of(&doc);
+        text_lines(&records).find(|l| l.text == "c0").unwrap().page
+    };
+    // 51 lines fit the page: two below the filler.
+    let filler = 49;
+    assert_eq!(starts(filler, &lines("o", 1)), 1);
+    assert_eq!(starts(filler, &para("", "")), 1);
+    let tall = para("tall", r#"<w:spacing w:before="720"/>"#);
+    assert_eq!(starts(filler, &tall), 2);
+    // Three lines under widow control: none goes with room for two.
+    assert_eq!(starts(filler, &wrapped(2)), 2);
+    assert_eq!(starts(filler - 1, &wrapped(2)), 1);
+}
+
+/// `r2`, `r3`, `r4` (Word for Mac 16.115): absent or empty `w:docDefaults`
+/// take Word's defaults, as a package with no styles part does, with the
+/// theme's minor font.
+#[test]
+fn absent_or_empty_document_defaults_take_word_s() {
+    let package = |body: &str, styles: Option<&str>| {
+        let document = format!(r#"<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>"#);
+        let styles = styles.map(|inner| format!(r#"<w:styles xmlns:w="{W}">{inner}</w:styles>"#));
+        let kind = "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
+        let part =
+            format!(r#"<Override PartName="/word/styles.xml" ContentType="{kind}"/></Types>"#);
+        let ct = CT_XML.replace("</Types>", &part);
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+        let mut members = vec![
+            RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
+            RawMember::new("word/document.xml", document.as_bytes()),
+        ];
+        match &styles {
+            Some(styles) => members.extend([
+                RawMember::new("[Content_Types].xml", ct.as_bytes()),
+                RawMember::new("word/_rels/document.xml.rels", rels.as_bytes()),
+                RawMember::new("word/styles.xml", styles.as_bytes()),
+            ]),
+            None => members.push(RawMember::new("[Content_Types].xml", CT_XML.as_bytes())),
+        }
+        build_zip(&members)
+    };
+    let body = format!("{}{}", para("one", ""), para("two", ""));
+    let pitch = |styles: Option<&str>| {
+        let doc = Document::open_bytes(&package(&body, styles), &Limits::default()).unwrap();
+        let records = records_of(&doc);
+        let y = |text: &str| text_lines(&records).find(|l| l.text == text).unwrap().y;
+        y("two") - y("one")
+    };
+    let none = pitch(None);
+    assert!(none > 20.0, "{none}");
+    for styles in ["", "<w:docDefaults/>"] {
+        assert!((pitch(Some(styles)) - none).abs() < 0.01, "{styles}");
+    }
+    assert!(pitch(Some("<w:docDefaults><w:rPrDefault/></w:docDefaults>")) < 13.0);
 }
 
 /// A continued part keeps the row's set height no further than the page's

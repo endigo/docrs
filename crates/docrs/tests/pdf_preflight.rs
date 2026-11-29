@@ -35,11 +35,11 @@ struct Part {
     rel: (&'static str, &'static str),
 }
 
-/// A styles part without `w:docDefaults` gets an empty one, which lays out
-/// the same and is not the unmeasured case `strict` refuses.
+/// A styles part without `w:docDefaults` gets one that gives nothing,
+/// where an absent or empty one would give Word's defaults.
 fn xml_part(name: &'static str, kind: &'static str, root: &str, content: &str) -> Part {
     let defaults = if root == "styles" && !content.contains("<w:docDefaults") {
-        "<w:docDefaults/>"
+        "<w:docDefaults><w:rPrDefault/></w:docDefaults>"
     } else {
         ""
     };
@@ -1664,9 +1664,10 @@ fn paragraph_boxes_in_bands_and_the_last_row_are_reported() {
     }
 }
 
-/// Word was not measured on these, unlike a package with no styles part.
+/// `r2`-`r4` (Word for Mac 16.115): these take Word's defaults, as a
+/// package with neither part does, and are not reported.
 #[test]
-fn styles_without_document_defaults_or_a_theme_without_styles_are_reported() {
+fn styles_without_document_defaults_and_a_theme_without_styles_are_not_reported() {
     let part = |name: &'static str, kind: &'static str, root: &str, content_type| Part {
         name,
         content_type,
@@ -1689,13 +1690,13 @@ fn styles_without_document_defaults_or_a_theme_without_styles_are_reported() {
         "w:styles",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml",
     );
-    assert_eq!(found(&[styles]), [("styles without document defaults", 1)]);
+    assert_eq!(found(&[styles]), []);
     let theme = part(
         "word/theme1.xml",
         "theme",
         "w:theme",
         "application/vnd.openxmlformats-officedocument.theme+xml",
     );
-    assert_eq!(found(&[theme]), [("a theme without a styles part", 1)]);
+    assert_eq!(found(&[theme]), []);
     assert_eq!(found(&[]), []);
 }

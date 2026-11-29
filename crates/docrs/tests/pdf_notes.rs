@@ -219,12 +219,11 @@ fn package(
     let document = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{body}{section}</w:body></w:document>"#
     );
-    // Without `w:docDefaults` `strict` refuses; an empty one lays out the
-    // same.
+    // Absent or empty `w:docDefaults` take Word's defaults; these take none.
     let defaults = if styles.contains("<w:docDefaults") {
         ""
     } else {
-        "<w:docDefaults/>"
+        "<w:docDefaults><w:rPrDefault/></w:docDefaults>"
     };
     let styles = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}">{defaults}{styles}</w:styles>"#

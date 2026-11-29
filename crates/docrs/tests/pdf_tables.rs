@@ -505,8 +505,7 @@ fn aligned_merge(before: usize, valign: &str, lines: usize) -> Document {
 }
 
 /// The pages of a permissive render, whether it warns of a merge's
-/// alignment, and that `strict` refuses exactly when it does or a nested
-/// table is split.
+/// alignment, and that `strict` refuses exactly when it does.
 fn renders_aligned_merges(document: &Document) -> (u32, bool) {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -518,21 +517,10 @@ fn renders_aligned_merges(document: &Document) -> (u32, bool) {
                 "merged cell alignment across pages",
             )
     });
-    let split = report
-        .warnings
-        .iter()
-        .any(|w| w.subject == "a nested table split across pages");
-    assert_eq!(
-        report.warnings.len(),
-        usize::from(warned) + usize::from(split),
-        "{report:?}"
-    );
+    assert_eq!(report.warnings.len(), usize::from(warned), "{report:?}");
     options.strict = true;
     let strict = render(document, &options).map_err(|err| err.reason().to_string());
-    assert_eq!(
-        strict.err(),
-        (warned || split).then(|| "pdf_not_faithful".to_string())
-    );
+    assert_eq!(strict.err(), warned.then(|| "pdf_not_faithful".to_string()));
     (report.pages.unwrap(), warned)
 }
 
@@ -894,12 +882,11 @@ fn styled_document(body: &str, styles: &str) -> Document {
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}"><w:body>{body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#
     );
-    // Without `w:docDefaults` `strict` refuses; an empty one lays out the
-    // same.
+    // Absent or empty `w:docDefaults` take Word's defaults; these take none.
     let defaults = if styles.contains("<w:docDefaults") {
         ""
     } else {
-        "<w:docDefaults/>"
+        "<w:docDefaults><w:rPrDefault/></w:docDefaults>"
     };
     let styles = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}">{defaults}{styles}</w:styles>"#
@@ -1752,10 +1739,11 @@ fn a_page_break_beside_a_merged_cells_hanging_line_warns() {
     }
 }
 
-/// Word was not measured on a split row with a set height, nor on a nested
-/// table split between rows or below header rows of its own.
+/// A split row's set height is warned of only where the bottom margin cuts
+/// it (`v2-set-short` matches Word otherwise); a nested table broken between
+/// rows is drawn as Word draws it (`r5-nested-table-rows`).
 #[test]
-fn split_set_height_rows_and_nested_tables_are_warned_of() {
+fn a_split_set_height_row_warns_only_past_the_bottom_margin() {
     let subjects = |body: String| {
         let mut options = PdfOptions::default();
         options.fonts = fonts();
@@ -1767,11 +1755,13 @@ fn split_set_height_rows_and_nested_tables_are_warned_of() {
             .collect::<Vec<_>>()
     };
     let lines = |count| para("line").repeat(count);
-    let set = r#"<w:trHeight w:val="400"/>"#;
+    let set = |twips: u32| format!(r#"<w:trHeight w:val="{twips}"/>"#);
     let one = |tr_pr: &str, content: &str| table("", 1, &[row(tr_pr, &[cell("", content)])]);
+    assert_eq!(subjects(one(&set(400), &lines(80))), [""; 0]);
+    // Taller than the page's 648 points.
     assert_eq!(
-        subjects(one(set, &lines(80))),
-        ["a row with a set height split across pages"]
+        subjects(one(&set(14000), &lines(80))),
+        ["a set row height past the bottom margin"]
     );
     assert_eq!(subjects(one("", &lines(80))), [""; 0]);
     // 40 lines fit the page with the nested table, which 30 lines follow.
@@ -1784,9 +1774,6 @@ fn split_set_height_rows_and_nested_tables_are_warned_of() {
             .collect();
         one("", &(lines(40) + &table("", 1, &rows) + &para("")))
     };
-    let split = ["a nested table split across pages"];
-    assert_eq!(subjects(nested("", 30, 1)), split);
-    assert_eq!(subjects(nested("<w:tblHeader/>", 2, 30)), split);
-    // One row split inside, with no header to repeat.
-    assert_eq!(subjects(nested("", 1, 30)), [""; 0]);
+    assert_eq!(subjects(nested("", 30, 1)), [""; 0]);
+    assert_eq!(subjects(nested("<w:tblHeader/>", 2, 30)), [""; 0]);
 }

@@ -24,8 +24,16 @@ fn model_with(body: &str, styles: &str, settings: &str, own: Vec<Face>) -> Model
         "<w:document xmlns:w=\"{W}\" xmlns:m=\"{M}\"><w:body>{body}</w:body></w:document>"
     ))
     .unwrap();
-    *txn.tree_mut(&styles_part).unwrap() =
-        parse_str(&format!("<w:styles xmlns:w=\"{W}\">{styles}</w:styles>")).unwrap();
+    // Absent or empty `w:docDefaults` take Word's defaults; these take none.
+    let defaults = if styles.contains("<w:docDefaults") {
+        ""
+    } else {
+        "<w:docDefaults><w:rPrDefault/></w:docDefaults>"
+    };
+    *txn.tree_mut(&styles_part).unwrap() = parse_str(&format!(
+        "<w:styles xmlns:w=\"{W}\">{defaults}{styles}</w:styles>"
+    ))
+    .unwrap();
     if !settings.is_empty() {
         let part = txn.part_related_by(&main, rt::SETTINGS).unwrap().unwrap();
         *txn.tree_mut(&part).unwrap() = parse_str(settings).unwrap();
