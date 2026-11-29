@@ -2388,22 +2388,22 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let space = lead + if at_top { 0.0 } else { gap(previous, para) };
             if !para.keep_next {
                 let mut count = if para.widow_control { 2 } else { 1 }.min(lines.len());
-                // In mode 15 a paragraph that ends with these lines, or that
-                // widow control keeps whole, needs its space after above the
-                // page's footnotes.
+                // In mode 15 lines under the page's footnotes need their full
+                // height above them; a paragraph that ends with these lines,
+                // or that widow control keeps whole, its space after too.
+                let under_notes = !self.notes.legacy && !self.notes.area.is_empty();
                 let whole = count == lines.len() || para.widow_control && lines.len() <= 3;
-                let under_notes = whole && !self.notes.legacy && !self.notes.area.is_empty();
-                if under_notes {
+                if under_notes && whole {
                     count = lines.len();
                 }
                 let taken = &lines[..count];
                 need += space + taken.iter().map(|l| l.height).sum::<f64>();
-                // Elsewhere the last of them only needs its fitting height.
-                need += if under_notes {
-                    para.after_spacing()
-                } else {
-                    -taken.last().map_or(0.0, |l| l.height - l.fit)
-                };
+                if !under_notes {
+                    // The last of them only needs its fitting height.
+                    need -= taken.last().map_or(0.0, |l| l.height - l.fit);
+                } else if whole {
+                    need += para.after_spacing();
+                }
                 break;
             }
             need += space + lines.iter().map(|l| l.height).sum::<f64>() + tail;

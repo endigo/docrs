@@ -335,6 +335,35 @@ fn keep_with_next_counts_the_space_after_above_footnotes() {
     assert_eq!(pages(160), [2, 2]);
 }
 
+/// `heading_2line_15spaced_nowidow` and `heading_5line_15spaced` (Word for
+/// Mac 16.115): the last line taken with the heading fits above the notes
+/// but its 1.5 spacing does not, and Word moves the heading with it.
+#[test]
+fn keep_with_next_counts_multiple_spacing_s_extra_above_footnotes() {
+    let pages = |above: usize, before: u32, count: usize, widow: u32, mode: &str| {
+        let lines: Vec<String> = (1..=count).map(|n| format!("Next {n}")).collect();
+        let tested = format!(
+            r#"<w:p><w:pPr><w:keepNext/><w:spacing w:before="{before}"/></w:pPr><w:r><w:t>Heading</w:t></w:r></w:p><w:p><w:pPr><w:widowControl w:val="{widow}"/><w:spacing w:line="360"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
+            lines.join("</w:t><w:br/><w:t>")
+        );
+        let doc = document(Parts {
+            body: &(cited("Cited", &[1]) + &filler(above) + &tested),
+            footnotes: &footnote(1, &["The note."]),
+            settings: mode,
+            ..NONE
+        });
+        let records = records(&doc);
+        let page = |text: &str| find(&records, text).page;
+        let first = lines.iter().map(|line| page(line)).collect::<Vec<_>>();
+        (page("Heading"), first)
+    };
+    assert_eq!(pages(6, 0, 2, 0, MODE_15), (2, vec![2; 2]));
+    assert_eq!(pages(4, 160, 5, 1, MODE_15), (2, vec![2; 5]));
+    // Below mode 15 the extra runs into the notes.
+    assert_eq!(pages(6, 0, 2, 0, "").0, 1);
+    assert_eq!(pages(4, 160, 5, 1, "").0, 1);
+}
+
 #[test]
 fn a_separator_s_spacing_takes_room_only_where_the_settings_list_it() {
     let spaced = r#"<w:spacing w:after="240"/>"#;
