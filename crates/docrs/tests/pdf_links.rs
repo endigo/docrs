@@ -1510,12 +1510,12 @@ fn a_link_in_a_cell_covers_its_text_where_the_grid_puts_it() {
             ("To the end", "The end")
         ])
     );
-    // The page's margin and the indent, less the first cell's left margin
-    // (no compatibility mode stated: below 15, it hangs outside the
-    // indent), then the grid column skipped and the cell's margin. The
-    // second row's span starts on the same grid line.
+    // The page's margin and the indent (with no table style in the package
+    // the cell margin does not hang out of it), then the grid column skipped
+    // and the cell's margin. The second row's span starts on the same grid
+    // line.
     let lefts: Vec<f64> = annots(&pdf).iter().map(|a| a.rect[0]).collect();
-    let spanned = 72.0 + 36.0 - 10.0 + 50.0 + 10.0 - LINK_MARGIN;
+    let spanned = 72.0 + 36.0 + 50.0 + 10.0 - LINK_MARGIN;
     assert!((lefts[0] - spanned).abs() < 0.001, "{lefts:?}");
     assert!((lefts[1] - spanned).abs() < 0.001, "{lefts:?}");
 }
