@@ -394,7 +394,7 @@ pub struct Para {
     /// document sets `w:doNotExpandShiftReturn`.
     pub spread_breaks: bool,
     pub style: String,
-    pub tabs: Vec<TabStop>,
+    pub tabs: Arc<[TabStop]>,
     pub label: Option<Label>,
     /// The paragraph mark's metric (empty paragraphs, the last line).
     pub mark: u32,
@@ -664,6 +664,8 @@ pub(super) struct Builder<'a> {
     face_index: HashMap<(String, Style, usize), u32>,
     /// A look's measurer and look in a face that draws what its own lacks.
     glyph_pens: HashMap<(u32, usize), (build::Measurer, u32)>,
+    /// The last paragraph's tab stops.
+    tabs: Arc<[TabStop]>,
     links: Vec<Link>,
     link_index: HashMap<Link, u32>,
     /// The story part's hyperlink relationships: id to target.
@@ -740,6 +742,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         faces: Vec::new(),
         face_index: HashMap::new(),
         glyph_pens: HashMap::new(),
+        tabs: Arc::default(),
         links: Vec::new(),
         link_index: HashMap::new(),
         hyperlinks: HashMap::new(),

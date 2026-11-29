@@ -757,3 +757,28 @@ fn bookmarks_keep_the_piece_they_stand_before() {
         .collect();
     assert_eq!(marks, [("start", 0), ("middle", 2), ("end", 3)]);
 }
+
+#[test]
+fn a_paragraph_keeps_64_tab_stops_shared_with_the_next_alike() {
+    let stops = |from: usize| -> String {
+        (from..from + 200)
+            .map(|n| format!(r#"<w:tab w:val="left" w:pos="{}"/>"#, n * 20))
+            .collect()
+    };
+    let style = format!(
+        r#"<w:style w:type="paragraph" w:styleId="T"><w:pPr><w:tabs>{}</w:tabs></w:pPr></w:style>"#,
+        stops(1)
+    );
+    let styled = r#"<w:p><w:pPr><w:pStyle w:val="T"/></w:pPr></w:p>"#;
+    let direct = format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="T"/><w:tabs>{}</w:tabs></w:pPr></w:p>"#,
+        stops(1000)
+    );
+    let model = model(&format!("{styled}{styled}{direct}"), &style);
+    let [first, second, direct] = paras(&model.blocks)[..] else {
+        panic!()
+    };
+    let counts = [first, second, direct].map(|para| para.tabs.len());
+    assert_eq!(counts, [64, 64, 64]);
+    assert!(std::ptr::eq(first.tabs.as_ptr(), second.tabs.as_ptr()));
+}
