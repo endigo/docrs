@@ -1174,18 +1174,14 @@ fn a_title_page_background_covers_the_first_page_behind_its_text() {
 }
 
 #[test]
-fn an_oversized_footer_picture_is_drawn_past_the_page_edge() {
+fn an_oversized_footer_picture_is_left_out_in_compatibility_mode() {
+    // As Word for Mac 16.115 does (`leftovers-f1` i): the logo alone.
     let document = open("markdown/templates/oversized-footer-picture.docx");
     let pages = page_images(&painted(&document));
-    let [(_, logo), (_, large)] = &pages[0][..] else {
+    let [(_, logo)] = &pages[0][..] else {
         panic!("{:?}", pages[0]);
     };
     assert!(logo[2] < 595.3);
-    let width = 13_442_950.0 / EMU;
-    assert!(
-        (large[2] - large[0] - width).abs() < 0.01 && large[2] > 595.3,
-        "{large:?}"
-    );
 }
 
 #[test]
