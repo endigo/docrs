@@ -288,6 +288,11 @@ pub(super) const EPSILON: f64 = 0.01;
 /// cell, so text gets only float error's slack.
 const TEXT_EPSILON: f64 = 0.001;
 
+/// Where Word for Mac 16.115 wraps text after a tab stop past the right
+/// indent below compatibility mode 15, from the column's left edge: 22 in,
+/// Word's widest page (`z1` G: the wrap falls between 1,567 and 1,599 pt).
+const WIDEST_LINE: f64 = 1584.0;
+
 /// How much of its width each space of a justified line may give up for
 /// the line to fit (Word for Mac, measured between 0.235 and 0.240).
 const JUSTIFIED_SHRINK: f64 = 0.2375;
@@ -670,7 +675,11 @@ impl Breaker<'_> {
             tabs,
             rules,
             last: ending != Ending::Wrap,
-            justified: para.align.justified() && (spread || slack < 0.0),
+            // Word for Mac 16.115 justifies no line that a tab stop past the
+            // right indent carried past it (`z1`, `z2-mode15` A, B, H, N).
+            justified: para.align.justified()
+                && (spread || slack < 0.0)
+                && open.limit <= self.right_limit + EPSILON,
             label: para
                 .label
                 .as_ref()
@@ -823,7 +832,7 @@ impl Breaker<'_> {
             _ => stop.pos,
         };
         // In mode 15 Word for Mac ends the text of a right, center or decimal
-        // tab past the margin at the margin.
+        // tab past the column's edge at the right indent.
         let clamped = kind != TabKind::Left && stop.pos > self.line.limit + EPSILON;
         let target = if clamped {
             target.min(self.line.limit - segment)
@@ -832,8 +841,9 @@ impl Breaker<'_> {
         }
         .max(x);
         let past = target > self.line.limit + EPSILON && kind == TabKind::Left;
-        let after = self.line.has_content || index > self.line.first_piece;
-        let wraps = self.after_leading_spaces(index) || custom && after;
+        // A list label is not text before the tab: the tab stays on its line
+        // (`z2-mode15` O).
+        let wraps = self.after_leading_spaces(index) || custom && index > self.line.first_piece;
         if past && wraps {
             self.close(Ending::Wrap, index, self.line.end());
             return self.tab(index, metric);
@@ -854,12 +864,13 @@ impl Breaker<'_> {
     }
 
     /// Word for Mac 16.115 honours a custom stop past the right indent
-    /// however far, and wraps nothing after it, below compatibility mode 15;
-    /// in mode 15 a left one up to the column's edge.
+    /// however far below compatibility mode 15, wrapping the text after it
+    /// only at `WIDEST_LINE`; in mode 15, one of any alignment up to the
+    /// column's edge (`z2-mode15` F, K, L).
     fn pass_limit(&mut self, stop: TabStop) {
         if !self.para.mode_15 {
-            self.line.limit = f64::INFINITY;
-        } else if stop.kind == TabKind::Left && stop.pos <= self.width + EPSILON {
+            self.line.limit = WIDEST_LINE.max(stop.pos);
+        } else if stop.pos <= self.width + EPSILON {
             self.line.limit = self.width;
         }
     }
@@ -2999,6 +3010,67 @@ mod tests {
         assert!(close(tab_to(&p), 25.0));
         p.mode_15 = false;
         assert!(close(tab_to(&p), 37.5));
+    }
+
+    #[test]
+    fn text_after_a_tab_stop_past_the_right_indent_is_not_justified_and_a_label_keeps_its_tab() {
+        // `z1` and `z2-mode15` (pr128), a 30 pt column of 1 pt characters.
+        let mut p = para(0, 0.0);
+        p.align = Align::Both;
+        p.tabs = [stop(40.0, TabKind::Left)].into();
+        p.pieces = text("\tv v v", 1.0);
+        let one = |p: &Para| {
+            let lines = lines(p, &METRICS, 30.0, 36.0);
+            assert_eq!(lines.len(), 1);
+            lines.into_iter().next().unwrap()
+        };
+        // A, B: below mode 15 the words stay at the stop, in order.
+        assert!(!one(&p).justified);
+        // G: and wrap at 22 in.
+        p.pieces = text("\tv v", 1000.0);
+        let ends: Vec<u32> = lines(&p, &METRICS, 30.0, 36.0)
+            .into_iter()
+            .map(|line| line.pieces.end)
+            .collect();
+        assert_eq!(ends, [3, 4]);
+        // N: in mode 15, a left stop past the right indent inside the column.
+        p.mode_15 = true;
+        p.right = 10.0;
+        p.tabs = [stop(25.0, TabKind::Left)].into();
+        p.pieces = text("\tv v", 1.0);
+        let line = one(&p);
+        assert!(!line.justified && close(line.tabs[0].to, 25.0));
+        // F, K, L: a right, center or decimal stop there is kept too.
+        p.pieces = text("\t12", 1.0);
+        for (kind, to) in [
+            (TabKind::Right, 23.0),
+            (TabKind::Center, 24.0),
+            (TabKind::Decimal, 23.0),
+        ] {
+            p.tabs = [stop(25.0, kind)].into();
+            assert!(close(one(&p).tabs[0].to, to), "{kind:?}");
+        }
+        // O: in mode 15 a bullet and a tab to a stop past the column share a
+        // line, and the text takes the next.
+        p.right = 0.0;
+        p.align = Align::Left;
+        p.left = 18.0;
+        p.first = -18.0;
+        p.tabs = [stop(40.0, TabKind::Left)].into();
+        p.pieces = text("\tv", 1.0);
+        p.label = Some(Label {
+            pieces: Vec::new(),
+            width: 5.0,
+            space: 0.0,
+            tab: true,
+            metric: 0,
+            align: Align::Left,
+        });
+        let ends: Vec<u32> = lines(&p, &METRICS, 30.0, 36.0)
+            .into_iter()
+            .map(|line| line.pieces.end)
+            .collect();
+        assert_eq!(ends, [1, 2]);
     }
 
     #[test]
