@@ -11,7 +11,9 @@ use super::{
     Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN,
 };
 use crate::fields::fieldcode;
-use crate::layout::fields::{Case, FieldKind, FieldSpan, LayoutWarning, instruction, locked};
+use crate::layout::fields::{
+    Case, FieldKind, FieldSpan, LayoutWarning, instruction, lock_holds, locked,
+};
 use crate::layout::fonts::{Face, FaceSource, FontKind, Resolved};
 use crate::layout::variation::Style;
 use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH, TWIPS_PER_PT};
@@ -40,7 +42,7 @@ struct Field {
     /// A HYPERLINK field's target, for its result.
     link: Option<u32>,
     live: Option<LiveField>,
-    /// `w:fldLock`: it keeps its result.
+    /// `w:fldLock`.
     locked: bool,
 }
 
@@ -165,6 +167,10 @@ impl Builder<'_> {
         self.links.push(link.clone());
         self.link_index.insert(link, index);
         index
+    }
+
+    fn keeps_result(&self, code: &str, locked: bool) -> bool {
+        locked && lock_holds(code, self.story.kind())
     }
 
     /// Reads a field's instruction where its result shows: its warning,
@@ -619,7 +625,11 @@ impl Builder<'_> {
                     };
                     let shown = !fields.iter().any(|f| f.part == FieldPart::Code);
                     let live = match w_attr(tree, child, "instr") {
-                        Some(code) if name == "fldSimple" && shown && !locked(tree, child) => {
+                        Some(code)
+                            if name == "fldSimple"
+                                && shown
+                                && !self.keeps_result(code, locked(tree, child)) =>
+                        {
                             self.field_kind(code)
                         }
                         _ => None,
@@ -699,7 +709,9 @@ impl Builder<'_> {
                         last.part = FieldPart::Result;
                         let target = field_link(&last.code);
                         last.link = target.map(|t| self.link(t));
-                        if last.locked || outer.iter().any(|f| f.part == FieldPart::Code) {
+                        if self.keeps_result(&last.code, last.locked)
+                            || outer.iter().any(|f| f.part == FieldPart::Code)
+                        {
                             continue;
                         }
                         let code = std::mem::take(&mut last.code);
@@ -715,7 +727,9 @@ impl Builder<'_> {
                         let outer_code = fields.iter().any(|f| f.part == FieldPart::Code);
                         let live = match field.part {
                             // No result: Word shows the value where the field ends.
-                            FieldPart::Code if !outer_code && !field.locked => {
+                            FieldPart::Code
+                                if !outer_code && !self.keeps_result(&field.code, field.locked) =>
+                            {
                                 self.field_kind(&field.code).map(|kind| {
                                     let pen = self.field_pen(&kind, &rpr, link);
                                     LiveField::new(kind, para, pen)

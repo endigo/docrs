@@ -61,8 +61,8 @@ use fields::{Context, Values};
 #[cfg(feature = "pdf")]
 pub(crate) use fields::{
     FIELD_CACHED, FIELD_FORMAT_APPROXIMATED, FIELD_SWITCH_IGNORED, NumberFormat,
-    PROPERTY as PROPERTY_FIELD, Properties, Shown as FieldShown, locked as field_locked,
-    properties as field_properties, shown as field_shown,
+    PROPERTY as PROPERTY_FIELD, Properties, Shown as FieldShown, lock_holds as field_lock_holds,
+    locked as field_locked, properties as field_properties, shown as field_shown,
 };
 #[cfg(feature = "pdf")]
 pub(crate) use furniture::STORY_OVERFLOW;

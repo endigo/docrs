@@ -1531,6 +1531,68 @@ fn field_of(code: &str, cached: Option<&str>) -> String {
     out + &char("end")
 }
 
+/// The complex field `field` with `w:fldLock`.
+fn locked(field: String) -> String {
+    field.replace(
+        r#"w:fldCharType="begin""#,
+        r#"w:fldCharType="begin" w:fldLock="1""#,
+    )
+}
+
+fn locked_simple(code: &str, cached: &str) -> String {
+    format!(
+        r#"<w:fldSimple w:instr=" {code} " w:fldLock="1">{}</w:fldSimple>"#,
+        text(cached)
+    )
+}
+
+/// Word for Mac numbers locked PAGE and NUMPAGES fields in headers and
+/// footers, and keeps a locked body field's result.
+#[test]
+fn a_locked_page_number_in_a_header_or_footer_is_computed() {
+    let body = sectioned(
+        format!(
+            "<w:p>{}{}{}{}</w:p>",
+            text("Body "),
+            locked(serif_field("PAGE", "99")),
+            text(" of "),
+            locked_simple("NUMPAGES", "42")
+        ),
+        r#"<w:headerReference w:type="default" r:id="rheader1"/><w:footerReference w:type="default" r:id="rfooter1"/>"#,
+        "",
+    );
+    let header = format!(
+        "<w:p>{}{}{}{}</w:p>",
+        text("Header "),
+        locked_simple("PAGE", "55"),
+        text(" of "),
+        locked(serif_field("NUMPAGES \\* roman", "lvii"))
+    );
+    let footer = format!(
+        "<w:p>{}{}{}{}</w:p>",
+        text("Footer "),
+        locked(serif_field("PAGE", "55")),
+        text(" of "),
+        locked_simple("NUMPAGES", "57")
+    );
+    let document = package(
+        &body,
+        &[
+            ("header1", "header", "hdr", &header),
+            ("footer1", "footer", "ftr", &footer),
+        ],
+    );
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    options.strict = true;
+    let (bytes, report) = render(&document, &options).unwrap();
+    assert_eq!(report.warnings, []);
+    assert_eq!(
+        page_lines(&bytes)[0],
+        ["Header 1 of i", "Body 99 of 42", "Footer 1 of 1"]
+    );
+}
+
 #[test]
 fn strict_accepts_page_fields_and_refuses_a_date() {
     let mut options = PdfOptions::default();
@@ -1817,15 +1879,39 @@ fn strict_never_accepts_a_field_drawn_other_than_as_computed() {
             Warned("1", "pdf_field_format_approximated", "page number"),
         ),
         (
-            "locked",
-            footed(
-                page("PAGE", "7").replace(
-                    r#"w:fldCharType="begin""#,
-                    r#"w:fldCharType="begin" w:fldLock="1""#,
-                ),
-                "",
-            ),
+            "locked in a footer",
+            footed(locked(page("PAGE", "7")), ""),
+            Drawn("Page 1"),
+        ),
+        (
+            "locked with no separate",
+            footed(text("Page ") + &locked(field_of("NUMPAGES", None)), ""),
+            Drawn("Page 1"),
+        ),
+        (
+            "locked in the body",
+            probe(&format!("<w:p>{}</w:p>", locked(page("PAGE", "7"))), "", ""),
             Drawn("Page 7"),
+        ),
+        (
+            "locked SECTIONPAGES",
+            footed(locked(page("SECTIONPAGES", "43")), ""),
+            Drawn("Page 43"),
+        ),
+        (
+            "locked PAGEREF",
+            footed(locked(page("PAGEREF here", "77")), ""),
+            Drawn("Page 77"),
+        ),
+        (
+            "locked DATE",
+            footed(locked(page("DATE", "1999")), ""),
+            Drawn("Page 1999"),
+        ),
+        (
+            "locked simple SECTIONPAGES",
+            footed(text("Page ") + &locked_simple("SECTIONPAGES", "43"), ""),
+            Drawn("Page 43"),
         ),
         (
             "no end",
@@ -1931,11 +2017,13 @@ fn the_preflight_reports_chapter_numbers_the_render_leaves_out() {
     assert_eq!(rendered, [("pdf_field_format_approximated", "page number")]);
     let counted = probe("", &serif_field("NUMPAGES", "1"), chapters);
     assert_eq!(approximated(&counted), []);
-    let locked = serif_field("PAGE", "1-1").replace(
-        r#"w:fldCharType="begin""#,
-        r#"w:fldCharType="begin" w:fldLock="1""#,
+    let kept = locked(serif_field("PAGE", "1-1"));
+    let body = format!("<w:p>{kept}</w:p>");
+    assert_eq!(approximated(&probe(&body, "", chapters)), []);
+    assert_eq!(
+        approximated(&probe("", &kept, chapters)),
+        [("page number", "word/footer1.xml".to_string())]
     );
-    assert_eq!(approximated(&probe("", &locked, chapters)), []);
     let plain = probe("", &serif_field("PAGE", "1"), "");
     assert_eq!(approximated(&plain), []);
 }
