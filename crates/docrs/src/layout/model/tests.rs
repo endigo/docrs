@@ -543,6 +543,8 @@ fn scripts_are_set_as_cambria_math_sets_them_whatever_font_draws_them() {
     );
 }
 
+const DEFAULT_TABLE: &str = r#"<w:style w:type="table" w:default="1" w:styleId="N"/>"#;
+
 #[test]
 fn cells_sit_on_the_grid_and_the_table_on_its_indent() {
     let body = r#"<w:tbl><w:tblPr><w:tblInd w:w="720" w:type="dxa"/><w:tblCellMar><w:left w:w="200" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="2000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl><w:p/>"#;
@@ -556,7 +558,7 @@ fn cells_sit_on_the_grid_and_the_table_on_its_indent() {
         )
     };
     let table = |body: &str, settings: &str| {
-        let model = model_with(body, "", settings, Vec::new());
+        let model = model_with(body, DEFAULT_TABLE, settings, Vec::new());
         tables(&model)[0].clone()
     };
     let word_2013 = table(body, &compat("15"));
@@ -612,7 +614,7 @@ fn a_bordered_table_and_its_text_sit_where_word_puts_them() {
         let settings = format!(
             r#"<w:settings xmlns:w="{W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat></w:settings>"#
         );
-        let model = model_with(&body, "", &settings, Vec::new());
+        let model = model_with(&body, DEFAULT_TABLE, &settings, Vec::new());
         let table = tables(&model)[0];
         let left = table.left(468.0);
         let text = left + table.shift + table.rows[0].cells[0].margins[2];

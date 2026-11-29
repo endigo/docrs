@@ -530,6 +530,7 @@ impl Builder<'_> {
             self.loose_bookmarks(tree, node);
         }
         let style_indent = reader.format.style.indent;
+        let any_style = self.fmt.styles.any_table;
         let style = &reader.format.style;
         let apart_margin = !style.on_default && style.margins[2].is_some();
         let grid = reader.grid;
@@ -562,11 +563,12 @@ impl Builder<'_> {
         let shift = first.map_or(0.0, |cell| half_border(&edges, 0, cell.column));
         // Word before 2013 moves a left-aligned table not nested in another
         // left by half its left border and its first cell's left margin,
-        // except a margin set by a table style apart from the default one.
+        // except a margin set by a table style apart from the default one,
+        // or any in a package with no table style (`row-move/q1` to `q3`).
         if self.legacy && self.depth == 1 && align == TableAlign::Left {
             let written = margins(tree, pr("tblCellMar"))[2].is_some();
             let margin = first
-                .filter(|_| written || !apart_margin)
+                .filter(|_| any_style && (written || !apart_margin))
                 .map_or(0.0, |cell| cell.margins[2]);
             indent -= margin + shift;
         }

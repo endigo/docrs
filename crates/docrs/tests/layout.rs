@@ -3255,3 +3255,22 @@ fn a_continued_part_keeps_its_first_paragraph_s_space_before() {
         assert!((first - inside - kept).abs() < 0.01, "{after}: {first}");
     }
 }
+
+/// `row-move/q1` to `q3` (Word for Mac 16.115): before 2013, a margin
+/// written on a table does not hang out in a package with no table style.
+#[test]
+fn a_package_with_no_table_style_hangs_no_margin_out() {
+    let body = format!(
+        r#"<w:tbl><w:tblPr><w:tblCellMar><w:left w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4680"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>{}<w:sectPr>{SECT_PR}</w:sectPr>"#,
+        para("Cell", ""),
+        para("", "")
+    );
+    let left = |styles: &str| {
+        let doc = open(&package_with(&body, styles, None));
+        let records = records_of(&doc);
+        round(row_parts(&records).next().unwrap().x)
+    };
+    assert_eq!(left(""), 72.0);
+    let normal = r#"<w:style w:type="table" w:default="1" w:styleId="N"><w:name w:val="Normal Table"/></w:style>"#;
+    assert_eq!(left(normal), 66.6);
+}
