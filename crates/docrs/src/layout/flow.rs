@@ -804,7 +804,6 @@ fn hold_mark(line: &mut Line, para: &Para, metrics: &[Metric]) {
     let mark = metric(metrics, para.mark).height;
     let short = (mark * multiple - line.height).max(0.0);
     line.height += short;
-    line.below += short;
     line.fit = line.fit.max(mark);
 }
 

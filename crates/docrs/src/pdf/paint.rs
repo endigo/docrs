@@ -15,7 +15,9 @@ use crate::layout::flow::{Line, PageStart, ParaBox, Point, RowSlice, Sink};
 use crate::layout::fonts::{Face, FontFile};
 use crate::layout::mark_characters;
 use crate::layout::model::Table;
-use crate::layout::model::{self, Appearance, Model, NoteId, Para, Piece, Rgb, StoryId, TabKind};
+use crate::layout::model::{
+    self, Appearance, LineSpacing, Model, NoteId, Para, Piece, Rgb, StoryId, TabKind,
+};
 use crate::layout::strokes::{Stroke, row_strokes};
 use crate::txn::Txn;
 use crate::{Error, Result};
@@ -740,7 +742,7 @@ impl Sink for Painter<'_, '_, '_, '_> {
         if !is_furniture(para.story) && self.body_at.is_none() {
             self.body_at = Some(self.content.len());
         }
-        decorate::backgrounds(&mut self.content, &spans, height, at.y, line.height)?;
+        decorate::backgrounds(&mut self.content, &spans, height, at.y, filled(para, line))?;
         for run in &runs {
             self.draw(run, baseline, para.shade)?;
         }
@@ -858,4 +860,14 @@ fn marks(
         out.push(None);
     }
     out
+}
+
+/// How far below its top a line's highlight and shading reach. Word for Mac
+/// 16.115 leaves what multiple spacing, or a cell's taller paragraph mark,
+/// adds below the descent unfilled.
+fn filled(para: &Para, line: &Line) -> f64 {
+    match para.line {
+        LineSpacing::Multiple(_) => line.height.min(line.baseline + line.below),
+        _ => line.height,
+    }
 }

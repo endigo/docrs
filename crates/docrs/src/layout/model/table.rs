@@ -13,6 +13,9 @@ use crate::xml::{NodeId, XmlTree};
 /// Word's table grid holds at most 63 columns.
 const MAX_GRID_COLUMNS: usize = 63;
 
+/// Grid positions this close are one line.
+const SAME_LINE: f64 = 0.01;
+
 /// A `w:tcPr`'s look; `Some(None)` is no fill.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct CellProps {
@@ -144,8 +147,15 @@ struct TableReader {
     heads: usize,
     /// The fill and alignment of each grid column's open vertical merge.
     merges: Vec<Option<(Option<Rgb>, VAlign)>>,
-    /// By grid column of `w:tblGrid`: a tracked column deletion took it.
-    deleted: Vec<bool>,
+    /// By kept row and cell.
+    places: Vec<Vec<Place>>,
+}
+
+/// A cell's first grid column and how many it spans.
+#[derive(Clone, Copy)]
+struct Place {
+    column: usize,
+    span: usize,
 }
 
 impl TableReader {
@@ -174,6 +184,17 @@ impl TableReader {
         let mut borders = style.borders;
         set(&mut borders, read_edges(tree, pr("tblBorders"), &palette));
         let deleted = deleted_columns(tree, tbl);
+        let mut grid: Vec<f64> = w_child(tree, tbl, "tblGrid")
+            .map(|g| {
+                w_children(tree, g, "gridCol")
+                    .map(|c| twips(tree, c, "w").unwrap_or(0.0))
+                    .take(MAX_GRID_COLUMNS)
+                    .zip(&deleted)
+                    .filter_map(|(width, &deleted)| (!deleted).then_some(width))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let places = places(tree, tbl, &deleted, &mut grid);
         TableReader {
             margins: table_margins,
             borders,
@@ -184,20 +205,11 @@ impl TableReader {
                 band_size(tree, tbl_pr, "tblStyleRowBandSize").unwrap_or(style.bands.0),
                 band_size(tree, tbl_pr, "tblStyleColBandSize").unwrap_or(style.bands.1),
             ),
-            grid: w_child(tree, tbl, "tblGrid")
-                .map(|g| {
-                    w_children(tree, g, "gridCol")
-                        .map(|c| twips(tree, c, "w").unwrap_or(0.0))
-                        .take(MAX_GRID_COLUMNS)
-                        .zip(&deleted)
-                        .filter_map(|(width, &deleted)| (!deleted).then_some(width))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            grid,
             rows: rows(tree, tbl).count(),
             heads: header_rows(tree, tbl),
             merges: vec![None; MAX_GRID_COLUMNS],
-            deleted,
+            places,
             format,
             palette,
         }
@@ -219,22 +231,25 @@ impl TableReader {
             borders: read_edges(tree, ex("tblBorders"), &self.palette),
         };
         set(&mut exception.margins, margins(tree, ex("tblCellMar")));
-        let tcs: Vec<NodeId> = cells(tree, tr).collect();
-        let before = grid_before(tree, tr);
-        let mut column = before - self.deleted[..before].iter().filter(|&&d| d).count();
-        let mut cells = Vec::with_capacity(tcs.len());
-        let mut grid_row = Vec::with_capacity(tcs.len());
-        for (cell_index, &tc) in tcs.iter().enumerate() {
+        let columns = cells(tree, tr).count();
+        let mut cells = Vec::with_capacity(columns);
+        let mut grid_row = Vec::with_capacity(columns);
+        for tc in tree.child_elements(tr) {
+            if !tree.is(tc, W, "tc") || cell_deleted(tree, tc) {
+                builder.loose_bookmarks(tree, tc);
+                continue;
+            }
+            let cell_index = cells.len();
             let at = Position {
                 row: index,
                 rows: self.rows,
                 column: cell_index,
-                columns: tcs.len(),
+                columns,
                 heads: self.heads,
                 grouped_heads: builder.fmt.grouped_heads,
             };
-            let (cell, grid_cell) = self.cell(builder, tree, tc, at, column, &exception);
-            column += grid_cell.span;
+            let place = self.places[index][cell_index];
+            let (cell, grid_cell) = self.cell(builder, tree, tc, at, place, &exception);
             cells.push(cell);
             grid_row.push(grid_cell);
         }
@@ -260,17 +275,19 @@ impl TableReader {
         tree: &XmlTree,
         tc: NodeId,
         at: Position,
-        column: usize,
+        Place { column, span }: Place,
         exception: &Exception,
     ) -> (Cell, GridCell) {
         let tc_pr = w_child(tree, tc, "tcPr");
         let prop = |name: &str| tc_pr.and_then(|p| w_child(tree, p, name));
-        let span = grid_span(tree, tc);
         let width = self.width(column, span, prop("tcW"), tree);
+        let open = self.merges[column.min(MAX_GRID_COLUMNS - 1)].is_some();
+        // A continuation of no merge, as when its first row is deleted,
+        // starts one.
         let vmerge = match prop("vMerge") {
             None => 0,
-            Some(v) if w_attr(tree, v, "val") == Some("restart") => 1,
-            Some(_) => 2,
+            Some(v) if open && w_attr(tree, v, "val") != Some("restart") => 2,
+            Some(_) => 1,
         };
         let regions = self.format.look.parts(at, self.bands);
         let own = read_cell_props(tree, tc_pr, &self.palette);
@@ -407,12 +424,6 @@ impl Builder<'_> {
                 self.loose_bookmarks(tree, tr);
                 continue;
             }
-            for node in tree
-                .child_elements(tr)
-                .filter(|&n| !tree.is(n, W, "tc") || cell_deleted(tree, n))
-            {
-                self.loose_bookmarks(tree, node);
-            }
             let (row, grid_row) = reader.row(self, tree, tr, rows.len());
             rows.push(row);
             grid_rows.push(grid_row);
@@ -519,7 +530,7 @@ pub(crate) fn row_deleted(tree: &XmlTree, tr: NodeId) -> bool {
         || (w_child(tree, tr, "tc").is_some() && cells(tree, tr).next().is_none())
 }
 
-pub(super) fn cell_deleted(tree: &XmlTree, tc: NodeId) -> bool {
+pub(crate) fn cell_deleted(tree: &XmlTree, tc: NodeId) -> bool {
     marked(tree, tc, "tcPr", "cellDel")
 }
 
@@ -548,6 +559,85 @@ fn deleted_columns(tree: &XmlTree, tbl: NodeId) -> Vec<bool> {
         *deleted &= !kept;
     }
     deleted
+}
+
+/// Where each kept row's kept cells sit. Cells after a deleted one move left
+/// and keep their widths, so `grid` gains a line wherever one then ends. A
+/// side past the grid has no position, so its cell takes its own span, and
+/// the cells after it follow by count.
+fn places(tree: &XmlTree, tbl: NodeId, deleted: &[bool], grid: &mut Vec<f64>) -> Vec<Vec<Place>> {
+    let lines: Vec<f64> = std::iter::once(0.0)
+        .chain(grid.iter().scan(0.0, |x, width| {
+            *x += width;
+            Some(*x)
+        }))
+        .collect();
+    let end = grid.len();
+    let kept_before = |column: usize| {
+        let reach = column.min(MAX_GRID_COLUMNS);
+        column - deleted[..reach].iter().filter(|&&d| d).count()
+    };
+    // Each row's `gridBefore` line, then each cell's span and its sides as
+    // (grid line, width moved left).
+    let rows: Vec<_> = rows(tree, tbl)
+        .map(|tr| {
+            let mut column = grid_before(tree, tr);
+            let before = kept_before(column);
+            let mut moved = 0.0;
+            let mut sides = Vec::new();
+            for tc in w_children(tree, tr, "tc") {
+                let span = grid_span(tree, tc);
+                let left = kept_before(column);
+                column += span;
+                if cell_deleted(tree, tc) {
+                    let right = kept_before(column);
+                    moved += lines[right.min(end)] - lines[left.min(end)];
+                } else {
+                    sides.push((span, [left, left + span].map(|line| (line, moved))));
+                }
+            }
+            (before, sides)
+        })
+        .collect();
+    let mut split = lines.clone();
+    let all = rows.iter().flat_map(|(_, sides)| sides);
+    for &(line, moved) in all.flat_map(|(_, sides)| sides) {
+        if moved > 0.0 && line <= end {
+            let x = lines[line] - moved;
+            if !split.iter().any(|&at| (at - x).abs() < SAME_LINE) {
+                split.push(x);
+            }
+        }
+    }
+    let added = split.split_off(lines.len());
+    if !added.is_empty() {
+        split.extend(&added);
+        split.sort_by(f64::total_cmp);
+        *grid = split.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    }
+    let index = |(line, moved): (usize, f64)| match lines.get(line) {
+        Some(&at) if moved > 0.0 => split.partition_point(|&x| x < at - moved - SAME_LINE),
+        Some(&at) => line + added.iter().filter(|&&x| x < at).count(),
+        None => line + added.len(),
+    };
+    rows.into_iter()
+        .map(|(before, sides)| {
+            let mut next = index((before, 0.0));
+            sides
+                .into_iter()
+                .map(|(span, [left, right])| {
+                    let column = if left.0 <= end { index(left) } else { next };
+                    let span = if right.0 <= end {
+                        index(right) - column
+                    } else {
+                        span
+                    };
+                    next = column + span;
+                    Place { column, span }
+                })
+                .collect()
+        })
+        .collect()
 }
 
 fn grid_before(tree: &XmlTree, tr: NodeId) -> usize {

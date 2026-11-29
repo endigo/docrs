@@ -431,6 +431,7 @@ fn with_properties(instruction: &str) -> Document {
             ("Amount", "1234.5"),
             ("Maker", "ACME Co"),
             ("Shout", "JOHN SMITH"),
+            ("Greeting", "Hello World"),
             ("Kind", "well-known (draft)"),
             ("Street", "straße"),
             ("Company", "custom"),
@@ -448,6 +449,7 @@ fn a_property_field_takes_its_case_switches() {
         ("TITLE \\* Upper", "ANNUAL PLAN REPORT"),
         ("DOCPROPERTY Maker \\* Lower", "acme co"),
         ("DOCPROPERTY Kind \\* FirstCap", "Well-known (draft)"),
+        ("DOCPROPERTY Greeting \\* Caps", "Hello World"),
         ("TITLE \\* MERGEFORMAT", "annual plan report"),
         ("DOCPROPERTY Amount \\* CHARFORMAT", "1234.5"),
     ] {
@@ -471,6 +473,7 @@ fn a_property_field_s_format_it_is_not_written_in_warns() {
         ("DOCPROPERTY Maker \\* Caps", FORMAT),
         ("DOCPROPERTY Shout \\* Caps", FORMAT),
         ("DOCPROPERTY Shout \\* FirstCap", FORMAT),
+        ("DOCPROPERTY Greeting \\* FirstCap", FORMAT),
         ("DOCPROPERTY Street \\* Upper", FORMAT),
         ("TITLE \\x", "pdf_field_switch_ignored"),
     ] {

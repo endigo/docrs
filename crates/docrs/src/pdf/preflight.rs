@@ -518,7 +518,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             "br" | "cr" => self.note_once(NOT_YET_DRAWN, "line break"),
             "tblpPr" => self.note(LAYOUT, "floating tables"),
             "tblCellSpacing" if spaced(tree, node) => self.note(LAYOUT, "cell spacing"),
-            "tblBorders" | "tcBorders" => {
+            "tblBorders" | "tcBorders" if !in_deleted_cell(tree, node) => {
                 if approximated(tree, node) {
                     self.note(APPROXIMATED, TABLE_BORDER);
                 }
@@ -527,7 +527,11 @@ impl<'s, 'd> Scan<'s, 'd> {
                 }
             }
             // Word draws no fill from a row exception's shading, nor does the PDF.
-            "shd" if matches!(parent, Some("tblPr" | "tcPr")) && patterned(tree, node) => {
+            "shd"
+                if matches!(parent, Some("tblPr" | "tcPr"))
+                    && patterned(tree, node)
+                    && !in_deleted_cell(tree, node) =>
+            {
                 self.note(APPROXIMATED, TABLE_SHADING)
             }
             "bidiVisual" if on => self.note(TEXT, RTL),
@@ -1034,6 +1038,14 @@ fn text_of(tree: &XmlTree, node: NodeId) -> String {
 fn deleted(tree: &XmlTree, node: NodeId) -> bool {
     std::iter::successors(tree.parent(node), |&n| tree.parent(n))
         .any(|n| tree.is(n, W, "del") || tree.is(n, W, "moveFrom"))
+}
+
+/// In a row or cell a tracked deletion took, which the PDF leaves out.
+fn in_deleted_cell(tree: &XmlTree, node: NodeId) -> bool {
+    std::iter::successors(tree.parent(node), |&n| tree.parent(n)).any(|n| {
+        tree.is(n, W, "tc") && model::cell_deleted(tree, n)
+            || tree.is(n, W, "tr") && model::row_deleted(tree, n)
+    })
 }
 
 /// The chart or SmartArt `alternate` holds when it is an
