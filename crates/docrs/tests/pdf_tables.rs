@@ -752,14 +752,19 @@ fn a_nested_table_is_drawn_in_its_cell_over_the_cells_fill() {
     assert!(position(outer_fill) < position(inner_fill));
     let lines = coloured(page, 0x4472C4);
     assert!(!lines.is_empty());
-    // As wide as the outer cell, the nested table gives up what that cell's
-    // borders push past its right edge.
+    // As wide as the outer cell, the nested table keeps its set width, as in
+    // Word for Mac (`beta-docs/probe-nested-565`), so it reaches past the
+    // cell's right edge by the margin and borders to its left.
     for shape in lines.iter().chain([&inner_fill]) {
-        assert!(shape.left >= outer_fill.left && shape.right <= outer_fill.right + 0.001);
+        assert!(shape.left >= outer_fill.left);
         assert!(shape.top >= outer_fill.top && shape.bottom <= outer_fill.bottom);
     }
-    let nested = records.iter().filter(|r| r.width < 200.0).count();
-    assert_eq!(nested, 2, "{records:?}");
+    let nested: Vec<f64> = records
+        .iter()
+        .map(|r| r.width)
+        .filter(|w| *w < 200.0)
+        .collect();
+    assert_eq!(nested, [120.0, 120.0], "{records:?}");
     assert_eq!(
         page_texts(&bytes)[0],
         "Outer AInner 1Inner 2Outer A afterOuter B"
@@ -1620,26 +1625,44 @@ fn no_closing_border_crosses_a_merges_hanging_line_or_a_cut_last_row() {
 }
 
 #[test]
-fn a_nested_table_overflows_only_a_last_cell_with_no_margins() {
-    let inner = table(&all_borders("single", 8, "4472C4"), 1, &[plain_row(&["n"])]);
-    let holder = cell("", &(inner + &para("after")));
-    let other = cell("", &para("beside"));
+fn a_nested_table_keeps_a_set_width_and_an_automatic_one_shrinks() {
+    let rows = [plain_row(&["n"])];
+    let fixed = table(&all_borders("single", 8, "4472C4"), 1, &rows);
+    // No fixed layout and no preferred width: an automatic width.
+    let automatic = format!(
+        r#"<w:tbl><w:tblPr>{}</w:tblPr><w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid>{}</w:tbl>"#,
+        all_borders("single", 8, "4472C4"),
+        rows.concat()
+    );
     let no_margins = r#"<w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#;
-    let margins = r#"<w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>"#;
+    let margins = r#"<w:tblCellMar><w:left w:w="113" w:type="dxa"/><w:right w:w="113" w:type="dxa"/></w:tblCellMar>"#;
     // The nested table is as wide as the 120 pt cell holding it.
-    let width = |tbl_pr: &str, cells: &[String]| {
+    let width = |inner: &str, tbl_pr: &str, beside: bool| {
+        let holder = cell("", &(inner.to_string() + &para("after")));
+        let mut cells = vec![holder];
+        if beside {
+            cells.push(cell("", &para("beside")));
+        }
         let tbl_pr = all_borders("single", 8, "404040") + tbl_pr;
-        let outer = table(&tbl_pr, cells.len(), &[row("", cells)]);
+        let outer = table(&tbl_pr, cells.len(), &[row("", &cells)]);
         let records = row_records(&document(&outer));
         records.iter().map(|r| r.width).fold(f64::MAX, f64::min)
     };
-    let alone = std::slice::from_ref(&holder);
-    let beside = [holder.clone(), other];
-    // Word for Mac's case, unnarrowed.
-    assert_eq!(width(no_margins, alone), 120.0);
-    // Unmeasured: narrowed so that nothing beside is covered.
-    assert!(width(no_margins, &beside) < 120.0);
-    assert!(width(margins, alone) < 120.0);
+    // A set width is kept, as in Word for Mac, in cells with 5.65 pt side
+    // margins too (`beta-docs/probe-nested-565`).
+    for (tbl_pr, beside) in [
+        (no_margins, false),
+        (no_margins, true),
+        (margins, false),
+        (margins, true),
+    ] {
+        assert_eq!(width(&fixed, tbl_pr, beside), 120.0, "{tbl_pr} {beside}");
+    }
+    // An automatic one: unnarrowed in Word's measured case; elsewhere
+    // (unmeasured) shrunk so that nothing beside is covered.
+    assert_eq!(width(&automatic, no_margins, false), 120.0);
+    assert!(width(&automatic, no_margins, true) < 120.0);
+    assert!(width(&automatic, margins, false) < 120.0);
 }
 
 /// Whether a render warns of `subject` alone, and that `strict` refuses
