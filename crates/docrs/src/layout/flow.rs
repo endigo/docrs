@@ -917,8 +917,8 @@ fn gap(previous: Option<&Para>, para: &Para) -> f64 {
 }
 
 /// The space above a paragraph a page break moved to a new page (after a
-/// next-page section break, or `pageBreakBefore` before Word 2013): Word
-/// keeps what the previous paragraph's space after did not cover.
+/// next-page section break, `pageBreakBefore` before Word 2013, or a split
+/// table row): Word keeps what the previous paragraph's space after did not cover.
 fn space_after_break(previous: Option<&Para>, para: &Para) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let (after, before) = spacing(previous, para);
@@ -952,7 +952,7 @@ struct CellLine {
     offset: f64,
     height: f64,
     /// Where the content splits when this line is the first to move: its
-    /// top, or a nested row's top for the row's first lines, so the row's
+    /// top less the space its paragraph keeps there, or a nested row's top for the row's first lines, so the row's
     /// top border and end move with them.
     cut: f64,
     /// Where the row splits instead when this is the first line that does
@@ -1086,6 +1086,10 @@ fn cell_layout<'m>(
                 if let (Some(previous), Some(line)) = (previous, out.lines.last_mut()) {
                     line.after = spacing(previous, para).0;
                 }
+                // A part continuing a row keeps it above the paragraph
+                // (Word for Mac 16.115, `row-move/q6` and `q7`).
+                let kept =
+                    previous.map_or(0.0, |previous| space_after_break(Some(previous), para));
                 y += match column {
                     Column::Cell { left, .. } if index == 0 => cell_top(left, para),
                     _ => gap(previous, para),
@@ -1111,7 +1115,7 @@ fn cell_layout<'m>(
                     out.lines.push(CellLine {
                         offset: y,
                         height,
-                        cut: y,
+                        cut: if index == 0 { y - kept } else { y },
                         // Not between the first two lines, which would
                         // leave one (Word moves the row whole).
                         widow_cut: widow.then_some(if index <= 2 { top } else { above }),
