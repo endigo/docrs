@@ -174,6 +174,12 @@ fn any_places_a_line(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
 }
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
+    /// Word for Mac moves, not splits, a row whose set height does not fit
+    /// below `y`.
+    fn set_height_overflows(&self, row: &Row, y: f64) -> bool {
+        matches!(row.height, Some((set, false)) if y + set + row.border_close > self.bottom + EPSILON)
+    }
+
     /// Whether [`Self::split_row`] would place a part of the row at `y`
     /// below other content, leaving the rest for the next page.
     pub(super) fn splits_at(
@@ -184,6 +190,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         y: f64,
     ) -> Result<bool> {
         let row = &table.rows[row];
+        if self.set_height_overflows(row, y) {
+            return Ok(false);
+        }
         let rests = rests(layout, row);
         let available = self.bottom - y - row.border_close;
         let cuts = self.cuts_with_notes(layout, &rests, true, (y, available))?;
@@ -203,6 +212,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         following: Option<&RowLayout<'m>>,
     ) -> Result<bool> {
         let row = &table.rows[row_index];
+        if !self.at_top && self.set_height_overflows(row, self.y) {
+            return Ok(false);
+        }
         let mut rests = rests(layout, row);
         self.charge(rests.iter().map(|rest| rest.paras.len() as u64).sum())?;
         let mut first = true;
