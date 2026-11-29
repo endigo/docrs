@@ -395,7 +395,8 @@ fn an_inline_picture_sits_on_its_line_baseline_at_its_extent() {
 fn an_inline_box_holds_the_effect_extent_around_the_picture() {
     let drawing = r#"<w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><wp:effectExtent l="127000" t="254000" r="381000" b="508000"/><wp:docPr id="1" name="p"/>PIC</wp:inline></w:drawing></w:r>"#
         .replace("PIC", &pic("rIdM1", 100.0, 50.0, "", ""));
-    let document = body(&para(&drawing)).document();
+    let single = r#"<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>"#;
+    let document = body(&para(&format!("{single}{drawing}"))).document();
     let line = &lines(&document)[0];
     assert!(
         (line.height - (50.0 + 20.0 + 40.0)).abs() < 0.01,
@@ -1318,4 +1319,16 @@ fn inside_and_outside_follow_the_number_the_page_shows() {
         [500.0, 100.0, 540.0, 120.0],
         "the right margin's edge",
     );
+}
+
+#[test]
+fn a_package_with_no_styles_part_is_kerned_as_word_kerns_it() {
+    let width = |rpr: &str| {
+        let run = format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/>{rpr}</w:rPr><w:t>AVAVAVAV</w:t></w:r>"#
+        );
+        lines(&body(&para(&run)).document())[0].width
+    };
+    let (default, unkerned) = (width(""), width(r#"<w:kern w:val="0"/>"#));
+    assert!(default < unkerned - 1.0, "{default} {unkerned}");
 }
