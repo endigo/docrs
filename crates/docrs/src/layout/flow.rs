@@ -1417,6 +1417,15 @@ pub(crate) struct Point {
     pub y: f64,
 }
 
+impl Point {
+    fn moved_down(self, by: f64) -> Point {
+        Point {
+            y: self.y + by,
+            ..self
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PageStart {
     pub number: u32,
@@ -1645,6 +1654,8 @@ struct Flow<'m, 's, S: Sink> {
     work: u64,
     budget: u64,
     notes: notes::Notes<'m>,
+    /// How far the page's content is drawn below where it was laid out.
+    shift: f64,
     /// Where each aligned merge was drawn.
     merges: HashMap<MergeKey, Placement>,
     /// Header rows are being drawn again.
@@ -1773,6 +1784,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     fn close_page(&mut self) -> Result<()> {
         self.close_box(0.0, 0.0, None)?;
         self.release_held()?;
+        self.shift = 0.0;
         self.finish_notes()
     }
 
@@ -1780,7 +1792,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.page += 1;
         self.at_top = true;
         self.previous = None;
-        self.open_page(blank)
+        self.open_page(blank)?;
+        self.continue_endnotes()
     }
 
     /// Send a centred or bottom-aligned page's body, moved down.
@@ -1790,10 +1803,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         };
         let end = held.end.unwrap_or(self.y);
         let shift = (self.bottom - end).max(0.0) * held.share;
-        let down = |at: Point| Point {
-            y: at.y + shift,
-            ..at
-        };
+        let down = |at: Point| at.moved_down(shift);
         for item in held.items {
             match item {
                 HeldItem::Line(at, para, line) => self.sink.line(down(at), para, &line)?,
@@ -1821,6 +1831,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             // Above the footnote area, which the body's bottom now ends at.
             boxed.end_by(self.bottom);
         }
+        let boxed = boxed.moved_down(self.shift);
         if self.hold(|| HeldItem::Box(boxed)) {
             return Ok(());
         }
@@ -1833,7 +1844,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn emit(&mut self, placed: Placed) -> Result<()> {
         self.last = Some((placed.page, placed.y));
-        if self.notes.in_endnotes || self.hold(|| HeldItem::Placed(placed.clone())) {
+        if self.notes.in_endnotes {
+            self.check_endnote_opening();
+            return Ok(());
+        }
+        if self.hold(|| HeldItem::Placed(placed.clone())) {
             return Ok(());
         }
         self.sink.placed(placed)
@@ -1877,6 +1892,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn line(&mut self, at: Point, para: &'m Para, line: &Line) -> Result<()> {
         self.charge(1)?;
+        let at = at.moved_down(self.shift);
         if self.hold(|| HeldItem::Line(at, para, line.clone())) {
             return Ok(());
         }
@@ -1886,6 +1902,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     fn row(&mut self, origin: Point, table: &'m Table, row: usize, slice: &RowSlice) -> Result<()> {
         self.charge(1)?;
         self.watch_merges(table, slice);
+        let origin = origin.moved_down(self.shift);
         if self.hold(|| HeldItem::Row(origin, table, row, slice.clone())) {
             return Ok(());
         }
@@ -2416,6 +2433,7 @@ fn paginate_within<S: Sink>(
         work: 0,
         budget,
         notes: notes::Notes::new(model),
+        shift: 0.0,
     };
     flow.open_page(false)?;
     flow.open_notes()?;

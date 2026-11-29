@@ -791,7 +791,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         link: None,
         sections_seen: 0,
         story: StoryId::Body,
-        notes: notes::NoteState::read(txn, main, section_notes.clone()),
+        notes: notes::NoteState::read(txn, main, settings, section_notes.clone()),
         loose: Vec::new(),
         depth: 0,
         properties: super::fields::properties(txn),

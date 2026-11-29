@@ -218,6 +218,9 @@ pub struct NoteStory {
     pub notice: Vec<Block>,
     pub separator_spacing: SeparatorSpacing,
     pub continuation_spacing: SeparatorSpacing,
+    /// The settings list the separators (`w:footnotePr`'s `w:footnote`), as
+    /// Word's own files do; Word places listed and unlisted ones apart.
+    pub listed: bool,
 }
 
 /// Where a separator's space before and after and its line spacing come
@@ -264,6 +267,7 @@ pub(super) struct NotePart<'t> {
     separator: Option<NodeId>,
     continuation: Option<NodeId>,
     notice: Option<NodeId>,
+    listed: bool,
 }
 
 impl<'t> NotePart<'t> {
@@ -281,6 +285,7 @@ impl<'t> NotePart<'t> {
             separator: None,
             continuation: None,
             notice: None,
+            listed: false,
         };
         for note in tree.child_elements(tree.root()) {
             match w_attr(tree, note, "type") {
@@ -315,7 +320,12 @@ pub(super) struct NoteState<'t> {
 }
 
 impl<'t> NoteState<'t> {
-    pub(super) fn read(txn: &'t Txn<'_>, main: &str, sections: Vec<NoteSettings>) -> Self {
+    pub(super) fn read(
+        txn: &'t Txn<'_>,
+        main: &str,
+        settings: Option<&XmlTree>,
+        sections: Vec<NoteSettings>,
+    ) -> Self {
         let read = |rel: &str| {
             let name = txn.part_related_by(main, rel).ok().flatten()?;
             let tree = txn.tree(&name).ok()?;
@@ -325,7 +335,15 @@ impl<'t> NoteState<'t> {
                 related_parts(txn, &name),
             ))
         };
-        let parts = [read(rt::FOOTNOTES), read(rt::ENDNOTES)];
+        let mut parts = [read(rt::FOOTNOTES), read(rt::ENDNOTES)];
+        let names = [("footnotePr", "footnote"), ("endnotePr", "endnote")];
+        for (part, (pr, note)) in parts.iter_mut().zip(names) {
+            if let Some(part) = part {
+                part.listed = settings.is_some_and(|s| {
+                    w_child(s, s.root(), pr).is_some_and(|pr| w_child(s, pr, note).is_some())
+                });
+            }
+        }
         let sized = |slot: usize| parts[slot].as_ref().map_or(0, |p| p.notes.len());
         NoteState {
             marks: [vec![None; sized(0)], vec![None; sized(1)]],
@@ -428,6 +446,7 @@ impl Builder<'_> {
             self.parts = part.parts;
             let tree = part.tree;
             let story = &mut stories[slot];
+            story.listed = part.listed;
             story.separator = self.note_blocks(tree, part.separator);
             story.continuation = self.note_blocks(tree, part.continuation);
             story.notice = self.note_blocks(tree, part.notice);
