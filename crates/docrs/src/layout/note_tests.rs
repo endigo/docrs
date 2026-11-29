@@ -259,23 +259,117 @@ fn a_reference_line_that_fits_without_its_note_moves_with_it() {
     assert_eq!(notes.len(), 2);
 }
 
-#[test]
-fn multiple_spacing_s_extra_runs_into_the_notes() {
-    // The double-spaced line's text ends above the separator at 155.85,
-    // its extra height below it. Extrapolated: Word is measured only to
-    // 1.5 pt of intrusion.
-    let double =
-        r#"<w:p><w:pPr><w:spacing w:line="480"/></w:pPr><w:r><w:t>Double</w:t></w:r></w:p>"#;
-    let body = cited("Cited", &[1]) + &filler(7) + double;
+/// The page of `line` after a citing line and seven fillers, under a
+/// one-line note: its single-height separator starts at 155.85, and `line`
+/// at 137.2.
+fn page_above_the_note(settings: &str, separator_ppr: &str, line: &str) -> u32 {
+    let separator = format!(
+        r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr>{separator_ppr}</w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>"#
+    );
+    let line = format!(r#"<w:p><w:pPr>{line}</w:pPr><w:r><w:t>Tested</w:t></w:r></w:p>"#);
     let doc = document(Parts {
-        body: &body,
+        body: &(cited("Cited", &[1]) + &filler(7) + &line),
+        footnotes: &(separator + &footnote(1, &["The note."])),
+        settings,
+        ..NONE
+    });
+    find(&records(&doc), "Tested").page
+}
+
+const MODE_15: &str = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+/// Double spacing: the text ends at 149.85, the line at 162.5.
+const DOUBLE: &str = r#"<w:spacing w:line="480"/>"#;
+/// The line ends at 149.85, its 8 points after it at 157.85.
+const SPACED: &str = r#"<w:spacing w:after="160"/>"#;
+
+#[test]
+fn below_mode_15_multiple_spacing_s_extra_and_space_after_run_into_the_notes() {
+    assert_eq!(page_above_the_note("", "", DOUBLE), 1);
+    assert_eq!(page_above_the_note("", "", SPACED), 1);
+}
+
+#[test]
+fn in_mode_15_a_line_under_footnotes_stays_above_them_with_its_space_after() {
+    assert_eq!(page_above_the_note(MODE_15, "", ""), 1);
+    assert_eq!(page_above_the_note(MODE_15, "", DOUBLE), 2);
+    assert_eq!(page_above_the_note(MODE_15, "", SPACED), 2);
+    let less = r#"<w:spacing w:after="100"/>"#;
+    assert_eq!(page_above_the_note(MODE_15, "", less), 1);
+}
+
+/// The pages of the lines after a citing line and `above` fillers, under a
+/// one-line note in mode 15: the notes start at 155.85.
+fn pages_above_the_note(above: usize, tested: &str, texts: &[&str]) -> Vec<u32> {
+    let doc = document(Parts {
+        body: &(cited("Cited", &[1]) + &filler(above) + tested),
         footnotes: &footnote(1, &["The note."]),
+        settings: MODE_15,
         ..NONE
     });
     let records = records(&doc);
-    let double = find(&records, "Double");
-    assert_eq!(double.page, 1);
-    assert!(double.y + double.height > of_story(&records, "footnotes")[0].y);
+    texts.iter().map(|t| find(&records, t).page).collect()
+}
+
+#[test]
+fn keep_lines_counts_the_space_after_above_footnotes() {
+    // Four lines end at 149.85, their 8 points after at 157.85.
+    let pages = |keep: &str| {
+        let tested = format!(
+            r#"<w:p><w:pPr>{keep}{SPACED}</w:pPr><w:r><w:t>One</w:t><w:br/><w:t>Two</w:t><w:br/><w:t>Three</w:t><w:br/><w:t>Four</w:t></w:r></w:p>"#
+        );
+        pages_above_the_note(4, &tested, &["One", "Two", "Three", "Four"])
+    };
+    assert_eq!(pages(""), [1, 1, 2, 2]);
+    assert_eq!(pages("<w:keepLines/>"), [2, 2, 2, 2]);
+}
+
+#[test]
+fn keep_with_next_counts_the_space_after_above_footnotes() {
+    let pages = |after: u32| {
+        let next = format!(
+            r#"<w:p><w:pPr><w:spacing w:after="{after}"/></w:pPr><w:r><w:t>Next</w:t></w:r></w:p>"#
+        );
+        pages_above_the_note(6, &(heading("h", "Heading") + &next), &["Heading", "Next"])
+    };
+    assert_eq!(pages(100), [1, 1]);
+    assert_eq!(pages(160), [2, 2]);
+}
+
+/// `heading_2line_15spaced_nowidow` and `heading_5line_15spaced` (Word for
+/// Mac 16.115): the last line taken with the heading fits above the notes
+/// but its 1.5 spacing does not, and Word moves the heading with it.
+#[test]
+fn keep_with_next_counts_multiple_spacing_s_extra_above_footnotes() {
+    let pages = |above: usize, before: u32, count: usize, widow: u32, mode: &str| {
+        let lines: Vec<String> = (1..=count).map(|n| format!("Next {n}")).collect();
+        let tested = format!(
+            r#"<w:p><w:pPr><w:keepNext/><w:spacing w:before="{before}"/></w:pPr><w:r><w:t>Heading</w:t></w:r></w:p><w:p><w:pPr><w:widowControl w:val="{widow}"/><w:spacing w:line="360"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
+            lines.join("</w:t><w:br/><w:t>")
+        );
+        let doc = document(Parts {
+            body: &(cited("Cited", &[1]) + &filler(above) + &tested),
+            footnotes: &footnote(1, &["The note."]),
+            settings: mode,
+            ..NONE
+        });
+        let records = records(&doc);
+        let page = |text: &str| find(&records, text).page;
+        let first = lines.iter().map(|line| page(line)).collect::<Vec<_>>();
+        (page("Heading"), first)
+    };
+    assert_eq!(pages(6, 0, 2, 0, MODE_15), (2, vec![2; 2]));
+    assert_eq!(pages(4, 160, 5, 1, MODE_15), (2, vec![2; 5]));
+    // Below mode 15 the extra runs into the notes.
+    assert_eq!(pages(6, 0, 2, 0, "").0, 1);
+    assert_eq!(pages(4, 160, 5, 1, "").0, 1);
+}
+
+#[test]
+fn a_separator_s_spacing_takes_room_only_where_the_settings_list_it() {
+    let spaced = r#"<w:spacing w:after="240"/>"#;
+    let listed = format!(r#"<w:footnotePr><w:footnote w:id="-1"/></w:footnotePr>{MODE_15}"#);
+    assert_eq!(page_above_the_note(MODE_15, spaced, ""), 1);
+    assert_eq!(page_above_the_note(&listed, spaced, ""), 2);
 }
 
 #[test]
