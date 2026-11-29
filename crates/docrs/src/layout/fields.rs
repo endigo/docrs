@@ -14,7 +14,8 @@ use crate::coreprops::{CoreProperty, read_core_properties};
 use crate::fields::fieldcode;
 use crate::package::rels::rt;
 use crate::txn::Txn;
-use crate::xml::NodeId;
+use crate::wml::{M, W, first_choice_children, w_attr, w_child};
+use crate::xml::{NodeId, XmlTree};
 
 const CUSTOM_PROPERTIES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties";
@@ -159,7 +160,7 @@ pub(crate) enum Case {
     Lower,
     /// The first word's first letter.
     FirstCap,
-    /// Every word's first letter.
+    /// Title case, as [`Case::apply`] has it.
     Caps,
 }
 
@@ -184,70 +185,98 @@ impl Case {
             Case::AsIs => text,
             Case::Upper => text.to_uppercase(),
             Case::Lower => text.to_lowercase(),
-            Case::FirstCap | Case::Caps => {
-                let mut out = String::with_capacity(text.len());
-                let (mut words, mut start) = (0, true);
-                for ch in text.chars() {
-                    if ch.is_whitespace() {
-                        start = true;
-                        out.push(ch);
-                        continue;
-                    }
-                    words += usize::from(start);
-                    if start && (self == Case::Caps || words == 1) {
-                        out.extend(ch.to_uppercase());
-                    } else {
-                        out.push(ch);
-                    }
-                    start = false;
-                }
-                out
+            Case::FirstCap => {
+                let (space, rest) = text.split_at(text.len() - text.trim_start().len());
+                let mut chars = rest.chars();
+                let first = chars.next().into_iter().flat_map(char::to_uppercase);
+                space.chars().chain(first).chain(chars).collect()
+            }
+            // Word title-cases an all-capitals value; in any other it does
+            // so only to the words starting in lower case.
+            Case::Caps => {
+                let shouted = all_capitals(&text);
+                text.split_inclusive(char::is_whitespace)
+                    .map(|word| title_case(word, shouted))
+                    .collect()
             }
         }
     }
 
-    /// Whether Word may write `text` otherwise than [`Case::apply`] does: a
-    /// character whose other case is several (`ß`), a word starting with
-    /// punctuation or a digit, for `Caps`, a lower-case letter after
-    /// either inside a word (`well-known`), or, for `Caps` and `FirstCap`,
-    /// a capital they would not write, which Word may lower: one after a
-    /// word's first letter, or for `FirstCap` anywhere in a later word.
+    /// Whether Word may write `text` otherwise than [`Case::apply`] does:
+    /// a character whose other case is several (`ß`), a word starting with
+    /// punctuation or a digit and holding letters, or for `Caps` a word
+    /// [`unmeasured_caps`] names.
     fn uncertain(self, text: &str) -> bool {
-        let several = |ch: char| match self {
-            Case::AsIs => false,
-            Case::Lower => ch.to_lowercase().count() > 1,
-            Case::Upper | Case::FirstCap | Case::Caps => ch.to_uppercase().count() > 1,
-        };
         match self {
             Case::AsIs => false,
-            Case::Upper | Case::Lower => text.chars().any(several),
-            Case::FirstCap | Case::Caps => {
-                let words = if self == Case::Caps { usize::MAX } else { 1 };
-                let unwritten_capital = |(index, word): (usize, &str)| {
-                    let letters = word.chars().skip_while(|ch| !ch.is_alphabetic());
-                    let written = usize::from(self == Case::Caps || index == 0);
-                    letters.skip(written).any(char::is_uppercase)
-                };
-                let odd_word = text.split_whitespace().take(words).any(|word| {
-                    let mut chars = word.chars();
-                    let Some(first) = chars.next() else {
-                        return false;
-                    };
-                    if !first.is_alphabetic() {
-                        return chars.any(char::is_lowercase);
+            Case::Upper => text.chars().any(|ch| ch.to_uppercase().count() > 1),
+            Case::Lower => text.chars().any(|ch| ch.to_lowercase().count() > 1),
+            Case::FirstCap => text.split_whitespace().next().is_some_and(|word| {
+                let mut chars = word.chars();
+                chars.next().is_some_and(|first| {
+                    if first.is_alphabetic() {
+                        first.to_uppercase().count() > 1
+                    } else {
+                        chars.any(char::is_alphabetic)
                     }
-                    let mut previous = first;
-                    several(first)
-                        || self == Case::Caps
-                            && chars.any(|ch| {
-                                let after = std::mem::replace(&mut previous, ch);
-                                !after.is_alphabetic() && ch.is_lowercase()
-                            })
-                });
-                odd_word || text.split_whitespace().enumerate().any(unwritten_capital)
+                })
+            }),
+            Case::Caps => {
+                let shouted = all_capitals(text);
+                text.split_whitespace()
+                    .any(|word| unmeasured_caps(word, shouted))
             }
         }
     }
+}
+
+fn all_capitals(text: &str) -> bool {
+    !text.chars().any(char::is_lowercase)
+}
+
+/// `word` as `Caps` writes it in a value that is all capitals or not.
+fn title_case(word: &str, shouted: bool) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) if first.is_alphabetic() && (shouted || first.is_lowercase()) => first
+            .to_uppercase()
+            .chain(chars.as_str().to_lowercase().chars())
+            .collect(),
+        _ => word.to_string(),
+    }
+}
+
+/// Whether Word was not measured on `Caps` for `word`: it starts with
+/// punctuation or a digit and holds letters, changes length in the other
+/// case, or has a letter `Caps` may or may not capitalise after a hyphen
+/// or the like. Measured are `o'neil` (`O'neil`) and, left as written,
+/// `JEAN-PAUL`.
+fn unmeasured_caps(word: &str, shouted: bool) -> bool {
+    let mut chars = word.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_alphabetic() {
+        return chars.any(char::is_alphabetic);
+    }
+    let rewritten = shouted || first.is_lowercase();
+    if rewritten
+        && (first.to_uppercase().count() > 1
+            || chars.clone().any(|ch| ch.to_lowercase().count() > 1))
+    {
+        return true;
+    }
+    let mut previous = first;
+    chars.any(|ch| {
+        let after = std::mem::replace(&mut previous, ch);
+        let apostrophe = after == '\'' && !shouted;
+        let in_question = if rewritten {
+            ch.is_alphabetic()
+        } else {
+            ch.is_lowercase()
+        };
+        !after.is_alphabetic() && !apostrophe && in_question
+    })
 }
 
 pub(crate) fn roman(mut n: i64) -> String {
@@ -418,6 +447,10 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
         },
         _ => return Instruction::default(),
     };
+    // Word lowering a page number's capitals is unmeasured.
+    if case == Case::Caps && !matches!(kind, FieldKind::Text(_)) {
+        case = Case::FirstCap;
+    }
     if let FieldKind::Text(value) = &kind {
         // The switches above are read as a page number's.
         warnings.clear();
@@ -466,6 +499,129 @@ pub(crate) fn lock_holds(code: &str, story: &str) -> bool {
         Some(FieldKind::Page(_) | FieldKind::NumPages(_))
     );
     !(updated && matches!(story, "header" | "footer"))
+}
+
+/// The property fields Word for Mac's PDF export leaves as saved in the
+/// body, updating them in headers. `KEYWORDS`, and footers and notes, are
+/// unmeasured and show the current property. So do the fields [`Unmeasured`]
+/// names, with a warning.
+const SAVED_IN_BODY: [&str; 4] = ["TITLE", "SUBJECT", "AUTHOR", "DOCPROPERTY"];
+
+/// Whether a PDF shows the saved result of the field of `code` in a `story`
+/// though layout reads its property.
+pub(crate) fn saved_in_body(code: &str, story: &str, properties: &Properties) -> bool {
+    story == "body"
+        && words(code)
+            .and_then(|words| command(&words))
+            .is_some_and(|command| SAVED_IN_BODY.contains(&command.as_str()))
+        && matches!(instruction(code, properties).kind, Some(FieldKind::Text(_)))
+}
+
+/// The subject of a body property field that shows the current property
+/// because Word's result for it was not measured.
+pub(crate) const UNMEASURED_PROPERTY: &str = "unmeasured document property";
+
+/// Which of the body's fields with a saved result Word was not measured on:
+/// one marked `w:dirty`, any in a document with `w:updateFields`, and one
+/// whose saved result is empty.
+#[derive(Debug, Default)]
+pub(crate) struct Unmeasured {
+    update_all: bool,
+    empty: HashSet<NodeId>,
+}
+
+impl Unmeasured {
+    pub(crate) fn read(body: &XmlTree, settings: Option<&XmlTree>) -> Unmeasured {
+        let update_all = settings.is_some_and(|s| {
+            w_child(s, s.root(), "updateFields")
+                .is_some_and(|n| w_attr(s, n, "val").is_none_or(crate::styles::on_off))
+        });
+        let mut empty = HashSet::new();
+        empty_results(body, body.root(), &mut Vec::new(), &mut empty);
+        Unmeasured { update_all, empty }
+    }
+
+    /// Of the field begun by `node` (`w:fldChar` or `w:fldSimple`) in the
+    /// tree read.
+    pub(crate) fn holds(&self, tree: &XmlTree, node: NodeId) -> bool {
+        self.update_all
+            || self.empty.contains(&node)
+            || w_attr(tree, node, "dirty").is_some_and(crate::styles::on_off)
+    }
+}
+
+/// A complex field open in [`empty_results`].
+struct Open {
+    begin: NodeId,
+    separated: bool,
+    shown: bool,
+}
+
+/// Something a result can show: it is in every field whose result is open.
+fn shows_something(open: &mut [Open]) {
+    for field in open.iter_mut().filter(|f| f.separated) {
+        field.shown = true;
+    }
+}
+
+/// Adds to `empty` the fields under `node` whose saved result shows nothing.
+/// A field without a `separate` has no saved result and is not one.
+fn empty_results(tree: &XmlTree, node: NodeId, open: &mut Vec<Open>, empty: &mut HashSet<NodeId>) {
+    for child in first_choice_children(tree, node) {
+        if tree.is(child, M, "t") {
+            shows_something(open);
+        }
+        if tree.ns_uri(child) != Some(W) {
+            empty_results(tree, child, open, empty);
+            continue;
+        }
+        match tree.local_name(child).unwrap_or("") {
+            "del" | "moveFrom" | "pPr" | "rPr" | "instrText" => {}
+            "fldSimple" => {
+                shows_something(open);
+                open.push(Open {
+                    begin: child,
+                    separated: true,
+                    shown: false,
+                });
+                empty_results(tree, child, open, empty);
+                if open.pop().is_some_and(|f| !f.shown) {
+                    empty.insert(child);
+                }
+            }
+            "fldChar" => match w_attr(tree, child, "fldCharType") {
+                Some("begin") => {
+                    shows_something(open);
+                    open.push(Open {
+                        begin: child,
+                        separated: false,
+                        shown: false,
+                    });
+                }
+                Some("separate") => {
+                    if let Some(field) = open.last_mut() {
+                        field.separated = true;
+                    }
+                }
+                Some("end") => {
+                    if let Some(field) = open.pop().filter(|f| f.separated && !f.shown) {
+                        empty.insert(field.begin);
+                    }
+                }
+                _ => {}
+            },
+            "t" => {
+                if !tree.text_content(child).is_empty() {
+                    shows_something(open);
+                }
+            }
+            "tab" | "ptab" | "br" | "cr" | "sym" | "noBreakHyphen" | "softHyphen" | "pgNum"
+            | "drawing" | "pict" | "object" | "footnoteReference" | "endnoteReference" => {
+                shows_something(open)
+            }
+            _ => empty_results(tree, child, open, empty),
+        }
+    }
 }
 
 /// How a PDF shows a field.
@@ -1129,6 +1285,59 @@ mod tests {
         assert_eq!(kind("PAGE \\* FirstCap").case.apply("xiv".into()), "Xiv");
         assert_eq!(kind("PAGE \\* Lower").case.apply("XIV".into()), "xiv");
         assert!(kind("PAGE \\* Upper").warnings.is_empty());
+    }
+
+    /// Word for Mac's PDF export of header property fields.
+    #[test]
+    fn caps_and_first_cap_write_what_word_was_measured_to() {
+        for (value, caps, first) in [
+            ("JOHN SMITH", "John Smith", "JOHN SMITH"),
+            (
+                "ACME Co mcDONALD o'neil JEAN-PAUL",
+                "ACME Co Mcdonald O'neil JEAN-PAUL",
+                "ACME Co mcDONALD o'neil JEAN-PAUL",
+            ),
+            (
+                "iPhone dePAUL jOHN",
+                "Iphone Depaul John",
+                "IPhone dePAUL jOHN",
+            ),
+        ] {
+            for (case, want) in [(Case::Caps, caps), (Case::FirstCap, first)] {
+                assert_eq!(case.apply(value.to_string()), want);
+                assert!(!case.uncertain(value), "{case:?} {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn caps_is_uncertain_where_word_was_not_measured() {
+        for value in [
+            "well-known",
+            "Well-known",
+            "JEAN-PAUL",
+            "O'NEIL",
+            "o\u{2019}neil",
+            "(draft)",
+            "3D",
+            "b2b",
+            "ßa",
+        ] {
+            assert!(Case::Caps.uncertain(value), "{value}");
+        }
+        for value in ["(draft)", "ßa"] {
+            assert!(Case::FirstCap.uncertain(value), "{value}");
+        }
+        for value in ["SMITH, J.", "O'Neil", "McDonald", "2024 Report"] {
+            assert!(!Case::Caps.uncertain(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn caps_on_a_page_number_lowers_nothing() {
+        let read = kind("PAGE \\* ROMAN \\* Caps");
+        assert_eq!(read.case.apply("XIV".into()), "XIV");
+        assert_eq!(kind("PAGE \\* Caps").case.apply("xiv".into()), "Xiv");
     }
 
     #[test]

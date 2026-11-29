@@ -53,7 +53,7 @@ use crate::layout::model::{Model, Piece, StoryId};
 use crate::layout::{
     FIELD_CACHED, FIELD_FORMAT_APPROXIMATED, FIELD_SWITCH_IGNORED, Face, FontSet, LayoutTarget,
     PAGE_NUMBER_PAST_FORMAT, PAGE_ZERO_REFERENCE, PROPERTY_FIELD, STORY_OVERFLOW, Settled,
-    model_of, settle, show_body_properties,
+    UNMEASURED_PROPERTY, model_of, settle, show_body_properties,
 };
 use crate::package::rels::rt;
 use crate::txn::Txn;
@@ -132,7 +132,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         FIELD_CACHED,
-        "a field shows the result saved in the document, not the one Word would compute",
+        "a field shows the result saved in the document, not the one Word would compute, or a body document property field shows the current property where what Word shows is unmeasured",
     ),
     (
         "pdf_decoration_approximated",
@@ -219,6 +219,9 @@ fn message(code: &str, subject: &str) -> &'static str {
         }
         (FIELD_SWITCH_IGNORED, PROPERTY_FIELD) => {
             "a switch of a document property field is ignored"
+        }
+        (FIELD_CACHED, UNMEASURED_PROPERTY) => {
+            "a body document property field that is marked dirty, is in a document that updates its fields on open, or has an empty saved result shows the current property; what Word for Mac shows is unmeasured"
         }
         (FIELD_CACHED, "page field in a note") => {
             "a page field in a note or separator is not computed: the PDF shows the number saved in the document"
@@ -605,13 +608,16 @@ fn info(document: &Document) -> Result<meta::Info> {
 }
 
 /// The families and styles a PDF of `document` draws (body, headers,
-/// footers and notes, with the current document properties and whatever its
-/// page fields and note marks can show), in order of first use, for loading
+/// footers and notes, with the document properties its PDF shows and
+/// whatever its page fields and note marks can show), in order of first use, for loading
 /// only the fonts it needs. Reads only.
 pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>> {
     let txn = Txn::new(document);
     let main = document.package().main_part_name();
-    let (mut model, ..) = model_of(&txn, main, &FontSet::default(), LayoutTarget::Word)?;
+    let target = LayoutTarget::Pdf {
+        allow_unembedded: true,
+    };
+    let (mut model, ..) = model_of(&txn, main, &FontSet::default(), target)?;
     show_body_properties(&mut model);
     let formats = chain::number_formats(&model);
     let mut alphabets = HashMap::new();

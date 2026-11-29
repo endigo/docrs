@@ -31,7 +31,7 @@ it with `DOCRS_UPDATE_SNAPSHOTS=1 cargo test -p docrs --test pdf_warning_docs`.
 | `pdf_text_unsupported` | text that needs more than Latin script (right-to-left, complex scripts, CJK, ruby, combining marks, emoji sequences) may be drawn wrongly |
 | `pdf_layout_feature_ignored` | a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages) is ignored |
 | `pdf_revisions_flattened` | tracked changes and comments are not shown: the PDF shows the text as if every change were accepted |
-| `pdf_field_cached` | a field shows the result saved in the document, not the one Word would compute |
+| `pdf_field_cached` | a field shows the result saved in the document, not the one Word would compute, or a body document property field shows the current property where what Word shows is unmeasured |
 | `pdf_decoration_approximated` | a border style the PDF does not draw is drawn as a single line |
 | `pdf_field_switch_ignored` | a field switch is ignored: a page reference's \p shows the page number, not "above" or "below" |
 | `pdf_field_format_approximated` | a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, or a page number past 780 in letters or 3999 in roman numerals, is shown in arabic digits; a document property is shown without such a format; a page reference or contents number to a page numbered 0 in letters or roman numerals is a space, as Word writes such a page number, but unmeasured for a reference |

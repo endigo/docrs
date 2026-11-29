@@ -1645,6 +1645,10 @@ impl FontBook {
         }
     }
 
+    pub(crate) fn draws_pdf(&self) -> bool {
+        self.target != LayoutTarget::Word
+    }
+
     /// This book laying out for `target`.
     pub(crate) fn with_target(self, target: LayoutTarget) -> FontBook {
         FontBook { target, ..self }

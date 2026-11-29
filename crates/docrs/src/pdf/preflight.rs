@@ -14,8 +14,8 @@ use crate::layout::model::{
     horizontal, linear_text, linearize, on_off, patterned, section_properties, story_references,
 };
 use crate::layout::{
-    FIELD_FORMAT_APPROXIMATED, FieldShown, Properties, field_lock_holds, field_locked,
-    field_properties, field_shown,
+    FIELD_FORMAT_APPROXIMATED, FieldShown, Properties, Unmeasured, field_lock_holds, field_locked,
+    field_properties, field_saved_in_body, field_shown,
 };
 use crate::package::rels::{Relationship, base_uri, rt, source_part_name};
 use crate::txn::Txn;
@@ -87,6 +87,7 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
         related(&txn, main, rt::SETTINGS)?,
     );
     let mut scan = Scan::new(&txn, formatting);
+    scan.unmeasured = Unmeasured::read(tree, related(&txn, main, rt::SETTINGS)?);
     for (slot, rel) in [rt::FOOTNOTES, rt::ENDNOTES].into_iter().enumerate() {
         if let Some(notes) = related(&txn, main, rel)? {
             scan.note_ids[slot] = normal_note_ids(notes);
@@ -195,6 +196,8 @@ struct Field {
     open: bool,
     /// `w:fldLock`: Word keeps its result.
     locked: bool,
+    /// [`Unmeasured`].
+    unmeasured: bool,
     /// A contents: `Some(true)` when it has `\n` (entries without numbers).
     toc: Option<bool>,
 }
@@ -229,6 +232,8 @@ struct Scan<'s, 'd> {
     formatting: Formatting,
     /// The document's, which property fields show.
     properties: Properties,
+    /// Of the body's fields.
+    unmeasured: Unmeasured,
     part: String,
     kind: &'static str,
     /// The current part's relationships by id.
@@ -261,6 +266,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             txn,
             formatting,
             properties: field_properties(txn),
+            unmeasured: Unmeasured::default(),
             part: String::new(),
             kind: "body",
             rels: HashMap::new(),
@@ -551,10 +557,13 @@ impl<'s, 'd> Scan<'s, 'd> {
             "endnoteReference" => self.note_reference(tree, node, 1),
             "fldSimple" => {
                 let instruction = w_attr(tree, node, "instr").unwrap_or("");
-                self.field(instruction, field_locked(tree, node), true)
+                let saved = !self.unmeasured.holds(tree, node);
+                self.field(instruction, field_locked(tree, node), saved, true)
             }
             "fldChar" => {
-                self.field_char(w_attr(tree, node, "fldCharType"), field_locked(tree, node))
+                let unmeasured = self.unmeasured.holds(tree, node);
+                let kind = w_attr(tree, node, "fldCharType");
+                self.field_char(kind, field_locked(tree, node), unmeasured)
             }
             "instrText" => {
                 if let Some(field) = self.fields.last_mut().filter(|f| f.open) {
@@ -772,29 +781,31 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
     }
 
-    fn field_char(&mut self, kind: Option<&str>, locked: bool) {
+    fn field_char(&mut self, kind: Option<&str>, locked: bool, unmeasured: bool) {
         match kind {
             Some("begin") => self.fields.push(Field {
                 instruction: String::new(),
                 open: true,
                 locked,
+                unmeasured,
                 toc: None,
             }),
-            Some("separate") => self.close_instruction(),
+            Some("separate") => self.close_instruction(true),
             Some("end") => {
-                self.close_instruction();
+                self.close_instruction(false);
                 self.fields.pop();
             }
             _ => {}
         }
     }
 
-    fn close_instruction(&mut self) {
+    fn close_instruction(&mut self, separated: bool) {
         if let Some(field) = self.fields.last_mut().filter(|f| f.open) {
             field.open = false;
             let locked = field.locked;
+            let saved = separated && !field.unmeasured;
             let instruction = std::mem::take(&mut field.instruction);
-            self.field(&instruction, locked, false);
+            self.field(&instruction, locked, saved, false);
         }
     }
 
@@ -802,15 +813,18 @@ impl<'s, 'd> Scan<'s, 'd> {
     /// read of them, not what Word would.
     fn close_fields(&mut self) {
         while !self.fields.is_empty() {
-            self.close_instruction();
+            self.close_instruction(false);
             self.fields.pop();
             self.note(FIELD, "field without an end");
         }
     }
 
+    /// `has_saved`: it has a saved result a body property field shows.
     /// `simple`: a `w:fldSimple`, whose result holds no field.
-    fn field(&mut self, instruction: &str, locked: bool, simple: bool) {
+    fn field(&mut self, instruction: &str, locked: bool, has_saved: bool, simple: bool) {
         let locked = locked && field_lock_holds(instruction, self.kind);
+        let saved =
+            locked || has_saved && field_saved_in_body(instruction, self.kind, &self.properties);
         let command = instruction
             .split(|c: char| c.is_whitespace() || c == '\\')
             .find(|token| !token.is_empty())
@@ -837,6 +851,7 @@ impl<'s, 'd> Scan<'s, 'd> {
                 }
             }
             command => match field_shown(instruction, &self.properties) {
+                FieldShown::Property(_) if saved => {}
                 FieldShown::Property(value) => self.scripts(&value),
                 // Layout computes page fields in the body, headers and
                 // footers only; Word keeps a locked one's result.

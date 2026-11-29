@@ -31,7 +31,9 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use super::fields::{Context, FieldSpan, LayoutWarning, NumberFormat, Properties, Values};
+use super::fields::{
+    Context, FieldSpan, LayoutWarning, NumberFormat, Properties, Unmeasured, Values,
+};
 use super::fonts::{Face, FaceSource, FontBook, FontKind};
 use super::variation::Style;
 use crate::authoring::SectionStart;
@@ -703,6 +705,8 @@ pub(super) struct Builder<'a> {
     notes: notes::NoteState<'a>,
     depth: usize,
     properties: Properties,
+    /// Of the body's fields.
+    unmeasured: Unmeasured,
     /// Bytes of property text the fields read so far show.
     property_text: u64,
     /// Rows times grid columns (and one) of the tables built.
@@ -781,6 +785,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         loose: Vec::new(),
         depth: 0,
         properties: super::fields::properties(txn),
+        unmeasured: Unmeasured::read(tree, settings),
         property_text: 0,
         grid_slots: 0,
         max_grid_slots: txn.document().package().limits().max_xml_nodes,

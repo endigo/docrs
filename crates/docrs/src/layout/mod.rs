@@ -62,8 +62,9 @@ use fields::{Context, Values};
 pub(crate) use fields::{
     FIELD_CACHED, FIELD_FORMAT_APPROXIMATED, FIELD_SWITCH_IGNORED, NumberFormat,
     PAGE_NUMBER_PAST_FORMAT, PAGE_ZERO_REFERENCE, PROPERTY as PROPERTY_FIELD, Properties,
-    Shown as FieldShown, lock_holds as field_lock_holds, locked as field_locked,
-    properties as field_properties, shown as field_shown,
+    Shown as FieldShown, UNMEASURED_PROPERTY, Unmeasured, lock_holds as field_lock_holds,
+    locked as field_locked, properties as field_properties, saved_in_body as field_saved_in_body,
+    shown as field_shown,
 };
 use furniture::Pages;
 #[cfg(feature = "pdf")]
@@ -222,7 +223,7 @@ fn first_page_number(model: &model::Model) -> i64 {
         .unwrap_or(1)
 }
 
-/// The body's document property fields with their values, as headers,
+/// The body's document property fields that show their values, as headers,
 /// footers and notes have them from the build; page fields keep their saved
 /// results.
 #[cfg(feature = "pdf")]
