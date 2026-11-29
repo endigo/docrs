@@ -881,13 +881,13 @@ fn note_marks_from_an_extreme_start_are_drawn_short() {
     assert!(texts.contains(&format!("One{marks}")), "{texts}");
 }
 
-/// "Plain line", an upright equation of `equation`, and a `TITLE` field showing
+/// "Plain line", an upright equation of `equation`, and a `KEYWORDS` field showing
 /// `title`, all in Liberation Serif.
 fn equation_and_title(equation: &str, title: &str) -> Document {
     use support::{RawMember, build_zip};
     let math = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
     let body = format!(
-        r#"<w:document {MAIN} {math}><w:body><w:p>{}</w:p><w:p><m:oMath><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>{equation}</m:t></m:r></m:oMath></w:p><w:p><w:fldSimple w:instr=" TITLE ">{}</w:fldSimple></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#,
+        r#"<w:document {MAIN} {math}><w:body><w:p>{}</w:p><w:p><m:oMath><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>{equation}</m:t></m:r></m:oMath></w:p><w:p><w:fldSimple w:instr=" KEYWORDS ">{}</w:fldSimple></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#,
         run("", "", "<w:t>Plain line</w:t>"),
         run("", "", "<w:t>Stored</w:t>"),
     );
@@ -895,7 +895,7 @@ fn equation_and_title(equation: &str, title: &str) -> Document {
         r#"<w:styles {MAIN}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>"#
     );
     let core = format!(
-        r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{title}</dc:title></cp:coreProperties>"#
+        r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><cp:keywords>{title}</cp:keywords></cp:coreProperties>"#
     );
     let types = format!(
         r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="{WML}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="{WML}.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>"#

@@ -170,7 +170,8 @@ merges, rows across pages, repeated headers), inline and anchored pictures
 (JPEG, PNG, GIF, BMP), headers and footers with page numbers from the PDF's
 own pages, footnotes and endnotes, equations (as a line of text), links,
 bookmarks and an outline of the headings, several sections, document property
-fields (`TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS`, `DOCPROPERTY`) and soft and
+fields (`TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS`, `DOCPROPERTY`; in the body
+all but `KEYWORDS` keep their saved results, as Word exports them) and soft and
 no-break hyphens.
 
 A PDF never silently leaves something out:

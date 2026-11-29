@@ -15,7 +15,7 @@ use crate::layout::model::{
 };
 use crate::layout::{
     FIELD_FORMAT_APPROXIMATED, FieldShown, Properties, field_lock_holds, field_locked,
-    field_properties, field_shown,
+    field_properties, field_saved_in_body, field_shown,
 };
 use crate::package::rels::{Relationship, base_uri, rt, source_part_name};
 use crate::txn::Txn;
@@ -551,7 +551,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             "endnoteReference" => self.note_reference(tree, node, 1),
             "fldSimple" => {
                 let instruction = w_attr(tree, node, "instr").unwrap_or("");
-                self.field(instruction, field_locked(tree, node), true)
+                self.field(instruction, field_locked(tree, node), true, true)
             }
             "fldChar" => {
                 self.field_char(w_attr(tree, node, "fldCharType"), field_locked(tree, node))
@@ -780,21 +780,21 @@ impl<'s, 'd> Scan<'s, 'd> {
                 locked,
                 toc: None,
             }),
-            Some("separate") => self.close_instruction(),
+            Some("separate") => self.close_instruction(true),
             Some("end") => {
-                self.close_instruction();
+                self.close_instruction(false);
                 self.fields.pop();
             }
             _ => {}
         }
     }
 
-    fn close_instruction(&mut self) {
+    fn close_instruction(&mut self, has_result: bool) {
         if let Some(field) = self.fields.last_mut().filter(|f| f.open) {
             field.open = false;
             let locked = field.locked;
             let instruction = std::mem::take(&mut field.instruction);
-            self.field(&instruction, locked, false);
+            self.field(&instruction, locked, has_result, false);
         }
     }
 
@@ -802,15 +802,17 @@ impl<'s, 'd> Scan<'s, 'd> {
     /// read of them, not what Word would.
     fn close_fields(&mut self) {
         while !self.fields.is_empty() {
-            self.close_instruction();
+            self.close_instruction(false);
             self.fields.pop();
             self.note(FIELD, "field without an end");
         }
     }
 
     /// `simple`: a `w:fldSimple`, whose result holds no field.
-    fn field(&mut self, instruction: &str, locked: bool, simple: bool) {
+    fn field(&mut self, instruction: &str, locked: bool, has_result: bool, simple: bool) {
         let locked = locked && field_lock_holds(instruction, self.kind);
+        let saved =
+            locked || has_result && field_saved_in_body(instruction, self.kind, &self.properties);
         let command = instruction
             .split(|c: char| c.is_whitespace() || c == '\\')
             .find(|token| !token.is_empty())
@@ -837,6 +839,7 @@ impl<'s, 'd> Scan<'s, 'd> {
                 }
             }
             command => match field_shown(instruction, &self.properties) {
+                FieldShown::Property(_) if saved => {}
                 FieldShown::Property(value) => self.scripts(&value),
                 // Layout computes page fields in the body, headers and
                 // footers only; Word keeps a locked one's result.

@@ -12,7 +12,7 @@ use super::{
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
-    Case, FieldKind, FieldSpan, LayoutWarning, instruction, lock_holds, locked,
+    Case, FieldKind, FieldSpan, LayoutWarning, instruction, lock_holds, locked, saved_in_body,
 };
 use crate::layout::fonts::{Face, FaceSource, FontKind, Resolved};
 use crate::layout::variation::Style;
@@ -169,8 +169,14 @@ impl Builder<'_> {
         index
     }
 
-    fn keeps_result(&self, code: &str, locked: bool) -> bool {
+    fn lock_keeps_result(&self, code: &str, locked: bool) -> bool {
         locked && lock_holds(code, self.story.kind())
+    }
+
+    /// Whether a field with a saved result shows it, not its value.
+    fn keeps_result(&self, code: &str, locked: bool) -> bool {
+        self.lock_keeps_result(code, locked)
+            || self.fonts.draws_pdf() && saved_in_body(code, self.story.kind(), &self.properties)
     }
 
     /// Reads a field's instruction where its result shows: its warning,
@@ -751,7 +757,8 @@ impl Builder<'_> {
                         let live = match field.part {
                             // No result: Word shows the value where the field ends.
                             FieldPart::Code
-                                if !outer_code && !self.keeps_result(&field.code, field.locked) =>
+                                if !outer_code
+                                    && !self.lock_keeps_result(&field.code, field.locked) =>
                             {
                                 self.field_kind(&field.code).map(|kind| {
                                     let pen = self.field_pen(&kind, &rpr, link);

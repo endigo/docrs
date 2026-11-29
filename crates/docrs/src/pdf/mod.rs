@@ -611,7 +611,10 @@ fn info(document: &Document) -> Result<meta::Info> {
 pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>> {
     let txn = Txn::new(document);
     let main = document.package().main_part_name();
-    let (mut model, ..) = model_of(&txn, main, &FontSet::default(), LayoutTarget::Word)?;
+    let target = LayoutTarget::Pdf {
+        allow_unembedded: true,
+    };
+    let (mut model, ..) = model_of(&txn, main, &FontSet::default(), target)?;
     show_body_properties(&mut model);
     let formats = chain::number_formats(&model);
     let mut alphabets = HashMap::new();

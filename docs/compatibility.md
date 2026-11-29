@@ -81,7 +81,8 @@ differently from both.
 | TIFF, EMF, WMF, SVG and other unread pictures | grey box (`pdf_image_unsupported`) |
 | Tracked changes and comments | final text, no comments (`pdf_revisions_flattened`) |
 | `DATE`, `TIME`, `PRINTDATE` | saved value (`pdf_field_cached`) |
-| A document property field with a number or date format (`\#`, `\@`, `\* Roman`, `CardText` …), two case switches, or a case Word may write otherwise | the property without it (`pdf_field_format_approximated`) |
+| A document property field with a number or date format (`\#`, `\@`, `\* Roman`, `CardText` …), two case switches, or a case Word was not measured on (`\* Caps` on `well-known` or an all-capitals `O'NEIL`, a word starting with punctuation or a digit, `ß`) | the property without it, or cased by the measured rule (`pdf_field_format_approximated`) |
+| `TITLE`, `SUBJECT`, `AUTHOR` and `DOCPROPERTY` in the body | saved result, as Word for Mac exports it, without a warning; headers show the current property. Footers, footnotes, endnotes, `KEYWORDS` and a field with no saved result show the current property too, none of them measured. Estimates for a `.docx`'s contents page numbers use the current property in the body |
 | Equations | one line of linear text (`pdf_equation_linearized`) |
 | Page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, mirrored indents, vertical justification, automatic hyphenation | ignored (`pdf_layout_feature_ignored`) |
 | VML pictures and horizontal rules, links on pictures and shapes | refused (`pdf_not_yet_drawn`) |

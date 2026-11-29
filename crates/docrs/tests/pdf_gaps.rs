@@ -312,33 +312,104 @@ fn an_odd_page_section_leaves_a_blank_page_with_its_paper() {
     );
 }
 
-#[test]
-fn property_fields_show_the_document_s_current_properties() {
-    let body = [
-        paragraph(&field("TITLE")),
-        paragraph(&field("AUTHOR")),
-        paragraph(&field("SUBJECT \\* Upper")),
-        paragraph(&field("KEYWORDS")),
-        paragraph(&field("DOCPROPERTY Client")),
-        paragraph(r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#),
-        section(
-            12000,
-            8000,
-            r#"<w:headerReference w:type="default" r:id="head"/>"#,
-        ),
-    ]
-    .concat();
-    let parts = Parts {
-        stories: vec![("head", "header", paragraph(&field("DOCPROPERTY Title")))],
-        footnote: Some(paragraph(&field("DOCPROPERTY &quot;Client&quot;"))),
+/// A one-page section whose header holds `content`.
+fn in_header(content: &str, mut parts: Parts) -> Document {
+    let reference = r#"<w:headerReference w:type="default" r:id="head"/>"#;
+    let body = paragraph("") + &section(12000, 8000, reference);
+    parts.stories = vec![("head", "header", paragraph(content))];
+    document(&body, &parts)
+}
+
+fn named_properties() -> Parts {
+    Parts {
         core: "<dc:title>Plan</dc:title><dc:creator>Jo</dc:creator><dc:subject>roof</dc:subject><cp:keywords>a, b</cp:keywords>".to_string(),
         custom: vec![("Client", "Acme")],
         ..Parts::default()
+    }
+}
+
+const PROPERTY_FIELDS: [&str; 5] = [
+    "TITLE",
+    "AUTHOR",
+    "SUBJECT \\* Upper",
+    "KEYWORDS",
+    "DOCPROPERTY Client",
+];
+
+#[test]
+fn header_and_note_property_fields_show_the_current_properties() {
+    let header = in_header(&PROPERTY_FIELDS.map(field).concat(), named_properties());
+    assert_eq!(pages(&header), ["PlanJoROOFa, bAcme"]);
+    let note =
+        paragraph(r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#) + &section(12000, 8000, "");
+    let parts = Parts {
+        footnote: Some(paragraph(&field("DOCPROPERTY &quot;Client&quot;"))),
+        ..named_properties()
     };
-    let drawn = pages(&document(&body, &parts)).concat();
-    assert!(!drawn.contains("saved"), "{drawn}");
-    assert!(drawn.starts_with("PlanPlanJoROOFa, bAcme1"), "{drawn}");
+    let drawn = pages(&document(&note, &parts)).concat();
     assert!(drawn.ends_with("Acme"), "{drawn}");
+}
+
+/// A field with a fldChar run each side of its saved result, if it has one.
+fn complex_field(instruction: &str, result: Option<&str>) -> String {
+    let mark = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+    let result = result.map_or_else(String::new, |text| mark("separate") + &run(text));
+    format!(
+        "{}<w:r><w:instrText> {instruction} </w:instrText></w:r>{result}{}",
+        mark("begin"),
+        mark("end")
+    )
+}
+
+/// Word for Mac's PDF export updates these in headers, not in the body.
+#[test]
+fn body_property_fields_keep_their_saved_results() {
+    let saved = [
+        field("TITLE"),
+        field("AUTHOR \\* Caps"),
+        field("SUBJECT \\* Upper"),
+        field("DOCPROPERTY Client \\# &quot;0&quot;"),
+        complex_field("DOCPROPERTY Title", Some("saved")),
+    ]
+    .concat();
+    let body = paragraph(&saved) + &section(12000, 8000, "");
+    let saved = document(&body, &named_properties());
+    let drawn = glyphs(&Pdf::parse(&strict(&saved).0).unwrap());
+    let text: String = drawn[0].iter().map(|g| g.text.as_str()).collect();
+    assert_eq!(text, "saved".repeat(5));
+    assert_eq!(strict(&saved).1.warnings, []);
+    // `KEYWORDS`, and a field with no saved result, are unmeasured.
+    let current = field("KEYWORDS") + &complex_field("TITLE", None);
+    let body = paragraph(&current) + &section(12000, 8000, "");
+    assert_eq!(pages(&document(&body, &named_properties())), ["a, bPlan"]);
+}
+
+#[test]
+fn a_property_the_body_does_not_show_is_not_checked_or_measured() {
+    let parts = || Parts {
+        core: "<dc:title>\u{8a08}\u{753b}</dc:title>".to_string(),
+        ..Parts::default()
+    };
+    let body = paragraph(&field("TITLE")) + &section(6000, 8000, "");
+    let saved = document(&body, &parts());
+    assert_eq!(strict(&saved).1.warnings, []);
+    assert_eq!(used_fonts(&saved).unwrap().len(), 1);
+    // Layout's estimate of the .docx, which numbers contents, is unchanged.
+    let estimated: String = expected(&records(&saved, &fonts()))
+        .concat()
+        .iter()
+        .map(|g| g.text.as_str())
+        .collect();
+    assert_eq!(estimated, "\u{8a08}\u{753b}");
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    options.strict = true;
+    let error = render(&in_header(&field("TITLE"), parts()), &options).unwrap_err();
+    assert!(
+        error.message().contains("pdf_text_unsupported"),
+        "{}",
+        error.message()
+    );
 }
 
 #[test]
@@ -487,7 +558,6 @@ fn refused_under_strict(document: &Document) -> bool {
 }
 
 fn with_properties(instruction: &str) -> Document {
-    let body = paragraph(&field(instruction)) + &section(12000, 8000, "");
     let parts = Parts {
         core: "<dc:title>annual plan report</dc:title>".to_string(),
         custom: vec![
@@ -501,7 +571,7 @@ fn with_properties(instruction: &str) -> Document {
         ],
         ..Parts::default()
     };
-    document(&body, &parts)
+    in_header(&field(instruction), parts)
 }
 
 #[test]
@@ -513,6 +583,10 @@ fn a_property_field_takes_its_case_switches() {
         ("DOCPROPERTY Maker \\* Lower", "acme co"),
         ("DOCPROPERTY Kind \\* FirstCap", "Well-known (draft)"),
         ("DOCPROPERTY Greeting \\* Caps", "Hello World"),
+        ("DOCPROPERTY Greeting \\* FirstCap", "Hello World"),
+        ("DOCPROPERTY Shout \\* Caps", "John Smith"),
+        ("DOCPROPERTY Shout \\* FirstCap", "JOHN SMITH"),
+        ("DOCPROPERTY Maker \\* Caps", "ACME Co"),
         ("TITLE \\* MERGEFORMAT", "annual plan report"),
         ("DOCPROPERTY Amount \\* CHARFORMAT", "1234.5"),
     ] {
@@ -533,10 +607,6 @@ fn a_property_field_s_format_it_is_not_written_in_warns() {
         ("DOCPROPERTY Amount \\@ &quot;yyyy&quot;", FORMAT),
         ("TITLE \\* Lower \\* FirstCap", FORMAT),
         ("DOCPROPERTY Kind \\* Caps", FORMAT),
-        ("DOCPROPERTY Maker \\* Caps", FORMAT),
-        ("DOCPROPERTY Shout \\* Caps", FORMAT),
-        ("DOCPROPERTY Shout \\* FirstCap", FORMAT),
-        ("DOCPROPERTY Greeting \\* FirstCap", FORMAT),
         ("DOCPROPERTY Street \\* Upper", FORMAT),
         ("TITLE \\x", "pdf_field_switch_ignored"),
     ] {
@@ -590,11 +660,11 @@ fn used_fonts_lists_every_face_a_pdf_asks_for() {
     };
     let accented = r#"w:hAnsi="MS Mincho""#;
     let body = [
-        paragraph(&complex(&latin("Inter"), "TITLE", "")),
+        paragraph(&complex(&latin("Inter"), "KEYWORDS", "")),
         // The saved result is ASCII; the property takes the other font slot.
         paragraph(&complex(
             accented,
-            "SUBJECT",
+            "KEYWORDS",
             &in_fonts(accented, "<w:t>saved</w:t>"),
         )),
         section(
@@ -610,7 +680,7 @@ fn used_fonts_lists_every_face_a_pdf_asks_for() {
             "footer",
             paragraph(&complex(&latin("Source Sans 3"), "PAGE", "")),
         )],
-        core: "<dc:title>Plan</dc:title><dc:subject>été</dc:subject>".to_string(),
+        core: "<cp:keywords>été</cp:keywords>".to_string(),
         ..Parts::default()
     };
     let document = document(&body, &parts);
@@ -776,8 +846,10 @@ fn a_soft_hyphen_breaks_justified_underlined_and_linked_lines() {
 
 #[test]
 fn a_soft_hyphen_in_a_field_value_breaks_its_line() {
-    let body = paragraph(&field("DOCPROPERTY Long")) + &section(4000, 8000, "");
+    let reference = r#"<w:headerReference w:type="default" r:id="head"/>"#;
+    let body = paragraph("") + &section(4000, 8000, reference);
     let parts = Parts {
+        stories: vec![("head", "header", paragraph(&field("DOCPROPERTY Long")))],
         custom: vec![("Long", "nnnnnnmmmmm&#xAD;oooooo")],
         ..Parts::default()
     };
@@ -792,7 +864,12 @@ fn repeated_property(bytes: usize, references: usize) -> Document {
         custom: vec![("Big", "a".repeat(bytes).leak())],
         ..Parts::default()
     };
-    let body = paragraph(&field("DOCPROPERTY Big").repeat(references)) + &section(12000, 15000, "");
+    let body =
+        paragraph(r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#) + &section(12000, 15000, "");
+    let parts = Parts {
+        footnote: Some(paragraph(&field("DOCPROPERTY Big").repeat(references))),
+        ..parts
+    };
     document(&body, &parts)
 }
 
@@ -817,7 +894,7 @@ fn a_property_longer_than_4096_bytes_keeps_its_saved_result() {
     let (bytes, report) = render(&repeated_property(4_097, 1), &options).unwrap();
     let drawn = glyphs(&Pdf::parse(&bytes).unwrap());
     let text: String = drawn[0].iter().map(|g| g.text.as_str()).collect();
-    assert_eq!(text, "saved");
+    assert!(text.ends_with("saved"), "{text}");
     let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, ["pdf_field_cached"]);
 }
