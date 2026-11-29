@@ -813,9 +813,13 @@ impl Breaker<'_> {
 }
 
 /// Word for Mac 16.115 holds a cell paragraph's last line as tall as its
-/// mark even beside smaller text, the difference below the baseline (the
-/// corpus's cell of inline code alone).
+/// mark even beside smaller text, the difference below the baseline, where
+/// the paragraph has contextual spacing (the corpus's cell of inline code
+/// alone); without it the mark takes no room (measured).
 fn hold_mark(line: &mut Line, para: &Para, metrics: &[Metric]) {
+    if !para.contextual {
+        return;
+    }
     let multiple = match para.line {
         LineSpacing::Exact(_) => return,
         LineSpacing::Multiple(multiple) => multiple,

@@ -263,7 +263,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     .filter(|(rest, _)| !rest.done)
                     .map(|(rest, cell)| rest.height(cell))
                     .fold(0.0, f64::max);
-                content + row.border_bottom
+                // A continued part is at least the row's set height (measured).
+                let set = match row.height {
+                    Some((set, false)) if !first => set + row.border_top + row.border_bottom,
+                    _ => 0.0,
+                };
+                (content + row.border_bottom).max(set)
             } else if row.height.is_some() {
                 self.bottom - self.y
             } else {

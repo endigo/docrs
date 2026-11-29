@@ -383,8 +383,8 @@ fn table_rows_add_their_borders_and_cells_drop_contextual_space_after() {
 }
 
 #[test]
-fn a_cells_last_line_is_as_tall_as_its_paragraph_mark() {
-    let small = "<w:p><w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:t>code</w:t></w:r></w:p>";
+fn a_contextual_cell_s_last_line_is_as_tall_as_its_paragraph_mark() {
+    let small = "<w:p><w:pPr><w:contextualSpacing/></w:pPr><w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:t>code</w:t></w:r></w:p>";
     let cell = format!("<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>{small}</w:tc>");
     let body = format!(
         "<w:tbl><w:tblPr><w:tblW w:w=\"4000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr>{cell}</w:tr></w:tbl>{small}{}",
@@ -396,6 +396,24 @@ fn a_cells_last_line_is_as_tall_as_its_paragraph_mark() {
     // The cell's paragraph, its row end, then two body paragraphs.
     assert!((y(2) - y(0) - arial(11.0)).abs() < 0.01, "{placed:?}");
     assert!((y(3) - y(2) - arial(8.0)).abs() < 0.01, "{placed:?}");
+}
+
+/// `v1-cell-mark` (Word for Mac 16.115): rows of 6 pt text under 11 pt
+/// marks are as tall as the text.
+#[test]
+fn a_cell_without_contextual_spacing_takes_no_room_for_its_mark() {
+    let small = "<w:p><w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:t>code</w:t></w:r></w:p>";
+    let cell = format!("<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>{small}</w:tc>");
+    let row = format!("<w:tr>{cell}</w:tr>");
+    let body = format!(
+        "<w:tbl><w:tblPr><w:tblW w:w=\"4000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid>{row}{row}</w:tbl>"
+    );
+    let placed = estimate(&body, "").placed;
+    let arial = 2355.0 / 2048.0 * 8.0;
+    assert!(
+        (placed[2].y - placed[0].y - arial).abs() < 0.01,
+        "{placed:?}"
+    );
 }
 
 /// The lines of `word` in bold, in a cell `twips` wide with `margin` twips
