@@ -75,7 +75,7 @@ Unsupported operations never report success as a no-op.
 | PDF tables, pictures, footnotes and endnotes, links and outline | `pdf::render` | shipped (beta) | `tests/pdf_tables.rs`, `pdf_images.rs`, `pdf_pictures.rs`, `pdf_notes.rs`, `pdf_links.rs` |
 | PDF fonts: caller-supplied files, embedding and subsetting, aliases, fallbacks, missing-font refusal | `layout::FontSet`, `PdfReport::fonts`, `pdf::used_fonts`, CLI `fonts` | shipped (beta) | `tests/pdf_fonts.rs`, `pdf_chain.rs` |
 | PDF preflight, warning codes, strict mode | `pdf::preflight`, `pdf::WARNING_CODES`, CLI `pdf --preflight`, `--strict` | shipped (beta) | `tests/pdf_preflight.rs`, `pdf_warning_docs.rs` |
-| PDF for Node.js; font sets from bytes or an https manifest | wasm `toPdf`, `pdf` option, `loadFonts`, `loadFontManifest`, `createFontCache`, `usedFonts` | shipped (beta) | native wasm tests, `js/test.mjs` |
+| PDF for Node.js; font sets from bytes or an https manifest | `pdfrs-wasm` `toPdf`, `pdf` option, `loadFonts`, `loadFontManifest`, `createFontCache`, `usedFonts` | shipped (beta) | native wasm tests, `js/test-pdf.mjs` |
 | PDF of constructs not drawn yet (see [compatibility.md](compatibility.md#known-gaps)) | `PdfReport::check` | refuses (typed) | `tests/pdf_preflight.rs` |
 | Rendering other than PDF, .doc, encryption, macros | — | out-of-scope | by design |
-| Network access | — (the Rust crates never fetch; Node's `loadFontManifest` fetches font URLs over https) | out-of-scope (Rust) | by design |
+| Network access | — (the Rust crates never fetch; `pdfrs-wasm`'s `loadFontManifest` fetches font URLs over https) | out-of-scope (Rust) | by design |

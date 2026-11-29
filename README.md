@@ -18,6 +18,7 @@ and (experimental) draw as PDF.
 | Rust library | [`docrs`](crates/docrs/README.md) | `cargo add docrs` (add `--features markdown` for Markdown/HTML to Word) |
 | Command line (`docrs`) | [`docrs-cli`](crates/docrs-cli/README.md) | `cargo install docrs-cli --locked`, or a prebuilt binary from the release page |
 | Node.js / Next.js | [`docrs-wasm`](crates/docrs-wasm/js/README.md) on npm (WebAssembly) | `npm install docrs-wasm` |
+| PDF in Node.js / Next.js (experimental) | [`pdfrs-wasm`](crates/docrs-wasm/js/pdf/README.md) on npm (WebAssembly) | `npm install pdfrs-wasm` |
 
 Rust 1.88 or newer. Node.js 18 or newer.
 
@@ -311,22 +312,24 @@ A PDF is capped at 2,000 pages, 256 MiB and 32 / 256 million decoded pixels
 per picture / document; `--trusted` lifts these, keeping a 4 GiB file cap.
 Output is deterministic for a given build.
 
-In Node, `toPdf` draws a `.docx`, every conversion takes `pdf: true` (the
-`--format pdf` of the package), and `loadFonts`, `loadFontManifest`,
-`createFontCache` and `usedFonts` supply fonts, with `limits: "serverless"`
-budgets: see the [package README](crates/docrs-wasm/js/README.md#pdf-experimental).
+In Node, PDF is the separate package `pdfrs-wasm`: `toPdf` draws a `.docx`,
+every conversion takes `pdf: true` (the `--format pdf` of the command line),
+and `loadFonts`, `loadFontManifest`, `createFontCache` and `usedFonts` supply
+fonts, with `limits: "serverless"` budgets: see its
+[README](crates/docrs-wasm/js/pdf/README.md#pdf-experimental).
 
 ## Node.js and Next.js (WebAssembly)
 
 `crates/docrs-wasm` compiles the Markdown conversion to WebAssembly
-for Node.js: no native binaries, no pandoc, no LibreOffice. Bytes go in and
+for Node.js, as two npm packages: `docrs-wasm` (Word) and, with its `pdf`
+feature, `pdfrs-wasm` (Word and PDF, experimental). No native binaries, no pandoc, no LibreOffice. Bytes go in and
 out as `Uint8Array`; nothing touches the file system.
 
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.129 --locked   # the version Cargo.lock pins; build.sh checks
-crates/docrs-wasm/build.sh --pack     # pkg/ and an npm tarball
-node --test crates/docrs-wasm/js/test.mjs
+crates/docrs-wasm/build.sh --pack     # pkg/, pkg-pdf/ and their tarballs in pack/
+crates/docrs-wasm/test.sh             # tests each installed tarball
 ```
 
 ```ts
@@ -348,10 +351,9 @@ Errors are `Error`s with `code`, `reason`, `refusal` and `limit`;
 inputs before copying them. After a panic (a bug; a
 `WebAssembly.RuntimeError`) the next call runs on a fresh instance. Also
 exported: `fromHtml`, `fromJson` (the editor's `getJSON()`),
-`inspectReference`, `markdownStyles`, `referenceDocument`, `version`, and
-for [PDF](#pdf-export-beta-experimental) `toPdf`, `loadFonts`,
-`loadFontManifest`, `createFontCache`, `usedFonts`. In Next.js, call
-it from a Route Handler on the Node.js runtime and add
+`inspectReference`, `markdownStyles`, `referenceDocument` and `version`.
+For [PDF](#pdf-export-beta-experimental), install `pdfrs-wasm`. In Next.js,
+call it from a Route Handler on the Node.js runtime and add
 `serverExternalPackages: ["docrs-wasm"]` to `next.config.js`; the
 package README has a complete route.
 
