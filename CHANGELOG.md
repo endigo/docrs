@@ -38,7 +38,7 @@ and the [warning codes](docs/pdf-warnings.md).
 * Past 1,000,000 characters of list labels in one document (150,000 items
   numbered "1." are inside it), layout and PDF export fail with
   `resource_limit` `max_label_text`, and conversion leaves contents page
-  numbers to Word.
+  numbers to Word. Trusted budgets (`--trusted`) have no such bound.
 * Paragraphs share one copy of the default paragraph style's id, and a
   `w:numId` or `w:abstractNumId` longer than 255 bytes is not read, so long
   ones no longer cost memory or time for each paragraph or list item.

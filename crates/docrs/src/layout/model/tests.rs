@@ -908,6 +908,8 @@ fn list_label_characters_are_bounded_over_the_document() {
         let error = list(items).err().unwrap();
         assert_eq!(error.reason(), "max_label_text");
         assert!(crate::layout::leaves_toc_to_word(&error));
+        let trusted = limited_list(&Limits::trusted(), &item.repeat(items), &numbering);
+        assert!(trusted.is_ok());
         let limit = error.limit_exceeded().unwrap();
         // Nothing is counted, or kept, past the label that passes it.
         assert_eq!((limit.allowed, limit.observed), (1_000_000, 1_000_200));
@@ -921,8 +923,12 @@ fn serverless_model(body: &str) -> crate::Result<Model> {
 
 /// [`serverless_model`] with these lists, unless empty.
 fn serverless_list(body: &str, numbering: &str) -> crate::Result<Model> {
+    limited_list(&Limits::serverless(), body, numbering)
+}
+
+fn limited_list(limits: &Limits, body: &str, numbering: &str) -> crate::Result<Model> {
     let bytes = Document::new().patch_bytes().unwrap().0;
-    let doc = Document::open_bytes(&bytes, &Limits::serverless()).unwrap();
+    let doc = Document::open_bytes(&bytes, limits).unwrap();
     let mut txn = Txn::new(&doc);
     let main = doc.package().main_part_name().to_string();
     *txn.tree_mut(&main).unwrap() = parse_str(&format!(

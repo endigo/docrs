@@ -728,6 +728,8 @@ pub(super) struct Builder<'a> {
     /// Rows times grid columns (and one) of the tables built.
     grid_slots: u64,
     max_grid_slots: u64,
+    /// `MAX_LABEL_TEXT`, unbounded for trusted input.
+    max_label_text: u64,
     warnings: Vec<LayoutWarning>,
     /// Compatibility mode under 15, or none: before Word 2013.
     legacy: bool,
@@ -804,6 +806,11 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         label_text: 0,
         grid_slots: 0,
         max_grid_slots: txn.document().package().limits().max_xml_nodes,
+        max_label_text: if *txn.document().package().limits() == crate::Limits::trusted() {
+            u64::MAX
+        } else {
+            MAX_LABEL_TEXT
+        },
         warnings: Vec::new(),
         legacy: settings
             .and_then(crate::wml::compatibility_mode)
@@ -919,10 +926,10 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             builder.property_text,
         ));
     }
-    if builder.label_text > MAX_LABEL_TEXT {
+    if builder.label_text > builder.max_label_text {
         return Err(Error::work_bound(
             "max_label_text",
-            MAX_LABEL_TEXT,
+            builder.max_label_text,
             builder.label_text,
         ));
     }

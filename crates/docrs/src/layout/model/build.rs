@@ -8,8 +8,8 @@ use super::props::{BODY_TEXT, FontRef, RPr, length, number, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
-    MAX_LABEL_TEXT, MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace,
-    SOFT_HYPHEN, StoryId, TabStop,
+    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN, StoryId,
+    TabStop,
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
@@ -295,10 +295,10 @@ impl Builder<'_> {
     /// Counts a list label's characters before its pieces are made; past
     /// the bound they are not and the build fails.
     fn charge_label(&mut self, text: &str) -> bool {
-        if self.label_text <= MAX_LABEL_TEXT {
+        if self.label_text <= self.max_label_text {
             self.label_text += text.chars().count() as u64;
         }
-        self.label_text <= MAX_LABEL_TEXT
+        self.label_text <= self.max_label_text
     }
 
     /// `w:hyperlink`'s target: its relationship's, with its bookmark as the
