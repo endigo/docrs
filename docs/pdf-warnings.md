@@ -29,7 +29,7 @@ it with `DOCRS_UPDATE_SNAPSHOTS=1 cargo test -p docrs --test pdf_warning_docs`.
 | `pdf_image_profile_ignored` | an image's embedded colour profile is ignored: its colours are drawn as plain RGB, grey or CMYK |
 | `pdf_image_animated` | an animated image is drawn as its first frame |
 | `pdf_text_unsupported` | text that needs more than Latin script (right-to-left, complex scripts, CJK, ruby, combining marks, emoji sequences) may be drawn wrongly |
-| `pdf_layout_feature_ignored` | a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages) is ignored; or a note separator or note going on is placed in a way Word was not measured on (see [compatibility](compatibility.md#pdf-export-against-word-for-mac)) |
+| `pdf_layout_feature_ignored` | a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on) is ignored |
 | `pdf_revisions_flattened` | tracked changes and comments are not shown: the PDF shows the text as if every change were accepted |
 | `pdf_field_cached` | a field shows the result saved in the document, not the one Word would compute, or a body document property field shows the current property where what Word shows is unmeasured |
 | `pdf_decoration_approximated` | a border style the PDF does not draw is drawn as a single line |
