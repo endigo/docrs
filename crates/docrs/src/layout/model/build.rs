@@ -94,15 +94,16 @@ impl LiveField {
     }
 }
 
-/// A run's size and drawn baseline shift under `w:vertAlign` in `face`.
-fn script(size: f64, vert: Option<VertAlign>, face: &Face) -> (f64, f64) {
+/// A run's size and drawn baseline shift under `w:vertAlign`, for the family
+/// the document asks for and the face that measures it.
+fn script(size: f64, vert: Option<VertAlign>, family: &str, face: &Face) -> (f64, f64) {
     let superscript = match vert.unwrap_or_default() {
         VertAlign::Baseline => return (size, 0.0),
         VertAlign::Superscript => true,
         VertAlign::Subscript => false,
     };
     let small = half(face.script_size(superscript) * size);
-    let shift = arial_shift(size, superscript, face)
+    let shift = arial_shift(size, superscript, family)
         .unwrap_or_else(|| os2_shift(size, small, superscript, face));
     (small, if superscript { shift } else { -shift })
 }
@@ -149,9 +150,9 @@ const ARIAL_SHIFTS: [[f64; 2]; 37] = [
     [8.4, 1.92],
 ];
 
-fn arial_shift(size: f64, superscript: bool, face: &Face) -> Option<f64> {
+fn arial_shift(size: f64, superscript: bool, family: &str) -> Option<f64> {
     let step = (size - 8.0) * 2.0;
-    let listed = face.family.eq_ignore_ascii_case("Arial") && step >= 0.0 && step.fract() == 0.0;
+    let listed = family.eq_ignore_ascii_case("Arial") && step >= 0.0 && step.fract() == 0.0;
     let shifts = ARIAL_SHIFTS.get(step as usize).filter(|_| listed)?;
     Some(shifts[usize::from(!superscript)])
 }
@@ -193,7 +194,9 @@ impl Builder<'_> {
     }
 
     pub(super) fn look(&mut self, rpr: &RPr, measurer: &Measurer, link: Option<u32>) -> u32 {
-        let (_, shift) = script(rpr.size.unwrap_or(DEFAULT_SIZE), rpr.vert, &measurer.ascii);
+        let family = &self.faces[measurer.faces[0] as usize].family;
+        let size = rpr.size.unwrap_or(DEFAULT_SIZE);
+        let (_, shift) = script(size, rpr.vert, family, &measurer.ascii);
         let on = |toggle: Option<bool>| toggle.unwrap_or(false);
         let look = Appearance {
             metric: measurer.metric,
@@ -504,7 +507,7 @@ impl Builder<'_> {
     fn measurer_of(&mut self, rpr: &RPr, style: Style, faces: [(String, Resolved); 2]) -> Measurer {
         let size = rpr.size.unwrap_or(DEFAULT_SIZE);
         let [(ascii, face), (hansi, face_hansi)] = faces;
-        let (small, _) = script(size, rpr.vert, &face.face);
+        let (small, _) = script(size, rpr.vert, &ascii, &face.face);
         let (height, ascent) = face.face.line_box();
         let metric = self.metric(height * size, ascent * size);
         let faces = [
@@ -1317,7 +1320,7 @@ mod tests {
         let face = Face::with_script_metrics(WORD[0].0, WORD[0].1);
         let shifts = |size: f64| {
             [VertAlign::Superscript, VertAlign::Subscript]
-                .map(|vert| script(size, Some(vert), &face).1)
+                .map(|vert| script(size, Some(vert), "arial", &face).1)
         };
         let mut sizes = 0;
         for entry in ARIAL.split_whitespace() {
@@ -1328,12 +1331,11 @@ mod tests {
             sizes += 1;
         }
         assert_eq!(sizes, 37);
-        // Outside the table, Arial is shifted by its metrics, as any face.
-        let other = Face::with_script_metrics("Other", WORD[0].1);
+        // Outside the table, Arial is shifted by its metrics, as any family.
         for size in [7.5, 10.25, 26.5] {
             for vert in [VertAlign::Superscript, VertAlign::Subscript] {
-                let by_metrics = script(size, Some(vert), &other);
-                assert_eq!(script(size, Some(vert), &face), by_metrics, "{size}");
+                let by_metrics = script(size, Some(vert), "Other", &face);
+                assert_eq!(script(size, Some(vert), "Arial", &face), by_metrics, "{size}");
             }
         }
     }
@@ -1349,7 +1351,7 @@ mod tests {
                 ];
                 for (vert, word) in measured {
                     let Some(word) = word else { continue };
-                    let off = (script(size, Some(vert), &face).1 - word).abs();
+                    let off = (script(size, Some(vert), font, &face).1 - word).abs();
                     let expected = if HALF_A_POINT_OFF.contains(&(font, size, vert)) {
                         0.3..0.6
                     } else {

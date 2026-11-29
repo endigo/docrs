@@ -841,6 +841,25 @@ fn script_sizes(group: &[(String, Appearance, Option<Link>)], size: u32) -> Vec<
         .collect()
 }
 
+#[test]
+fn arial_s_script_table_follows_the_family_the_document_asks_for() {
+    let sup = run("<w:vertAlign w:val=\"superscript\"/>", "sup");
+    let shift = |family: &str, fonts: &FontSet| {
+        let bytes = package_in(family, &para("", &sup), "");
+        look(&runs_with(&bytes, fonts), "sup").rise
+    };
+    let liberation = repo_root().join("tests/fixtures/fonts/liberation/LiberationSans-Regular.ttf");
+    let mut aliased = FontSet::builder();
+    aliased.add(std::fs::read(liberation).unwrap()).unwrap();
+    aliased.metric_aliases().alias("Helvetica", "Arial");
+    let aliased = aliased.build();
+
+    // Word's table at 11 pt; Liberation Sans's own metrics give 4.
+    assert_eq!(shift("Arial", &aliased), 4.56);
+    assert_eq!(shift("Liberation Sans", &aliased), 4.0);
+    assert_eq!(shift("Helvetica", &aliased), 4.0);
+}
+
 /// Word 16.115.2's superscript rise and subscript drop at each of
 /// `SCRIPT_SIZES`. Georgia is left out: the bundled metrics lack its offsets.
 const WORD_SHIFTS: [(&str, [(f64, f64); 6]); 3] = [
