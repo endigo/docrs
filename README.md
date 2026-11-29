@@ -182,7 +182,8 @@ docrs draws a `.docx`, or the document a conversion produces, as a PDF with
 its own engine: no Word and no LibreOffice. The page estimates that number
 the table of contents also place the PDF's lines, so the two agree.
 **Experimental**: the API, the options and the output are exempt from
-semantic versioning until the beta ends. How close it comes to Word, and
+semantic versioning until the beta ends. It covers English (Latin) text in
+v1. How close it comes to Word, and
 what it lacks, is in
 [docs/compatibility.md](docs/compatibility.md#pdf-export-against-word-for-mac).
 

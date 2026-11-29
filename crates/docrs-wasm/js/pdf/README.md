@@ -115,7 +115,8 @@ its content (a tenant id and a content hash, for example).
 
 A beta: the options, the report and the output may change in any release.
 docrs draws the PDF with its own engine (no Word, no LibreOffice), placing
-lines where the estimates that number the contents put them. How close that
+lines where the estimates that number the contents put them. It covers
+English (Latin) text in v1. How close that
 is to Word, and what is missing, is in
 [compatibility](https://github.com/endigo/docrs/blob/main/docs/compatibility.md#pdf-export-against-word-for-mac).
 

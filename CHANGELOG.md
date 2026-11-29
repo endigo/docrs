@@ -19,7 +19,7 @@ deferred](docs/compatibility.md#pdf-export-against-word-for-mac) and the
   document property fields, sections, footnotes and endnotes, equations (as
   a line of text), links and an outline. English (Latin) text only in v1.
 * **Against Word for Mac 16.115.2** on 93 documents (measured 2026-11-30 at
-  `pdf/engine` `c028a35`, with Word's Symbol and Wingdings fonts supplied):
+  `pdf/engine` `ba6e848`, with Word's Symbol and Wingdings fonts supplied):
   all 93 render and have Word's page count, 5,065 of Word's 5,251 lines are
   on Word's page, 4,892 with the same break, and 83 documents have no
   matched baseline over 0.5 pt off. `strict` passes 69 and refuses 24, by
@@ -65,6 +65,7 @@ deferred](docs/compatibility.md#pdf-export-against-word-for-mac) and the
 - A Compatibility Mode table in a package with no table style is no longer drawn a cell margin left of Word.
 - Below compatibility mode 15, a header or footer ends before a line with a picture reaching past half the page, as in Word, which can change a `.docx`'s contents page numbers. Word's layout needs no warning there; a picture that far down in a header or footer table is reported.
 - Below compatibility mode 15, a space after a picture wider than its line starts the next line, as in Word, which can add a line and change a `.docx`'s contents page numbers. A picture or a tab that does not fit after a line's leading spaces starts the next line too, leaving the spaces a line of their own.
+- A nested table of set width in a cell with side margins, or with a cell to its right, keeps its width, as in Word for Mac, instead of giving up the cell's margin and borders from its last column; converter output, which writes nested tables as wide as their cells, breaks its lines as Word does (one probe with 5.65 pt margins: 278 of 278 lines on Word's page, 3 pages where we drew 4). A row split inside a nested table continues on the next page below the nested cell's top margin as well as the outer one's.
 
 #### Bounds on what a small document can make layout do
 

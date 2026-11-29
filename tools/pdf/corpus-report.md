@@ -4,7 +4,7 @@ The 93 cases of the `pr-proof` branch's `corpus/` (84 conversions of `tools/pdf/
 
 ## How it was run
 
-- Last run 2026-11-30 on `pdf/engine` at `c028a35` (after #125): the figures below, unchanged since #121.
+- Last run 2026-11-30 on `pdf/engine` at `ba6e848` (after #127), with this branch's nested-table change (no corpus document has a nested table): the figures below, unchanged since #121.
 - Fonts, given with `--font-dir`: macOS's Arial, Times New Roman, Georgia, Courier New and Helvetica (the copies Word for Mac uses when both it and macOS have one); Word's Aptos, Calibri, Cambria, Consolas, Garamond, MS Gothic, Symbol and Wingdings; `tests/fixtures/fonts/inter`. Word's own `times.ttf` has no line gap, unlike macOS's, so supplying it moves Times lines (up to 50 pt in `pdf-memo-times-new-roman`).
 - With macOS's Symbol and Wingdings in place of Word's, 50 documents instead of 83 have no matched baseline over 0.5 pt off (a run in #87's review).
 - `pdflines.swift` on our PDF, then `linecompare.py` against `word.lines.json`; `rasterdiff.swift` per page.
@@ -15,7 +15,7 @@ The figures assume Word's own Symbol and Wingdings are supplied.
 ## Rendering
 
 - Permissive: all 93 exit 0. No `pdf_not_yet_drawn`.
-- `--strict`: 69 exit 0, 24 exit 3: 21 `pdf_equation_linearized` (the `showcase-md` cases) and 4 `pdf_text_unsupported` (the `rtl-arabic` cases, one in both).
+- `--strict`: 69 exit 0, 24 exit 3: 21 `pdf_equation_linearized` (the `showcase-md` cases) and 4 `pdf_text_unsupported` (the `rtl-arabic` cases, one in both); one equation case is also refused for `pdf_layout_feature_ignored`.
 - Without Helvetica supplied, the 4 `sans-teal` cases are refused with `pdf_font_program_missing`.
 
 ## Agreement
@@ -52,7 +52,7 @@ Outside these, `memo-md`, `nested-json` and PDF-fixture cases have every matched
 | -- | -- | -- | -- | -- |
 | 1 | Equations are one line of text | 21 `showcase-md` | most of their unmatched lines; rasterdiff max about 0.8 | the beta's approximation |
 | 2 | Right-to-left and Arabic text | 4 `rtl-arabic` | lines and left edges differ throughout | English only in v1 |
-| 3 | A line break in compatibility mode 11 differs: "sits" after a 432 pt picture fits the line here, Word moves it on | 1 (`compat-word2003-legacy.showcase-md`) | the lines after it, 2.6 pt | one line in one document: the mode and five legacy flags differ from `compat-word2007`, which agrees; `strict` refuses it (`pdf_layout_feature_ignored`, balanced single and double byte widths) |
+| 3 | A line break in compatibility mode 11 differs: "sits" after a 432 pt picture fits the line here, Word moves it on | 1 (`compat-word2003-legacy.showcase-md`) | the lines after it, 2.6 pt | one line in one document: the mode and five legacy flags differ from `compat-word2007`, which agrees; `strict` refuses it (`pdf_layout_feature_ignored`, spacing beside a picture under balanced byte widths) |
 | 4 | PDFKit shows a hairline where two rows' fills abut inside a filled vertically merged cell (Word's PDF shows none) | seen in `builtin-table-style-only.nested-json` | cosmetic, antialiasing | the fills abut exactly |
 
 Unmeasured: whether small text under a larger paragraph mark holds the mark's height outside table cells. No body or footnote paragraph of the corpus has one, and its one-paragraph headers that do end too far above the body to show it. `builtin-table-style-only.showcase-md`'s same-break count is lower than its lines: PDFKit reads four rows of the narrow table cell by cell where it reads Word's as one line.
@@ -85,7 +85,7 @@ Notes: all-capitals formatting extracts as written ("Table of Contents"; Word's 
 | compat-word2003-legacy.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 0.31 | 0.07 | 0.05/0.08 |
 | compat-word2003-legacy.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.26 | 0.00 | 0.08/0.14 |
 | compat-word2003-legacy.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 0.28 | 0.12 | 0.10/0.16 |
-| compat-word2003-legacy.showcase-md | 0 | 3 | equation_linearized | 6/6 | 97/105 | 92/105 | 2.64 | 0.00 | 0.15/0.81 |
+| compat-word2003-legacy.showcase-md | 0 | 3 | equation_linearized, layout_feature_ignored | 6/6 | 97/105 | 92/105 | 2.64 | 0.00 | 0.15/0.81 |
 | compat-word2007.core-html | 0 | 0 |  | 2/2 | 28/28 | 28/28 | 0.31 | 0.07 | 0.04/0.06 |
 | compat-word2007.memo-md | 0 | 0 |  | 2/2 | 15/15 | 15/15 | 0.26 | 0.00 | 0.05/0.08 |
 | compat-word2007.nested-json | 0 | 0 |  | 2/2 | 69/69 | 69/69 | 0.28 | 0.12 | 0.09/0.16 |

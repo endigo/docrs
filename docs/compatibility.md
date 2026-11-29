@@ -47,7 +47,7 @@ The corpus is 93 documents: 21 reference templates × 4 inputs (two Markdown,
 editor HTML, TipTap JSON) and 9 PDF fixtures. Each was rendered from its
 `.docx` with `docrs pdf` and compared line by line with the PDF Word for Mac
 16.115.2 saves of the same file. Measured 2026-11-30 on `pdf/engine` at
-`c028a35`.
+`ba6e848`.
 
 | Measure | Result |
 | -- | -- |
@@ -91,6 +91,7 @@ probe documents, one variable at a time, and is drawn without a warning.
 | A page break inside a row with a set height | the row splits, its part closes at the page's bottom and a continued part keeps the set height; a set height that does not fit moves the row |
 | A row at a page's foot | it splits only where every cell with a line left places one, else moves whole; one at the top of a page splits all the same. Every cell takes the row's widest top and bottom margins; each line kept needs that bottom margin below it, a paragraph's last line its space after too, and widow control applies in mode 15 only. A merge going on below the row keeps no line ending below what the other cells keep; a nested table's lines need their own cell's bottom margin too |
 | A nested table broken between its rows, or below header rows of its own | broken there without repeating its header rows |
+| A nested table of set width in a cell with side margins, or with a cell to its right | kept at its width, reaching past the cell's text by the margin and borders (a fixed width equal to its cell's, in a row's first and last cells with 5.65 pt side margins: 278 of 278 lines on Word's page, with Word's break); a row split inside it continues on the next page below the nested cell's top margin as well as the outer one's |
 | Two double table borders of one width | open into each other, each cell with its own inner box |
 | Footnotes and endnotes | the separator rule's position (within 0.6 pt) and thickness (all 42 memo and showcase corpus PDFs); separator spacing where the settings list the separators and in mode 15; continuation separators; a long note at a section's end finished on pages of its own |
 | Fonts claiming a Japanese, Chinese or Korean code page | 1.3 times the `hhea` ascender plus descender, without the line gap: 26 families at 11 and 20 pt, within 0.25 pt (MS Gothic, Arial Unicode MS and Brush Script MT among them), and fonts with no `OS/2` table that have Han, kana or Hangul glyphs (AppleGothic, AppleMyungjo) |
@@ -154,8 +155,9 @@ finds it before drawing; "found by layout" means only a render reports it.
 | `pdf_symbol_substituted` | a Symbol, Wingdings or other symbol drawn as what it stands for in another font, or as a box (found when drawing) | approximated |
 | `pdf_font_not_embedded` | with `--allow-unembedded`, a font referenced by name only (found when drawing) | approximated |
 
-`pdf_layout_feature_ignored` subjects that only a render finds, each a case
-Word was not measured on or a layout feature not followed:
+`pdf_layout_feature_ignored` subjects for cases Word was not measured on or a
+layout feature not followed. Layout finds them, so only a render reports them,
+except the last two, which `preflight` finds:
 
 | Subject | Construct | Drawn |
 | -- | -- | -- |
@@ -165,17 +167,18 @@ Word was not measured on or a layout feature not followed:
 | text below an exact-height row | a line of text whose baseline is below a row of exact height, which Word clips (empty lines and descenders past the row do not warn) | drawn past the row, over what follows or past the bottom margin |
 | a set row height past the bottom margin | a continued row part whose set height the bottom margin cuts | ended at the margin |
 | title page or vertical alignment of a section starting mid-page | a section that starts on a page another opened, with its own title page header or footer, or a vertical alignment | by the section rules |
-| note separator placement | note separator spacing and placement Word was not measured on: below mode 15 where the settings list the separators; where they do not, spacing set on the endnote or continuation separator's own paragraph (zero included), on the footnote separator below mode 15, or inherited by the endnote separator; in mode 15, a footnote separator with spacing of its own whose line is not single, or with a note going on, or a note split where widow control would not break it; a full-width continuation separator in an indented paragraph; one page of a note going on into the next section where no blank page takes it; a continuation notice, or a split note with paragraph spacing, below mode 15; in mode 15, an endnote paragraph on a page with footnotes; below mode 15, a note going on where the separator's line alone would leave room for more of it, a line with listed separators whose space after would not fit above the footnotes, body text under a note going on from the page before with unlisted separators (Word can fit one more line), and endnotes going on to another page with unlisted separators (no continuation separator), starting the page with a new note or a continuation notice | the nearest measured case |
+| a note separator's spacing, an indented continuation separator, an endnote continuation separator, an endnote continuation notice, an endnote above footnotes, space after above footnotes, body text above a note going on, a continuation notice's room, a split note's paragraph spacing, widow control in a split note | note separator spacing and placement Word was not measured on: below mode 15 where the settings list the separators; where they do not, spacing set on the endnote or continuation separator's own paragraph (zero included), on the footnote separator below mode 15, or inherited by the endnote separator; in mode 15, a footnote separator with spacing of its own whose line is not single, or with a note going on, or a note split where widow control would not break it; a full-width continuation separator in an indented paragraph; one page of a note going on into the next section where no blank page takes it; a continuation notice, or a split note with paragraph spacing, below mode 15; in mode 15, an endnote paragraph on a page with footnotes; below mode 15, a note going on where the separator's line alone would leave room for more of it, a line with listed separators whose space after would not fit above the footnotes, body text under a note going on from the page before with unlisted separators (Word can fit one more line), and endnotes going on to another page with unlisted separators (no continuation separator), starting the page with a new note or a continuation notice | the nearest measured case |
 | East Asian line height | a font with an `OS/2` table and Han, kana or Hangul glyphs that claims no East Asian code page (the ordinary line); PingFang, and fonts with CFF outlines and such glyphs (the taller line where the rule gives it) | as given |
 | picture position in a table cell | a picture anchored in a cell other than by an offset from its column or character and from its paragraph or line | placed as in the body |
-| balanced single and double byte widths | a paragraph with an inline picture and text in a document with `w:balanceSingleByteDoubleByteWidth`: with the six other Word 2003 East Asian settings (`w:spaceForUL`, `w:doNotLeaveBackslashAlone`, `w:ulTrailSpace`, `w:doNotExpandShiftReturn`, `w:adjustLineHeightInTable`, `w:useFELayout`) Word leaves 0.15 em more after the picture; with this setting alone, or those six without it, it does not. Warned whatever the other settings | without that space, so a line can break later than in Word |
+| spacing beside a picture under balanced byte widths | a paragraph with an inline picture and text in a document with `w:balanceSingleByteDoubleByteWidth`: with the six other Word 2003 East Asian settings (`w:spaceForUL`, `w:doNotLeaveBackslashAlone`, `w:ulTrailSpace`, `w:doNotExpandShiftReturn`, `w:adjustLineHeightInTable`, `w:useFELayout`) Word leaves 0.15 em more after the picture; with this setting alone, or those six without it, it does not. Warned whatever the other settings | without that space, so a line can break later than in Word |
 
 ### Deferred without a warning
 
-These are drawn with no warning, so `strict` accepts them. Each is known to
-differ from Word by a sub-point distance, or is unmeasured where a warning
-would refuse ordinary documents for something that moves no line or page
-break.
+These are drawn with no warning, so `strict` accepts them. Most differ from
+Word by a sub-point distance or are unmeasured drawing details that move no
+line. The nested-table rows and the two non-Latin rows are larger or can move
+a line; they are listed here because a warning would refuse ordinary
+documents.
 
 | Construct | Difference |
 | -- | -- |
@@ -188,7 +191,7 @@ break.
 | Pictures: stacking and cutting | the order of header and body pictures, a behind-text picture under shading, pictures in footnotes and in vertically aligned sections, and how a picture larger than its page is cut, unmeasured |
 | Table border joins | a single border of 1.625 to 2.125 pt against a double of 0.5 pt; joins of double borders of one width beyond a one-row table; a double border closing a page; the borders where a nested table breaks between its rows (no closing or opening border is drawn at the cut, the page ending and starting with the inside line even where the top or bottom border differs): unmeasured, drawn by the measured rules |
 | A nested table after a paragraph of its own paragraphs' style in a cell, that style spaced and its table style formatting the first column (the banded template) | the nested table starts 2–4 pt lower than in Word and the text after it 2 pt higher, every line on Word's page |
-| A nested table in a cell with side margins, or with a cell to its right | unmeasured: no wider than its cell; an automatic width shrinks, another's last column gives up what borders push past the cell (a fixed one as wide as a cell with default margins matches Word) |
+| A nested table of automatic width in a cell with side margins, or with a cell to its right | unmeasured: shrunk to fit inside the cell's margins and borders. If Word does not shrink it there, its columns are narrower than Word's by up to the cell's left margin and the borders, about 6 pt, so a line can break earlier and the rows below sit a line lower. The converters write set widths, drawn as Word draws them |
 | Greek and Cyrillic text in fonts other than Arial and Times New Roman | drawn when the font has it; line breaks unmeasured |
 | Other non-Latin text | v1 is English (Latin) only: scripts that need shaping are reported (`pdf_text_unsupported`); others a font covers are drawn unmeasured |
 | PDF/A, tagged (accessible) PDF, encryption | not written |
