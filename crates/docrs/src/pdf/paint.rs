@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::chain::{Chain, Draw};
 use super::decorate::{self, Span};
 use super::font::{FaceRef, FontResources, PdfFont};
-use super::picture::{Pictures, Spot, inline_rect};
+use super::picture::{Pictures, Rect, Spot, clip_to, inline_rect};
 use super::places::{Painted, Places};
 use super::table::Cap;
 use super::writer::{Ref, Writer, write_hex, write_name, write_number};
@@ -216,19 +216,32 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
     }
 
     /// The line's inline objects at their origins, `left` from the page's
-    /// left edge.
+    /// left edge, shown only within `clip`'s top and height.
     fn objects(
         &mut self,
         pieces: &[Piece],
         origins: &[f64],
         left: f64,
         baseline: f64,
+        clip: Option<(f64, f64)>,
     ) -> Result<()> {
         let height = self.page_height()?;
+        let width = self.page_width()?;
         for (piece, x) in pieces.iter().zip(origins) {
             if let Piece::Object { object, .. } = piece {
                 let object = &self.model.objects[*object as usize];
                 let rect = inline_rect(object, left + x, baseline);
+                let clipped = clip.filter(|(_, tall)| rect.height > *tall);
+                if let Some((top, tall)) = clipped {
+                    let band = Rect {
+                        x: 0.0,
+                        y: top,
+                        width,
+                        height: tall,
+                    };
+                    self.content.extend_from_slice(b"q\n");
+                    clip_to(&mut self.content, band, height)?;
+                }
                 self.pictures.draw(
                     &mut self.writer,
                     self.txn,
@@ -237,6 +250,9 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     height,
                     &mut self.content,
                 )?;
+                if clipped.is_some() {
+                    self.content.extend_from_slice(b"Q\n");
+                }
             }
         }
         Ok(())
@@ -271,6 +287,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 .map_or(line.start + line.width, |x| *x);
             let spot = Spot {
                 page: self.geometry(&page),
+                column: at.x,
                 odd: page.odd,
                 para_top,
                 line_top: at.y,
@@ -773,7 +790,9 @@ impl Sink for Painter<'_, '_, '_, '_> {
         self.check_drawn()?;
         let (origins, _) = line.origins(para);
         self.separators(at, para, line, &origins)?;
-        self.objects(line_pieces(para, line), &origins, at.x, baseline)?;
+        // Word for Mac clips a picture to a line of exact height (measured).
+        let clip = matches!(para.line, LineSpacing::Exact(_)).then_some((at.y, line.height));
+        self.objects(line_pieces(para, line), &origins, at.x, baseline, clip)?;
         self.anchors(at, para, line, &origins)?;
         self.check_drawn()
     }

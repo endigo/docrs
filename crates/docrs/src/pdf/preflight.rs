@@ -912,6 +912,9 @@ impl<'s, 'd> Scan<'s, 'd> {
             self.link(&target, OBJECT_LINK);
         }
         let wraps = ["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"];
+        if !self.tables.is_empty() && placed_by_the_cell(tree, node) {
+            self.note(LAYOUT, "picture position in a table cell");
+        }
         if wraps
             .iter()
             .any(|wrap| tree.first_child_named(node, WP, wrap).is_some())
@@ -1121,6 +1124,24 @@ fn columns(tree: &XmlTree, cols: NodeId) -> usize {
         .filter(|&c| tree.is(c, W, "col"))
         .count();
     declared.max(listed)
+}
+
+/// Whether an anchored object in a table cell is placed otherwise than
+/// Word was measured on: by an offset from its column, or its character,
+/// and from its paragraph or line.
+fn placed_by_the_cell(tree: &XmlTree, anchor: NodeId) -> bool {
+    let other = |name: &str, measured: [&str; 2]| {
+        tree.first_child_named(anchor, WP, name)
+            .is_some_and(|position| {
+                !tree
+                    .attr(position, None, "relativeFrom")
+                    .is_some_and(|from| measured.contains(&from))
+                    || tree.first_child_named(position, WP, "align").is_some()
+            })
+    };
+    tree.is(anchor, WP, "anchor")
+        && (other("positionH", ["column", "character"])
+            || other("positionV", ["paragraph", "line"]))
 }
 
 pub(super) fn unsupported_image(content_type: &str, part: &str) -> Option<&'static str> {

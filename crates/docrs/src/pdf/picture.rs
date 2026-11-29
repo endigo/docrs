@@ -23,6 +23,8 @@ pub(super) struct Rect {
 /// What an anchor on a line is placed against.
 pub(super) struct Spot<'a> {
     pub page: &'a Page,
+    /// The left of the line's column: in a table cell, of its text.
+    pub column: f64,
     /// The page shows an odd number: its inside margin is on the left.
     pub odd: bool,
     pub para_top: f64,
@@ -332,6 +334,16 @@ fn rectangle(out: &mut Vec<u8>, rect: Rect) -> Result<()> {
     Ok(())
 }
 
+/// Clips what follows to `band`, given from the top of a page `page` tall.
+pub(super) fn clip_to(out: &mut Vec<u8>, band: Rect, page: f64) -> Result<()> {
+    for value in [band.x, page - band.y - band.height, band.width, band.height] {
+        write_number(out, value)?;
+        out.push(b' ');
+    }
+    out.extend_from_slice(b"re W n\n");
+    Ok(())
+}
+
 /// Where an anchor's position puts its extent.
 fn place(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> Rect {
     let odd = spot.odd;
@@ -356,6 +368,7 @@ fn horizontal(from: Relative, odd: bool, spot: &Spot<'_>) -> (f64, f64) {
     match from {
         Relative::Page => (0.0, width),
         Relative::Character => (spot.character, 0.0),
+        Relative::Column => (spot.column, page.text_width),
         Relative::LeftMargin => left_margin,
         Relative::RightMargin => right_margin,
         Relative::InsideMargin if odd => left_margin,

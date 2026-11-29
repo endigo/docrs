@@ -7,7 +7,7 @@ use super::colour::{Palette, Rgb};
 use super::look::Edge;
 #[cfg(feature = "pdf")]
 use super::marks::TableMarks;
-use super::props::{FontRef, PPr, RPr, read_ppr, read_rpr};
+use super::props::{FontRef, PPr, RPr, read_ppr, read_rpr, twips};
 use super::table::{CellProps, margins, read_cell_props, read_edges};
 use super::{LineRule, TabKind};
 use crate::wml::{w_attr, w_child, w_children};
@@ -17,8 +17,9 @@ pub(super) struct StyleDef {
     based_on: Option<String>,
     ppr: PPr,
     rpr: RPr,
-    /// Table styles: whole-table cell margins, borders, fill and band
-    /// sizes, and the conditional formats.
+    /// Table styles: whole-table indent, cell margins, borders, fill and
+    /// band sizes, and the conditional formats.
+    indent: Option<f64>,
     cell_margins: [Option<f64>; 4],
     borders: [Option<Edge>; 6],
     fill: Option<Option<Rgb>>,
@@ -58,6 +59,7 @@ pub(crate) struct TableStyle {
     pub(super) cell: CellProps,
     /// By `Part`, base styles' first.
     parts: [Option<PartLook>; 12],
+    pub(super) indent: Option<f64>,
     pub(super) margins: [Option<f64>; 4],
     pub(super) borders: [Option<Edge>; 6],
     pub(super) fill: Option<Option<Rgb>>,
@@ -84,6 +86,13 @@ impl TableStyle {
         }
         (ppr, rpr)
     }
+}
+
+/// `w:tblInd` in `tbl_pr`, in points, where it is a length.
+pub(super) fn indent(tree: &XmlTree, tbl_pr: NodeId) -> Option<f64> {
+    w_child(tree, tbl_pr, "tblInd")
+        .filter(|ind| w_attr(tree, *ind, "type").is_none_or(|t| t == "dxa"))
+        .and_then(|ind| twips(tree, ind, "w"))
 }
 
 /// A band size is an `ST_DecimalNumber`, a 32-bit integer.
@@ -168,6 +177,7 @@ impl Styles {
                         .map(str::to_string),
                     ppr: whole.ppr,
                     rpr: whole.rpr,
+                    indent: tbl_ppr.and_then(|t| indent(tree, t)),
                     cell_margins: margins(
                         tree,
                         tbl_ppr.and_then(|t| w_child(tree, t, "tblCellMar")),
@@ -263,6 +273,7 @@ impl Styles {
             }
             style.cell.clear_borders();
             style.fill = lineage.iter().find_map(|def| def.fill);
+            style.indent = lineage.iter().find_map(|def| def.indent);
             let size = |pick: fn(&StyleDef) -> Option<usize>| {
                 lineage.iter().find_map(|def| pick(def)).unwrap_or(1)
             };
