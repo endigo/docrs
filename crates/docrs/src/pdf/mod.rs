@@ -148,7 +148,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         STORY_OVERFLOW,
-        "a header or footer reaching past the middle of the page is cut off; below compatibility mode 15 a picture reaching that far ends it, as in Word",
+        "a header or footer reaching past the middle of the page is cut off, or below compatibility mode 15 holds a table with a picture reaching that far",
     ),
     (
         "pdf_justification_unsupported",

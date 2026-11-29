@@ -369,27 +369,21 @@ fn a_story_past_half_the_page_is_clipped_and_warned() {
     assert_eq!(footer.len(), 35);
 }
 
-/// `leftovers-f1` to `f3` (Word for Mac 16.115): below compatibility mode
-/// 15, a story ends before a picture line reaching past half the page, and
-/// the picture takes no room.
+/// `leftovers-f1` to `f3` and `pr124` (Word for Mac 16.115): below
+/// compatibility mode 15, a story ends before a picture line reaching past
+/// half the page (396 points here), and the picture takes no room.
 #[test]
 fn a_story_ends_before_a_picture_past_half_the_page() {
-    let footer = |points: u32| {
-        let picture = format!(
-            r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="2540000" cy="{}"/></wp:inline></w:drawing></w:r>"#,
+    let picture = |points: u32| {
+        format!(
+            r#"<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="2540000" cy="{}"/></wp:inline></w:drawing></w:r></w:p>"#,
             points * 12700
-        );
+        )
+    };
+    let footer = |middle: String| {
         let doc = Doc {
             body: body(lines(LINES_PER_PAGE), sect(&["footer:default:f1"], "")),
-            stories: vec![(
-                "f1",
-                [
-                    para(&run("S1")),
-                    format!("<w:p>{picture}</w:p>"),
-                    para(&run("S3")),
-                ]
-                .concat(),
-            )],
+            stories: vec![("f1", para(&run("S1")) + &middle)],
             even_and_odd: false,
         };
         let lines = doc.lines();
@@ -401,14 +395,18 @@ fn a_story_ends_before_a_picture_past_half_the_page() {
         let body = lines.iter().filter(|l| l.0 == 1 && l.1 == "body").count();
         (drawn, body, doc.settle().unwrap().warnings.len())
     };
-    // S1 ends 36 points above the paper's edge and the body keeps its page.
-    let (drawn, body_lines, warnings) = footer(400);
+    // S1 ends 36 points above the paper's edge and the body keeps its page,
+    // as Word lays it out: no warning.
+    let (drawn, body_lines, warnings) = footer(picture(400) + &para(&run("S3")));
     assert_eq!(drawn, [("S1".to_string(), 744.0)]);
-    assert_eq!((body_lines, warnings), (LINES_PER_PAGE, 1));
-    let (drawn, body_lines, warnings) = footer(300);
-    assert_eq!(drawn.len(), 2);
+    assert_eq!((body_lines, warnings), (LINES_PER_PAGE, 0));
+    // The line ends 392 points down: kept, though past the text's 386.
+    let (_, body_lines, warnings) = footer(picture(380));
     assert!(body_lines < LINES_PER_PAGE);
     assert_eq!(warnings, 0);
+    // In a table it is unmeasured.
+    let cell = format!("<w:tbl><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>", picture(400));
+    assert_ne!(footer(cell).2, 0);
 }
 
 #[test]
