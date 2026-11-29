@@ -124,7 +124,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         "pdf_layout_feature_ignored",
-        "a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on, a header's merged cell running into the rows below a repeated header, the clipping of text below an exact-height row, a page break beside a merged cell's hanging line) is ignored",
+        "a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on, a header's merged cell running into the rows below a repeated header, the clipping of text below an exact-height row, a page break beside a merged cell's hanging line, the line height of a font with Han, kana or Hangul glyphs that claims no East Asian code page) is ignored",
     ),
     (
         "pdf_revisions_flattened",

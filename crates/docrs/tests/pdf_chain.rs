@@ -403,6 +403,47 @@ fn a_font_claiming_an_east_asian_code_page_takes_words_line_under_strict() {
     assert!((ratio - expected).abs() < 1e-3, "{ratio} {expected}");
 }
 
+/// `font` (TrueType) whose `cmap` also maps U+4E00, to glyph 1.
+fn with_han(font: &[u8]) -> Vec<u8> {
+    let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);
+    let segments: [(u16, u16, u16); 3] = [
+        (0x20, 0x7E, 3_u16.wrapping_sub(0x20)),
+        (0x4E00, 0x4E00, 1_u16.wrapping_sub(0x4E00)),
+        (0xFFFF, 0xFFFF, 1),
+    ];
+    let count = segments.len() as u16;
+    let mut words = vec![0, 1, 3, 1, 0, 12, 4, 16 + 8 * count, 0, 2 * count, 0, 0, 0];
+    words.extend(segments.map(|(_, end, _)| end));
+    words.push(0);
+    words.extend(segments.map(|(start, ..)| start));
+    words.extend(segments.map(|(.., delta)| delta));
+    words.extend([0; 3]);
+    let cmap: Vec<u8> = words.into_iter().flat_map(u16::to_be_bytes).collect();
+    let record = (0..be(4, 2))
+        .map(|index| 12 + 16 * index)
+        .find(|record| &font[*record..record + 4] == b"cmap")
+        .unwrap();
+    let mut out = font.to_vec();
+    out.resize(out.len().next_multiple_of(4), 0);
+    let at = out.len() as u32;
+    out[record + 8..record + 12].copy_from_slice(&at.to_be_bytes());
+    out[record + 12..record + 16].copy_from_slice(&(cmap.len() as u32).to_be_bytes());
+    out.extend(cmap);
+    out
+}
+
+#[test]
+fn an_east_asian_font_claiming_no_code_page_refuses_strict() {
+    let fonts = set(vec![with_han(&renamed(font(SERIF), "Song"))], |_| {});
+    let document = html(&para("Song", "Total"));
+    let mut options = options(&fonts);
+    let (_, report, _) = pdf(&document, &options);
+    assert_eq!(codes(&report), [("pdf_layout_feature_ignored", 1)]);
+    assert!(report.warnings[0].message.contains("Song"));
+    options.strict = true;
+    assert!(render(&document, &options).is_err());
+}
+
 /// `font` with its subfamily (name id 2) renamed Bold.
 fn as_bold(font: &[u8]) -> Vec<u8> {
     let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);

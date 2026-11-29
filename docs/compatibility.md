@@ -72,8 +72,12 @@ A font whose `OS/2` claims a Japanese, Chinese or Korean code page takes 1.3
 times its `hhea` ascender plus descender as its line, without the line gap, as
 in Word for Mac: measured with Latin text in 26 families at 11 and 20 pt,
 within 0.25 pt. MS Gothic, Arial Unicode MS and Brush Script MT are among
-them. A font with East Asian glyphs that claims no such code page takes the
-ordinary line; Word was not measured on one.
+them. So does a font with no `OS/2` table that has Han, kana or Hangul glyphs
+(AppleGothic, AppleMyungjo, measured at the same sizes). A font that has an
+`OS/2` table and such glyphs but claims no such code page takes the ordinary
+line; Word was not measured on one (`pdf_layout_feature_ignored`, "East Asian
+line height"; the preflight does not report it). Fonts with CFF outlines and
+PingFang were not measured: those claiming a code page take the taller line.
 
 ### Known gaps
 
