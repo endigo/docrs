@@ -44,9 +44,16 @@ and the [warning codes](docs/pdf-warnings.md).
 * The Node packages' renumbering after `fields` are filled leaves the numbers
   to Word past these bounds too, and past the layout work bound, where it
   failed the conversion.
-* A conversion pads each table row to the table's columns. Empty cells past
-  `max_xml_nodes` at four nodes each (37,500 under the serverless budgets)
-  are refused with `resource_limit` `max_xml_nodes`.
+* A conversion builds every table row to the table's columns. Cells the
+  source did not write (short rows, and the columns and rows a span covers)
+  are refused with `resource_limit` `max_xml_nodes` past `max_xml_nodes` at
+  four nodes each: 37,500 under the serverless budgets. Cells written empty
+  are not counted.
+* New `Document::new_with`, a blank document held to the caller's budgets.
+  The command line and the Node packages use it when there is no reference,
+  so `serverless` (and `--trusted`) budgets now hold there too. Under
+  `serverless`, this includes 12 MiB for one part of the output, which only
+  very dense Markdown near the 384 KiB source limit reaches.
 * Paragraphs with the same tab stops share one list.
 * Showing fields and checking note references take time in proportion to the
   document. An anchored picture after a field now moves with its text.

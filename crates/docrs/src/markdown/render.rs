@@ -333,8 +333,8 @@ pub(crate) struct Renderer<'t, 'd, 'p> {
     options: &'p MarkdownOptions,
     fonts: &'p FontSet,
     report: &'t mut MarkdownReport,
-    /// Table cells with no content written so far.
-    empty_cells: u64,
+    /// Table cells built so far that the source did not write.
+    unwritten_cells: u64,
     styles: &'t mut Resolver,
     main: String,
     lists: Option<Lists>,
@@ -411,7 +411,7 @@ pub(crate) fn render(
         (body_node, anchor, width, blank_first_page)
     };
     let mut renderer = Renderer {
-        empty_cells: 0,
+        unwritten_cells: 0,
         txn,
         parsed,
         options,
@@ -587,39 +587,24 @@ const COMMENT_RELATIONSHIPS: &[&str] = &[
     "people",
 ];
 
-fn no_content(cell: &[Block]) -> bool {
-    cell.iter().all(|block| {
-        matches!(unaligned(block).0, Block::Plain(inlines) | Block::Paragraph(inlines) if inlines.is_empty())
-    })
-}
-
-/// A lower bound of the cells [`place`] leaves without content, from the
-/// spans alone: exact where no row span pushes a cell right.
-fn empty_cells_at_least(rows: &[&[Vec<Block>]], spans: &[Vec<super::ast::CellSpan>]) -> u64 {
-    let width = |span: &super::ast::CellSpan| span.colspan.clamp(1, MAX_TABLE_COLUMNS);
-    let columns = spans
+/// A lower bound of [`place`]'s column count, from the spans alone.
+fn columns_at_least(spans: &[Vec<super::ast::CellSpan>]) -> usize {
+    spans
         .iter()
-        .map(|row| row.iter().map(width).sum::<usize>())
+        .map(|row| {
+            row.iter()
+                .map(|span| span.colspan.clamp(1, MAX_TABLE_COLUMNS))
+                .sum::<usize>()
+        })
         .max()
         .unwrap_or(0)
-        .min(MAX_TABLE_COLUMNS);
-    let (mut covered, mut continued) = (0u64, 0u64);
-    for (row, cells) in spans.iter().enumerate() {
-        for span in cells {
-            let down = span.rowspan.clamp(1, spans.len() - row) as u64;
-            covered = covered.saturating_add(width(span) as u64 * down);
-            continued = continued.saturating_add(down - 1);
-        }
-    }
-    let blank = rows
-        .iter()
-        .copied()
-        .flatten()
-        .filter(|cell| no_content(cell));
-    (spans.len() as u64 * columns as u64)
-        .saturating_sub(covered)
-        .saturating_add(continued)
-        .saturating_add(blank.count() as u64)
+        .min(MAX_TABLE_COLUMNS)
+}
+
+/// The cells a table of `columns` has beyond those the source wrote.
+fn unwritten_cells(rows: &[&[Vec<Block>]], columns: usize) -> u64 {
+    let written: usize = rows.iter().map(|row| row.len()).sum();
+    (rows.len() as u64 * columns as u64).saturating_sub(written as u64)
 }
 
 /// After replacing the body, nothing of the template's sample content may
@@ -1945,14 +1930,14 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(out)
     }
 
-    /// A row is padded to its table's columns, so a few bytes of source
-    /// can ask for 63 cells. Refuses `more` empty cells when, at four nodes
-    /// each, the document's empty cells alone pass `max_xml_nodes`.
-    fn check_empty_cells(&self, more: u64) -> Result<()> {
+    /// A short row or a span makes a few bytes of source ask for 63 cells.
+    /// Refuses `more` such cells when, at four nodes each, the document's
+    /// unwritten cells alone pass `max_xml_nodes`.
+    fn check_unwritten_cells(&self, more: u64) -> Result<()> {
         let allowed = self.txn.document().package().limits().max_xml_nodes;
-        let nodes = self.empty_cells.saturating_add(more).saturating_mul(4);
+        let nodes = self.unwritten_cells.saturating_add(more).saturating_mul(4);
         if nodes > allowed {
-            return Err(Error::empty_cells(allowed, nodes));
+            return Err(Error::unwritten_cells(allowed, nodes));
         }
         Ok(())
     }
@@ -1986,19 +1971,13 @@ impl<'p> Renderer<'_, '_, 'p> {
                 .map(|row| vec![super::ast::CellSpan::default(); row.len()])
                 .collect(),
         };
-        // Before the grid is built, at least what it will leave empty.
-        self.check_empty_cells(empty_cells_at_least(&all_rows, &spans))?;
+        // Refused before the grid is built, where the spans already tell.
+        self.check_unwritten_cells(unwritten_cells(&all_rows, columns_at_least(&spans)))?;
         let (grid, cols) = place(&spans);
         let cols = cols.max(1);
-        let empty = grid.iter().zip(&all_rows).flat_map(|(slots, row)| {
-            slots.iter().filter(|slot| match **slot {
-                Slot::Cell { index, .. } => row.get(index).is_none_or(|cell| no_content(cell)),
-                _ => true,
-            })
-        });
-        let empty = empty.count() as u64;
-        self.check_empty_cells(empty)?;
-        self.empty_cells += empty;
+        let unwritten = unwritten_cells(&all_rows, cols);
+        self.check_unwritten_cells(unwritten)?;
+        self.unwritten_cells += unwritten;
         let width = ctx.max_image_width - ctx.indent.unwrap_or(0) * EMU_PER_TWIP;
         let table_style = self.style(Role::Table)?;
         let cell_style = self.style(Role::TableContents)?;
