@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use super::table::Cap;
 use super::writer::write_number;
 use crate::Result;
 use crate::layout::fonts::{Face, Stroke};
@@ -133,6 +134,7 @@ pub(super) fn decorations(
     spans: &[Span],
     baseline: f64,
     paragraph: Option<Rgb>,
+    cap: Cap,
 ) -> Result<()> {
     let mut marks = underlines(spans, baseline, paragraph);
     marks.extend(strikes(spans, baseline, paragraph));
@@ -141,7 +143,7 @@ pub(super) fn decorations(
     }
     out.extend_from_slice(b"q\n");
     for mark in marks {
-        draw(out, &mark)?;
+        draw(out, &mark, cap)?;
     }
     out.extend_from_slice(b"Q\n");
     Ok(())
@@ -363,7 +365,7 @@ fn merged<'s, 'm, K: PartialEq>(
     out
 }
 
-fn draw(out: &mut Vec<u8>, mark: &Mark) -> Result<()> {
+fn draw(out: &mut Vec<u8>, mark: &Mark, cap: Cap) -> Result<()> {
     if mark.to - mark.from <= 0.0 || mark.width <= 0.0 {
         return Ok(());
     }
@@ -389,7 +391,7 @@ fn draw(out: &mut Vec<u8>, mark: &Mark) -> Result<()> {
         _ => out.extend_from_slice(b"[] 0 d "),
     }
     match mark.pattern {
-        Pattern::Wave { height, clip } => wave(out, mark, height, clip),
+        Pattern::Wave { height, clip } => wave(out, mark, height, clip, cap),
         _ => {
             numbers(out, [mark.from, mark.y])?;
             out.extend_from_slice(b"m ");
@@ -403,7 +405,7 @@ fn draw(out: &mut Vec<u8>, mark: &Mark) -> Result<()> {
 /// A wave from `from` to `to` about `y`, `height` from peak to trough,
 /// clipped to the underline's extent and a band `band` high: whole half
 /// waves, the last one cut by the clip.
-fn wave(out: &mut Vec<u8>, mark: &Mark, height: f64, band: f64) -> Result<()> {
+fn wave(out: &mut Vec<u8>, mark: &Mark, height: f64, band: f64, cap: Cap) -> Result<()> {
     let half = WAVE_PERIOD / 2.0;
     // A cubic's control points 4/3 out put its peak at the wave's height.
     let lift = height / 2.0 * 4.0 / 3.0;
@@ -418,6 +420,8 @@ fn wave(out: &mut Vec<u8>, mark: &Mark, height: f64, band: f64) -> Result<()> {
     let mut x = mark.from;
     let mut up = true;
     while x < mark.to - 1e-6 {
+        // A font's advance is unbounded, and so is the wave under its glyph.
+        cap.check(out.len())?;
         let y = if up { mark.y + lift } else { mark.y - lift };
         numbers(
             out,
@@ -446,6 +450,31 @@ pub(super) fn colour(out: &mut Vec<u8>, rgb: [u8; 3]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A font with a huge advance makes one glyph's underline millions of
+    /// points long.
+    #[test]
+    fn a_wave_stops_at_the_content_cap() {
+        let mark = Mark {
+            from: 0.0,
+            to: 4e7,
+            y: 100.0,
+            rgb: [0, 0, 0],
+            width: WAVE_WIDTH,
+            pattern: Pattern::Wave {
+                height: 1.0,
+                clip: WAVE_CLIP,
+            },
+        };
+        let cap = Cap {
+            max: 1000,
+            taken: 0,
+        };
+        let mut out = Vec::new();
+        let err = draw(&mut out, &mark, cap).unwrap_err();
+        assert_eq!(err.reason(), "max_pdf_content_bytes");
+        assert!(out.len() < 1200, "{} bytes written", out.len());
+    }
 
     /// Word for Mac 16.115's bands, top to bottom below the baseline, on
     /// Inter 11 pt and Times New Roman 11 and 16 pt (`pr-proof/pr65`).

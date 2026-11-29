@@ -191,7 +191,7 @@ pub(super) struct Cap {
 }
 
 impl Cap {
-    fn check(self, len: usize) -> Result<()> {
+    pub(super) fn check(self, len: usize) -> Result<()> {
         let drawn = self.taken.saturating_add(len as u64);
         if drawn > self.max {
             return Err(crate::Error::limit(
