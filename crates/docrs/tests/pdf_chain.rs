@@ -223,6 +223,27 @@ fn a_tested_pair_declared_as_an_alias_is_silent_but_where_it_differs_from_words_
 }
 
 #[test]
+fn the_aptos_of_a_package_with_no_styles_part_is_refused_or_falls_back_as_sans() {
+    use support::{ROOT_RELS, RawMember, build_zip};
+    let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let body = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>plain</w:t></w:r></w:p></w:body></w:document>"#;
+    let members = [
+        RawMember::new("[Content_Types].xml", types.as_bytes()),
+        RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
+        RawMember::new("word/document.xml", body.as_bytes()),
+    ];
+    let document = Document::open_bytes(&build_zip(&members), &Limits::default()).unwrap();
+    let refused = render(&document, &options(&fonts(&[INTER]))).unwrap_err();
+    assert_eq!(refused.reason(), "pdf_font_program_missing");
+    assert!(refused.to_string().contains("Aptos Regular"), "{refused}");
+    let sans = set(vec![font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+    });
+    let (_, report, _) = pdf(&document, &options(&sans));
+    assert!(sources(&report).contains(&("Aptos".into(), Some("Inter".into()), "fallback")));
+}
+
+#[test]
 fn a_declared_fallback_draws_a_missing_family_and_says_so() {
     let document = html(&para("Calibri", "Calibri was never uploaded"));
     let refused = render(&document, &options(&fonts(&[INTER]))).unwrap_err();

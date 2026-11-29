@@ -773,6 +773,11 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 .is_some_and(|n| on_off(s, n))
         })
     };
+    let mut kinds = read_font_kinds(part(txn, main, rt::FONT_TABLE));
+    if part(txn, main, rt::STYLES).is_none() {
+        // The Aptos such a package gets is a sans face, listed or not.
+        kinds.entry("aptos".to_string()).or_insert(FontKind::Sans);
+    }
     let mut builder = Builder {
         fmt: Formatting::read(
             part(txn, main, rt::STYLES),
@@ -780,7 +785,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             part(txn, main, rt::THEME),
             settings,
         ),
-        kinds: read_font_kinds(part(txn, main, rt::FONT_TABLE)),
+        kinds,
         fonts,
         metrics: Vec::new(),
         metric_index: HashMap::new(),
