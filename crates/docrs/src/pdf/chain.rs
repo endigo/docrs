@@ -37,15 +37,28 @@ pub(super) struct Drawn {
     pub draw: Draw,
     /// The text it extracts as.
     pub text: String,
-    /// Into the warnings, for each character drawn so.
-    warning: Option<usize>,
+    /// For each character drawn so.
+    warning: Option<Noted>,
+}
+
+/// A warning a character earns, and what its message quotes for it.
+#[derive(Clone)]
+struct Noted {
+    /// Into the warnings.
+    at: usize,
+    item: Arc<str>,
 }
 
 struct Warning {
     code: &'static str,
     subject: &'static str,
-    items: Vec<String>,
+    items: Vec<Arc<str>>,
     count: usize,
+    /// The items of what the painter drew, which a warning only painting
+    /// earned quotes.
+    painted_items: Vec<Arc<str>>,
+    /// Glyphs the painter drew so.
+    painted: usize,
 }
 
 /// Items quoted in a warning's message.
@@ -110,7 +123,8 @@ impl<'b> Chain<'b> {
     }
 
     /// Decides every character `para`'s live fields can show, in the face
-    /// the layout writes it in, since pagination writes their values.
+    /// the layout writes it in, since pagination writes their values. Only
+    /// painting counts what they show.
     fn decide_fields(&mut self, model: &Model, para: &Para, formats: &[NumberFormat]) {
         each_field_char(para, formats, &mut |look, ch| {
             self.drawn(model, &model.looks[look as usize], ch, false);
@@ -136,9 +150,26 @@ impl<'b> Chain<'b> {
     /// Decides `ch` in look `look`, counting its warning.
     pub(super) fn count(&mut self, model: &Model, look: u32, ch: char, label: bool) {
         let look = &model.looks[look as usize];
-        if let Some(at) = self.drawn(model, look, ch, label).and_then(|d| d.warning) {
-            self.warnings[at].count += 1;
+        if let Some(noted) = self.drawn(model, look, ch, label).and_then(|d| d.warning) {
+            self.warnings[noted.at].count += 1;
         }
+    }
+
+    /// [`Self::drawn`] for a glyph the painter draws.
+    pub(super) fn paint(
+        &mut self,
+        model: &Model,
+        look: &Appearance,
+        ch: char,
+        label: bool,
+    ) -> Option<Drawn> {
+        let drawn = self.drawn(model, look, ch, label);
+        if let Some(noted) = drawn.as_ref().and_then(|d| d.warning.as_ref()) {
+            let warning = &mut self.warnings[noted.at];
+            warning.painted += 1;
+            quote(&mut warning.painted_items, &noted.item);
+        }
+        drawn
     }
 
     fn refusal(&self) -> Option<Error> {
@@ -257,7 +288,7 @@ impl<'b> Chain<'b> {
         None
     }
 
-    fn face(&self, face: Arc<Face>, drawn: char, text: String, warning: Option<usize>) -> Drawn {
+    fn face(&self, face: Arc<Face>, drawn: char, text: String, warning: Option<Noted>) -> Drawn {
         Drawn {
             draw: Draw::Face(face, drawn),
             text,
@@ -266,7 +297,7 @@ impl<'b> Chain<'b> {
     }
 
     /// What drawing in the run's own face states.
-    fn own_face(&mut self, run: &RunFace, drawn: char) -> Option<usize> {
+    fn own_face(&mut self, run: &RunFace, drawn: char) -> Option<Noted> {
         let face = &run.face;
         let style = style_name(run.bold, run.italic);
         let licence = if run.restricted {
@@ -343,7 +374,7 @@ impl<'b> Chain<'b> {
         run: &RunFace,
         shape: Shape,
         text: String,
-        warning: Option<usize>,
+        warning: Option<Noted>,
     ) -> Drawn {
         let entry = PdfFontUse {
             requested_family: run.family.clone(),
@@ -378,7 +409,7 @@ impl<'b> Chain<'b> {
         }
     }
 
-    fn warn(&mut self, code: &'static str, subject: &'static str, item: String) -> usize {
+    fn warn(&mut self, code: &'static str, subject: &'static str, item: String) -> Noted {
         let at = match self
             .warnings
             .iter()
@@ -391,32 +422,56 @@ impl<'b> Chain<'b> {
                     subject,
                     items: Vec::new(),
                     count: 0,
+                    painted_items: Vec::new(),
+                    painted: 0,
                 });
                 self.warnings.len() - 1
             }
         };
-        let items = &mut self.warnings[at].items;
-        if items.len() < MAX_ITEMS && !items.contains(&item) {
-            items.push(item);
-        }
-        at
+        let item: Arc<str> = item.into();
+        quote(&mut self.warnings[at].items, &item);
+        Noted { at, item }
     }
 
     /// The warnings and the fonts drawn with.
     pub(super) fn report(&self) -> (Vec<PdfWarning>, Vec<PdfFontUse>) {
-        let warnings = self
-            .warnings
-            .iter()
-            .filter(|w| w.count > 0)
-            .map(|w| PdfWarning {
-                code: w.code,
-                subject: w.subject,
-                message: format!("{}: {}", super::description(w.code), w.items.join("; ")),
-                locations: Vec::new(),
-                count: w.count,
-            })
-            .collect();
+        let warnings = self.warnings_counting(|w| (w.count, &w.items));
         (warnings, self.fonts.clone())
+    }
+
+    /// The warnings only painting earned: what a page field or a note mark
+    /// shows that no checked character does.
+    pub(super) fn painted_only(&self) -> Vec<PdfWarning> {
+        self.warnings_counting(|w| {
+            let painted = if w.count == 0 { w.painted } else { 0 };
+            (painted, &w.painted_items)
+        })
+    }
+
+    fn warnings_counting(
+        &self,
+        counted: impl Fn(&Warning) -> (usize, &[Arc<str>]),
+    ) -> Vec<PdfWarning> {
+        self.warnings
+            .iter()
+            .filter_map(|w| {
+                let (count, items) = counted(w);
+                (count > 0).then(|| PdfWarning {
+                    code: w.code,
+                    subject: w.subject,
+                    message: format!("{}: {}", super::description(w.code), items.join("; ")),
+                    locations: Vec::new(),
+                    count,
+                })
+            })
+            .collect()
+    }
+}
+
+/// Adds `item` to the items a message quotes, while there is room.
+fn quote(items: &mut Vec<Arc<str>>, item: &Arc<str>) {
+    if items.len() < MAX_ITEMS && !items.contains(item) {
+        items.push(item.clone());
     }
 }
 

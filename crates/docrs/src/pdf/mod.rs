@@ -590,6 +590,7 @@ fn paint(
     )?;
     report.add_navigation(navigation);
     report.warnings.extend(warnings);
+    report.warnings.extend(chain.painted_only());
     Ok((bytes, pages))
 }
 

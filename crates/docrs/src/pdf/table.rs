@@ -3,11 +3,12 @@
 //! above the table's bottom and a page's end, and centres a vertical one.
 
 use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 
 use super::boxes::{self, DEVICE, Edge, Rect};
 use crate::Result;
 use crate::layout::flow::{Point, RowSlice};
-use crate::layout::model::{BorderStyle, Table, rank};
+use crate::layout::model::{Border, BorderStyle, Table, rank};
 use crate::layout::strokes::{Stroke, drawn_side};
 
 /// Coordinates closer than this are the same grid line.
@@ -190,7 +191,7 @@ pub(super) struct Cap {
 }
 
 impl Cap {
-    fn check(self, len: usize) -> Result<()> {
+    pub(super) fn check(self, len: usize) -> Result<()> {
         let drawn = self.taken.saturating_add(len as u64);
         if drawn > self.max {
             return Err(crate::Error::limit(
@@ -207,8 +208,15 @@ fn horizontal(stroke: &Stroke) -> bool {
     (stroke.from.y - stroke.to.y).abs() <= SAME
 }
 
+// Every look at a stroke's extent goes through `span`, so a test counts
+// the work of finding runs by it.
+#[cfg(test)]
+thread_local!(static SPAN_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 /// The grid line's coordinate, and the stroke's extent along it.
 fn span(stroke: &Stroke) -> (f64, f64, f64) {
+    #[cfg(test)]
+    SPAN_READS.set(SPAN_READS.get() + 1);
     if horizontal(stroke) {
         (stroke.from.y, stroke.from.x, stroke.to.x)
     } else {
@@ -221,7 +229,13 @@ fn span(stroke: &Stroke) -> (f64, f64, f64) {
 /// Word's ranking picks one.
 fn runs(mut strokes: Vec<Stroke>) -> Vec<Stroke> {
     let key = |s: &Stroke| (!horizontal(s), s.up, span(s).0);
-    strokes.sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap_or(Ordering::Equal));
+    strokes.sort_by(|a, b| {
+        let (a, b) = (key(a), key(b));
+        // Adding zero makes -0.0 the 0.0 it equals.
+        (a.0, a.1)
+            .cmp(&(b.0, b.1))
+            .then((a.2 + 0.0).total_cmp(&(b.2 + 0.0)))
+    });
     let mut out = Vec::new();
     let mut start = 0;
     while start < strokes.len() {
@@ -251,23 +265,26 @@ fn line_runs(strokes: &[Stroke]) -> Vec<Stroke> {
         .collect();
     cuts.sort_by(f64::total_cmp);
     cuts.dedup_by(|a, b| (*a - *b).abs() <= SAME);
+    let mut waiting: Vec<(usize, &Stroke)> = strokes.iter().enumerate().collect();
+    waiting.sort_by(|a, b| span(a.1).1.total_cmp(&span(b.1).1));
+    let mut waiting = waiting.into_iter().peekable();
+    // The strokes begun so far, the winner on top; one that has ended is
+    // dropped when it gets there.
+    let mut begun = BinaryHeap::new();
     let mut out: Vec<Stroke> = Vec::new();
     for pair in cuts.windows(2) {
         let (from, to) = (pair[0], pair[1]);
-        let winner = strokes
-            .iter()
-            .filter(|s| {
-                let (_, a, b) = span(s);
-                a <= from + SAME && b >= to - SAME
-            })
-            .map(|s| s.border)
-            .reduce(|best, next| {
-                if rank(&next, &best).is_gt() {
-                    next
-                } else {
-                    best
-                }
+        while let Some((at, stroke)) = waiting.next_if(|(_, s)| span(s).1 <= from + SAME) {
+            begun.push(Ranked {
+                border: stroke.border,
+                at,
+                end: span(stroke).2,
             });
+        }
+        while begun.peek().is_some_and(|top| top.end < to - SAME) {
+            begun.pop();
+        }
+        let winner = begun.peek().map(|top| top.border);
         let Some(border) = winner else {
             continue;
         };
@@ -281,10 +298,38 @@ fn line_runs(strokes: &[Stroke]) -> Vec<Stroke> {
     out
 }
 
+/// A stroke's border on one grid line, ordered by Word's ranking, then the
+/// one listed first.
+struct Ranked {
+    border: Border,
+    at: usize,
+    end: f64,
+}
+
+impl Ord for Ranked {
+    fn cmp(&self, other: &Self) -> Ordering {
+        rank(&self.border, &other.border).then(other.at.cmp(&self.at))
+    }
+}
+
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Ranked {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Ranked {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::model::{Border, BorderStyle, Colour};
+    use crate::layout::model::{BorderStyle, Colour};
 
     fn border(width: f64) -> Border {
         Border {
@@ -333,6 +378,54 @@ mod tests {
             across(200.0, 172.0, 372.0, 1.5),
         ]);
         assert_eq!(spans(&runs), [(72.0, 172.0, 0.5), (172.0, 372.0, 1.5)]);
+    }
+
+    #[test]
+    fn a_long_stroke_shows_again_where_a_stronger_one_over_it_ends() {
+        let runs = runs(vec![
+            across(10.0, 20.0, 30.0, 1.5),
+            across(10.0, 0.0, 50.0, 0.5),
+            across(10.0, 25.0, 40.0, 1.0),
+        ]);
+        assert_eq!(
+            spans(&runs),
+            [
+                (0.0, 20.0, 0.5),
+                (20.0, 30.0, 1.5),
+                (30.0, 40.0, 1.0),
+                (40.0, 50.0, 0.5),
+            ]
+        );
+    }
+
+    /// Rows of an `exact` height can put very many strokes on one grid line,
+    /// so each must not be looked at again at every cut.
+    #[test]
+    fn a_grid_line_of_very_many_strokes_joins_into_one_run() {
+        const STROKES: u32 = 2_000;
+        let row = |n: u32| f64::from(n) * 0.05;
+        let strokes = (0..STROKES)
+            .map(|n| Stroke::on(false, 72.0, (row(n), row(n + 1)), border(0.5), false))
+            .collect();
+        SPAN_READS.set(0);
+        let runs = runs(strokes);
+        let reads = SPAN_READS.get();
+        assert!(reads < 100 * STROKES as usize, "{reads} strokes read");
+        assert_eq!(spans(&runs), [(0.0, row(STROKES), 0.5)]);
+    }
+
+    #[test]
+    fn a_line_at_minus_zero_is_the_line_at_zero() {
+        let spaced = |y: f64, space: f64| {
+            let spaced = Border {
+                space,
+                ..border(0.5)
+            };
+            Stroke::on(true, y, (0.0, 10.0), spaced, false)
+        };
+        let runs = runs(vec![spaced(0.0, 1.0), spaced(-0.0, 2.0)]);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(runs[0].border.space, 1.0, "the first listed wins a tie");
     }
 
     #[test]

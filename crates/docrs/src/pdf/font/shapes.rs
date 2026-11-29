@@ -82,7 +82,7 @@ impl Shape {
             ),
             Shape::BallotChecked => {
                 let mut paths = ballot([133.0, -8.0, 871.0, 727.0], [172.0, 39.0, 828.0, 680.0]);
-                paths.push(Path::Stroke(
+                paths.push(Path::Line(
                     85.0,
                     vec![(210.0, 340.0), (335.0, 110.0), (885.0, 640.0)],
                 ));
@@ -90,8 +90,8 @@ impl Shape {
             }
             Shape::BallotCrossed => {
                 let mut paths = ballot([133.0, -12.0, 867.0, 723.0], [172.0, 35.0, 824.0, 676.0]);
-                paths.push(Path::Stroke(44.0, vec![(218.0, 70.0), (786.0, 637.0)]));
-                paths.push(Path::Stroke(44.0, vec![(218.0, 637.0), (786.0, 70.0)]));
+                paths.push(Path::Line(44.0, vec![(218.0, 70.0), (786.0, 637.0)]));
+                paths.push(Path::Line(44.0, vec![(218.0, 637.0), (786.0, 70.0)]));
                 ([133.0, -12.0, 867.0, 723.0], paths)
             }
             Shape::Unknown => (
@@ -101,8 +101,10 @@ impl Shape {
         }
     }
 
-    /// The glyph procedure: `d1`, then its closed paths filled even-odd
-    /// and its strokes.
+    /// The glyph procedure: `d1`, then its closed paths filled even-odd and
+    /// the outlines of its lines filled nonzero. A `d1` glyph takes the
+    /// colour of its text (ISO 32000-1, 9.6.5); a stroke here would take the
+    /// stroking colour in some viewers.
     fn procedure(self) -> Result<Vec<u8>> {
         let (bbox, paths) = self.outline();
         let mut out = Vec::new();
@@ -111,17 +113,17 @@ impl Shape {
             out.push(b' ');
         }
         out.extend_from_slice(b"d1\n");
-        let (fills, strokes): (Vec<&Path>, Vec<&Path>) = paths
+        let (lines, closed): (Vec<&Path>, Vec<&Path>) = paths
             .iter()
-            .partition(|path| !matches!(path, Path::Stroke(..)));
-        for path in &fills {
-            path.write(&mut out)?;
-        }
-        if !fills.is_empty() {
-            out.extend_from_slice(b"f*\n");
-        }
-        for path in strokes {
-            path.write(&mut out)?;
+            .partition(|path| matches!(path, Path::Line(..)));
+        for (paths, fill) in [(closed, "f*\n"), (lines, "f\n")] {
+            if paths.is_empty() {
+                continue;
+            }
+            for path in paths {
+                path.write(&mut out)?;
+            }
+            out.extend_from_slice(fill.as_bytes());
         }
         Ok(out)
     }
@@ -132,8 +134,8 @@ enum Path {
     Rect([f64; 4]),
     /// Inscribed in `[x0, y0, x1, y1]`.
     Ellipse([f64; 4]),
-    /// A polyline of a width, with round joins.
-    Stroke(f64, Vec<(f64, f64)>),
+    /// A polyline of a width, with butt caps and round joins.
+    Line(f64, Vec<(f64, f64)>),
 }
 
 /// A quarter ellipse's control points lie this far along its radii.
@@ -161,14 +163,7 @@ impl Path {
                 }
                 ops.push((vec![], "h"));
             }
-            Path::Stroke(width, points) => {
-                ops.push((vec![*width], "w"));
-                ops.push((vec![1.0], "j"));
-                for (at, (x, y)) in points.iter().enumerate() {
-                    ops.push((vec![*x, *y], if at == 0 { "m" } else { "l" }));
-                }
-                ops.push((vec![], "S"));
-            }
+            Path::Line(width, points) => return outline_line(out, width / 2.0, points),
         }
         for (operands, operator) in ops {
             for value in operands {
@@ -180,6 +175,38 @@ impl Path {
         }
         Ok(())
     }
+}
+
+/// The outline of the polyline through `points`, `half` to each side: a
+/// rectangle per segment and a disc per join, all counterclockwise, so a
+/// nonzero fill covers their union.
+fn outline_line(out: &mut Vec<u8>, half: f64, points: &[(f64, f64)]) -> Result<()> {
+    for segment in points.windows(2) {
+        let ((x0, y0), (x1, y1)) = (segment[0], segment[1]);
+        let length = (x1 - x0).hypot(y1 - y0);
+        let (dx, dy) = (-(y1 - y0) / length * half, (x1 - x0) / length * half);
+        for (at, (x, y)) in [
+            (x0 - dx, y0 - dy),
+            (x1 - dx, y1 - dy),
+            (x1 + dx, y1 + dy),
+            (x0 + dx, y0 + dy),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for value in [x, y] {
+                write_number(out, value)?;
+                out.push(b' ');
+            }
+            out.extend_from_slice(if at == 0 { b"m\n" } else { b"l\n" });
+        }
+        out.extend_from_slice(b"h\n");
+    }
+    let joins = points.len().saturating_sub(1);
+    for &(x, y) in points.iter().take(joins).skip(1) {
+        Path::Ellipse([x - half, y - half, x + half, y + half]).write(out)?;
+    }
+    Ok(())
 }
 
 /// The codes drawn with the built-in fonts: each shape and the text it
@@ -282,5 +309,34 @@ impl Shapes {
                 .with("Resources", Dict::new()),
         )?;
         Ok(font)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Viewers differ on the colour a stroke takes in a `d1` glyph.
+    #[test]
+    fn glyphs_only_fill_so_they_take_their_text_s_colour() {
+        for shape in [
+            Shape::Bullet,
+            Shape::Square,
+            Shape::Ring,
+            Shape::Ballot,
+            Shape::BallotChecked,
+            Shape::BallotCrossed,
+            Shape::Unknown,
+        ] {
+            let procedure = String::from_utf8(shape.procedure().unwrap()).unwrap();
+            let painting: Vec<&str> = procedure
+                .split_whitespace()
+                .filter(|op| ["S", "s", "B", "B*", "b", "b*", "f", "f*"].contains(op))
+                .collect();
+            assert!(
+                !painting.is_empty() && painting.iter().all(|op| op.starts_with('f')),
+                "{shape:?}: {procedure}"
+            );
+        }
     }
 }

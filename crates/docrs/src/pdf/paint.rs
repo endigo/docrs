@@ -9,6 +9,7 @@ use super::decorate::{self, Span};
 use super::font::{FaceRef, FontResources, PdfFont};
 use super::picture::{Pictures, Spot, inline_rect};
 use super::places::{Painted, Places};
+use super::table::Cap;
 use super::writer::{Ref, Writer, write_hex, write_name, write_number};
 use super::{PdfLimits, check_page};
 use crate::layout::flow::{Line, PageStart, ParaBox, Point, RowSlice, Sink};
@@ -196,7 +197,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         text.append(&mut self.fills);
         text.extend_from_slice(body);
         let taken = self.drawn + self.pictures.layered() as u64;
-        let cap = |other: &[u8]| super::table::Cap {
+        let cap = |other: &[u8]| Cap {
             max: self.max_drawn,
             taken: taken + other.len() as u64,
         };
@@ -284,6 +285,11 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(())
     }
 
+    fn page_width(&self) -> Result<f64> {
+        let page = self.page.as_ref().ok_or_else(no_page)?;
+        Ok(self.geometry(page).width)
+    }
+
     fn page_height(&self) -> Result<f64> {
         let page = self.page.as_ref().ok_or_else(no_page)?;
         Ok(self.geometry(page).height)
@@ -325,7 +331,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
     ) -> Result<(PdfFont, u16, f64, (bool, bool))> {
         let drawn = self
             .chain
-            .drawn(self.model, look, ch, label)
+            .paint(self.model, look, ch, label)
             .ok_or_else(|| {
                 Error::internal(
                     "pdf_font_unchecked",
@@ -502,13 +508,17 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
     }
 
     fn check_drawn(&self) -> Result<()> {
+        self.content_cap().check(self.content.len())
+    }
+
+    /// What the cap leaves for the open page's `content`.
+    fn content_cap(&self) -> Cap {
         let cells: usize = self.cells.iter().map(Vec::len).sum();
-        let open = cells + self.fills.len() + self.content.len() + self.pictures.layered();
-        let drawn = self.drawn + open as u64;
-        if drawn > self.max_drawn {
-            return Err(Error::limit("max_pdf_content_bytes", self.max_drawn, drawn));
+        let other = cells + self.fills.len() + self.pictures.layered();
+        Cap {
+            max: self.max_drawn,
+            taken: self.drawn + other as u64,
         }
-        Ok(())
     }
 
     /// The decorations' view of `pieces` at `origins`, `left` from the
@@ -737,6 +747,7 @@ impl Sink for Painter<'_, '_, '_, '_> {
         let runs = self.runs(&marks)?;
         let spans = self.line_spans(at.x, para, line);
         let height = self.page_height()?;
+        let width = self.page_width()?;
         let baseline = at.y + line.baseline;
         if !is_furniture(para.story) && self.body_at.is_none() {
             self.body_at = Some(self.content.len());
@@ -745,7 +756,10 @@ impl Sink for Painter<'_, '_, '_, '_> {
         for run in &runs {
             self.draw(run, baseline, para.shade)?;
         }
-        decorate::decorations(&mut self.content, &spans, height - baseline, para.shade)?;
+        let cap = self.content_cap();
+        let from_bottom = height - baseline;
+        let out = &mut self.content;
+        decorate::decorations(out, &spans, width, from_bottom, para.shade, cap)?;
         self.bars(at, para, line)?;
         let painted = Painted {
             page: self.pages.len(),
