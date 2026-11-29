@@ -241,8 +241,7 @@ report.
   pictures and shapes, VML pictures and horizontal rules, the `w:pgNum` page
   number, and fields other than the page and property fields above, `TOC`,
   `HYPERLINK`, `DATE`, `TIME` and `PRINTDATE` (`REF`, `SEQ`, `MERGEFIELD`
-  and the rest). Found only while drawing: a centred or bottom-aligned
-  vertically merged cell across a page break, with room to align in.
+  and the rest).
 * **Always refused** (`pdf_footnote_layout_unsupported`): footnotes beneath
   the text, footnote columns, endnotes at the end of each of several
   sections, a note table that would continue on the next page, a
@@ -254,7 +253,9 @@ report.
   as accepted and comments are not shown; date fields keep their saved
   value; equations are linearized; right-to-left, complex-script, CJK and
   combining-mark text may be drawn wrongly; page borders, line numbers,
-  frames, drop caps, floating tables and other layout features are ignored.
+  frames, drop caps, floating tables and other layout features are ignored; a
+  centred or bottom-aligned merged cell a page break falls inside is aligned
+  to the top.
 * **Strict** (`--strict`, `PdfOptions::strict`, `strict: true`): any warning
   refuses with `pdf_not_faithful`, so a document with equations or
   right-to-left or complex-script text is refused. Without it the PDF is

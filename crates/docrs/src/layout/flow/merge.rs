@@ -8,8 +8,8 @@
 //! or the next row's merged lines are drawn over them.
 //!
 //! Centred and bottom-aligned content is aligned in the whole merged box.
-//! How Word aligns a box that crosses a page is not measured: layout keeps
-//! the unbroken table's places and tells the sink, and a PDF refuses.
+//! How Word aligns a box that crosses a page is not measured: layout
+//! reports such a merge, which is then aligned to the top.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -25,8 +25,8 @@ pub(super) struct Merges<'m> {
     open: BTreeMap<usize, Merge<'m>>,
     /// How far down each aligned merge's content goes, by its first row
     /// and column: as given, and as these rows leave room for.
-    shifts: BTreeMap<(usize, usize), f64>,
-    found: BTreeMap<(usize, usize), f64>,
+    shifts: BTreeMap<MergeAt, f64>,
+    found: BTreeMap<MergeAt, f64>,
     /// These rows are laid out for their heights only, so tables nested
     /// in them are not measured in turn.
     pub(super) measuring: bool,
@@ -34,23 +34,19 @@ pub(super) struct Merges<'m> {
     pub(super) work: u64,
 }
 
-/// How a row stands among the aligned merges of its table and of the
-/// tables nested in it.
-#[derive(Default)]
-pub(super) struct Aligned {
-    /// One has a part in the row.
-    pub(super) within: bool,
-    /// One runs into the row from above.
-    pub(super) from_above: bool,
-}
+/// A merge by its first row and grid column.
+pub(crate) type MergeAt = (usize, usize);
+
+/// A merge of one table of the model.
+pub(crate) type MergeKey = (*const Table, MergeAt);
 
 /// What is left of a merge's content, its offsets from the content's top.
 struct Merge<'m> {
     first_row: usize,
     /// The share of the room left that goes above the content.
     share: f64,
-    /// The content, or a table in it, is aligned within a merged box.
-    aligned: bool,
+    /// Its alignment moves the content down.
+    shifted: bool,
     /// The content's top from the table's first row, its height, and the
     /// bottom its last row must reach.
     at: f64,
@@ -155,7 +151,7 @@ impl<'m> Merges<'m> {
         let merge = Merge {
             first_row: row,
             share: cell.valign.share(),
-            aligned: layout.aligned || shift > EPSILON,
+            shifted: shift > EPSILON,
             at: at + shift,
             content: layout.content,
             bottom: at + layout.content + cell.margins[1],
@@ -179,26 +175,25 @@ impl<'m> Merges<'m> {
             .fold(0.0, f64::max)
     }
 
-    fn standing(&self, row: usize, cells: &[CellPart<'m>]) -> Aligned {
-        let mut open = self.open.values().filter(|merge| merge.aligned).peekable();
-        let within = open.peek().is_some() || cells.iter().any(|part| part.layout.aligned);
-        Aligned {
-            within,
-            from_above: open.any(|merge| merge.first_row < row),
-        }
+    /// The open merges whose alignment moves their content.
+    pub(super) fn shifted(&self) -> Vec<MergeAt> {
+        self.open
+            .iter()
+            .filter(|(_, merge)| merge.shifted)
+            .map(|(column, merge)| (merge.first_row, *column))
+            .collect()
     }
 
     /// Give `row`'s cells the merged content starting above the next row's,
     /// all of it in a merge's last row; and how far its lines and nested
-    /// rows reach below the row, and how it stands among aligned merges.
+    /// rows reach below the row.
     pub(super) fn share(
         &mut self,
         table: &Table,
         row: usize,
         height: f64,
         cells: &mut [CellPart<'m>],
-    ) -> (f64, Aligned) {
-        let aligned = self.standing(row, cells);
+    ) -> f64 {
         let next_top = self.top + height;
         let mut overhang = 0.0f64;
         for (part, cell) in cells.iter_mut().zip(&table.rows[row].cells) {
@@ -255,6 +250,6 @@ impl<'m> Merges<'m> {
             }
         }
         self.top = next_top;
-        (overhang, aligned)
+        overhang
     }
 }

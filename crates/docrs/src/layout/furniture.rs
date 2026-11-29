@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use super::fields::{self, Context, LayoutWarning, Number, Values};
-use super::flow::{CellLayout, Drawn, EPSILON, Item, Point, Sink, story_layout};
+use super::flow::{CellLayout, Drawn, EPSILON, Item, MergeKey, Point, Sink, story_layout};
 use super::model::{Model, Section, Slots};
 use crate::Result;
 
@@ -45,6 +45,8 @@ pub(crate) struct Pages {
     /// Blank pages added before odd and even starts, which no section counts.
     pub blank: Vec<u32>,
     pub warnings: Vec<LayoutWarning>,
+    /// Aligned merges a page break falls inside, with their first page.
+    pub broken: HashMap<MergeKey, u32>,
 }
 
 pub(super) struct Furniture<'m> {
@@ -75,6 +77,7 @@ impl<'m> Furniture<'m> {
             numbers: self.numbers,
             blank: self.blank,
             warnings: self.warnings,
+            broken: HashMap::new(),
         }
     }
 

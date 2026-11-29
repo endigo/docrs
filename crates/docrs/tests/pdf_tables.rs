@@ -424,6 +424,14 @@ fn a_merged_cell_keeps_its_fill_across_a_page_and_no_line_inside() {
     }
 }
 
+/// Each page's shapes and text.
+fn pdf_pages(document: &Document) -> (Vec<Vec<Shape>>, Vec<String>) {
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (bytes, _) = render(document, &options).unwrap();
+    (shapes(&bytes), page_texts(&bytes))
+}
+
 /// `before` one-line rows, then five whose first cell is merged, holding
 /// `lines` lines aligned `valign`.
 fn aligned_merge(before: usize, valign: &str, lines: usize) -> Document {
@@ -443,14 +451,28 @@ fn aligned_merge(before: usize, valign: &str, lines: usize) -> Document {
     document(&table("", 2, &rows))
 }
 
+/// The pages of a permissive render, whether it warns of a merge's
+/// alignment, and that `strict` refuses exactly then.
+fn renders_aligned_merges(document: &Document) -> (u32, bool) {
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (_, report) = render(document, &options).unwrap();
+    let warned = report.warnings.iter().any(|w| {
+        (w.code, w.subject)
+            == (
+                "pdf_layout_feature_ignored",
+                "merged cell alignment across pages",
+            )
+    });
+    assert_eq!(report.warnings.len(), usize::from(warned), "{report:?}");
+    options.strict = true;
+    let strict = render(document, &options).map_err(|err| err.reason().to_string());
+    assert_eq!(strict.err(), warned.then(|| "pdf_not_faithful".to_string()));
+    (report.pages.unwrap(), warned)
+}
+
 #[test]
-fn an_aligned_merge_across_a_page_is_refused_as_not_drawn() {
-    let render_with = |document: &Document, strict| {
-        let mut options = PdfOptions::default();
-        options.fonts = fonts();
-        options.strict = strict;
-        render(document, &options).map(|(_, report)| report.pages.unwrap())
-    };
+fn an_aligned_merge_across_a_page_is_drawn_at_the_top_with_a_warning() {
     // The page break moves down the merged rows as rows are added before it.
     let crossing = (30..60)
         .find(|&before| {
@@ -460,30 +482,46 @@ fn an_aligned_merge_across_a_page_is_refused_as_not_drawn() {
         .unwrap();
     for valign in ["center", "bottom"] {
         let document = aligned_merge(crossing, valign, 1);
-        for strict in [false, true] {
-            let err = render_with(&document, strict).unwrap_err();
-            assert_eq!(err.reason(), "pdf_not_yet_drawn", "{valign}: {err}");
-            assert!(err.message().contains("merged cell across pages"), "{err}");
-        }
-        assert_eq!(render_with(&aligned_merge(0, valign, 1), true).unwrap(), 1);
+        assert_eq!(renders_aligned_merges(&document), (2, true), "{valign}");
+        assert_eq!(
+            pdf_pages(&document),
+            pdf_pages(&aligned_merge(crossing, "top", 1))
+        );
+        assert_eq!(
+            renders_aligned_merges(&aligned_merge(0, valign, 1)),
+            (1, false)
+        );
         // Content filling its box sits the same however it is aligned.
         assert_eq!(
-            render_with(&aligned_merge(crossing, valign, 8), true).unwrap(),
-            2
+            renders_aligned_merges(&aligned_merge(crossing, valign, 8)),
+            (2, false)
         );
     }
-    assert_eq!(
-        render_with(&aligned_merge(crossing, "top", 1), true).unwrap(),
-        2
-    );
     // A merge that moves to the next page whole is aligned there.
     let moved = (30..60)
         .find(|&before| row_records(&aligned_merge(before, "top", 1))[before].page == 2)
         .unwrap();
     assert_eq!(
-        render_with(&aligned_merge(moved, "bottom", 1), true).unwrap(),
-        2
+        renders_aligned_merges(&aligned_merge(moved, "bottom", 1)),
+        (2, false)
     );
+}
+
+#[test]
+fn a_split_row_warns_only_when_its_nested_aligned_merge_is_cut() {
+    // One row holding `before` lines, a nested table merged down three
+    // rows, then `after` lines.
+    let nested = |before: usize, after: usize| {
+        let lines = |count| para("line").repeat(count);
+        let restart = r#"<w:vMerge w:val="restart"/><w:vAlign w:val="bottom"/>"#;
+        let rows = [restart, "<w:vMerge/>", "<w:vMerge/>"]
+            .map(|merge| row("", &[cell(merge, &para("in")), cell("", &para("row"))]));
+        let content = lines(before) + &table("", 2, &rows) + &lines(after);
+        document(&table("", 1, &[row("", &[cell("", &content)])]))
+    };
+    assert_eq!(renders_aligned_merges(&nested(0, 70)), (2, false));
+    let cut = (30..60).any(|before| renders_aligned_merges(&nested(before, 20)).1);
+    assert!(cut);
 }
 
 #[test]

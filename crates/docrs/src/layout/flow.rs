@@ -16,11 +16,13 @@ mod notes;
 mod split;
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use boxes::Joins;
 pub(crate) use boxes::ParaBox;
 use merge::Merges;
+pub(crate) use merge::{MergeAt, MergeKey};
 
 use super::fields::Values;
 use super::furniture::{Furniture, PageAt, Pages};
@@ -1012,8 +1014,6 @@ pub(super) struct CellLayout<'m> {
     /// Top down.
     pub drawn: Vec<Drawn<'m>>,
     pub content: f64,
-    /// A table in it has content aligned within a merged box.
-    aligned: bool,
     pub work: u64,
 }
 
@@ -1044,7 +1044,6 @@ fn cell_layout<'m>(
         paras: Vec::new(),
         drawn: Vec::new(),
         content: 0.0,
-        aligned: false,
         work: 0,
     };
     let mut y = 0.0;
@@ -1114,7 +1113,6 @@ fn cell_layout<'m>(
                 for (row_index, row) in table.rows.iter().enumerate() {
                     let layout = row_layout(table, row_index, metrics, default_tab, &mut merges);
                     out.work += layout.work;
-                    out.aligned |= layout.aligned.within;
                     out.paras
                         .extend(layout.paras.iter().map(|para| para.shifted(y)));
                     out.paras.push(ParaOffset {
@@ -1216,7 +1214,7 @@ struct RowLayout<'m> {
     /// How far a vertical merge's line starting in the row reaches below
     /// it.
     overhang: f64,
-    aligned: merge::Aligned,
+    aligned: Vec<MergeAt>,
     paras: Vec<ParaOffset>,
     cells: Vec<CellPart<'m>>,
     work: u64,
@@ -1263,7 +1261,8 @@ fn row_layout<'m>(
         height = if exact { value } else { height.max(value) };
     }
     let outer = height + row.border_top + row.border_bottom;
-    let (overhang, aligned) = merges.share(table, index, outer, &mut cells);
+    let aligned = merges.shifted();
+    let overhang = merges.share(table, index, outer, &mut cells);
     let mut paras = Vec::new();
     for (part, cell) in cells.iter_mut().zip(&row.cells) {
         if cell.vmerge == 0 {
@@ -1331,6 +1330,8 @@ pub(crate) struct RowSlice {
     /// Each cell's content on this page, points from the content's top:
     /// the lines whose top is in the range.
     pub cells: Vec<Range<f64>>,
+    /// The aligned merges with content moved down that cover the row.
+    pub aligned: Vec<MergeAt>,
 }
 
 impl RowSlice {
@@ -1353,6 +1354,7 @@ impl RowSlice {
                 .iter()
                 .map(|part| 0.0..part.layout.content)
                 .collect(),
+            aligned: layout.aligned.clone(),
         }
     }
 
@@ -1374,6 +1376,7 @@ impl RowSlice {
             last: to >= self.height - EPSILON,
             repeat: self.repeat,
             cells,
+            aligned: self.aligned.clone(),
         }
     }
 }
@@ -1414,12 +1417,6 @@ pub(crate) trait Sink {
     /// A note holding a table that goes on to the next page, which Word
     /// would not do; it is laid out all the same.
     fn note_unplaced(&mut self, _note: NoteId) -> Result<()> {
-        Ok(())
-    }
-
-    /// A page break falls inside a merged box whose content, or a nested
-    /// table's, is centred or bottom-aligned.
-    fn aligned_merge_broken(&mut self) -> Result<()> {
         Ok(())
     }
 
@@ -1513,6 +1510,12 @@ struct Flow<'m, 's, S: Sink> {
     work: u64,
     budget: u64,
     notes: notes::Notes<'m>,
+    /// The page each aligned merge was first drawn on, and those then
+    /// drawn on another.
+    merge_pages: HashMap<MergeKey, u32>,
+    broken: HashMap<MergeKey, u32>,
+    /// Header rows are being drawn again.
+    repeating: bool,
 }
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
@@ -1728,10 +1731,26 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn row(&mut self, origin: Point, table: &'m Table, row: usize, slice: &RowSlice) -> Result<()> {
         self.charge(1)?;
+        self.watch_merges(table, slice);
         if self.hold(|| HeldItem::Row(origin, table, row, slice.clone())) {
             return Ok(());
         }
         self.sink.row(origin, table, row, slice)
+    }
+
+    /// Note each aligned merge of `slice` drawn on a second page. Repeated
+    /// header rows are drawn on many.
+    fn watch_merges(&mut self, table: &Table, slice: &RowSlice) {
+        if self.repeating {
+            return;
+        }
+        for &merge in &slice.aligned {
+            let key = (std::ptr::from_ref(table), merge);
+            let first = *self.merge_pages.entry(key).or_insert(self.page);
+            if first != self.page {
+                self.broken.insert(key, first);
+            }
+        }
     }
 
     /// Draw `table`'s row `row` whole with its top at `y`. Word cuts a
@@ -1780,11 +1799,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             return Ok(());
         }
         let mut y = self.y;
+        self.repeating = true;
         for (row, layout) in layouts.iter().enumerate() {
             self.charge(layout.work)?;
             self.draw_row((table, row), layout, y, true)?;
             y += layout.height;
         }
+        self.repeating = false;
         self.y += height;
         Ok(())
     }
@@ -2014,11 +2035,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let (whole, going_on) = self.row_admits(&refs, self.y + reach)?;
             if !whole || (splittable && going_on) {
                 if splittable && self.split_row(table, row_index, &layout, headers)? {
-                    self.break_in_merge(layout.aligned.within)?;
                     continue;
                 }
                 if !whole && !self.at_top {
-                    self.break_in_merge(layout.aligned.from_above)?;
                     self.new_page()?;
                     if let Some(headers) = headers {
                         self.repeat_headers(table, headers)?;
@@ -2028,7 +2047,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                         && (!whole || going_on)
                         && self.split_row(table, row_index, &layout, headers)?
                     {
-                        self.break_in_merge(layout.aligned.within)?;
                         continue;
                     }
                 }
@@ -2048,13 +2066,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.placed_something();
         }
         self.previous = None;
-        Ok(())
-    }
-
-    fn break_in_merge(&mut self, inside: bool) -> Result<()> {
-        if inside {
-            self.sink.aligned_merge_broken()?;
-        }
         Ok(())
     }
 
@@ -2155,6 +2166,9 @@ fn paginate_within<S: Sink>(
         previous: None,
         last: None,
         open_box: None,
+        merge_pages: HashMap::new(),
+        broken: HashMap::new(),
+        repeating: false,
         work: 0,
         budget,
         notes: notes::Notes::new(model),
@@ -2164,7 +2178,10 @@ fn paginate_within<S: Sink>(
     flow.place_blocks(&model.blocks)?;
     flow.endnotes()?;
     flow.finish_document()?;
-    Ok(flow.furniture.finish())
+    Ok(Pages {
+        broken: flow.broken,
+        ..flow.furniture.finish()
+    })
 }
 
 #[cfg(test)]

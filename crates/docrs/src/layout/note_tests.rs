@@ -911,3 +911,55 @@ fn bordered_endnote_paragraphs_join_among_themselves_and_not_the_body() {
     );
     assert!(close(first.fill.unwrap().bottom, second.top), "{first:?}");
 }
+
+/// A note holding twenty rows, the first column merged down them all with
+/// its content aligned `valign`.
+fn merged_note(tag: &str, valign: &str) -> String {
+    let cell = |pr: &str, text: &str| {
+        format!(
+            r#"<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>{pr}</w:tcPr>{}</w:tc>"#,
+            para(text)
+        )
+    };
+    let restart = format!(r#"<w:vMerge w:val="restart"/><w:vAlign w:val="{valign}"/>"#);
+    let rows: String = (1..=20)
+        .map(|n| {
+            let merged = match n {
+                1 => cell(&restart, "Merged"),
+                _ => cell("<w:vMerge/>", ""),
+            };
+            format!("<w:tr>{merged}{}</w:tr>", cell("", &format!("Row {n}")))
+        })
+        .collect();
+    format!(
+        r#"<w:{tag} w:id="1">{}<w:tbl><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>{rows}</w:tbl></w:{tag}>"#,
+        note_para("Table:", None)
+    )
+}
+
+#[test]
+fn an_aligned_merge_a_note_breaks_across_pages_is_aligned_to_the_top() {
+    for (tag, cite) in [("footnote", "Cited"), ("endnote", "Ended")] {
+        let places = |valign: &str| {
+            let note = merged_note(tag, valign);
+            let body = cited(cite, &[1]).replace("footnote", tag);
+            let parts = match tag {
+                "footnote" => Parts {
+                    body: &body,
+                    footnotes: &note,
+                    ..NONE
+                },
+                _ => Parts {
+                    body: &body,
+                    endnotes: &note,
+                    ..NONE
+                },
+            };
+            let records = records(&document(parts));
+            let merged = find(&records, "Merged");
+            assert_ne!(merged.page, find(&records, "Row 20").page, "{tag}");
+            (merged.page, merged.y)
+        };
+        assert_eq!(places("bottom"), places("top"), "{tag}");
+    }
+}

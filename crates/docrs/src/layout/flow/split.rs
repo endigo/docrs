@@ -226,6 +226,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 self.bottom - self.y
             };
             let slice = RowSlice {
+                aligned: layout.aligned.clone(),
                 height,
                 first,
                 last,

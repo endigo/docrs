@@ -733,13 +733,6 @@ impl Sink for Painter<'_, '_, '_, '_> {
         ))
     }
 
-    fn aligned_merge_broken(&mut self) -> Result<()> {
-        Err(Error::unsupported(
-            super::NOT_YET_DRAWN,
-            "the PDF engine does not draw a centred or bottom-aligned merged cell across pages yet",
-        ))
-    }
-
     fn line(&mut self, at: Point, para: &Para, line: &Line) -> Result<()> {
         let marks = marks(self.model, &self.note_marks, at.x, para, line);
         let runs = self.runs(&marks)?;

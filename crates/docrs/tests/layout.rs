@@ -1494,11 +1494,22 @@ fn an_aligned_merge_taller_than_its_rows_starts_at_their_top() {
 }
 
 #[test]
-fn an_aligned_merge_across_a_page_keeps_every_line_inside_the_body() {
+fn an_aligned_merge_across_a_page_is_laid_out_aligned_to_the_top() {
+    let places = |records: &[Record]| -> Vec<(u32, f64)> {
+        text_lines(records).map(|l| (l.page, l.y)).collect()
+    };
     for valign in ["center", "bottom"] {
         for filler in 36..57 {
             let records = aligned_merge(filler, valign, &merged_lines(3), 8, "");
             assert_pages_hold(&records, filler);
+            let rows: Vec<u32> = row_parts(&records)
+                .filter(|r| r.row < 9)
+                .map(|r| r.page)
+                .collect();
+            if rows.first() != rows.last() {
+                let top = merge_at_page_bottom(filler, &merged_lines(3), 8, "");
+                assert_eq!(places(&records), places(&top), "{valign} {filler}");
+            }
         }
     }
 }
