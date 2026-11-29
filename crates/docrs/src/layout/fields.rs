@@ -441,7 +441,7 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
                 None => return Instruction::default(),
             }
         }
-        ("DOCPROPERTY", [name, ..]) => match properties.get(&name.to_ascii_lowercase()) {
+        ("DOCPROPERTY", [name, ..]) => match properties.get(&name.to_lowercase()) {
             Some(value) => FieldKind::Text(value.clone()),
             None => return Instruction::default(),
         },

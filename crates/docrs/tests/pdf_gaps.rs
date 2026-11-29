@@ -434,6 +434,16 @@ fn header_and_note_property_fields_show_the_current_properties() {
     assert!(drawn.ends_with("Acme"), "{drawn}");
 }
 
+#[test]
+fn a_custom_property_name_matches_in_any_case_past_ascii() {
+    let parts = Parts {
+        custom: vec![("Übersicht", "Acme")],
+        ..Parts::default()
+    };
+    let header = in_header(&field("DOCPROPERTY ÜBERSICHT"), parts);
+    assert_eq!(pages(&header), ["Acme"]);
+}
+
 /// A field with a fldChar run each side of its saved result, if it has one.
 fn complex_field(instruction: &str, result: Option<&str>) -> String {
     let mark = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
