@@ -670,6 +670,9 @@ impl<'s, 'd> Scan<'s, 'd> {
         if marks.approximated {
             self.note(DECORATION_APPROXIMATED, TABLE_BORDER);
         }
+        if model::unmeasured_join(&mut self.formatting, tree, tbl) {
+            self.note(DECORATION_APPROXIMATED, "table border join");
+        }
         if marks.diagonal {
             self.note(NOT_YET_DRAWN, DIAGONAL);
         }

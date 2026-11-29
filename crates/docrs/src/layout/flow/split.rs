@@ -237,6 +237,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 notes::row_refs(layout, |cell, offset| rests[cell].holds(offset, cuts[cell]));
             let kept = slice_bottom(layout, &rests, &cuts, first);
             self.reserve(&refs, self.y + kept)?;
+            self.hanging = self.hanging.max(self.y + kept);
             let mut height = if last {
                 rests
                     .iter()
@@ -248,7 +249,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 self.bottom - self.y
             } else {
                 // Word closes the part after its content.
-                (kept + row.border_close).min(self.bottom - self.y)
+                (self.hanging - self.y + row.border_close).min(self.bottom - self.y)
             };
             let ends_page = match following.filter(|_| last) {
                 Some(following) => {
@@ -256,13 +257,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 None => !last,
             };
-            // The last part's own height has no room for the border yet.
-            let closed = if last && ends_page {
-                closing(table, row_index)
-            } else {
-                0.0
+            // The last part's own height has no room for the border yet,
+            // which goes below every line, a merged one hanging included.
+            let closed = match closing(table, row_index) {
+                closing if last && ends_page && closing > 0.0 => {
+                    let unclosed = height;
+                    height = height.max(self.hanging - self.y) + closing;
+                    height - unclosed
+                }
+                _ => 0.0,
             };
-            height += closed;
             let slice = RowSlice {
                 aligned: layout.aligned.clone(),
                 height,

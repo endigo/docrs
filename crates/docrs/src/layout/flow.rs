@@ -1235,6 +1235,8 @@ struct RowLayout<'m> {
     /// How far a vertical merge's line starting in the row reaches below
     /// it.
     overhang: f64,
+    /// The same, in a row of exact height too.
+    hang: f64,
     /// The aligned merges covering the row.
     aligned: Vec<MergeRoom>,
     paras: Vec<ParaOffset>,
@@ -1257,6 +1259,16 @@ impl RowLayout<'_> {
 
 fn splittable(row: &Row, layout: &RowLayout<'_>) -> bool {
     !row.cant_split && !row.header && layout.height > 0.0
+}
+
+/// How far below `y` row `row` needs to be on the page there, with merged
+/// lines starting above it reaching `hanging` on the page. A border closing
+/// the table under the row goes below all of them.
+fn reach(table: &Table, row: usize, layout: &RowLayout<'_>, (y, hanging): (f64, f64)) -> f64 {
+    match closing(table, row) {
+        closing if closing > 0.0 => (layout.height + layout.hang).max(hanging - y) + closing,
+        _ => layout.height + layout.overhang,
+    }
 }
 
 /// The height below row `row` a page break after it, or inside it, needs:
@@ -1340,6 +1352,7 @@ fn row_layout<'m>(
     RowLayout {
         height: outer,
         overhang: if exact { 0.0 } else { overhang },
+        hang: overhang,
         aligned,
         paras,
         cells,
@@ -1598,6 +1611,9 @@ struct Flow<'m, 's, S: Sink> {
     merges: HashMap<MergeKey, Placement>,
     /// Header rows are being drawn again.
     repeating: bool,
+    /// How far down the page the merged lines of the table's rows placed on
+    /// it reach.
+    hanging: f64,
 }
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
@@ -1689,6 +1705,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         loop {
             self.close_page()?;
             self.turn_page(blank)?;
+            self.hanging = 0.0;
             blank = false;
             if !self.open_notes()? {
                 return Ok(());
@@ -1929,7 +1946,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         y: f64,
     ) -> Result<bool> {
         let refs = notes::row_refs(layout, |_, _| true);
-        let reach = layout.height + layout.overhang.max(closing(table, row));
+        let reach = reach(table, row, layout, (y, self.hanging));
         let (whole, _) = self.row_admits(&refs, y + reach)?;
         Ok(whole
             || splittable(&table.rows[row], layout) && self.splits_at(table, row, layout, y)?)
@@ -2143,6 +2160,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         };
         self.close_box(after, after, None)?;
         self.y += after;
+        self.hanging = 0.0;
         let headers = table.rows.iter().take_while(|r| r.header).count();
         let mut merges = Merges::of(table, self.metrics(), self.model.default_tab);
         self.charge(merges.work)?;
@@ -2165,8 +2183,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let mut top = TopEdge::Row;
             let refs = notes::row_refs(&layout, |_, _| true);
             let splittable = splittable(row, &layout);
-            let reach = layout.height + layout.overhang.max(closing(table, row_index));
-            let (whole, going_on) = self.row_admits(&refs, self.y + reach)?;
+            let needed = reach(table, row_index, &layout, (self.y, self.hanging));
+            let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
             let following = next.as_ref();
             if !whole || (splittable && going_on) {
                 if splittable
@@ -2181,8 +2199,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                         top = TopEdge::Table;
                     }
                     let refs = notes::row_refs(&layout, |_, _| true);
-                    let reach = layout.height + layout.overhang.max(closing(table, row_index));
-                    let (whole, going_on) = self.row_admits(&refs, self.y + reach)?;
+                    let needed = reach(table, row_index, &layout, (self.y, self.hanging));
+                    let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
                     if splittable
                         && (!whole || going_on)
                         && self.split_row(table, (row_index, &layout), top, headers, following)?
@@ -2201,14 +2219,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 y: self.y + layout.cells.first().map_or(row.border_top, |part| part.top),
                 row_end: true,
             })?;
+            self.hanging = self.hanging.max(self.y + layout.height + layout.hang);
             let ends_page = match following {
                 Some(following) => {
                     !self.starts_at(table, row_index + 1, following, self.y + layout.height)?
                 }
                 None => false,
             };
-            if ends_page {
-                layout.height += closing(table, row_index);
+            let closing = closing(table, row_index);
+            if ends_page && closing > 0.0 {
+                layout.height = layout.height.max(self.hanging - self.y) + closing;
             }
             let slice = RowSlice {
                 top,
@@ -2322,6 +2342,7 @@ fn paginate_within<S: Sink>(
         open_box: None,
         merges: HashMap::new(),
         repeating: false,
+        hanging: 0.0,
         work: 0,
         budget,
         notes: notes::Notes::new(model),
