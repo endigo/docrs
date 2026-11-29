@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::LineRule;
 use super::cascade::{Bands, Part, PartLook, Parts};
@@ -36,7 +37,8 @@ pub(super) struct StyleDef {
 
 pub(super) struct Styles {
     pub(super) defs: HashMap<String, StyleDef>,
-    pub(super) default_para: Option<String>,
+    /// Shared with every paragraph that names no style.
+    pub(super) default_para: Option<Arc<str>>,
     pub(super) default_table: Option<String>,
     pub(super) default_ppr: PPr,
     pub(super) default_rpr: RPr,
@@ -107,7 +109,8 @@ impl Styles {
             let rpr = w_child(tree, defaults, "rPrDefault").and_then(|d| w_child(tree, d, "rPr"));
             let ppr = w_child(tree, defaults, "pPrDefault").and_then(|d| w_child(tree, d, "pPr"));
             styles.default_rpr = read_rpr(tree, rpr, palette);
-            styles.default_ppr = read_ppr(tree, ppr, palette);
+            // Merged, so a `clear` tab is dropped: nothing is below to clear.
+            styles.default_ppr.merge(&read_ppr(tree, ppr, palette));
         }
         for (order, style) in w_children(tree, root, "style").enumerate() {
             let Some(id) = w_attr(tree, style, "styleId") else {
@@ -116,7 +119,7 @@ impl Styles {
             let kind = w_attr(tree, style, "type").unwrap_or("paragraph");
             let default = matches!(w_attr(tree, style, "default"), Some("1" | "true" | "on"));
             if default && kind == "paragraph" && styles.default_para.is_none() {
-                styles.default_para = Some(id.to_string());
+                styles.default_para = Some(id.into());
             }
             if default && kind == "table" && styles.default_table.is_none() {
                 styles.default_table = Some(id.to_string());

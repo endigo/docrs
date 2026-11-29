@@ -35,6 +35,14 @@ and the [warning codes](docs/pdf-warnings.md).
 * Layout and PDF export read 255 characters of a `w:lvlText` and of each list
   label it gives (Word allows 31), so a very long one no longer costs time and
   memory that grow with its length times the list's items.
+* Past 1,000,000 characters of list labels in one document (150,000 items
+  numbered "1." are inside it), layout and PDF export fail with
+  `resource_limit` `max_label_text`, and conversion leaves contents page
+  numbers to Word.
+* Paragraphs share one copy of the default paragraph style's id, and a
+  `w:numId` or `w:abstractNumId` longer than 255 bytes is not read, so long
+  ones no longer cost memory or time for each paragraph or list item.
+* A `clear` tab in the document defaults is no longer a tab stop.
 * A document property longer than 4,096 bytes is not read, so its fields
   keep their saved results. Past 1,000,000 bytes of property text shown in
   one document, layout and PDF export fail with `resource_limit`

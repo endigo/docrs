@@ -8,8 +8,8 @@ use super::props::{BODY_TEXT, FontRef, RPr, length, number, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
-    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN, StoryId,
-    TabStop,
+    MAX_LABEL_TEXT, MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace,
+    SOFT_HYPHEN, StoryId, TabStop,
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
@@ -232,6 +232,15 @@ impl Builder<'_> {
             self.property_text += value.len() as u64;
         }
         self.property_text <= MAX_PROPERTY_TEXT
+    }
+
+    /// Counts a list label's characters before its pieces are made; past
+    /// the bound they are not and the build fails.
+    fn charge_label(&mut self, text: &str) -> bool {
+        if self.label_text <= MAX_LABEL_TEXT {
+            self.label_text += text.chars().count() as u64;
+        }
+        self.label_text <= MAX_LABEL_TEXT
     }
 
     /// `w:hyperlink`'s target: its relationship's, with its bookmark as the
@@ -575,7 +584,7 @@ impl Builder<'_> {
             contextual: ppr.contextual.unwrap_or(false),
             align: ppr.align.unwrap_or_default(),
             spread_breaks: self.spread_breaks,
-            style: style.clone(),
+            style,
             tabs: self.shared_tabs(&ppr.tabs),
             mark,
             section_break: None,
@@ -587,7 +596,9 @@ impl Builder<'_> {
         let num = direct.num.clone().or_else(|| ppr.num.clone());
         if let Some((id, ilvl)) = num.filter(|(id, _)| id != "0") {
             let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
-            if let Some(text) = self.fmt.numbering.label(&id, ilvl) {
+            if let Some(text) = self.fmt.numbering.label(&id, ilvl)
+                && self.charge_label(&text)
+            {
                 let level = self.fmt.numbering.level(&id, ilvl);
                 let suffix = level.map_or("tab".to_string(), |l| l.suffix.clone());
                 let align = level.map_or(Align::Left, |l| l.align);

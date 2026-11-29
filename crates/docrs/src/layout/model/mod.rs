@@ -415,7 +415,7 @@ pub struct Para {
     /// A justified line ending in a line break is spread too, unless the
     /// document sets `w:doNotExpandShiftReturn`.
     pub spread_breaks: bool,
-    pub style: String,
+    pub style: Arc<str>,
     pub tabs: Arc<[TabStop]>,
     pub label: Option<Label>,
     /// The paragraph mark's metric (empty paragraphs, the last line).
@@ -686,6 +686,9 @@ pub struct Model {
 /// Bytes of property text one document's fields show.
 const MAX_PROPERTY_TEXT: u64 = 1_000_000;
 
+/// Characters of list labels in one document: each is kept as a piece.
+const MAX_LABEL_TEXT: u64 = 1_000_000;
+
 pub(super) struct Builder<'a> {
     fmt: Formatting,
     kinds: HashMap<String, FontKind>,
@@ -721,6 +724,7 @@ pub(super) struct Builder<'a> {
     unmeasured: Unmeasured,
     /// Bytes of property text the fields read so far show.
     property_text: u64,
+    label_text: u64,
     /// Rows times grid columns (and one) of the tables built.
     grid_slots: u64,
     max_grid_slots: u64,
@@ -797,6 +801,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         properties: super::fields::properties(txn),
         unmeasured: Unmeasured::read(tree, settings),
         property_text: 0,
+        label_text: 0,
         grid_slots: 0,
         max_grid_slots: txn.document().package().limits().max_xml_nodes,
         warnings: Vec::new(),
@@ -912,6 +917,13 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             "max_property_text",
             MAX_PROPERTY_TEXT,
             builder.property_text,
+        ));
+    }
+    if builder.label_text > MAX_LABEL_TEXT {
+        return Err(Error::work_bound(
+            "max_label_text",
+            MAX_LABEL_TEXT,
+            builder.label_text,
         ));
     }
     if builder.grid_slots > builder.max_grid_slots {

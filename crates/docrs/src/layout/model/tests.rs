@@ -864,8 +864,59 @@ fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
     assert_eq!(para.fields[199].pieces, 597..600);
 }
 
+#[test]
+fn a_clear_tab_in_the_document_defaults_is_no_stop() {
+    let tab = |kind: &str| format!(r#"<w:tab w:val="{kind}" w:pos="5000"/>"#);
+    for tabs in [tab("clear"), tab("left") + &tab("clear")] {
+        let defaults = format!(
+            "<w:docDefaults><w:pPrDefault><w:pPr><w:tabs>{tabs}</w:tabs></w:pPr></w:pPrDefault></w:docDefaults>"
+        );
+        let model = model("<w:p/>", &defaults);
+        assert_eq!(paras(&model.blocks)[0].tabs.len(), 0, "{tabs}");
+    }
+}
+
+#[test]
+fn paragraphs_share_one_copy_of_the_default_style_id() {
+    let id = "s".repeat(1_000);
+    let style = format!(r#"<w:style w:type="paragraph" w:default="1" w:styleId="{id}"/>"#);
+    let model = model("<w:p/><w:p/>", &style);
+    let [first, second] = paras(&model.blocks)[..] else {
+        panic!()
+    };
+    assert_eq!(first.style.len(), 1_000);
+    assert!(std::ptr::eq(first.style.as_ptr(), second.style.as_ptr()));
+}
+
+#[test]
+fn list_label_characters_are_bounded_over_the_document() {
+    // 200 characters a label.
+    let numbering = format!(
+        r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:lvlText w:val="{}"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
+        "x".repeat(200)
+    );
+    let item = r#"<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:p>"#;
+    let list = |items| serverless_list(&item.repeat(items), &numbering);
+    let model = list(5_000).unwrap();
+    let label = paras(&model.blocks)[4_999].label.as_ref().unwrap();
+    assert_eq!(label.pieces.len(), 200);
+    for items in [5_001, 6_000] {
+        let error = list(items).err().unwrap();
+        assert_eq!(error.reason(), "max_label_text");
+        assert!(crate::layout::leaves_toc_to_word(&error));
+        let limit = error.limit_exceeded().unwrap();
+        // Nothing is counted, or kept, past the label that passes it.
+        assert_eq!((limit.allowed, limit.observed), (1_000_000, 1_000_200));
+    }
+}
+
 /// `body` built from a document opened with the serverless budgets.
 fn serverless_model(body: &str) -> crate::Result<Model> {
+    serverless_list(body, "")
+}
+
+/// [`serverless_model`] with these lists, unless empty.
+fn serverless_list(body: &str, numbering: &str) -> crate::Result<Model> {
     let bytes = Document::new().patch_bytes().unwrap().0;
     let doc = Document::open_bytes(&bytes, &Limits::serverless()).unwrap();
     let mut txn = Txn::new(&doc);
@@ -874,6 +925,13 @@ fn serverless_model(body: &str) -> crate::Result<Model> {
         "<w:document xmlns:w=\"{W}\"><w:body>{body}</w:body></w:document>"
     ))
     .unwrap();
+    if !numbering.is_empty() {
+        let part = txn.part_related_by(&main, rt::NUMBERING).unwrap().unwrap();
+        *txn.tree_mut(&part).unwrap() = parse_str(&format!(
+            "<w:numbering xmlns:w=\"{W}\">{numbering}</w:numbering>"
+        ))
+        .unwrap();
+    }
     build(&txn, &main, &mut FontBook::new(Vec::new()))
 }
 

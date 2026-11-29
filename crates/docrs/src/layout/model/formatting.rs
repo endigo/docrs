@@ -1,6 +1,8 @@
 //! Effective paragraph, run and table formatting, resolved once for layout
 //! and the PDF preflight alike.
 
+use std::sync::Arc;
+
 use super::Align;
 use super::cascade::TableLook;
 #[cfg(feature = "pdf")]
@@ -31,7 +33,7 @@ pub(crate) struct Formatting {
 /// A paragraph's style, its direct properties, and its effective paragraph
 /// and run properties (before the runs' own).
 pub(crate) struct ParaFormat {
-    pub(crate) style: String,
+    pub(crate) style: Arc<str>,
     pub(crate) direct: PPr,
     pub(crate) ppr: PPr,
     pub(crate) rpr: RPr,
@@ -72,7 +74,7 @@ impl Formatting {
         let style = ppr_node
             .and_then(|pp| w_child(tree, pp, "pStyle"))
             .and_then(|s| w_attr(tree, s, "val"))
-            .map(str::to_string)
+            .map(Arc::from)
             .or_else(|| self.styles.default_para.clone())
             .unwrap_or_default();
         let (ppr, rpr) = self.para_props(&style, &direct, table);

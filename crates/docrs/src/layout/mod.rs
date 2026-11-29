@@ -613,7 +613,11 @@ pub fn refresh_toc_page_numbers_with(
 pub(crate) fn leaves_toc_to_word(error: &Error) -> bool {
     matches!(
         error.reason(),
-        "max_layout_work" | "max_property_text" | "max_xml_nodes" | NOT_CONVERGED
+        "max_layout_work"
+            | "max_property_text"
+            | "max_label_text"
+            | "max_xml_nodes"
+            | NOT_CONVERGED
     )
 }
 
