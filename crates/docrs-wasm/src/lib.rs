@@ -364,6 +364,9 @@ pub fn build(
                 toc.missing_fonts = refresh.layout.missing_fonts;
                 toc.embedded_fonts = refresh.layout.embedded_fonts;
             }
+            None if options.strict => {
+                return Err(markdown::strict_refusal(&[toc_page_numbers_skipped()]));
+            }
             None => report.warnings.push(toc_page_numbers_skipped()),
         }
     }

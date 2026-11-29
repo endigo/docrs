@@ -55,7 +55,8 @@ and the [warning codes](docs/pdf-warnings.md).
   contents page numbers to Word.
 * The Node packages' renumbering after `fields` are filled leaves the numbers
   to Word past these bounds too, and past the layout work bound, where it
-  failed the conversion.
+  failed the conversion. With `strict`, numbers left to Word there refuse the
+  conversion (`markdown_not_faithful`), as they do on the first pass.
 * A conversion builds every table row to the table's columns. Cells the
   source did not write (short rows, and the columns and rows a span covers)
   are refused with `resource_limit` `max_xml_nodes` past `max_xml_nodes` at
