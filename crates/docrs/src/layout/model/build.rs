@@ -237,15 +237,18 @@ impl Builder<'_> {
 
     /// Whether a field with a saved result shows it, not its value.
     fn keeps_result(&mut self, code: &str, locked: bool, unmeasured: bool) -> bool {
-        if self.lock_keeps_result(code, locked) {
-            return true;
-        }
+        self.lock_keeps_result(code, locked) || self.saved_property(code, unmeasured) && !unmeasured
+    }
+
+    /// Whether `code` is a property field whose saved result Word for Mac
+    /// keeps in a PDF, warning of one it was not measured on.
+    fn saved_property(&mut self, code: &str, unmeasured: bool) -> bool {
         let saved =
             self.fonts.draws_pdf() && saved_in_body(code, self.story.kind(), &self.properties);
         if saved && unmeasured {
             self.warn(FIELD_CACHED, UNMEASURED_PROPERTY);
         }
-        saved && !unmeasured
+        saved
     }
 
     fn warn(&mut self, code: &'static str, subject: &'static str) {
@@ -868,6 +871,7 @@ impl Builder<'_> {
                                 if !outer_code
                                     && !self.lock_keeps_result(&field.code, field.locked) =>
                             {
+                                self.saved_property(&field.code, field.unmeasured);
                                 self.field_kind(&field.code).map(|kind| {
                                     let pen = self.field_pen(&kind, &rpr, link);
                                     LiveField::new(kind, para, pen)
