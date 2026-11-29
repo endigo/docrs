@@ -642,6 +642,114 @@ fn other_symbols_warn_and_extract_as_what_they_stand_for() {
     );
 }
 
+/// The glyphs' texts, each with whether a built-in font drew it.
+fn drawn_by(glyphs: &[Glyph]) -> Vec<(&str, bool)> {
+    glyphs
+        .iter()
+        .map(|g| (g.text.as_str(), built_in(&g.font)))
+        .collect()
+}
+
+#[test]
+fn ms_gothic_boxes_and_spaces_need_no_font() {
+    let document = html(&para("MS Gothic", "\u{2610} \u{2611} \u{2612}"));
+    let mut strict = options(&FontSet::default());
+    strict.strict = true;
+    let (_, report, drawn) = pdf(&document, &strict);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert_eq!(
+        drawn_by(&drawn),
+        [
+            ("\u{2610}", true),
+            (" ", true),
+            ("\u{2611}", true),
+            (" ", true),
+            ("\u{2612}", true)
+        ]
+    );
+    assert!(used_fonts(&document).unwrap().iter().all(|u| u.optional));
+}
+
+#[test]
+fn ms_gothic_text_without_its_font_is_never_drawn_as_boxes() {
+    for text in ["\u{2610} Yes", "\u{65E5}\u{672C}"] {
+        let document = html(&para("MS Gothic", text));
+        let none = options(&FontSet::default());
+        let err = render(&document, &none).unwrap_err();
+        assert_eq!(err.reason(), "pdf_font_program_missing", "{text}");
+        assert!(err.to_string().contains("MS Gothic Regular"), "{err}");
+        let used = used_fonts(&document).unwrap();
+        assert!(used.iter().any(|u| u.family == "MS Gothic" && !u.optional));
+    }
+    // A fallback without the character is no help.
+    let document = html(&para("MS Gothic", "\u{65E5}"));
+    let fallback = set(vec![font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+    });
+    assert_eq!(
+        render(&document, &options(&fallback)).unwrap_err().reason(),
+        "pdf_font_program_missing"
+    );
+}
+
+#[test]
+fn ms_gothic_text_takes_a_declared_fallback_which_measures_it() {
+    let fallback = set(vec![font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+        b.fallback(FontKind::Serif, "Inter");
+    });
+    let document = html(&para("MS Gothic", "\u{2610} Now"));
+    let (_, report, drawn) = pdf(&document, &options(&fallback));
+    assert_eq!(codes(&report), [("pdf_font_substituted", 3)]);
+    assert!(
+        report.warnings[0]
+            .message
+            .contains("MS Gothic Regular (drawn in Inter")
+    );
+    assert_eq!(
+        drawn_by(&drawn),
+        [
+            ("\u{2610}", true),
+            (" ", true),
+            ("N", false),
+            ("o", false),
+            ("w", false)
+        ]
+    );
+    // The letters advance as they do set in Inter.
+    let inter = html(&para("Inter", "Now"));
+    let (_, _, set_in_inter) = pdf(&inter, &options(&fallback));
+    let advances = |glyphs: &[Glyph]| [glyphs[1].x - glyphs[0].x, glyphs[2].x - glyphs[1].x];
+    for (got, want) in advances(&drawn[2..]).iter().zip(advances(&set_in_inter)) {
+        assert!((got - want).abs() < 0.01, "{got} {want}");
+    }
+}
+
+#[test]
+fn a_tab_leader_in_ms_gothic_takes_a_declared_fallback() {
+    let gothic = r#"<w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic"/>"#;
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="2000"/></w:tabs></w:pPr><w:r><w:rPr>{gothic}</w:rPr><w:tab/><w:t>a</w:t></w:r></w:p></w:body></w:document>"#
+    );
+    let package = support::minimal_package_with(&xml);
+    let document = Document::open_bytes(&package, &Limits::default()).unwrap();
+    let fallback = set(vec![font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+        b.fallback(FontKind::Serif, "Inter");
+    });
+    let (_, report, drawn) = pdf(&document, &options(&fallback));
+    assert!(
+        report
+            .warnings
+            .iter()
+            .all(|w| w.code == "pdf_font_substituted"),
+        "{:?}",
+        report.warnings
+    );
+    assert!(drawn.iter().any(|g| g.text == "."));
+    assert!(drawn.iter().all(|g| !built_in(&g.font)));
+}
+
 /// `font` with every family name record rewritten to `family`, which is no
 /// longer than the font's own.
 fn renamed(mut font: Vec<u8>, family: &str) -> Vec<u8> {

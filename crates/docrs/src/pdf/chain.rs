@@ -12,7 +12,8 @@ use super::symbols::meaning;
 use super::{PdfFontUse, PdfWarning};
 use crate::layout::NumberFormat;
 use crate::layout::fonts::{
-    Face, FaceSource, FontBook, metric_alias_differs, symbol_encoded, symbol_font,
+    Face, FaceSource, FontBook, FontKind, metric_alias_differs, symbol_encoded, symbol_font,
+    unicode_symbol_font,
 };
 use crate::layout::model::{
     Appearance, Block, Model, NoteId, NoteKind, NoteNumbering, Para, Piece, Restart, RunFace,
@@ -348,6 +349,7 @@ impl<'b> Chain<'b> {
     /// in Courier New the converter writes: the built-in font draws the
     /// converter's own shapes; another symbol is drawn as what it stands
     /// for by a declared fallback, else as a box (`pdf_symbol_substituted`).
+    /// MS Gothic's other text takes a declared fallback, else nothing here.
     fn symbol(&mut self, run: &RunFace, drawn: char, ch: char, label: bool) -> Option<Drawn> {
         let ring = courier_ring(run, drawn, label);
         if !ring && !symbol_font(&run.family) {
@@ -358,10 +360,27 @@ impl<'b> Chain<'b> {
         if let Some(shape) = own_shape(run, drawn, label) {
             return Some(self.shape(run, shape, text, None));
         }
+        let style = Style::of(run.bold, run.italic);
+        if unicode_symbol_font(&run.family) {
+            // Layout gives the body's characters such a face; this is for
+            // what it does not measure one by one, as a tab's leader.
+            let face = self.book.declared_drawing(style, FontKind::Sans, drawn)?;
+            let item = format!(
+                "{} {} (drawn in {})",
+                run.family,
+                style_name(run.bold, run.italic),
+                face.family
+            );
+            let warning = Some(self.warn("pdf_font_substituted", "font", item));
+            self.used(run, &face.family, "fallback", &face);
+            return Some(self.face(face, drawn, text, warning));
+        }
         let item = format!("U+{:04X} in {}", drawn as u32, run.family);
         let warning = Some(self.warn("pdf_symbol_substituted", "symbol", item));
-        let style = Style::of(run.bold, run.italic);
-        let face = meant.and_then(|m| Some((self.book.declared_drawing(style, m)?, m)));
+        let face = meant.and_then(|m| {
+            let face = self.book.declared_drawing(style, FontKind::Serif, m)?;
+            Some((face, m))
+        });
         if let Some((face, m)) = face {
             self.used(run, &face.family, "symbol_fallback", &face);
             return Some(self.face(face, m, text, warning));
@@ -505,11 +524,14 @@ pub(super) fn alphabet_of<'a>(
 
 /// The converter's own shape for `drawn` set in `run`'s family, which the
 /// built-in font draws: a list bullet in Symbol or Wingdings, or a label's
-/// `o` in Courier New, and a ballot box in MS Gothic.
+/// `o` in Courier New, and a ballot box or a space in MS Gothic.
 pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape> {
     let ring = courier_ring(run, drawn, label);
     if !ring && !symbol_font(&run.family) {
         return None;
+    }
+    if unicode_symbol_font(&run.family) && drawn.is_whitespace() {
+        return Some(Shape::Blank);
     }
     meaning(&run.family, drawn)
         .and_then(Shape::of)

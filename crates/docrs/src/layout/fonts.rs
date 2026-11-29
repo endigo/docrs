@@ -1528,10 +1528,15 @@ pub(crate) fn symbol_font(family: &str) -> bool {
     )
 }
 
-/// A [`symbol_font`] whose codes are its own glyphs: all but MS Gothic, a
-/// Unicode font.
+/// A [`symbol_font`] whose codes are its own glyphs: all but MS Gothic.
 pub(crate) fn symbol_encoded(family: &str) -> bool {
-    symbol_font(family) && !family.trim().eq_ignore_ascii_case("ms gothic")
+    symbol_font(family) && !unicode_symbol_font(family)
+}
+
+/// MS Gothic: a [`symbol_font`] for the ballot boxes the converter sets in
+/// it, but a Unicode font, so its other text is drawn as any family's is.
+pub(crate) fn unicode_symbol_font(family: &str) -> bool {
+    family.trim().eq_ignore_ascii_case("ms gothic")
 }
 
 #[derive(Clone, Copy)]
@@ -1860,13 +1865,14 @@ impl FontBook {
         self.first_drawing(&sets, style, ch)
     }
 
-    /// The first declared fallback that draws `ch`.
-    #[cfg_attr(
-        not(feature = "pdf"),
-        allow(dead_code, reason = "the PDF painter calls it")
-    )]
-    pub(crate) fn declared_drawing(&mut self, style: Style, ch: char) -> Option<Arc<Face>> {
-        let sets = self.fallbacks("", FontKind::Serif);
+    /// The first declared fallback, `kind`'s first, that draws `ch`.
+    pub(crate) fn declared_drawing(
+        &mut self,
+        style: Style,
+        kind: FontKind,
+        ch: char,
+    ) -> Option<Arc<Face>> {
+        let sets = self.fallbacks("", kind);
         self.first_drawing(&sets, style, ch)
     }
 
