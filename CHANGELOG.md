@@ -43,10 +43,14 @@ and the [warning codes](docs/pdf-warnings.md).
 * `strict` now also refuses a `\* CHARFORMAT` field, a picture beside text
   under `w:balanceSingleByteDoubleByteWidth`, a picture in a table cell placed
   in an unmeasured way, a font with East Asian glyphs, an `OS/2` table and no
-  code page claim, PingFang and CFF fonts with East Asian glyphs, a row with a
-  set height or a nested table split across pages, styles without document
-  defaults, a theme without a styles part, a title page or vertical alignment
+  code page claim, PingFang and CFF fonts with East Asian glyphs, a split
+  row's set height cut by the bottom margin, a title page or vertical alignment
   of a section starting mid-page, and an endnote's or a nested property field.
+* As in Word for Mac, a table row at a page's foot now splits only where every
+  cell with a line left places one, and else moves whole; a cell no longer
+  places a paragraph's first line alone. A styles part whose `w:docDefaults` is
+  absent or empty, and a theme without a styles part, take Word's defaults: the
+  theme's minor font (Aptos without one), 12 pt, 8 pt after, 278/240 lines.
 * A `.docx`'s contents page numbers can change where headings fill pages: a
   heading now moves with a following paragraph that moves whole.
 * Not drawn yet, and refused: among others, positional tabs, links on

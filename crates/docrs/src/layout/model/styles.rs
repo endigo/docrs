@@ -9,6 +9,7 @@ use super::look::Edge;
 use super::marks::TableMarks;
 use super::props::{FontRef, PPr, RPr, read_ppr, read_rpr, twips};
 use super::table::{CellProps, margins, read_cell_props, read_edges};
+use super::theme::Theme;
 use super::{LineRule, TabKind};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
@@ -105,7 +106,8 @@ pub(super) fn band_size(tree: &XmlTree, tbl_pr: Option<NodeId>, name: &str) -> O
 }
 
 impl Styles {
-    pub(super) fn read(tree: Option<&XmlTree>, palette: &Palette) -> Styles {
+    pub(super) fn read(tree: Option<&XmlTree>, theme: &Theme) -> Styles {
+        let palette = &theme.palette;
         let mut styles = Styles {
             defs: HashMap::new(),
             default_para: None,
@@ -117,11 +119,16 @@ impl Styles {
             default_table_style: None,
         };
         let Some(tree) = tree else {
-            styles.word_defaults();
+            styles.word_defaults(theme);
             return styles;
         };
         let root = tree.root();
-        if let Some(defaults) = w_child(tree, root, "docDefaults") {
+        let defaults =
+            w_child(tree, root, "docDefaults").filter(|&d| tree.child_elements(d).next().is_some());
+        if defaults.is_none() {
+            styles.word_defaults(theme);
+        }
+        if let Some(defaults) = defaults {
             let rpr = w_child(tree, defaults, "rPrDefault").and_then(|d| w_child(tree, d, "rPr"));
             let ppr = w_child(tree, defaults, "pPrDefault").and_then(|d| w_child(tree, d, "pPr"));
             styles.default_rpr = read_rpr(tree, rpr, palette);
@@ -207,15 +214,16 @@ impl Styles {
         styles
     }
 
-    /// What Word for Mac 16.115.2 gives a package with no styles part,
-    /// measured: Aptos 12 pt, kerned, 8 pt after, 278/240 line spacing. A part
-    /// without `docDefaults` is not measured and gets none of it.
-    fn word_defaults(&mut self) {
+    /// What Word for Mac 16.115 gives a document with no styles part, or
+    /// one whose `docDefaults` is absent or empty, measured: the theme's
+    /// minor font (Aptos without one) 12 pt, kerned, 8 pt after, 278/240
+    /// line spacing.
+    fn word_defaults(&mut self, theme: &Theme) {
         self.default_ppr.after = Some(8.0);
         self.default_ppr.line = Some((278.0, LineRule::Auto));
-        let aptos = FontRef::Name("Aptos".to_string());
-        self.default_rpr.ascii = Some(aptos.clone());
-        self.default_rpr.hansi = Some(aptos);
+        let font = FontRef::Name(theme.minor.clone().unwrap_or_else(|| "Aptos".to_string()));
+        self.default_rpr.ascii = Some(font.clone());
+        self.default_rpr.hansi = Some(font);
         self.default_rpr.size = Some(12.0);
         self.default_rpr.kern = Some(1.0);
     }

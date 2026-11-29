@@ -87,15 +87,6 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
         related(&txn, main, rt::SETTINGS)?,
     );
     let mut scan = Scan::new(&txn, formatting);
-    let unmeasured_defaults = match related(&txn, main, rt::STYLES)? {
-        Some(styles) => w_child(styles, styles.root(), "docDefaults")
-            .is_none()
-            .then_some("styles without document defaults"),
-        None => related(&txn, main, rt::THEME)?.map(|_| "a theme without a styles part"),
-    };
-    if let Some(subject) = unmeasured_defaults {
-        scan.note_at(LAYOUT, subject, false, None);
-    }
     scan.balances_byte_widths =
         related(&txn, main, rt::SETTINGS)?.is_some_and(balances_byte_widths);
     scan.unmeasured = Unmeasured::read(tree, related(&txn, main, rt::SETTINGS)?);

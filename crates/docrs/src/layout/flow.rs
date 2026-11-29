@@ -956,8 +956,8 @@ struct CellLine {
     /// top border and end move with them.
     cut: f64,
     /// Where the row splits instead when this is the first line that does
-    /// not fit: the line before it, when widow control would otherwise
-    /// leave one line of the paragraph behind or send one ahead.
+    /// not fit, when widow control would otherwise leave one line of the
+    /// paragraph behind or send one ahead: an earlier line's top.
     widow_cut: Option<f64>,
 }
 
@@ -1095,6 +1095,7 @@ fn cell_layout<'m>(
                 let count = para_lines.len();
                 out.work += (para.pieces.len() + count) as u64;
                 let mut above = y;
+                let top = y;
                 for (index, line) in para_lines.into_iter().enumerate() {
                     let height = line.height;
                     let widow = para.widow_control
@@ -1104,7 +1105,9 @@ fn cell_layout<'m>(
                         offset: y,
                         height,
                         cut: y,
-                        widow_cut: widow.then_some(above),
+                        // Not between the first two lines, which would
+                        // leave one (Word moves the row whole).
+                        widow_cut: widow.then_some(if index <= 2 { top } else { above }),
                     });
                     above = y;
                     out.drawn.push(Drawn {

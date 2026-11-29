@@ -8,7 +8,7 @@ use super::{
 use super::{RowSlice, Table};
 use crate::Result;
 use crate::layout::model::NoteId;
-use crate::layout::model::{Block, Cell, Row};
+use crate::layout::model::{Cell, Row};
 
 /// What is left of a cell's content: from `start`, the content offset at
 /// the top of this page's part.
@@ -88,6 +88,12 @@ impl<'a, 'm> Rest<'a, 'm> {
             Item::Row(table, row, _) => table.rows[*row].border_cut,
             Item::Line(..) => 0.0,
         }
+    }
+
+    /// Whether nothing of this cell keeps the row from splitting at `cut`:
+    /// it places a line there, or has none left.
+    fn lets_split(&self, cut: Option<usize>) -> bool {
+        self.done || self.line >= self.part.layout.lines.len() || self.places_a_line(cut)
     }
 
     fn places_a_line(&self, cut: Option<usize>) -> bool {
@@ -173,33 +179,13 @@ fn any_places_a_line(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
         .any(|(rest, cut)| rest.places_a_line(*cut))
 }
 
-/// Whether a page ending at `cuts` parts a nested table where Word was not
-/// measured: between two of its rows, or below header rows of its own,
-/// which are not drawn again.
-fn nested_table_split(row: &Row, rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
-    let cells = rests.iter().zip(cuts).zip(&row.cells);
-    cells
-        .filter(|((rest, cut), cell)| {
-            !rest.done && cut.is_some() && cell.blocks.iter().any(|b| matches!(b, Block::Table(_)))
-        })
-        .any(|((rest, cut), _)| {
-            let end = rest.end(*cut);
-            // The headed tables begun above the cut.
-            let mut headed = Vec::new();
-            rest.part.layout.drawn.iter().any(|drawn| {
-                let Item::Row(table, index, slice) = &drawn.item else {
-                    return false;
-                };
-                let above = drawn.offset < end - EPSILON;
-                if *index == 0 && above && table.rows[0].header {
-                    headed.push(std::ptr::from_ref(*table));
-                }
-                *index > 0 && (drawn.offset - end).abs() <= EPSILON
-                    || !table.rows[*index].header
-                        && drawn.offset + slice.height > end + EPSILON
-                        && headed.contains(&std::ptr::from_ref(*table))
-            })
-        })
+/// Word for Mac 16.115 splits a row between lines only where every cell
+/// with a line left places one; else it moves the row whole.
+fn every_cell_lets_split(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
+    rests
+        .iter()
+        .zip(cuts)
+        .all(|(rest, cut)| rest.lets_split(*cut))
 }
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
@@ -225,13 +211,14 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let rests = rests(layout, row);
         let available = self.bottom - y - row.border_close;
         let cuts = self.cuts_with_notes(layout, &rests, true, (y, available))?;
-        Ok(any_places_a_line(&rests, &cuts) && cuts.iter().any(Option::is_some))
+        Ok(every_cell_lets_split(&rests, &cuts) && cuts.iter().any(Option::is_some))
     }
 
     /// Split a row between lines, page after page until all of it is
     /// placed; false, with nothing placed, when no line of it fits here
     /// or all of them do. `top` is drawn above its first part, and each
     /// part a page ends with keeps room for the table's bottom border.
+    /// Below other content it starts only where every cell lets it.
     pub(super) fn split_row(
         &mut self,
         table: &'m Table,
@@ -265,7 +252,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 if !any_places_a_line(&rests, &cuts) {
                     cuts = rests.iter().map(Rest::forced).collect();
                 }
-            } else if !any_places_a_line(&rests, &cuts) {
+            } else if !every_cell_lets_split(&rests, &cuts) {
                 return Ok(false);
             }
             let last = cuts.iter().all(Option::is_none);
@@ -273,14 +260,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 // Only its padding is past the page bottom: Word moves the
                 // row whole.
                 return Ok(false);
-            }
-            if !last {
-                if matches!(row.height, Some((_, false))) {
-                    self.doubt_table(table, "a row with a set height split across pages");
-                }
-                if nested_table_split(row, &rests, &cuts) {
-                    self.doubt_table(table, "a nested table split across pages");
-                }
             }
             let refs =
                 notes::row_refs(layout, |cell, offset| rests[cell].holds(offset, cuts[cell]));
@@ -301,11 +280,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     .map(|(rest, cell)| rest.height(cell))
                     .fold(0.0, f64::max);
                 // A continued part is at least the row's set height
-                // (measured), no further than the page's bottom.
+                // (measured), no further than the page's bottom, which
+                // Word was not measured against.
                 let room = self.bottom - self.y - closing(table, row_index);
                 let set = match row.height {
                     Some((set, false)) if !first => {
-                        (set + row.border_top + row.border_bottom).min(room)
+                        let set = set + row.border_top + row.border_bottom;
+                        if set > room + EPSILON {
+                            self.doubt_table(table, "a set row height past the bottom margin");
+                        }
+                        set.min(room)
                     }
                     _ => 0.0,
                 };
