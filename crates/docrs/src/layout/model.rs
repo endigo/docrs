@@ -23,6 +23,12 @@ use crate::xml::{NodeData, NodeId, XmlTree};
 const TWIP: f64 = 1.0 / TWIPS_PER_PT as f64;
 const DRAWINGML_WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 const VML: &str = "urn:schemas-microsoft-com:vml";
+/// Tab stops one paragraph sets, and clears: `cTabs` in [MS-DOC] 2.9.179.
+const MAX_TABS: usize = 64;
+/// Word for Mac starts letters over past this many repeats and roman
+/// numerals past [`MAX_ROMAN`] (measured).
+const MAX_REPEATS: i64 = 30;
+const MAX_ROMAN: i64 = i16::MAX as i64;
 
 /// Word shows nothing of a field, result included, while any enclosing
 /// field is still in its code.
@@ -243,7 +249,7 @@ impl PPr {
         );
         for (pos, kind) in &other.tabs {
             self.tabs.retain(|(p, _)| (p - pos).abs() > 0.01);
-            if *kind != TabKind::Clear {
+            if *kind != TabKind::Clear && self.tabs.len() < MAX_TABS {
                 self.tabs.push((*pos, *kind));
             }
         }
@@ -374,6 +380,7 @@ fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>) -> PPr {
                 ))
             }
             "tabs" => {
+                let (mut sets, mut clears) = (0, 0);
                 for tab in w_children(tree, child, "tab") {
                     let Some(pos) = twips(tree, tab, "pos") else {
                         continue;
@@ -385,6 +392,15 @@ fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>) -> PPr {
                         Some("clear") => TabKind::Clear,
                         _ => TabKind::Left,
                     };
+                    let count = if kind == TabKind::Clear {
+                        &mut clears
+                    } else {
+                        &mut sets
+                    };
+                    if *count == MAX_TABS {
+                        continue;
+                    }
+                    *count += 1;
                     out.tabs.push((pos, kind));
                 }
             }
@@ -798,7 +814,7 @@ fn level_in<'a>(
 fn format_number(value: i64, format: &str) -> String {
     match format {
         "lowerLetter" | "upperLetter" => {
-            let n = value.max(1) - 1;
+            let n = (value.max(1) - 1) % (26 * MAX_REPEATS);
             let letter = (b'a' + (n % 26) as u8) as char;
             let s: String = std::iter::repeat_n(letter, (n / 26 + 1) as usize).collect();
             if format == "upperLetter" {
@@ -808,7 +824,11 @@ fn format_number(value: i64, format: &str) -> String {
             }
         }
         "lowerRoman" | "upperRoman" => {
-            let s = roman(value);
+            let s = roman(if value > MAX_ROMAN {
+                (value - 1) % MAX_ROMAN + 1
+            } else {
+                value
+            });
             if format == "upperRoman" {
                 s.to_uppercase()
             } else {
@@ -1674,5 +1694,65 @@ impl Measurer {
             return 0.0;
         }
         face(left).kern(left, right) * self.size * self.scale
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ppr(tabs: &str) -> PPr {
+        let xml = format!(r#"<w:pPr xmlns:w="{W}"><w:tabs>{tabs}</w:tabs></w:pPr>"#);
+        let tree = crate::xml::parse_str(&xml).unwrap();
+        read_ppr(&tree, Some(tree.root()))
+    }
+
+    fn stops(kind: &str, from: usize, count: usize) -> String {
+        (from..from + count)
+            .map(|n| format!(r#"<w:tab w:val="{kind}" w:pos="{}"/>"#, n * 20))
+            .collect()
+    }
+
+    #[test]
+    fn a_paragraph_keeps_64_tab_stops() {
+        let read = ppr(&(stops("left", 1, 1000) + &stops("clear", 2000, 1000)));
+        assert_eq!(read.tabs.len(), 2 * MAX_TABS);
+        let mut merged = PPr::default();
+        merged.merge(&read);
+        merged.merge(&ppr(&stops("left", 3000, 1000)));
+        assert_eq!(merged.tabs.len(), MAX_TABS);
+        // A full list still takes clears, and stops in the room they make.
+        merged.merge(&ppr(&(stops("clear", 1, 1) + &stops("right", 3000, 1))));
+        assert_eq!(merged.tabs.len(), MAX_TABS);
+        assert_eq!(merged.tabs.last(), Some(&(3000.0, TabKind::Right)));
+    }
+
+    #[test]
+    fn letters_and_roman_numerals_start_over_past_their_limits() {
+        let z = "z".repeat(30);
+        let longest = "m".repeat(32) + "dcclxvii";
+        for (value, format, written) in [
+            (-1, "lowerLetter", "a"),
+            (0, "lowerLetter", "a"),
+            (28, "upperLetter", "BB"),
+            (780, "lowerLetter", z.as_str()),
+            (781, "lowerLetter", "a"),
+            (0, "lowerRoman", ""),
+            (4000, "upperRoman", "MMMM"),
+            (32767, "lowerRoman", longest.as_str()),
+            (32768, "lowerRoman", "i"),
+        ] {
+            assert_eq!(format_number(value, format), written, "{value} {format}");
+        }
+    }
+
+    #[test]
+    fn a_huge_list_number_is_written_short() {
+        for format in ["lowerLetter", "upperLetter", "lowerRoman", "upperRoman"] {
+            for value in [i64::from(i32::MAX), i64::MAX] {
+                let written = format_number(value, format);
+                assert!(written.len() <= 64, "{format} {value}: {}", written.len());
+            }
+        }
     }
 }
