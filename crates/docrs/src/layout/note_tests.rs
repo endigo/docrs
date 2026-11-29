@@ -809,7 +809,7 @@ fn below_mode_15_a_separator_s_spacing_counts_only_above_a_note_going_on() {
         let notes = of_story(&records, "footnotes");
         (notes[0].page, notes[0].y, notes[1].y)
     };
-    let mode_15 = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+    let mode_15 = r#"<w:footnotePr><w:footnote w:id="-1"/></w:footnotePr><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
     // A whole one-line note ends at 180, its 12.65-point separator above
     // it: in mode 15 the separator's own 12 points go below the rule.
     let (_, separator, note) = tops(mode_15, 1);
@@ -832,7 +832,7 @@ fn below_mode_15_a_separator_s_spacing_counts_only_above_a_note_going_on() {
 }
 
 #[test]
-fn a_separator_s_inherited_spacing_goes_above_its_line() {
+fn an_unlisted_separator_s_spacing_goes_above_its_line() {
     let styled = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:pStyle w:val="Spaced"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>"#;
     let doc = document(Parts {
         body: &(filler(5) + &cited("Cited", &[1])),

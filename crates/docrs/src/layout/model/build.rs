@@ -8,7 +8,8 @@ use super::props::{BODY_TEXT, FontRef, RPr, length, number, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
-    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN, TabStop,
+    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN, StoryId,
+    TabStop,
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
@@ -882,7 +883,8 @@ impl Builder<'_> {
                 name @ ("separator" | "continuationSeparator") => {
                     let pen = self.pen(&mut pen, &rpr, link);
                     para.pieces.push(Piece::Separator {
-                        full: self.legacy && name == "continuationSeparator",
+                        full: name == "continuationSeparator"
+                            && (self.legacy || self.story == StoryId::Endnotes),
                         metric: pen.measurer.metric,
                         look: pen.look,
                     });
