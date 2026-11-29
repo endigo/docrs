@@ -35,12 +35,14 @@ shown=$(./target/debug/docrs --version)
 echo "$shown"
 [ "$shown" = "docrs $version" ]
 
-step "npm package"
+step "npm packages"
 crates/docrs-wasm/build.sh --pack > /dev/null
-node --test crates/docrs-wasm/js/test.mjs
-tarball="crates/docrs-wasm/pkg/docrs-wasm-$version.tgz"
-ls -l "$tarball"
-shasum -a 256 "$tarball"
+crates/docrs-wasm/test.sh
+for package in docrs-wasm pdfrs-wasm; do
+  tarball="crates/docrs-wasm/pack/$package-$version.tgz"
+  ls -l "$tarball"
+  shasum -a 256 "$tarball"
+done
 
 step "open before publishing"
 tools/release/ready.sh "$version" || true

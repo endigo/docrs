@@ -9,13 +9,18 @@
 //! CLI's JSON. Nothing touches a file system: the reference document and
 //! images are passed in, and the time comes from JavaScript's clock.
 
+#[cfg(feature = "pdf")]
 mod fonts;
+#[cfg(feature = "pdf")]
 mod pdf;
 
 use std::collections::BTreeMap;
 
 use docrs::clock::Timestamp;
+#[cfg(not(feature = "pdf"))]
+use docrs::layout::FontSet;
 use docrs::markdown::{self, InputFormat, MarkdownOptions, Placement, Role, StylePolicy};
+#[cfg(feature = "pdf")]
 use docrs::pdf::PdfLimits;
 use docrs::replace::ReplaceAllOptions;
 use docrs::{Document, Error, Limits, Tolerance};
@@ -24,10 +29,21 @@ use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 use wasm_bindgen::prelude::*;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "pdf"))]
 use fonts::FontOptions;
+#[cfg(feature = "pdf")]
 use fonts::{FontLimits, LoadedFonts};
+#[cfg(feature = "pdf")]
+pub use pdf::TYPINGS as PDF_TYPINGS;
+#[cfg(feature = "pdf")]
 use pdf::{Pdf, PdfChoice};
+
+/// The npm package this build is.
+const PACKAGE: &str = if cfg!(feature = "pdf") {
+    "pdfrs-wasm"
+} else {
+    "docrs-wasm"
+};
 
 /// Options of [`from_markdown`], camelCase in JavaScript. Every field is
 /// optional; the defaults match the CLI's.
@@ -94,11 +110,14 @@ pub struct Options {
     /// tabs or other control characters, and no `{{` or `}}`.
     pub fields: BTreeMap<String, String>,
     /// Also draw the converted document as a PDF (experimental).
+    #[cfg(feature = "pdf")]
     pub pdf: Option<PdfChoice>,
     /// Return the `.docx` too (default true); `false` needs `pdf`.
+    #[cfg(feature = "pdf")]
     pub docx: Option<bool>,
     /// Fonts to measure and draw with, from the registry id JavaScript passes as
-    /// `fonts` (see [`options_from`]).
+    /// `fonts` (see `conversion_options`).
+    #[cfg(feature = "pdf")]
     #[serde(skip)]
     pub fonts: LoadedFonts,
 }
@@ -111,7 +130,9 @@ struct InputLimits {
     input: u64,
     /// Text the merge fields add, every occurrence counted, in bytes.
     fields: u64,
+    #[cfg(feature = "pdf")]
     fonts: FontLimits,
+    #[cfg(feature = "pdf")]
     pdf: PdfLimits,
 }
 
@@ -127,7 +148,9 @@ fn profile(name: Option<&str>) -> Result<(Limits, InputLimits), Error> {
                 source: u64::MAX,
                 input: u64::MAX,
                 fields: u64::MAX,
+                #[cfg(feature = "pdf")]
                 fonts: FontLimits::DEFAULT,
+                #[cfg(feature = "pdf")]
                 pdf: PdfLimits::default(),
             },
         )),
@@ -140,7 +163,9 @@ fn profile(name: Option<&str>) -> Result<(Limits, InputLimits), Error> {
                 source: 384 << 10,
                 input: 12 << 20,
                 fields: 384 << 10,
+                #[cfg(feature = "pdf")]
                 fonts: FontLimits::SERVERLESS,
+                #[cfg(feature = "pdf")]
                 pdf: PdfLimits::serverless(),
             },
         )),
@@ -205,6 +230,7 @@ pub fn timestamp_from_millis(millis: f64) -> Result<Timestamp, Error> {
 pub struct Converted {
     /// The `.docx` package, unless `docx: false`.
     pub docx: Option<Vec<u8>>,
+    #[cfg(feature = "pdf")]
     pub pdf: Option<Pdf>,
     /// The conversion report (the CLI's `markdown` object).
     pub report: serde_json::Value,
@@ -284,7 +310,7 @@ pub struct Built {
 }
 
 /// Convert `source` into the reference document of `options`, filling its
-/// fields; takes the template, images and fonts out of `options`.
+/// fields; takes the template and images out of `options`.
 pub fn build(
     source: &str,
     format: InputFormat,
@@ -299,9 +325,13 @@ pub fn build(
         options.reference.as_ref().map_or(0, |b| b.len() as u64),
         options.images.values().map(|b| b.len() as u64).sum(),
     )?;
+    #[cfg(feature = "pdf")]
     options.fonts.check(&input.fonts)?;
     check_fields(&options.fields)?;
+    #[cfg(feature = "pdf")]
     let fonts = &options.fonts.set;
+    #[cfg(not(feature = "pdf"))]
+    let fonts = &FontSet::default();
     let mut markdown_options = markdown_options(options, format, now)?;
     markdown_options.images = std::mem::take(&mut options.images)
         .into_iter()
@@ -363,29 +393,16 @@ pub fn convert(
     mut options: Options,
     now: Timestamp,
 ) -> Result<Converted, Error> {
-    let pdf = options.pdf.as_ref().and_then(PdfChoice::settings).cloned();
-    let docx = options.docx.unwrap_or(true);
-    if !docx && pdf.is_none() {
-        return Err(Error::invalid_argument(
-            "invalid_options",
-            "docx: false needs pdf",
-        ));
-    }
-    let pdf_limits = limits_of(&options)?.1.pdf;
+    #[cfg(feature = "pdf")]
+    let export = pdf::Export::of(&options)?;
     let built = build(source, format, &mut options, now)?;
-    let pdf = pdf
-        .map(|settings| {
-            pdf::render(
-                &built.document,
-                &settings,
-                options.strict,
-                &options.fonts.set,
-                pdf_limits,
-                options.redact,
-            )
-        })
-        .transpose()?;
-    let docx = if docx {
+    #[cfg(feature = "pdf")]
+    let pdf = export.draw(&built.document, &options)?;
+    #[cfg(feature = "pdf")]
+    let wants_docx = export.docx;
+    #[cfg(not(feature = "pdf"))]
+    let wants_docx = true;
+    let docx = if wants_docx {
         Some(built.document.patch_bytes()?.0)
     } else {
         None
@@ -397,6 +414,7 @@ pub fn convert(
     }
     Ok(Converted {
         docx,
+        #[cfg(feature = "pdf")]
         pdf,
         report,
         reference_set_aside: built.reference_set_aside,
@@ -576,8 +594,9 @@ pub fn styles_of(reference: Option<&[u8]>, options: &Options) -> Result<serde_js
     ))
 }
 
-/// The package's TypeScript declarations (`docrs.d.ts`); `pub` because the
-/// custom section below only reads it on wasm32.
+/// The TypeScript declarations of both packages (`docrs.d.ts`); `pub`
+/// because the custom section below only reads it on wasm32. The `pdf`
+/// build adds `pdf::TYPINGS`, merging into these interfaces.
 pub const TYPINGS: &str = r#"
 /** Options of `fromMarkdown`; every field is optional. */
 export interface FromMarkdownOptions {
@@ -619,277 +638,7 @@ export interface FromMarkdownOptions {
   redact?: boolean;
   /** `{{Name}}` (or `{{{Name}}}`) merge fields to fill once converted, by name (spaces inside the braces allowed), in the body, headers, footers and text boxes. Fields not named here are left; `""` blanks one. A value is text within one paragraph: a line break, tab or other control character, `{{` or `}}` is refused. */
   fields?: Record<string, string>;
-  /** Fonts to measure the contents page numbers with, and to draw a PDF in, for the families and styles the template embeds no font for (experimental). */
-  fonts?: FontSet;
 }
-
-/** Options of a conversion that also draws a PDF (experimental). */
-export interface PdfConversionOptions extends FromMarkdownOptions {
-  /** Also draw the converted document as a PDF: `true`, or the PDF's options. The result adds `pdf` and `pdfReport`. */
-  pdf: boolean | PdfOptions;
-  /** Return the .docx too (default true); `false` needs `pdf`. */
-  docx?: boolean;
-}
-
-/** Caps of one PDF; each lowers the `limits` profile's and never raises it. */
-export interface PdfLimits {
-  maxPages?: number;
-  maxOutputBytes?: number;
-  /** Decoded pixels of one picture. */
-  maxImagePixels?: number;
-  /** Decoded pixels of all the pictures together. */
-  maxDocumentPixels?: number;
-}
-
-/** How to draw a PDF (experimental). */
-export interface PdfOptions extends PdfLimits {
-  /** Refuse with `pdf_not_faithful` when the PDF would leave anything out or change it (default: the conversion's `strict`). */
-  strict?: boolean;
-}
-
-/** Options of `toPdf`. */
-export interface ToPdfOptions extends PdfLimits {
-  /** Refuse with `pdf_not_faithful` when the PDF would leave anything out or change it. */
-  strict?: boolean;
-  /** Fonts for the families and styles the document embeds no font for. */
-  fonts?: FontSet;
-  limits?: "default" | "serverless";
-  strictPackage?: boolean;
-  redact?: boolean;
-}
-
-/** Where a construct a PDF leaves out or changes is. */
-export interface PdfLocation {
-  /** The part (`word/document.xml`, `word/header1.xml`, ...), or with `redact` its kind (`body`, `header`, ...). */
-  story: string;
-  /** The story's paragraph it is in or after, from 1 (0: before the first, or the story as a whole, as for what layout changes in it). */
-  ordinal: number;
-  page: number | null;
-}
-
-/** One kind of construct a PDF leaves out or changes. */
-export interface PdfWarning {
-  code: string;
-  subject: string;
-  message: string;
-  /** The first ten. */
-  locations: PdfLocation[];
-  count: number;
-}
-
-/** What a PDF leaves out or changes. */
-export interface PdfReport {
-  schema_version: 1;
-  warnings: PdfWarning[];
-  pages: number;
-  /** Each family and style the document asks for, and what drew it. */
-  fonts: PdfFontUse[];
-}
-
-/** A family and style a PDF's text asks for, and the face that drew it. */
-export interface PdfFontUse {
-  requested_family: string;
-  bold: boolean;
-  italic: boolean;
-  /** `null` for the built-in symbol font. */
-  selected_family: string | null;
-  source:
-    | "document"
-    | "supplied"
-    | "alias"
-    | "fallback"
-    | "glyph_fallback"
-    | "symbols"
-    | "symbol_fallback"
-    | "not_embedded";
-  /** Bold or italic drawn from another style. */
-  synthesized: boolean;
-}
-
-/** A PDF and its report. */
-export interface PdfOutput {
-  pdf: Uint8Array;
-  pdfReport: PdfReport;
-}
-
-/** A conversion with `pdf` and `docx: false`: the PDF only. */
-export interface FromMarkdownPdfResult extends PdfOutput {
-  report: MarkdownReport;
-  referenceSetAside: string[];
-}
-
-export interface ToPdfResult extends PdfOutput {
-  referenceSetAside: string[];
-}
-
-/** A family and style a PDF draws that the document embeds no font for: what `fonts` must hold. */
-export interface UsedFont {
-  family: string;
-  bold: boolean;
-  italic: boolean;
-}
-
-/** A source to convert, with the options of its conversion (no `fonts`, `pdf` or `docx`). */
-export type UsedFontsSource = Omit<FromMarkdownOptions, "fonts"> &
-  ({ html: string } | { markdown: string } | { json: object | string });
-
-/** Options of `usedFonts` for a .docx. */
-export interface UsedFontsOptions {
-  limits?: "default" | "serverless";
-  strictPackage?: boolean;
-  redact?: boolean;
-}
-
-type WithPdf = { pdf: true | PdfOptions };
-/** The plain overload refuses an options type that can carry `pdf` or `docx`, which TypeScript would not split across the overloads. */
-type NoPdf = { pdf?: never; docx?: never };
-
-/** Convert Markdown into a .docx styled by a reference document, and with `pdf` draw it as a PDF too. */
-export function fromMarkdown(markdown: string, options: FromMarkdownOptions & WithPdf & { docx: false }): FromMarkdownPdfResult;
-export function fromMarkdown(markdown: string, options: FromMarkdownOptions & WithPdf & { docx?: true }): FromMarkdownResult & PdfOutput;
-export function fromMarkdown(markdown: string, options: FromMarkdownOptions & { pdf: false; docx?: true }): FromMarkdownResult;
-export function fromMarkdown(markdown: string, options: PdfConversionOptions): FromMarkdownResult | (FromMarkdownResult & PdfOutput) | FromMarkdownPdfResult;
-export function fromMarkdown(markdown: string, options?: FromMarkdownOptions & NoPdf): FromMarkdownResult;
-
-/** Convert editor HTML (TipTap's `editor.getHTML()` and similar) like `fromMarkdown`; pictures get no captions unless `captions: true`. */
-export function fromHtml(html: string, options: FromMarkdownOptions & WithPdf & { docx: false }): FromMarkdownPdfResult;
-export function fromHtml(html: string, options: FromMarkdownOptions & WithPdf & { docx?: true }): FromMarkdownResult & PdfOutput;
-export function fromHtml(html: string, options: FromMarkdownOptions & { pdf: false; docx?: true }): FromMarkdownResult;
-export function fromHtml(html: string, options: PdfConversionOptions): FromMarkdownResult | (FromMarkdownResult & PdfOutput) | FromMarkdownPdfResult;
-export function fromHtml(html: string, options?: FromMarkdownOptions & NoPdf): FromMarkdownResult;
-
-/** Convert a TipTap document (`editor.getJSON()`, as the object or as JSON text) like `fromMarkdown`; pictures get no captions unless `captions: true`. */
-export function fromJson(document: object | string, options: FromMarkdownOptions & WithPdf & { docx: false }): FromMarkdownPdfResult;
-export function fromJson(document: object | string, options: FromMarkdownOptions & WithPdf & { docx?: true }): FromMarkdownResult & PdfOutput;
-export function fromJson(document: object | string, options: FromMarkdownOptions & { pdf: false; docx?: true }): FromMarkdownResult;
-export function fromJson(document: object | string, options: PdfConversionOptions): FromMarkdownResult | (FromMarkdownResult & PdfOutput) | FromMarkdownPdfResult;
-export function fromJson(document: object | string, options?: FromMarkdownOptions & NoPdf): FromMarkdownResult;
-
-/** @deprecated Use `fromJson`. */
-export function fromTiptap(document: object | string, options: FromMarkdownOptions & WithPdf & { docx: false }): FromMarkdownPdfResult;
-/** @deprecated Use `fromJson`. */
-export function fromTiptap(document: object | string, options: FromMarkdownOptions & WithPdf & { docx?: true }): FromMarkdownResult & PdfOutput;
-/** @deprecated Use `fromJson`. */
-export function fromTiptap(document: object | string, options: FromMarkdownOptions & { pdf: false; docx?: true }): FromMarkdownResult;
-/** @deprecated Use `fromJson`. */
-export function fromTiptap(document: object | string, options: PdfConversionOptions): FromMarkdownResult | (FromMarkdownResult & PdfOutput) | FromMarkdownPdfResult;
-/** @deprecated Use `fromJson`. */
-export function fromTiptap(document: object | string, options?: FromMarkdownOptions & NoPdf): FromMarkdownResult;
-
-/**
- * Draw a .docx as a PDF, as `docrs pdf` does (experimental). A family and style with no font
- * program, in the document or `fonts`, refuses with `pdf_font_program_missing`; `details.missing_fonts`
- * lists each one.
- */
-export function toPdf(docx: Uint8Array, options?: ToPdfOptions): ToPdfResult;
-
-/**
- * The families and styles a PDF of a .docx, or of a source converted with its options, draws with no
- * font the document embeds (experimental): the faces to fetch and pass as `fonts`, sorted by family,
- * then style. A source is converted first; nothing is drawn.
- */
-export function usedFonts(docx: Uint8Array, options?: UsedFontsOptions): UsedFont[];
-export function usedFonts(source: UsedFontsSource): UsedFont[];
-
-declare const fontSetBrand: unique symbol;
-
-/**
- * Font files loaded once by `loadFonts` or `loadFontManifest` and passed to
- * conversions as `fonts` (experimental). It survives the package replacing
- * its WebAssembly instance; `free()` releases it for good, and using it
- * afterwards throws `pdf_font_handle_disposed`.
- */
-export interface FontSet {
-  readonly [fontSetBrand]: true;
-  /** Every face, named as a document names it, in the order loaded. */
-  readonly faces: readonly FontFace[];
-  free(): void;
-}
-
-export interface FontFace {
-  family: string;
-  bold: boolean;
-  italic: boolean;
-  /** Has variation axes; layout measures its default instance. */
-  variable: boolean;
-  /** CFF outlines (an OpenType `.otf`). */
-  cff: boolean;
-  embeddable: boolean;
-  subsettable: boolean;
-}
-
-/** Options of `loadFonts`. */
-export interface FontOptions {
-  /** Budgets the set is loaded under; every call checks it against its own `limits` too. */
-  limits?: "default" | "serverless";
-  /** Family a document names to a family of this set to measure it with. */
-  aliases?: Record<string, string>;
-}
-
-/** One font file of a manifest: its bytes, or an https URL to fetch them from. The file must hold `family` in the declared style (a variable face covers both weights). */
-export type FontManifestEntry = {
-  /** Names the file in a `FontCache`: unique across tenants, and new when the file changes. */
-  id: string;
-  family: string;
-  bold?: boolean;
-  italic?: boolean;
-} & ({ url: string; data?: undefined } | { data: Uint8Array; url?: undefined });
-
-/** What `loadFontManifest` uses of an `AbortSignal` (no DOM types needed). */
-export interface FontAbortSignal {
-  readonly aborted: boolean;
-  readonly reason: unknown;
-  addEventListener(type: "abort", listener: () => void, options?: { once?: boolean }): void;
-  removeEventListener(type: "abort", listener: () => void): void;
-}
-
-/** What `loadFontManifest` reads of a fetch `Response`. */
-export interface FontResponse {
-  readonly ok: boolean;
-  readonly status: number;
-  readonly url?: string;
-  readonly redirected?: boolean;
-  readonly headers?: { get(name: string): string | null };
-  readonly body?: { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } } | null;
-  arrayBuffer(): Promise<ArrayBuffer>;
-}
-
-declare const fontCacheBrand: unique symbol;
-
-/** Fetched manifest files by entry id, from `createFontCache` (one per tenant). */
-export interface FontCache {
-  readonly [fontCacheBrand]: true;
-}
-
-export interface FontManifestOptions extends FontOptions {
-  /**
-   * Default: `globalThis.fetch`. Called with `redirect: "error"`; a redirect is refused. `signal` is
-   * the manifest's own `AbortSignal` (typed `any` so that the DOM's `fetch` fits without DOM types here).
-   */
-  fetch?(url: string, init: { signal: any; redirect: "error" }): Promise<FontResponse>;
-  signal?: FontAbortSignal;
-  /** For all the fetches together: 1 to 2147483647 (default 30000). */
-  timeoutMs?: number;
-  /** For the files together and each one, below the `limits` budgets. */
-  maxBytes?: number;
-  /** Reuse files fetched before under the same entry id; without one, nothing is cached. */
-  cache?: FontCache;
-}
-
-/** Load font files as one set; one file that cannot be read refuses them all (experimental). */
-export function loadFonts(files: Uint8Array[], options?: FontOptions): FontSet;
-
-/**
- * Fetch (https only, no redirects) or take every entry's file and load them
- * as one set (experimental). Errors name the entry's `id`, `family` and style.
- */
-export function loadFontManifest(entries: FontManifestEntry[], options?: FontManifestOptions): Promise<FontSet>;
-
-/** A cache of fetched manifest files, at most `maxBytes` (default 64 MiB), least recently used dropped first. */
-export function createFontCache(options?: { maxBytes?: number }): FontCache;
-
-/** Options of `inspectReference` and `markdownStyles`: those of a conversion, without `fonts`. */
-export type ReferenceOptions = Omit<FromMarkdownOptions, "fonts">;
 
 /** What a conversion will take from a reference document (`inspectReference`). */
 export interface ReferenceInspection {
@@ -1031,16 +780,71 @@ export interface DocumentCliError extends Error {
   refusal: boolean;
   /** Set for `code: "resource_limit"`: the budget, its value and what was seen. */
   limit: { limit: string; allowed: number; observed: number } | null;
-  /** What caused a refusal: the warnings behind `pdf_not_faithful` or `pdf_not_yet_drawn`, the faces `pdf_font_program_missing` lacks. */
-  details: {
-    warnings: { code: string; count: number; description: string }[];
-    missing_fonts?: { family: string; bold: boolean; italic: boolean }[];
-  } | null;
 }
 "#;
 
+/// The functions as `docrs-wasm` declares them; `pdf::TYPINGS` declares
+/// `pdfrs-wasm`'s.
+#[cfg(not(feature = "pdf"))]
+pub const DOCX_FUNCTIONS: &str = r#"
+/** Convert Markdown into a `.docx` styled by a reference document. */
+export function fromMarkdown(markdown: string, options?: FromMarkdownOptions): FromMarkdownResult;
+
+/**
+ * Convert editor HTML (TipTap's `editor.getHTML()` and similar) into a
+ * `.docx` styled by a reference document. Same options and result as
+ * `fromMarkdown`; pictures get no captions unless `captions: true`.
+ */
+export function fromHtml(html: string, options?: FromMarkdownOptions): FromMarkdownResult;
+
+/**
+ * Convert a TipTap document (`editor.getJSON()`, as the object or as JSON
+ * text) into a `.docx` styled by a reference document. Same options and
+ * result as `fromMarkdown`; pictures get no captions unless `captions: true`.
+ */
+export function fromJson(document: object | string, options?: FromMarkdownOptions): FromMarkdownResult;
+
+/**
+ * `fromJson` under the name it had in 0.3.0.
+ *
+ * @deprecated Use `fromJson`.
+ */
+export function fromTiptap(document: object | string, options?: FromMarkdownOptions): FromMarkdownResult;
+
+/**
+ * What a conversion will take from a reference document: role styles,
+ * lifted branding, the section kept, headers and footers, cover page,
+ * compatibility mode and plain-language problems. Options as for
+ * `fromMarkdown` (`styles`, `pageNumbers`, `coverPage`, `strictPackage`,
+ * `limits` matter).
+ */
+export function inspectReference(reference: Uint8Array, options?: FromMarkdownOptions): ReferenceInspection;
+
+/**
+ * Which style each Markdown role takes from `reference` (the bundled blank
+ * document when absent), with an optional role → style name map. Options as
+ * for `fromMarkdown` (`limits`, `strictPackage` and `redact` matter; `styles`
+ * there adds to the map, which wins).
+ */
+export function markdownStyles(reference?: Uint8Array, styles?: Record<string, string>, options?: FromMarkdownOptions): RoleStyle[];
+"#;
+
+#[cfg(not(feature = "pdf"))]
+#[wasm_bindgen(typescript_custom_section)]
+const FUNCTIONS: &str = DOCX_FUNCTIONS;
+
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = TYPINGS;
+
+/// The members of a thrown error, from the error's JSON.
+const ERROR_KEYS: &[&str] = &[
+    "code",
+    "reason",
+    "refusal",
+    "limit",
+    #[cfg(feature = "pdf")]
+    "details",
+];
 
 fn js_error(error: &Error) -> JsValue {
     js_error_with(error, false)
@@ -1054,7 +858,7 @@ fn js_error_with(error: &Error, redact: bool) -> JsValue {
     };
     let json = error.to_json();
     let fields = &json["error"];
-    for key in ["code", "reason", "refusal", "limit", "details"] {
+    for &key in ERROR_KEYS {
         let _ = js_sys::Reflect::set(&js, &JsValue::from_str(key), &to_js(&fields[key]));
     }
     js.into()
@@ -1098,8 +902,8 @@ fn js_length(value: &JsValue) -> u64 {
 
 /// Check the budgets of the `limits` option against the sizes of the source
 /// and of the `reference` and `images` options as JavaScript holds them,
-/// before any of them is copied into WebAssembly memory, and the `fonts`
-/// set by the sizes it was loaded with. A string's UTF-8
+/// before any of them is copied into WebAssembly memory, and in the `pdf`
+/// build the `fonts` set by the sizes it was loaded with. A string's UTF-8
 /// size is at least its UTF-16 length, so the source check never refuses
 /// what fits; the exact size is checked again after the copy.
 fn check_js_sizes(
@@ -1145,13 +949,14 @@ fn check_js_sizes(
         images,
     )
     .map_err(refuse)?;
-    match get("fonts") {
-        Some(id) => fonts::id_of(&id)
+    #[cfg(feature = "pdf")]
+    if let Some(id) = get("fonts") {
+        fonts::id_of(&id)
             .and_then(fonts::registered)
             .and_then(|fonts| fonts.check(&input.fonts))
-            .map_err(refuse),
-        None => Ok(()),
+            .map_err(refuse)?;
     }
+    Ok(())
 }
 
 /// The source text, after its size was checked.
@@ -1177,12 +982,15 @@ fn bytes_from(value: &JsValue, what: &str) -> Result<Vec<u8>, JsValue> {
         })
 }
 
-/// The options `value` gives, and the font set its `fonts` names.
-fn options_from<T: DeserializeOwned + Serialize + Default>(
+/// The options `value` gives. `extra` names options serde does not read,
+/// which `take` removes from the fields given and returns.
+fn options_with<T: DeserializeOwned + Serialize + Default, X: Default>(
     value: Option<js_sys::Object>,
-) -> Result<(T, Option<LoadedFonts>), JsValue> {
+    extra: &[&str],
+    take: impl FnOnce(&js_sys::Object, bool) -> Result<X, JsValue>,
+) -> Result<(T, X), JsValue> {
     let Some(value) = value else {
-        return Ok((T::default(), None));
+        return Ok((T::default(), X::default()));
     };
     let names = names_of::<T>();
     // Option names and types are the caller's code, not input data, but a
@@ -1194,8 +1002,7 @@ fn options_from<T: DeserializeOwned + Serialize + Default>(
     // forwarding optional values expect.
     for key in js_sys::Object::keys(&value).iter() {
         let name = key.as_string().unwrap_or_default();
-        // `fonts` is a registry id, which serde does not read.
-        if name != "fonts" && !names.contains(&name) {
+        if !extra.contains(&name.as_str()) && !names.contains(&name) {
             return Err(js_error(&Error::invalid_argument(
                 "invalid_options",
                 format!("unknown option {name:?}"),
@@ -1203,28 +1010,25 @@ fn options_from<T: DeserializeOwned + Serialize + Default>(
         }
     }
     let given = set_fields(&value);
-    let fonts_key = JsValue::from_str("fonts");
-    let fonts = match js_sys::Reflect::get(&given, &fonts_key) {
-        Ok(id) if !id.is_undefined() => Some(
-            fonts::id_of(&id)
-                .and_then(fonts::registered)
-                .map_err(|err| js_error_with(&err, redact))?,
-        ),
-        _ => None,
-    };
-    let _ = js_sys::Reflect::delete_property(&given, &fonts_key);
+    let taken = take(&given, redact)?;
     let options = serde_wasm_bindgen::from_value(given.into()).map_err(|err| {
         js_error_with(
             &Error::invalid_argument("invalid_options", format!("options: {err}")),
             redact,
         )
     })?;
-    Ok((options, fonts))
+    Ok((options, taken))
+}
+
+#[cfg(not(feature = "pdf"))]
+fn conversion_options(value: Option<js_sys::Object>) -> Result<Options, JsValue> {
+    options_with(value, &[], |_, _| Ok(())).map(|(options, ())| options)
 }
 
 /// The conversion options `value` gives, with their font set.
+#[cfg(feature = "pdf")]
 fn conversion_options(value: Option<js_sys::Object>) -> Result<Options, JsValue> {
-    let (options, fonts): (Options, _) = options_from(value)?;
+    let (options, fonts) = pdf::options_from::<Options>(value)?;
     Ok(Options {
         fonts: fonts.unwrap_or_default(),
         ..options
@@ -1232,15 +1036,19 @@ fn conversion_options(value: Option<js_sys::Object>) -> Result<Options, JsValue>
 }
 
 /// The options of `inspectReference` and `markdownStyles`: a conversion's,
-/// refusing `pdf` and `docx`, which neither draws nor writes.
+/// which in the `pdf` build may hold no `pdf` or `docx`, since neither draws
+/// nor writes.
 fn reference_options(value: Option<js_sys::Object>, name: &str) -> Result<Options, JsValue> {
     let options = conversion_options(value)?;
+    #[cfg(feature = "pdf")]
     if options.pdf.is_some() || options.docx.is_some() {
         return Err(js_error_with(
             &Error::invalid_argument("invalid_options", format!("{name} takes no pdf or docx")),
             options.redact,
         ));
     }
+    #[cfg(not(feature = "pdf"))]
+    let _ = name;
     Ok(options)
 }
 
@@ -1276,6 +1084,7 @@ fn converted_to_js(converted: Converted) -> JsValue {
         "referenceSetAside",
         &to_js(&serde_json::json!(converted.reference_set_aside)),
     );
+    #[cfg(feature = "pdf")]
     if let Some(pdf) = converted.pdf {
         pdf::pdf_to_js(pdf, &result);
     }
@@ -1355,12 +1164,10 @@ pub fn from_tiptap(document: JsValue, options: Option<js_sys::Object>) -> Result
 /// compatibility mode and plain-language problems. Options as for
 /// `fromMarkdown` (`styles`, `pageNumbers`, `coverPage`, `strictPackage`,
 /// `limits` matter).
-#[wasm_bindgen(js_name = inspectReference, unchecked_return_type = "ReferenceInspection")]
+#[wasm_bindgen(js_name = inspectReference, skip_typescript)]
 pub fn inspect_reference(
-    #[wasm_bindgen(unchecked_param_type = "Uint8Array")] reference: JsValue,
-    #[wasm_bindgen(unchecked_optional_param_type = "ReferenceOptions")] options: Option<
-        js_sys::Object,
-    >,
+    reference: JsValue,
+    options: Option<js_sys::Object>,
 ) -> Result<JsValue, JsValue> {
     check_js_sizes(None, Some(&reference), options.as_ref())?;
     let options = reference_options(options, "inspectReference")?;
@@ -1374,15 +1181,11 @@ pub fn inspect_reference(
 /// document when absent), with an optional role → style name map. Options as
 /// for `fromMarkdown` (`limits`, `strictPackage` and `redact` matter; `styles`
 /// there adds to the map, which wins).
-#[wasm_bindgen(js_name = markdownStyles, unchecked_return_type = "RoleStyle[]")]
+#[wasm_bindgen(js_name = markdownStyles, skip_typescript)]
 pub fn markdown_styles(
-    #[wasm_bindgen(unchecked_optional_param_type = "Uint8Array")] reference: JsValue,
-    #[wasm_bindgen(unchecked_optional_param_type = "Record<string, string>")] styles: Option<
-        js_sys::Object,
-    >,
-    #[wasm_bindgen(unchecked_optional_param_type = "ReferenceOptions")] options: Option<
-        js_sys::Object,
-    >,
+    reference: JsValue,
+    styles: Option<js_sys::Object>,
+    options: Option<js_sys::Object>,
 ) -> Result<JsValue, JsValue> {
     let reference = Some(reference).filter(|r| !r.is_undefined() && !r.is_null());
     check_js_sizes(None, reference.as_ref(), options.as_ref())?;
@@ -1429,7 +1232,7 @@ extern "C" {
 fn start() {
     std::panic::set_hook(Box::new(|info| {
         console_error(&format!(
-            "docrs-wasm {} {info}\nThis is a bug in docrs-wasm. The call throws \
+            "{PACKAGE} {} {info}\nThis is a bug in {PACKAGE}. The call throws \
              WebAssembly.RuntimeError; the next call runs on a fresh instance.",
             env!("CARGO_PKG_VERSION")
         ));
@@ -1754,12 +1557,16 @@ mod tests {
     }
 
     /// The text between the braces of `export interface NAME { ... }` in
-    /// `TYPINGS`.
-    fn interface_body(name: &str) -> &'static str {
-        let start = TYPINGS
+    /// `typings`.
+    fn interface_in<'a>(typings: &'a str, name: &str) -> &'a str {
+        let start = typings
             .find(&format!("export interface {name} "))
-            .unwrap_or_else(|| panic!("TYPINGS declares {name}"));
-        brace_block(&TYPINGS[start..])
+            .unwrap_or_else(|| panic!("the typings declare {name}"));
+        brace_block(&typings[start..])
+    }
+
+    fn interface_body(name: &str) -> &'static str {
+        interface_in(TYPINGS, name)
     }
 
     /// The text inside the first `{` of `text` and its matching `}`.
@@ -1881,6 +1688,16 @@ mod tests {
             member_names(interface_body("RoleStyle"))
         );
 
+        let error = timestamp_from_millis(-1.0).unwrap_err().to_json();
+        assert!(
+            member_names(interface_body("DocumentCliError")).is_subset(&json_keys(&error["error"]))
+        );
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn pdf_typings_name_the_keys_the_pdf_report_and_errors_carry() {
+        let declared = |name| interface_in(pdf::TYPINGS, name);
         let converted = convert(
             "# One\n\nCafe\u{301}\n",
             InputFormat::Markdown,
@@ -1889,25 +1706,21 @@ mod tests {
         )
         .unwrap();
         let report = &converted.pdf.unwrap().report;
-        assert_eq!(json_keys(report), member_names(interface_body("PdfReport")));
+        assert_eq!(json_keys(report), member_names(declared("PdfReport")));
         let warning = &report["warnings"][0];
-        assert_eq!(
-            json_keys(warning),
-            member_names(interface_body("PdfWarning"))
-        );
+        assert_eq!(json_keys(warning), member_names(declared("PdfWarning")));
         assert_eq!(
             json_keys(&warning["locations"][0]),
-            member_names(interface_body("PdfLocation"))
+            member_names(declared("PdfLocation"))
         );
         assert_eq!(
             json_keys(&report["fonts"][0]),
-            member_names(interface_body("PdfFontUse"))
+            member_names(declared("PdfFontUse"))
         );
-
-        let error = timestamp_from_millis(-1.0).unwrap_err().to_json();
-        let mut keys = json_keys(&error["error"]);
-        keys.insert("details".into());
-        assert!(member_names(interface_body("DocumentCliError")).is_subset(&keys));
+        assert_eq!(
+            member_names(declared("DocumentCliError")),
+            BTreeSet::from(["details".to_string()])
+        );
     }
 
     #[test]
@@ -2069,6 +1882,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "pdf")]
     /// The page numbers the contents shows, in order.
     fn contents_numbers(docx: &[u8]) -> Vec<String> {
         let document = reopen(docx);
@@ -2085,6 +1899,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(feature = "pdf")]
     #[test]
     fn supplied_fonts_measure_the_contents_numbers() {
         let paragraph = "Inter sets wider than the substitute Word uses when the font is \

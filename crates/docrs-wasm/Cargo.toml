@@ -1,6 +1,6 @@
 [package]
 name = "docrs-wasm"
-description = "WebAssembly bindings of docrs for Node.js (Markdown or editor HTML to DOCX with a reference document, and PDF output)."
+description = "WebAssembly bindings of docrs for Node.js: the npm packages docrs-wasm (DOCX) and, with feature `pdf`, pdfrs-wasm (DOCX and PDF)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,8 +10,15 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+# On by default so that workspace tests and lints cover the PDF code;
+# build.sh builds docrs-wasm without it.
+default = ["pdf"]
+# PDF output and font sets: the pdfrs-wasm package.
+pdf = ["docrs/pdf"]
+
 [dependencies]
-docrs = { workspace = true, features = ["markdown", "pdf"] }
+docrs = { workspace = true, features = ["markdown"] }
 wasm-bindgen.workspace = true
 js-sys.workspace = true
 serde.workspace = true
