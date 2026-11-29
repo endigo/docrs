@@ -20,6 +20,7 @@ docrs from-json page.json --reference template.docx --out page.docx       # TipT
 docrs markdown-styles template.docx
 docrs markdown-inspect template.docx          # what a conversion takes from the template
 docrs layout input.docx                       # estimated page of each paragraph
+docrs pdf input.docx --out output.pdf --font-dir fonts   # PDF (beta, experimental); --strict refuses any warning
 docrs roundtrip input.docx --out copy.docx    # byte-identical when unchanged
 ```
 

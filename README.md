@@ -266,7 +266,9 @@ report.
 * **Strict** (`--strict`, `PdfOptions::strict`, `strict: true`): any warning
   refuses with `pdf_not_faithful`, so a document with equations or
   right-to-left or complex-script text is refused. Without it the PDF is
-  written and the warnings are reported.
+  written and the warnings are reported. What `strict` still accepts,
+  sub-point drawing differences and a few unmeasured cases, is
+  [listed](docs/compatibility.md#deferred-without-a-warning).
 
 `preflight` (`docrs pdf --preflight`) reports the document's constructs
 without drawing; font warnings appear only when drawing.
