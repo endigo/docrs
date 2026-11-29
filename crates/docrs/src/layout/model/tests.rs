@@ -827,7 +827,7 @@ fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
         values: &Values::default(),
         page: Some(page),
     };
-    let moved = show_para(para, &context);
+    let (moved, _) = show_para(para, &context);
     let shown = 200 * "100".len() - stored;
     assert_eq!(para.pieces.len(), end as usize + shown);
     assert!(moved <= para.pieces.len(), "{moved} pieces moved");

@@ -250,6 +250,28 @@ fn roman_front_matter_then_arabic_from_one() {
 }
 
 #[test]
+fn a_page_number_past_its_numerals_is_arabic_and_refused_under_strict() {
+    let footer = r#"<w:footerReference w:type="default" r:id="number"/>"#;
+    let roman = format!(r#"{footer}<w:pgNumType w:fmt="lowerRoman" w:start="4000"/>"#);
+    let body = paragraph(&run("a")) + &section(6000, 8000, &roman);
+    let parts = Parts {
+        stories: vec![("number", "footer", paragraph(&field("PAGE")))],
+        ..Parts::default()
+    };
+    let document = document(&body, &parts);
+    let (drawn, warnings) = rendered(&document);
+    assert!(drawn.contains("4000"), "{drawn}");
+    assert_eq!(
+        warnings,
+        [(
+            "pdf_field_format_approximated",
+            "page number past its format"
+        )]
+    );
+    assert!(refused_under_strict(&document));
+}
+
+#[test]
 fn an_odd_page_section_leaves_a_blank_page_with_its_paper() {
     let footer = r#"<w:footerReference w:type="default" r:id="number"/>"#;
     let odd = format!(r#"{footer}<w:type w:val="oddPage"/>"#);

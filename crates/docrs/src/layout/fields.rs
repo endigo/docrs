@@ -27,6 +27,10 @@ pub(crate) const FIELD_FORMAT_APPROXIMATED: &str = "pdf_field_format_approximate
 
 /// The most times a letter or note symbol is repeated (zz…z, 780).
 pub(crate) const MAX_REPEATS: i64 = 30;
+/// The subject of a page number past what its letters or numerals write.
+pub(crate) const PAGE_NUMBER_PAST_FORMAT: &str = "page number past its format";
+const MAX_PAGE_LETTERS: i64 = 26 * MAX_REPEATS;
+const MAX_PAGE_ROMAN: i64 = 3999;
 
 /// How a page number is written (`\*` switches, `w:pgNumType w:fmt`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -88,8 +92,18 @@ impl NumberFormat {
         }
     }
 
-    /// Letters and numerals write 0 empty, as Word does. Roman past 3999,
-    /// letters past 30 repeats and negative numbers are written in arabic.
+    /// Whether `n` is past these letters or numerals. Word for Mac exports
+    /// no document numbering pages so high, so arabic stands in (unmeasured).
+    fn is_past(self, n: i64) -> bool {
+        match self {
+            NumberFormat::LowerRoman | NumberFormat::UpperRoman => n > MAX_PAGE_ROMAN,
+            NumberFormat::LowerLetter | NumberFormat::UpperLetter => n > MAX_PAGE_LETTERS,
+            _ => false,
+        }
+    }
+
+    /// Letters and numerals write 0 empty, as Word does. Numbers they do not
+    /// reach and negative numbers are written in arabic.
     pub(crate) fn write(self, n: i64) -> String {
         match self {
             NumberFormat::LowerRoman
@@ -100,7 +114,9 @@ impl NumberFormat {
             {
                 String::new()
             }
-            NumberFormat::LowerRoman | NumberFormat::UpperRoman if (1..4000).contains(&n) => {
+            NumberFormat::LowerRoman | NumberFormat::UpperRoman
+                if (1..=MAX_PAGE_ROMAN).contains(&n) =>
+            {
                 let roman = roman(n);
                 if self == NumberFormat::UpperRoman {
                     roman.to_uppercase()
@@ -109,7 +125,7 @@ impl NumberFormat {
                 }
             }
             NumberFormat::LowerLetter | NumberFormat::UpperLetter
-                if (1..=26 * MAX_REPEATS).contains(&n) =>
+                if (1..=MAX_PAGE_LETTERS).contains(&n) =>
             {
                 let base = if self == NumberFormat::UpperLetter {
                     b'A'
@@ -781,8 +797,9 @@ pub(crate) struct Context<'v> {
 
 impl Context<'_> {
     /// The value of a field at piece `at` of its paragraph `node`, as the
-    /// previous pass laid it out; `None` keeps the stored result.
-    fn value(&self, kind: &FieldKind, node: Option<NodeId>, at: u32) -> Option<String> {
+    /// previous pass laid it out, and whether it is a number past its
+    /// format; `None` keeps the stored result.
+    fn value(&self, kind: &FieldKind, node: Option<NodeId>, at: u32) -> Option<(String, bool)> {
         let values = self.values;
         let page = || {
             self.page.or_else(|| {
@@ -790,45 +807,52 @@ impl Context<'_> {
                 line_at(lines, at)
             })
         };
-        match kind {
-            FieldKind::Page(format) => page().map(|p| p.write(*format)),
-            FieldKind::NumPages(format) => values
-                .pages
-                .map(|n| format.or(NumberFormat::Arabic).write(n.into())),
-            FieldKind::SectionPages(format) => page()
-                .and_then(|p| values.section_pages.get(p.section))
-                .map(|n| format.or(NumberFormat::Arabic).write((*n).into())),
-            FieldKind::PageRef { bookmark, format } => {
-                values.bookmarks.get(bookmark).map(|p| p.write(*format))
+        let (format, number) = match kind {
+            FieldKind::Page(format) => {
+                let page = page()?;
+                (format.or(page.format), page.shown)
             }
-            FieldKind::Text(text) => Some(text.to_string()),
-        }
+            FieldKind::NumPages(format) => (format.or(NumberFormat::Arabic), values.pages?.into()),
+            FieldKind::SectionPages(format) => {
+                let pages = values.section_pages.get(page()?.section)?;
+                (format.or(NumberFormat::Arabic), (*pages).into())
+            }
+            FieldKind::PageRef { bookmark, format } => {
+                let page = values.bookmarks.get(bookmark)?;
+                (format.or(page.format), page.shown)
+            }
+            FieldKind::Text(text) => return Some((text.to_string(), false)),
+        };
+        Some((format.write(number), format.is_past(number)))
     }
 }
 
-/// Write each live field's value in place of its result.
-pub(crate) fn show(blocks: &mut [Block], context: &Context<'_>) {
+/// Write each live field's value in place of its result; whether any is a
+/// number past its format.
+pub(crate) fn show(blocks: &mut [Block], context: &Context<'_>) -> bool {
+    let mut past = false;
     for block in blocks {
         match block {
-            Block::Para(para) => {
-                show_para(para, context);
-            }
+            Block::Para(para) => past |= show_para(para, context).1,
             Block::Table(table) => {
                 for row in &mut table.rows {
                     for cell in &mut row.cells {
-                        show(&mut cell.blocks, context);
+                        past |= show(&mut cell.blocks, context);
                     }
                 }
             }
         }
     }
+    past
 }
 
 /// Rebuilds the paragraph's pieces in one forward pass and gives how many
-/// it moved into the new list.
-pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> usize {
+/// it moved into the new list, and whether any value is a number past its
+/// format.
+pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, bool) {
+    let mut past = false;
     if para.fields.is_empty() {
-        return 0;
+        return (0, past);
     }
     let length = para.pieces.len();
     let mut stored = std::mem::take(&mut para.pieces).into_iter();
@@ -849,7 +873,8 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> usize {
         let result = stored.by_ref().take(end - start);
         // The span's start is where the previous pass laid the field out.
         match context.value(&span.kind, para.node, span.pieces.start) {
-            Some(text) => {
+            Some((text, past_format)) => {
+                past |= past_format;
                 result.for_each(drop);
                 let text = span.case.apply(text);
                 pieces.extend(text.chars().map(|ch| span.pen.piece(ch)));
@@ -862,7 +887,7 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> usize {
     pieces.extend(stored);
     para.pieces = pieces;
     shift_marks(para, &shifts);
-    para.pieces.len()
+    (para.pieces.len(), past)
 }
 
 /// Moves the equations, bookmarks and anchors after each replaced result.
@@ -894,6 +919,17 @@ pub(crate) struct LayoutWarning {
     pub subject: &'static str,
     pub story: StoryId,
     pub page: Option<u32>,
+}
+
+impl LayoutWarning {
+    pub(crate) fn past_format(story: StoryId, page: Option<u32>) -> LayoutWarning {
+        LayoutWarning {
+            code: FIELD_FORMAT_APPROXIMATED,
+            subject: PAGE_NUMBER_PAST_FORMAT,
+            story,
+            page,
+        }
+    }
 }
 
 /// Whether a page field of `blocks` writes its number in its section's

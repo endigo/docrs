@@ -659,6 +659,40 @@ fn number_formats_layout_does_not_write_show_arabic_and_warn() {
 }
 
 #[test]
+fn a_page_number_past_its_letters_or_numerals_warns_wherever_it_shows() {
+    let warned = |format: &str, start: u32| {
+        let extra = format!(r#"<w:pgNumType w:fmt="{format}" w:start="{start}"/>"#);
+        let doc = Doc {
+            body: body(
+                para(&field("PAGE", "1")),
+                sect(&["footer:default:f1"], &extra),
+            ),
+            stories: vec![("f1", para(&field("PAGE", "1")))],
+            even_and_odd: false,
+        };
+        let warnings = doc.settle().unwrap().warnings;
+        warnings
+            .iter()
+            .map(|w| (w.subject, w.story))
+            .collect::<Vec<_>>()
+    };
+    let past = [
+        (fields::PAGE_NUMBER_PAST_FORMAT, StoryId::Footer(1)),
+        (fields::PAGE_NUMBER_PAST_FORMAT, StoryId::Body),
+    ];
+    assert_eq!(warned("lowerLetter", 781), past);
+    assert_eq!(warned("upperRoman", 4000), past);
+    for (format, start) in [
+        ("lowerLetter", 780),
+        ("lowerRoman", 3999),
+        ("lowerRoman", 0),
+        ("decimal", 100_000),
+    ] {
+        assert_eq!(warned(format, start), [], "{format} {start}");
+    }
+}
+
+#[test]
 fn page_references_and_body_page_fields_settle() {
     let content = [
         para(&[run("See page "), field(r"PAGEREF far \h", "1")].concat()),

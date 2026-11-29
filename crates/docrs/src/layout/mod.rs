@@ -61,8 +61,9 @@ use fields::{Context, Values};
 #[cfg(feature = "pdf")]
 pub(crate) use fields::{
     FIELD_CACHED, FIELD_FORMAT_APPROXIMATED, FIELD_SWITCH_IGNORED, NumberFormat,
-    PROPERTY as PROPERTY_FIELD, Properties, Shown as FieldShown, lock_holds as field_lock_holds,
-    locked as field_locked, properties as field_properties, shown as field_shown,
+    PAGE_NUMBER_PAST_FORMAT, PROPERTY as PROPERTY_FIELD, Properties, Shown as FieldShown,
+    lock_holds as field_lock_holds, locked as field_locked, properties as field_properties,
+    shown as field_shown,
 };
 use furniture::Pages;
 #[cfg(feature = "pdf")]
@@ -229,9 +230,9 @@ pub(crate) fn show_body_properties(model: &mut model::Model) {
     show_body(model, &Values::default());
 }
 
-fn show_body(model: &mut model::Model, values: &Values) {
+fn show_body(model: &mut model::Model, values: &Values) -> bool {
     let context = Context { values, page: None };
-    fields::show(&mut model.blocks, &context);
+    fields::show(&mut model.blocks, &context)
 }
 
 /// The physical page of each body bookmark: that of the line it starts in.
@@ -317,7 +318,7 @@ pub(crate) fn settle(
     let mut values = Values::default();
     let mut seen: Vec<u64> = Vec::new();
     for passes in 1..=MAX_PASSES {
-        show_body(&mut model, &values);
+        let past = show_body(&mut model, &values);
         let (pages, record) = paginate_merges(&mut model, &values)?;
         let bookmarks = bookmark_pages(&model, &record);
         let next = Values::of(
@@ -330,6 +331,9 @@ pub(crate) fn settle(
         let signature = signature(&next, record.breaks.finish());
         if !feeds_back || seen.last() == Some(&signature) {
             let mut warnings = pages.warnings;
+            if past {
+                warnings.push(LayoutWarning::past_format(StoryId::Body, None));
+            }
             let stories = model.stories.iter().filter(|s| model.shows(s.id));
             let stories = stories.map(|s| (s.id, s.blocks.as_slice()));
             let body = std::iter::once((StoryId::Body, model.blocks.as_slice()));

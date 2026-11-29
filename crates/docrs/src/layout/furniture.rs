@@ -176,7 +176,10 @@ impl<'m> Furniture<'m> {
         let owned;
         let layout: &CellLayout<'_> = if story.fields {
             let mut blocks = story.blocks.clone();
-            fields::show(&mut blocks, context);
+            if fields::show(&mut blocks, context) {
+                self.warnings
+                    .push(LayoutWarning::past_format(story.id, Some(at.page)));
+            }
             shown = blocks;
             owned = story_layout(&shown, &model.metrics, page.text_width, model.default_tab);
             charge(owned.work)?;
