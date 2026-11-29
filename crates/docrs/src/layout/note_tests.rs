@@ -297,6 +297,44 @@ fn in_mode_15_a_line_under_footnotes_stays_above_them_with_its_space_after() {
     assert_eq!(page_above_the_note(MODE_15, "", less), 1);
 }
 
+/// The pages of the lines after a citing line and `above` fillers, under a
+/// one-line note in mode 15: the notes start at 155.85.
+fn pages_above_the_note(above: usize, tested: &str, texts: &[&str]) -> Vec<u32> {
+    let doc = document(Parts {
+        body: &(cited("Cited", &[1]) + &filler(above) + tested),
+        footnotes: &footnote(1, &["The note."]),
+        settings: MODE_15,
+        ..NONE
+    });
+    let records = records(&doc);
+    texts.iter().map(|t| find(&records, t).page).collect()
+}
+
+#[test]
+fn keep_lines_counts_the_space_after_above_footnotes() {
+    // Four lines end at 149.85, their 8 points after at 157.85.
+    let pages = |keep: &str| {
+        let tested = format!(
+            r#"<w:p><w:pPr>{keep}{SPACED}</w:pPr><w:r><w:t>One</w:t><w:br/><w:t>Two</w:t><w:br/><w:t>Three</w:t><w:br/><w:t>Four</w:t></w:r></w:p>"#
+        );
+        pages_above_the_note(4, &tested, &["One", "Two", "Three", "Four"])
+    };
+    assert_eq!(pages(""), [1, 1, 2, 2]);
+    assert_eq!(pages("<w:keepLines/>"), [2, 2, 2, 2]);
+}
+
+#[test]
+fn keep_with_next_counts_the_space_after_above_footnotes() {
+    let pages = |after: u32| {
+        let next = format!(
+            r#"<w:p><w:pPr><w:spacing w:after="{after}"/></w:pPr><w:r><w:t>Next</w:t></w:r></w:p>"#
+        );
+        pages_above_the_note(6, &(heading("h", "Heading") + &next), &["Heading", "Next"])
+    };
+    assert_eq!(pages(100), [1, 1]);
+    assert_eq!(pages(160), [2, 2]);
+}
+
 #[test]
 fn a_separator_s_spacing_takes_room_only_where_the_settings_list_it() {
     let spaced = r#"<w:spacing w:after="240"/>"#;

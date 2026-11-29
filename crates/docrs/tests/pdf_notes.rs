@@ -884,7 +884,12 @@ fn unmeasured_separator_placements_warn() {
         &lined("footnote", 1, 40),
         "",
     );
-    assert_eq!(doubts(&next), ["a footnote going on into the next section"]);
+    // Below mode 15 the next section's text then shares the note's page.
+    let expected = [
+        "a footnote going on into the next section",
+        "body text above a note going on",
+    ];
+    assert_eq!(doubts(&next), expected);
 }
 
 /// A mode-15 document of the `19-sepfollow` checks: Arial 11 with Word's
@@ -1085,8 +1090,77 @@ fn space_after_above_a_note_going_on_is_kept_only_where_measured() {
         assert!(warnings.is_empty(), "{warnings:?}");
         let (lines, warnings) = drawn(14, listed);
         assert_eq!(lines, kept + 1, "listed {listed}");
-        assert_eq!(warnings, ["space after above a note going on"]);
+        let expected = if listed {
+            "space after above footnotes"
+        } else {
+            "body text above a note going on"
+        };
+        assert_eq!(warnings, [expected]);
     }
+}
+
+/// Below mode 15, Word can fit one more body line than docrs above a note
+/// going on under unlisted separators; pages without both are not reported.
+#[test]
+fn below_mode_15_body_text_above_a_note_going_on_warns() {
+    let long = |mode, after: usize| {
+        doubts(&spaced_by_default(
+            (mode, false, 0),
+            &(cites("footnote", &[1]) + &paragraphs("after", after)),
+            &(separators("footnote") + &lined("footnote", 1, 70)),
+            "",
+        ))
+    };
+    assert_eq!(long(14, 60), ["body text above a note going on"]);
+    assert!(long(14, 0).is_empty());
+    assert!(long(15, 60).is_empty());
+}
+
+/// Below mode 15, listed plain separators were not measured with a line
+/// whose space after does not fit above the notes.
+#[test]
+fn below_mode_15_space_after_above_listed_footnotes_warns() {
+    let filled = |listed, after: u32| {
+        let spaced = format!(
+            r#"<w:p><w:pPr><w:spacing w:after="{after}"/></w:pPr><w:r><w:t>after</w:t></w:r></w:p>"#
+        );
+        let mut found: Vec<String> = Vec::new();
+        // One of these page fills leaves less than the space after.
+        for count in 20..60 {
+            found.extend(doubts(&spaced_by_default(
+                (14, listed, 0),
+                &(cites("footnote", &[1]) + &paragraphs("body", count) + &spaced),
+                &(separators("footnote") + &lined("footnote", 1, 2)),
+                "",
+            )));
+        }
+        found.dedup();
+        found
+    };
+    assert_eq!(filled(true, 200), ["space after above footnotes"]);
+    assert!(filled(true, 0).is_empty());
+    assert!(filled(false, 200).is_empty());
+}
+
+#[test]
+fn an_endnote_above_footnotes_warns() {
+    let drawn = |mode, footnotes: &[u32]| {
+        let body = cites("endnote", &[1])
+            + &if footnotes.is_empty() {
+                String::new()
+            } else {
+                cites("footnote", footnotes)
+            };
+        doubts(&spaced_by_default(
+            (mode, false, 0),
+            &body,
+            &(separators("footnote") + &lined("footnote", 1, 2)),
+            &(separators("endnote") + &lined("endnote", 1, 2)),
+        ))
+    };
+    assert_eq!(drawn(15, &[1]), ["an endnote above footnotes"]);
+    assert!(drawn(15, &[]).is_empty());
+    assert!(drawn(14, &[1]).is_empty());
 }
 
 /// Note splits apply no widow control: report one it would have moved, and
@@ -1160,14 +1234,26 @@ fn an_unlisted_separator_s_own_spacing_warns_where_unmeasured() {
         "<w:p><w:r><w:continuationSeparator/>",
         &format!("<w:p><w:pPr>{zero}</w:pPr><w:r><w:continuationSeparator/>"),
     );
-    let long = |count| {
+    let long = |separators: &str, count| {
         doubts(&spaced_by_default(
             (15, false, 0),
             &cites("footnote", &[1]),
-            &(continuation.clone() + &lined("footnote", 1, count)),
+            &(separators.to_string() + &lined("footnote", 1, count)),
             "",
         ))
     };
-    assert!(long(2).is_empty());
-    assert_eq!(long(70), ["a note separator's spacing"]);
+    assert!(long(&continuation, 2).is_empty());
+    assert_eq!(long(&continuation, 70), warned);
+    // The footnote separator's own multiple spacing, or its own spacing
+    // with a note going on.
+    let footnote = |properties: &str| {
+        separators("footnote").replace(
+            "<w:p><w:r><w:separator/>",
+            &format!("<w:p><w:pPr>{properties}</w:pPr><w:r><w:separator/>"),
+        )
+    };
+    let double = footnote(r#"<w:spacing w:after="0" w:line="480" w:lineRule="auto"/>"#);
+    assert_eq!(long(&double, 2), warned);
+    assert!(long(&footnote(zero), 2).is_empty());
+    assert_eq!(long(&footnote(zero), 70), warned);
 }

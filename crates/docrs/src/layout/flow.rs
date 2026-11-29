@@ -2115,11 +2115,14 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let (lead, tail) = joins.extents(para);
         let total: f64 = lead + lines.iter().map(|l| l.height).sum::<f64>()
             - lines.last().map_or(0.0, |l| l.height - l.fit);
+        // In mode 15 a line under footnotes also needs its paragraph's space
+        // after above them, which `total` does not count.
         if para.keep_lines
             && !self.at_top
-            && self.y + total > self.bottom + EPSILON
             && total <= self.body_height()
             && !lines.iter().any(|l| l.page_break)
+            && (self.y + total > self.bottom + EPSILON
+                || !self.notes.legacy && self.admitted(para, &lines, self.y + lead)? < lines.len())
         {
             self.new_page()?;
             above = (0.0, 0.0);
@@ -2128,19 +2131,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let mut index = 0;
         while index < lines.len() {
             let lead = if first { lead } else { 0.0 };
-            let mut fit = 0;
-            let mut y = self.y + lead;
-            let mut area = self.notes.area.clone();
-            for line in &lines[index..] {
-                if !self.admit_line(&mut area, para, line, y + line.fit)? {
-                    break;
-                }
-                y += line.height;
-                fit += 1;
-                if line.page_break {
-                    break;
-                }
-            }
+            let mut fit = self.admitted(para, &lines[index..], self.y + lead)?;
             let remaining = lines.len() - index;
             let hard = lines[index..index + fit].iter().any(|l| l.page_break);
             if fit < remaining && !hard && para.widow_control && remaining >= 2 {
@@ -2213,6 +2204,24 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.next_section(next, mark.map(|line| self.y - tail - line.height))?;
         }
         Ok(())
+    }
+
+    /// How many of `lines` from `y` down fit on the page with their notes,
+    /// up to a page break.
+    fn admitted(&mut self, para: &Para, lines: &[Line], mut y: f64) -> Result<usize> {
+        let mut area = self.notes.area.clone();
+        let mut count = 0;
+        for line in lines {
+            if !self.admit_line(&mut area, para, line, y + line.fit)? {
+                break;
+            }
+            y += line.height;
+            count += 1;
+            if line.page_break {
+                break;
+            }
+        }
+        Ok(count)
     }
 
     /// The box of `para`'s lines on this page, from `top` to here; open
@@ -2378,15 +2387,23 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let (lead, tail) = Joins::of(blocks, index).extents(para);
             let space = lead + if at_top { 0.0 } else { gap(previous, para) };
             if !para.keep_next {
-                let count = if para.widow_control {
-                    2.min(lines.len())
+                let mut count = if para.widow_control { 2 } else { 1 }.min(lines.len());
+                // In mode 15 a paragraph that ends with these lines, or that
+                // widow control keeps whole, needs its space after above the
+                // page's footnotes.
+                let whole = count == lines.len() || para.widow_control && lines.len() <= 3;
+                let under_notes = whole && !self.notes.legacy && !self.notes.area.is_empty();
+                if under_notes {
+                    count = lines.len();
+                }
+                let taken = &lines[..count];
+                need += space + taken.iter().map(|l| l.height).sum::<f64>();
+                // Elsewhere the last of them only needs its fitting height.
+                need += if under_notes {
+                    para.after_spacing()
                 } else {
-                    1
+                    -taken.last().map_or(0.0, |l| l.height - l.fit)
                 };
-                let taken = &lines[..count.min(lines.len())];
-                // The last of them only needs its fitting height.
-                need += space + taken.iter().map(|l| l.height).sum::<f64>()
-                    - taken.last().map_or(0.0, |l| l.height - l.fit);
                 break;
             }
             need += space + lines.iter().map(|l| l.height).sum::<f64>() + tail;
