@@ -327,6 +327,7 @@ fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>) -> PPr {
     let Some(ppr) = ppr else {
         return out;
     };
+    let (mut sets, mut clears) = (0, 0);
     for child in tree.child_elements(ppr) {
         let Some(local) = tree.local_name(child) else {
             continue;
@@ -380,7 +381,6 @@ fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>) -> PPr {
                 ))
             }
             "tabs" => {
-                let (mut sets, mut clears) = (0, 0);
                 for tab in w_children(tree, child, "tab") {
                     let Some(pos) = twips(tree, tab, "pos") else {
                         continue;
@@ -1760,6 +1760,13 @@ mod tests {
         }
         let mut list = numbering("decimal", "Article %1.");
         assert_eq!(list.label("1", 0).unwrap(), "Article 32767.");
+    }
+
+    #[test]
+    fn many_w_tabs_in_one_ppr_share_the_64() {
+        let tabs = stops("left", 1, 64) + &stops("clear", 100, 64);
+        let read = ppr(&vec![tabs; 10].join("</w:tabs><w:tabs>"));
+        assert_eq!(read.tabs.len(), 2 * MAX_TABS);
     }
 
     #[test]
