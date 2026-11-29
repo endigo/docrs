@@ -122,6 +122,8 @@ struct Merge<'m> {
     at: f64,
     content: f64,
     bottom: f64,
+    /// The lowest baseline drawn so far, from the table's first row.
+    baseline: f64,
     lines: VecDeque<CellLine>,
     paras: VecDeque<ParaOffset>,
     drawn: VecDeque<Drawn<'m>>,
@@ -131,6 +133,16 @@ fn cell_at(table: &Table, row: usize, column: usize) -> Option<&Cell> {
     let cells = &table.rows.get(row)?.cells;
     let index = cells.binary_search_by_key(&column, |cell| cell.column);
     Some(&cells[index.ok()?])
+}
+
+/// What a row takes of its merges.
+pub(super) struct Shared {
+    /// How far their lines and nested rows reach below the row.
+    pub overhang: f64,
+    /// The aligned merges covering it.
+    pub aligned: Vec<MergeRoom>,
+    /// A merge ending in it has a line's baseline below it.
+    pub below: bool,
 }
 
 fn continues(table: &Table, row: usize, column: usize) -> bool {
@@ -239,6 +251,7 @@ impl<'m> Merges<'m> {
             at,
             content: layout.content,
             bottom: at + layout.content + cell.margins[1],
+            baseline: 0.0,
             lines: std::mem::take(&mut layout.lines).into(),
             paras: std::mem::take(&mut layout.paras).into(),
             drawn: std::mem::take(&mut layout.drawn).into(),
@@ -260,18 +273,18 @@ impl<'m> Merges<'m> {
     }
 
     /// Give `row`'s cells the merged content starting above the next row's,
-    /// all of it in a merge's last row; how far its lines and nested
-    /// rows reach below the row; and the aligned merges covering it.
+    /// all of it in a merge's last row.
     pub(super) fn share(
         &mut self,
         table: &Table,
         row: usize,
         height: f64,
         cells: &mut [CellPart<'m>],
-    ) -> (f64, Vec<MergeRoom>) {
+    ) -> Shared {
         let next_top = self.top + height;
         let mut overhang = 0.0f64;
         let mut aligned = Vec::new();
+        let mut below = false;
         for (part, cell) in cells.iter_mut().zip(&table.rows[row].cells) {
             let Some(merge) = self.open.get_mut(&cell.column) else {
                 continue;
@@ -283,6 +296,7 @@ impl<'m> Merges<'m> {
                 }
                 _ => f64::INFINITY,
             };
+            part.merged = true;
             let limit = past_nested_rows(&merge.drawn, limit);
             let by = merge.at - self.top - part.top;
             let layout = &mut part.layout;
@@ -305,11 +319,15 @@ impl<'m> Merges<'m> {
                     overhang = overhang.max(part.top + offset + slice.height - height);
                 }
                 let down = drawn.down + merge.down;
-                layout.drawn.push(Drawn {
+                let drawn = Drawn {
                     offset,
                     down,
                     ..drawn
-                });
+                };
+                if let Some(baseline) = drawn.baseline() {
+                    merge.baseline = merge.baseline.max(self.top + part.top + baseline);
+                }
+                layout.drawn.push(drawn);
             }
             // The last row holds the content's end too: the space below its
             // last line.
@@ -334,12 +352,17 @@ impl<'m> Merges<'m> {
                 });
             }
             if last {
+                below |= merge.baseline > next_top + EPSILON;
                 let shift = merge.share * room.max(0.0);
                 self.found.insert((merge.first_row, cell.column), shift);
                 self.open.remove(&cell.column);
             }
         }
         self.top = next_top;
-        (overhang, aligned)
+        Shared {
+            overhang,
+            aligned,
+            below,
+        }
     }
 }

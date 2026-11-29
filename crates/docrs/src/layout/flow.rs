@@ -1014,6 +1014,18 @@ pub(super) struct Drawn<'m> {
     pub item: Item<'m>,
 }
 
+impl Drawn<'_> {
+    /// Where a line holding text or an object has its baseline, below the
+    /// content's top.
+    fn baseline(&self) -> Option<f64> {
+        let Item::Line(para, line) = &self.item else {
+            return None;
+        };
+        let labelled = para.label.is_some() && line.pieces.start == 0;
+        (line.width > 0.0 || labelled).then_some(self.offset + self.down + line.baseline)
+    }
+}
+
 pub(super) struct CellLayout<'m> {
     /// Top down.
     lines: Vec<CellLine>,
@@ -1024,6 +1036,8 @@ pub(super) struct CellLayout<'m> {
     pub drawn: Vec<Drawn<'m>>,
     pub content: f64,
     pub work: u64,
+    /// A nested table's row of exact height draws text below itself.
+    pub overrun: bool,
 }
 
 /// What a column of blocks is laid out as.
@@ -1054,6 +1068,7 @@ fn cell_layout<'m>(
         drawn: Vec::new(),
         content: 0.0,
         work: 0,
+        overrun: false,
     };
     let mut y = 0.0;
     let mut previous: Option<&Para> = None;
@@ -1125,6 +1140,7 @@ fn cell_layout<'m>(
                 for (row_index, row) in table.rows.iter().enumerate() {
                     let layout = row_layout(table, row_index, metrics, default_tab, &mut merges);
                     out.work += layout.work;
+                    out.overrun |= layout.overrun;
                     out.paras
                         .extend(layout.paras.iter().map(|para| para.shifted(y)));
                     out.paras.push(ParaOffset {
@@ -1226,6 +1242,8 @@ struct CellPart<'m> {
     /// room its vertical alignment leaves.
     shift: f64,
     x: f64,
+    /// Holds a vertical merge's part.
+    merged: bool,
 }
 
 /// A row's height, its cells' layouts and their paragraphs' offsets from
@@ -1239,6 +1257,9 @@ struct RowLayout<'m> {
     hang: f64,
     /// The aligned merges covering the row.
     aligned: Vec<MergeRoom>,
+    /// A row of exact height, this one or one nested in it, draws text
+    /// below itself.
+    overrun: bool,
     paras: Vec<ParaOffset>,
     cells: Vec<CellPart<'m>>,
     work: u64,
@@ -1260,6 +1281,8 @@ impl RowLayout<'_> {
 fn splittable(row: &Row, layout: &RowLayout<'_>) -> bool {
     !row.cant_split && !row.header && layout.height > 0.0
 }
+
+const HANGING_LINE: &str = "merged cell line beside a page break";
 
 /// How far below `y` row `row` needs to be on the page there, with merged
 /// lines starting above it reaching `hanging` on the page. A border closing
@@ -1324,6 +1347,7 @@ fn row_layout<'m>(
             top: row.border_top + cell.margins[0],
             shift: 0.0,
             x: x + table.shift + cell.margins[2],
+            merged: false,
         });
     }
     for (first, margins) in merged {
@@ -1335,7 +1359,9 @@ fn row_layout<'m>(
         height = if exact { value } else { height.max(value) };
     }
     let outer = height + row.border_top + row.border_bottom;
-    let (overhang, aligned) = merges.share(table, index, outer, &mut cells);
+    let shared = merges.share(table, index, outer, &mut cells);
+    let (overhang, aligned) = (shared.overhang, shared.aligned);
+    let mut overrun = exact && shared.below;
     let mut paras = Vec::new();
     for (part, cell) in cells.iter_mut().zip(&row.cells) {
         if cell.vmerge == 0 {
@@ -1348,12 +1374,24 @@ fn row_layout<'m>(
                 .iter()
                 .map(|para| para.shifted(part.top + part.shift)),
         );
+        // A merged cell's text may go on into its next rows: `share`
+        // judges it at the merge's end.
+        overrun |= part.layout.overrun
+            || exact
+                && !part.merged
+                && part
+                    .layout
+                    .drawn
+                    .iter()
+                    .filter_map(Drawn::baseline)
+                    .any(|baseline| part.top + part.shift + baseline > outer + EPSILON);
     }
     RowLayout {
         height: outer,
         overhang: if exact { 0.0 } else { overhang },
         hang: overhang,
         aligned,
+        overrun,
         paras,
         cells,
         work,
@@ -1642,6 +1680,23 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let layout = row_layout(table, row, self.metrics(), self.model.default_tab, merges);
         self.charge(layout.work)?;
         Ok(layout)
+    }
+
+    /// Report what `table` draws here that Word clips or was not measured
+    /// on.
+    fn doubt_table(&mut self, table: &Table, subject: &'static str) {
+        self.furniture.warn(LayoutWarning {
+            code: FEATURE_IGNORED,
+            subject,
+            story: table.story,
+            page: Some(self.page),
+        });
+    }
+
+    /// Whether a row that does not fit here, needing `needed` below this
+    /// point, would without the merged lines hanging below it.
+    fn hang_alone_breaks(&mut self, refs: &[NoteId], needed: f64, own: f64) -> Result<bool> {
+        Ok(needed > own + EPSILON && self.row_admits(refs, self.y + own)?.0)
     }
 
     fn section(&self) -> usize {
@@ -2186,6 +2241,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let needed = reach(table, row_index, &layout, (self.y, self.hanging));
             let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
             let following = next.as_ref();
+            let own = layout.height + closing(table, row_index);
+            if !whole && self.hang_alone_breaks(&refs, needed, own)? {
+                self.doubt_table(table, HANGING_LINE);
+            }
             if !whole || (splittable && going_on) {
                 if splittable
                     && self.split_row(table, (row_index, &layout), top, headers, following)?
@@ -2201,6 +2260,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     let refs = notes::row_refs(&layout, |_, _| true);
                     let needed = reach(table, row_index, &layout, (self.y, self.hanging));
                     let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
+                    let own = layout.height + closing(table, row_index);
+                    if !whole && self.hang_alone_breaks(&refs, needed, own)? {
+                        self.doubt_table(table, HANGING_LINE);
+                    }
                     if splittable
                         && (!whole || going_on)
                         && self.split_row(table, (row_index, &layout), top, headers, following)?
@@ -2226,6 +2289,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 None => false,
             };
+            // The page ends with a merged line below the row's own bottom.
+            if ends_page && self.hanging > self.y + layout.height + EPSILON {
+                self.doubt_table(table, HANGING_LINE);
+            }
+            if layout.overrun {
+                self.doubt_table(table, "text below an exact-height row");
+            }
             let closing = closing(table, row_index);
             if ends_page && closing > 0.0 {
                 layout.height = layout.height.max(self.hanging - self.y) + closing;

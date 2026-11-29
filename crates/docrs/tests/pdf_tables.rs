@@ -826,23 +826,12 @@ fn the_content_cap_counts_the_table_layer() {
     assert_eq!(err.limit_exceeded().unwrap().limit, "max_pdf_content_bytes");
 }
 
-#[test]
-fn a_tables_fill_in_a_header_is_under_the_headers_text() {
+/// A one-paragraph body under a header holding `content`.
+fn with_header(content: &str) -> Document {
     const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let header = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="{W}">{}</w:hdr>"#,
-        table(
-            &all_borders("single", 8, "404040"),
-            1,
-            &[row(
-                "",
-                &[cell(
-                    r#"<w:shd w:val="clear" w:fill="FFC000"/>"#,
-                    &para("Letterhead")
-                )]
-            )]
-        )
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="{W}">{content}</w:hdr>"#
     );
     let document = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{}<w:sectPr><w:headerReference w:type="default" r:id="rId1"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#,
@@ -862,7 +851,23 @@ fn a_tables_fill_in_a_header_is_under_the_headers_text() {
         RawMember::new("word/_rels/document.xml.rels", rels.as_bytes()),
         RawMember::new("word/header1.xml", header.as_bytes()),
     ]);
-    let bytes = pdf(&open_bytes(&package));
+    open_bytes(&package)
+}
+
+#[test]
+fn a_tables_fill_in_a_header_is_under_the_headers_text() {
+    let header = table(
+        &all_borders("single", 8, "404040"),
+        1,
+        &[row(
+            "",
+            &[cell(
+                r#"<w:shd w:val="clear" w:fill="FFC000"/>"#,
+                &para("Letterhead"),
+            )],
+        )],
+    );
+    let bytes = pdf(&with_header(&header));
     let page = &shapes(&bytes)[0];
     let fill = coloured(page, 0xFFC000);
     assert_eq!(fill.len(), 1, "{page:?}");
@@ -1553,9 +1558,18 @@ fn a_header_merge_running_below_a_repeated_header_warns() {
 }
 
 /// Each page's lowest baseline above the 3 pt blue line closing a table on
-/// it, and that line's top, both from the page's top.
+/// it, and that line's top, both from the page's top. A break beside a
+/// merged line warns.
 fn baselines_and_closing(document: &Document) -> Vec<(f64, f64)> {
-    let bytes = pdf(document);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (bytes, report) = render(document, &options).unwrap();
+    let hanging = "merged cell line beside a page break";
+    assert!(
+        report.warnings.iter().all(|w| w.subject == hanging),
+        "{:?}",
+        report.warnings
+    );
     let pages = shapes(&bytes);
     let glyphs = glyphs::glyphs(&Pdf::parse(&bytes).unwrap());
     pages
@@ -1620,4 +1634,101 @@ fn a_nested_table_overflows_only_a_last_cell_with_no_margins() {
     // Unmeasured: narrowed so that nothing beside is covered.
     assert!(width(no_margins, &beside) < 120.0);
     assert!(width(margins, alone) < 120.0);
+}
+
+/// Whether a render warns of `subject` alone, and that `strict` refuses
+/// exactly then.
+fn refused_for(document: &Document, subject: &str) -> bool {
+    let found = warnings(document);
+    let warned = !found.is_empty();
+    if warned {
+        assert_eq!(found, [("pdf_layout_feature_ignored", subject)]);
+    }
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    options.strict = true;
+    let strict = render(document, &options).map_err(|err| err.reason().to_string());
+    assert_eq!(strict.err(), warned.then(|| "pdf_not_faithful".to_string()));
+    warned
+}
+
+#[test]
+fn text_below_an_exact_height_row_warns() {
+    const SUBJECT: &str = "text below an exact-height row";
+    let exact = |twips: u32, cells: &[String]| {
+        let height = format!(r#"<w:trHeight w:val="{twips}" w:hRule="exact"/>"#);
+        row(&height, cells)
+    };
+    let refused = |rows: &[String]| {
+        let body = table(&all_borders("single", 4, "000000"), 2, rows) + &para("after");
+        refused_for(&document(&body), SUBJECT)
+    };
+    let two = para("one") + &para("two");
+    let beside = |content: &str| [cell("", content), cell("", &para(""))];
+    assert!(refused(&[exact(240, &beside(&two))]));
+    assert!(refused(&[exact(160, &beside(&para("one")))]));
+    // One line in a 12 pt row, empty lines and a spacer row stay accepted.
+    assert!(!refused(&[exact(280, &beside(&para("one")))]));
+    assert!(!refused(&[exact(240, &beside(&(para("") + &para(""))))]));
+    assert!(!refused(&[exact(40, &beside(&para("")))]));
+    // A row grows to an at-least height.
+    let at_least = row(r#"<w:trHeight w:val="240"/>"#, &beside(&two));
+    assert!(!refused(&[at_least]));
+    // A merge's text goes on into its next rows, and is clipped only below
+    // its last one.
+    let merged = |content: &str, last: u32| {
+        let start = r#"<w:vMerge w:val="restart"/>"#;
+        [
+            exact(160, &[cell(start, content), cell("", &para(""))]),
+            exact(last, &[cell("<w:vMerge/>", &para("")), cell("", &para(""))]),
+        ]
+    };
+    assert!(!refused(&merged(&two, 600)));
+    assert!(!refused(&merged(&para("one"), 160)));
+    assert!(refused(&merged(&two, 160)));
+    // A nested table's exact row, and an exact row around a nested table.
+    let inner = |twips| table("", 1, &[exact(twips, &[cell("", &two)])]) + &para("");
+    assert!(refused(&[row("", &beside(&inner(240)))]));
+    assert!(!refused(&[row("", &beside(&inner(600)))]));
+    assert!(refused(&[exact(240, &beside(&inner(600)))]));
+    // In a header too.
+    let header = table("", 1, &[exact(240, &[cell("", &two)])]) + &para("");
+    assert!(refused_for(&with_header(&header), SUBJECT));
+}
+
+#[test]
+fn a_page_break_beside_a_merged_cells_hanging_line_warns() {
+    const SUBJECT: &str = "merged cell line beside a page break";
+    // Each 18 pt line of the merged cell straddles the rows beside it.
+    let large = |n: usize| {
+        format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Inter" w:hAnsi="Inter"/><w:sz w:val="36"/></w:rPr><w:t>m{n}</w:t></w:r></w:p>"#
+        )
+    };
+    let tall: String = (0..6).map(large).collect();
+    for row_pr in ["", "<w:cantSplit/>"] {
+        let rows: Vec<String> = (0..12)
+            .map(|n| {
+                let merge = if n == 0 {
+                    r#"<w:vMerge w:val="restart"/>"#
+                } else {
+                    "<w:vMerge/>"
+                };
+                let content = if n == 0 { tall.clone() } else { para("") };
+                row(row_pr, &[cell(merge, &content), cell("", &para("value"))])
+            })
+            .collect();
+        for rules in [all_borders("single", 4, "000000"), String::new()] {
+            let outcomes: Vec<bool> = (30..56)
+                .map(|before| {
+                    let body = para("filler").repeat(before) + &table(&rules, 2, &rows);
+                    refused_for(&document(&body), SUBJECT)
+                })
+                .collect();
+            // Breaks through the merge warn; a table whole on a page does
+            // not.
+            assert!(!outcomes[0], "{row_pr}: {outcomes:?}");
+            assert!(outcomes.contains(&true), "{row_pr}: {outcomes:?}");
+        }
+    }
 }

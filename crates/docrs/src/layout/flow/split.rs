@@ -2,8 +2,8 @@
 //! page, and a nested table splits with the cell holding it.
 
 use super::{
-    CellPart, EPSILON, Flow, Headers, Item, ParaOffset, Placed, Point, RowLayout, Sink, TopEdge,
-    closing, notes,
+    CellPart, EPSILON, Flow, HANGING_LINE, Headers, Item, ParaOffset, Placed, Point, RowLayout,
+    Sink, TopEdge, closing, notes,
 };
 use super::{RowSlice, Table};
 use crate::Result;
@@ -237,6 +237,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 notes::row_refs(layout, |cell, offset| rests[cell].holds(offset, cuts[cell]));
             let kept = slice_bottom(layout, &rests, &cuts, first);
             self.reserve(&refs, self.y + kept)?;
+            // An earlier row's merged line reaches below all this part
+            // keeps, where the page ends.
+            if !last && self.hanging > self.y + kept + EPSILON {
+                self.doubt_table(table, HANGING_LINE);
+            }
             self.hanging = self.hanging.max(self.y + kept);
             let mut height = if last {
                 // With the table's bottom border, below its last row.
@@ -259,6 +264,15 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 None => !last,
             };
+            if last
+                && ends_page
+                && (layout.hang > EPSILON || self.hanging > self.y + height + EPSILON)
+            {
+                self.doubt_table(table, HANGING_LINE);
+            }
+            if first && layout.overrun {
+                self.doubt_table(table, "text below an exact-height row");
+            }
             // The last part's own height has no room for the border yet,
             // which goes below every line, a merged one hanging included.
             let closed = match closing(table, row_index) {
