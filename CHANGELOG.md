@@ -64,6 +64,11 @@ and the [warning codes](docs/pdf-warnings.md).
   rows fill pages.
 * As in Word, every cell of a table row takes the row's widest top and bottom
   margins.
+* A part continuing a table row keeps its first paragraph's space before,
+  less the space after above it, as in Word.
+* Below compatibility mode 15, a header or footer ends before a line with a
+  picture reaching past half the page, as in Word, which can change a `.docx`'s
+  contents page numbers.
 * A `.docx`'s contents page numbers can change where headings fill pages: a
   heading now moves with a following paragraph that moves whole.
 * Not drawn yet, and refused: among others, positional tabs, links on

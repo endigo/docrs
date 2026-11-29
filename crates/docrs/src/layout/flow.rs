@@ -1088,8 +1088,7 @@ fn cell_layout<'m>(
                 }
                 // A part continuing a row keeps it above the paragraph
                 // (Word for Mac 16.115, `row-move/q6` and `q7`).
-                let kept =
-                    previous.map_or(0.0, |previous| space_after_break(Some(previous), para));
+                let kept = previous.map_or(0.0, |previous| space_after_break(Some(previous), para));
                 y += match column {
                     Column::Cell { left, .. } if index == 0 => cell_top(left, para),
                     _ => gap(previous, para),

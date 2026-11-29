@@ -369,6 +369,48 @@ fn a_story_past_half_the_page_is_clipped_and_warned() {
     assert_eq!(footer.len(), 35);
 }
 
+/// `leftovers-f1` to `f3` (Word for Mac 16.115): below compatibility mode
+/// 15, a story ends before a picture line reaching past half the page, and
+/// the picture takes no room.
+#[test]
+fn a_story_ends_before_a_picture_past_half_the_page() {
+    let footer = |points: u32| {
+        let picture = format!(
+            r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="2540000" cy="{}"/></wp:inline></w:drawing></w:r>"#,
+            points * 12700
+        );
+        let doc = Doc {
+            body: body(lines(LINES_PER_PAGE), sect(&["footer:default:f1"], "")),
+            stories: vec![(
+                "f1",
+                [
+                    para(&run("S1")),
+                    format!("<w:p>{picture}</w:p>"),
+                    para(&run("S3")),
+                ]
+                .concat(),
+            )],
+            even_and_odd: false,
+        };
+        let lines = doc.lines();
+        let drawn: Vec<(String, f64)> = lines
+            .iter()
+            .filter(|l| l.0 == 1 && l.1 == "footer1" && !l.3.is_empty())
+            .map(|l| (l.3.clone(), l.2))
+            .collect();
+        let body = lines.iter().filter(|l| l.0 == 1 && l.1 == "body").count();
+        (drawn, body, doc.settle().unwrap().warnings.len())
+    };
+    // S1 ends 36 points above the paper's edge and the body keeps its page.
+    let (drawn, body_lines, warnings) = footer(400);
+    assert_eq!(drawn, [("S1".to_string(), 744.0)]);
+    assert_eq!((body_lines, warnings), (LINES_PER_PAGE, 1));
+    let (drawn, body_lines, warnings) = footer(300);
+    assert_eq!(drawn.len(), 2);
+    assert!(body_lines < LINES_PER_PAGE);
+    assert_eq!(warnings, 0);
+}
+
 #[test]
 fn an_oversized_header_and_footer_leave_the_body_its_least_height() {
     let sect_pr = format!(

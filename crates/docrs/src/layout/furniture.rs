@@ -10,7 +10,7 @@ use super::fields::{self, Context, LayoutWarning, Number, Values};
 use super::flow::{
     CellLayout, Drawn, EPSILON, Item, MergeKey, Placement, Point, Sink, story_layout,
 };
-use super::model::{Model, Section, Slots};
+use super::model::{Model, Piece, Section, Slots};
 use crate::Result;
 
 /// A story overflows its half of the page.
@@ -233,8 +233,19 @@ impl<'m> Furniture<'m> {
                     Item::Row(_, _, slice) => slice.height,
                 }
         };
+        // Below compatibility mode 15, Word for Mac 16.115 ends a story
+        // before a line whose inline object reaches past the cap, and the
+        // rest takes no room (`leftovers-f1` to `f3`).
+        let end = layout
+            .drawn
+            .iter()
+            .filter(|drawn| model.page_break_keeps_space && holds_object(drawn))
+            .find(|drawn| bottom(drawn, false) > cap)
+            .map_or(f64::INFINITY, |drawn| drawn.offset);
         let shown = |drawn: &&Drawn<'_>| {
-            drawn.offset + drawn.down < cap && bottom(drawn, false) <= room + EPSILON
+            drawn.offset < end
+                && drawn.offset + drawn.down < cap
+                && bottom(drawn, false) <= room + EPSILON
         };
         let clipped = layout.drawn.iter().any(|d| !shown(&d));
         let height = if clipped {
@@ -282,6 +293,15 @@ impl<'m> Furniture<'m> {
         }
         Ok(height)
     }
+}
+
+fn holds_object(drawn: &Drawn<'_>) -> bool {
+    let Item::Line(para, line) = &drawn.item else {
+        return false;
+    };
+    line.drawn(para)
+        .iter()
+        .any(|piece| matches!(piece, Piece::Object { .. }))
 }
 
 #[derive(Clone, Copy)]
