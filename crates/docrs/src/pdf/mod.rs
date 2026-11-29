@@ -144,7 +144,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         FIELD_FORMAT_APPROXIMATED,
-        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, or a page number past 780 in letters or 3999 in roman numerals, is shown in arabic digits; a document property is shown without such a format; a page reference or contents number to a page numbered 0 in letters or roman numerals is a space, as Word writes such a page number, but unmeasured for a reference; a list or page number start out of range is drawn as the nearest number read; a field's \\* CHARFORMAT is ignored",
+        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, or a page number past 780 in letters or 3999 in roman numerals, is shown in arabic digits; a document property is shown without such a format; a page reference or contents number to a page numbered 0 in letters or roman numerals is a space, as Word writes such a page number, measured for a header's reference only; a list or page number start out of range is drawn as the nearest number read; a field's \\* CHARFORMAT is ignored",
     ),
     (
         STORY_OVERFLOW,
@@ -230,7 +230,7 @@ fn message(code: &str, subject: &str) -> &'static str {
             "a page number past 780 in letters or 3999 in roman numerals is shown in arabic digits; how Word for Mac writes it is unmeasured"
         }
         (FIELD_FORMAT_APPROXIMATED, PAGE_ZERO_REFERENCE) => {
-            "a page reference or contents number to a page numbered 0 in letters or roman numerals is shown as a space; how Word for Mac writes it is unmeasured"
+            "a page reference or contents number to a page numbered 0 in letters or roman numerals is shown as a space; Word for Mac was measured on a header's page reference only"
         }
         (FIELD_FORMAT_APPROXIMATED, "field CHARFORMAT") => {
             "a computed field with \\* CHARFORMAT is written in its result's formatting, not its instruction's, which Word uses"
