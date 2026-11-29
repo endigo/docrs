@@ -24,6 +24,7 @@ pub(crate) use boxes::ParaBox;
 use merge::MergeRoom;
 use merge::Merges;
 pub(crate) use merge::{MergeKey, Placement};
+use notes::Area;
 
 use super::FEATURE_IGNORED;
 use super::fields::{LayoutWarning, Values};
@@ -2122,7 +2123,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             && total <= self.body_height()
             && !lines.iter().any(|l| l.page_break)
             && (self.y + total > self.bottom + EPSILON
-                || !self.notes.legacy && self.admitted(para, &lines, self.y + lead)? < lines.len())
+                || !self.notes.legacy && {
+                    let mut area = self.notes.area.clone();
+                    self.admitted(&mut area, para, &lines, self.y + lead)? < lines.len()
+                })
         {
             self.new_page()?;
             above = (0.0, 0.0);
@@ -2131,7 +2135,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let mut index = 0;
         while index < lines.len() {
             let lead = if first { lead } else { 0.0 };
-            let mut fit = self.admitted(para, &lines[index..], self.y + lead)?;
+            let mut area = self.notes.area.clone();
+            let mut fit = self.admitted(&mut area, para, &lines[index..], self.y + lead)?;
             let remaining = lines.len() - index;
             let hard = lines[index..index + fit].iter().any(|l| l.page_break);
             if fit < remaining && !hard && para.widow_control && remaining >= 2 {
@@ -2207,12 +2212,17 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     /// How many of `lines` from `y` down fit on the page with their notes,
-    /// up to a page break.
-    fn admitted(&mut self, para: &Para, lines: &[Line], mut y: f64) -> Result<usize> {
-        let mut area = self.notes.area.clone();
+    /// added to `area`, up to a page break.
+    fn admitted(
+        &mut self,
+        area: &mut Area,
+        para: &Para,
+        lines: &[Line],
+        mut y: f64,
+    ) -> Result<usize> {
         let mut count = 0;
         for line in lines {
-            if !self.admit_line(&mut area, para, line, y + line.fit)? {
+            if !self.admit_line(area, para, line, y + line.fit)? {
                 break;
             }
             y += line.height;
@@ -2376,27 +2386,35 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     /// Before a keep-with-next chain: break the page when the chain and
-    /// the first lines of what follows it do not fit.
+    /// the first lines of what follows it, with their footnotes, do not fit.
     fn keep_chain(&mut self, blocks: &'m [Block], start: usize) -> Result<()> {
         let mut need = 0.0;
         let mut previous = self.previous;
         let mut at_top = self.at_top;
         let mut index = start;
+        let mut area = self.notes.area.clone();
+        let mut admitted = true;
         while let Some(Block::Para(para)) = blocks.get(index) {
             let lines = self.lines(para)?;
             let (lead, tail) = Joins::of(blocks, index).extents(para);
             let space = lead + if at_top { 0.0 } else { gap(previous, para) };
+            let y = self.y + need + space;
             if !para.keep_next {
                 let mut count = if para.widow_control { 2 } else { 1 }.min(lines.len());
-                // In mode 15 lines under the page's footnotes need their full
-                // height above them; a paragraph that ends with these lines,
-                // or that widow control keeps whole, its space after too.
-                let under_notes = !self.notes.legacy && !self.notes.area.is_empty();
-                let whole = count == lines.len() || para.widow_control && lines.len() <= 3;
-                if under_notes && whole {
+                // A paragraph that moves whole takes all its lines along.
+                let height: f64 = lines.iter().map(|l| l.height).sum();
+                if para.keep_lines && height <= self.body_height()
+                    || para.widow_control && lines.len() <= 3
+                {
                     count = lines.len();
                 }
+                // In mode 15 lines under the page's footnotes need their full
+                // height above them; a paragraph that ends with these lines,
+                // or that moves whole, its space after too.
+                let under_notes = !self.notes.legacy && !self.notes.area.is_empty();
+                let whole = count == lines.len();
                 let taken = &lines[..count];
+                admitted &= self.admitted(&mut area, para, taken, y)? == count;
                 need += space + taken.iter().map(|l| l.height).sum::<f64>();
                 if !under_notes {
                     // The last of them only needs its fitting height.
@@ -2406,6 +2424,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 break;
             }
+            admitted &= self.admitted(&mut area, para, &lines, y)? == lines.len();
             need += space + lines.iter().map(|l| l.height).sum::<f64>() + tail;
             previous = Some(para);
             at_top = false;
@@ -2417,7 +2436,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let after = previous.map_or(0.0, |p| p.after_spacing());
             need += after + self.row_layout(table, 0, &mut Merges::default())?.height;
         }
-        if !self.at_top && self.y + need > self.bottom + EPSILON && need <= self.body_height() {
+        let fits = admitted && self.y + need <= self.bottom + EPSILON;
+        if !self.at_top && !fits && need <= self.body_height() {
             self.new_page()?;
         }
         Ok(())

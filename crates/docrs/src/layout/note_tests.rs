@@ -744,20 +744,35 @@ fn notes_move_the_pages_bookmarks_report() {
     assert_eq!(estimate(&without).bookmark_page("After"), Some(1));
 }
 
+/// `w5-head-keeplines`, `w6-head-widow3` and `w7-head-note` (Word for Mac
+/// 16.115): a heading moves with a paragraph that moves whole, or that its
+/// own note moves.
 #[test]
-fn keep_with_next_does_not_count_notes_yet() {
-    // The heading and the cited line fit together without the note, so
-    // the heading stays when the line moves on with its note. Word's
-    // choice here is not measured yet.
-    let body = filler(8) + &heading("Kept", "Heading") + &cited("Cited", &[1]);
-    let doc = document(Parts {
-        body: &body,
-        footnotes: &footnote(1, &["The note."]),
-        ..NONE
-    });
-    let records = records(&doc);
-    assert_eq!(find(&records, "Heading").page, 1);
-    assert_eq!(find(&records, "Cited1").page, 2);
+fn keep_with_next_counts_what_moves_the_next_paragraph() {
+    let pages = |above: usize, next: &str, notes: &str| {
+        let body = filler(above) + &heading("Kept", "Heading") + next;
+        let doc = document(Parts {
+            body: &body,
+            footnotes: notes,
+            ..NONE
+        });
+        let records = records(&doc);
+        let first = records.iter().find(|r| r.text.starts_with("Next"));
+        (find(&records, "Heading").page, first.unwrap().page)
+    };
+    let lines = |count: usize, ppr: &str| {
+        let rest = "<w:br/><w:t>Line</w:t>".repeat(count - 1);
+        format!("<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>Next</w:t>{rest}</w:r></w:p>")
+    };
+    let widow = r#"<w:widowControl/>"#;
+    // The heading and two lines fit; the whole paragraph does not.
+    assert_eq!(pages(8, &lines(4, "<w:keepLines/>"), ""), (2, 2));
+    assert_eq!(pages(8, &lines(3, widow), ""), (2, 2));
+    assert_eq!(pages(8, &lines(4, widow), ""), (1, 1));
+    // The heading and the citing line fit, its note does not.
+    let citing = cited("Next", &[1]);
+    let note = footnote(1, &["The note."]);
+    assert_eq!(pages(9, &citing, &note), (2, 2));
 }
 
 /// One cell of eight one-line paragraphs with 18 points after each, the

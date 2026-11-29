@@ -24,6 +24,9 @@ and the [warning codes](docs/pdf-warnings.md).
 * `strict` also refuses a list or page number start out of range, which is
   drawn as the nearest number read: a list below 0, pages from past 780.
   An empty paragraph measured by a declared fallback is reported too.
+* A heading kept with the next paragraph moves with it where that paragraph
+  moves whole (keep-lines, or three lines under widow control) or where its
+  footnote moves it, as in Word for Mac.
 * Not drawn yet, and refused: among others, positional tabs, links on
   pictures and fields such as `REF` and `SEQ`.
 * Page estimates changed in many places to match Word, so contents page
