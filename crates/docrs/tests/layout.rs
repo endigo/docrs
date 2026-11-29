@@ -2878,3 +2878,94 @@ fn a_styles_part_without_defaults_keeps_single_spacing() {
     ]);
     assert!((found[0] - 13.799).abs() < 0.01, "{found:?}");
 }
+
+/// `w1-tables` (Word for Mac 16.115): a table style's indent and the cell
+/// margins of its conditional formats apply.
+#[test]
+fn a_table_style_s_indent_and_conditional_margins_apply() {
+    let style = r#"<w:style w:type="table" w:styleId="Ind"><w:name w:val="Ind"/><w:tblPr><w:tblInd w:w="720" w:type="dxa"/></w:tblPr><w:tblStylePr w:type="firstRow"><w:tcPr><w:tcMar><w:top w:w="400" w:type="dxa"/></w:tcMar></w:tcPr></w:tblStylePr></w:style>"#;
+    let row = "<w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr>";
+    let body = format!(
+        r#"<w:tbl><w:tblPr><w:tblStyle w:val="Ind"/><w:tblLook w:firstRow="1"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>{row}{row}</w:tbl>"#
+    );
+    let doc = Document::open_bytes(&styled_package(&body, style), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    let lines: Vec<&LineRecord> = text_lines(&records).filter(|l| l.text == "cell").collect();
+    let plain = styled_package(&body.replace(r#"<w:tblStyle w:val="Ind"/>"#, ""), style);
+    let plain = records_of(&Document::open_bytes(&plain, &Limits::default()).unwrap());
+    let plain: Vec<&LineRecord> = text_lines(&plain).filter(|l| l.text == "cell").collect();
+    assert!((lines[0].x - plain[0].x - 36.0).abs() < 0.01);
+    assert!((lines[0].y - plain[0].y - 20.0).abs() < 0.01);
+    let pitch = |l: &[&LineRecord]| l[1].y - l[0].y;
+    assert!((pitch(&lines) - pitch(&plain)).abs() < 0.01);
+}
+
+/// `w1-tables` T8: a merge-start cell's line taller than its neighbours,
+/// space before and all, holds none of the first row.
+#[test]
+fn a_merged_cell_s_taller_first_line_does_not_hold_its_first_row() {
+    let cell = |merge: &str, content: &str| {
+        format!(r#"<w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/>{merge}</w:tcPr>{content}</w:tc>"#)
+    };
+    let tall = r#"<w:p><w:pPr><w:spacing w:before="240"/></w:pPr><w:r><w:rPr><w:sz w:val="60"/></w:rPr><w:t>tall</w:t></w:r></w:p>"#;
+    let rows = format!(
+        "<w:tr>{}{}</w:tr><w:tr>{}{}</w:tr>",
+        cell(r#"<w:vMerge w:val="restart"/>"#, tall),
+        cell("", &para("a", "")),
+        cell("<w:vMerge/>", "<w:p/>"),
+        cell("", &para("b", "")),
+    );
+    let body = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>{rows}</w:tbl>"#
+    );
+    let records =
+        records_of(&Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap());
+    let y = |text: &str| text_lines(&records).find(|l| l.text == text).unwrap().y;
+    assert!((y("b") - y("a") - 2355.0 / 2048.0 * 11.0).abs() < 0.01);
+}
+
+/// `w2-cut-height`, `v2-set-short`: a row whose set height does not fit
+/// moves; one split keeps the set height on its continued part.
+#[test]
+fn a_row_s_set_height_moves_it_or_holds_its_continued_part() {
+    let pages = |height: u32, content: usize| {
+        let cell: String = (0..content).map(|n| para(&format!("c{n}"), "")).collect();
+        let filler: String = (0..44).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="{height}"/></w:trPr><w:tc>{cell}</w:tc></w:tr></w:tbl>{}"#,
+            para("after", "")
+        );
+        let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+        let records = records_of(&doc);
+        let found = |text: &str| {
+            let line = text_lines(&records).find(|l| l.text == text).unwrap();
+            (line.page, line.y)
+        };
+        (
+            found("c0"),
+            found(&format!("c{}", content - 1)),
+            found("after"),
+        )
+    };
+    // The page has room for some 7 lines below the filler.
+    let (first, last, _) = pages(4000, 8);
+    assert_eq!((first.0, last.0), (2, 2));
+    let (first, last, after) = pages(800, 10);
+    assert_eq!((first.0, last.0, after.0), (1, 2, 2));
+    assert!(after.1 - 72.0 >= 40.0 - 0.01, "{after:?}");
+}
+
+/// `w8-lines` (Word for Mac 16.115): characters of an East Asian `w:hAnsi`
+/// font take its line beside another `w:ascii` one.
+#[test]
+fn an_east_asian_h_ansi_font_heightens_its_characters_lines() {
+    let pitch = |text: &str| {
+        let run = format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="MS Gothic"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+        );
+        let placed = estimate(&format!("{run}{run}"), "").placed;
+        placed[1].y - placed[0].y
+    };
+    assert!((pitch("plain") - 2355.0 / 2048.0 * 11.0).abs() < 0.01);
+    assert!(pitch("caf\u{e9}") > 1.25 * 11.0);
+}

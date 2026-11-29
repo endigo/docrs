@@ -310,6 +310,25 @@ fn a_computed_field_with_charformat_is_refused_under_strict() {
 }
 
 #[test]
+fn a_picture_beside_text_under_balanced_byte_widths_is_warned_of() {
+    let picture = r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="127000" cy="127000"/><wp:docPr id="1" name="p"/></wp:inline></w:drawing></w:r>"#;
+    let noted = |compat: &str| {
+        let parts = Parts {
+            settings: Some(format!("<w:compat>{compat}</w:compat>")),
+            ..Parts::default()
+        };
+        let body = paragraph(&(picture.to_string() + &run("sits"))) + &section(6000, 8000, "");
+        let report = preflight(&document(&body, &parts)).unwrap();
+        report
+            .warnings
+            .iter()
+            .any(|w| w.subject == "spacing beside a picture under balanced byte widths")
+    };
+    assert!(noted("<w:balanceSingleByteDoubleByteWidth/>"));
+    assert!(!noted("<w:useFELayout/>"));
+}
+
+#[test]
 fn a_start_out_of_range_is_refused_under_strict() {
     let listed = |start: &str| {
         let numbering = format!(
