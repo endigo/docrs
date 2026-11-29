@@ -208,8 +208,15 @@ fn horizontal(stroke: &Stroke) -> bool {
     (stroke.from.y - stroke.to.y).abs() <= SAME
 }
 
+// Every look at a stroke's extent goes through `span`, so a test counts
+// the work of finding runs by it.
+#[cfg(test)]
+thread_local!(static SPAN_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 /// The grid line's coordinate, and the stroke's extent along it.
 fn span(stroke: &Stroke) -> (f64, f64, f64) {
+    #[cfg(test)]
+    SPAN_READS.set(SPAN_READS.get() + 1);
     if horizontal(stroke) {
         (stroke.from.y, stroke.from.x, stroke.to.x)
     } else {
@@ -224,7 +231,10 @@ fn runs(mut strokes: Vec<Stroke>) -> Vec<Stroke> {
     let key = |s: &Stroke| (!horizontal(s), s.up, span(s).0);
     strokes.sort_by(|a, b| {
         let (a, b) = (key(a), key(b));
-        (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2))
+        // Adding zero makes -0.0 the 0.0 it equals.
+        (a.0, a.1)
+            .cmp(&(b.0, b.1))
+            .then((a.2 + 0.0).total_cmp(&(b.2 + 0.0)))
     });
     let mut out = Vec::new();
     let mut start = 0;
@@ -388,16 +398,34 @@ mod tests {
         );
     }
 
-    /// Rows of an `exact` height can put this many strokes on one grid line;
-    /// a scan of them all at every cut would not finish.
+    /// Rows of an `exact` height can put very many strokes on one grid line,
+    /// so each must not be looked at again at every cut.
     #[test]
     fn a_grid_line_of_very_many_strokes_joins_into_one_run() {
+        const STROKES: u32 = 2_000;
         let row = |n: u32| f64::from(n) * 0.05;
-        let strokes = (0..200_000)
+        let strokes = (0..STROKES)
             .map(|n| Stroke::on(false, 72.0, (row(n), row(n + 1)), border(0.5), false))
             .collect();
+        SPAN_READS.set(0);
         let runs = runs(strokes);
-        assert_eq!(spans(&runs), [(0.0, row(200_000), 0.5)]);
+        let reads = SPAN_READS.get();
+        assert!(reads < 100 * STROKES as usize, "{reads} strokes read");
+        assert_eq!(spans(&runs), [(0.0, row(STROKES), 0.5)]);
+    }
+
+    #[test]
+    fn a_line_at_minus_zero_is_the_line_at_zero() {
+        let spaced = |y: f64, space: f64| {
+            let spaced = Border {
+                space,
+                ..border(0.5)
+            };
+            Stroke::on(true, y, (0.0, 10.0), spaced, false)
+        };
+        let runs = runs(vec![spaced(0.0, 1.0), spaced(-0.0, 2.0)]);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(runs[0].border.space, 1.0, "the first listed wins a tie");
     }
 
     #[test]
