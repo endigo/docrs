@@ -298,6 +298,18 @@ fn a_page_reference_to_page_zero_in_numerals_is_refused_under_strict() {
 }
 
 #[test]
+fn a_computed_field_with_charformat_is_refused_under_strict() {
+    let document = with_properties("DOCPROPERTY Amount \\* CHARFORMAT");
+    let (drawn, warnings) = rendered(&document);
+    assert_eq!(drawn, "1234.5");
+    assert_eq!(
+        warnings,
+        [("pdf_field_format_approximated", "field CHARFORMAT")]
+    );
+    assert!(refused_under_strict(&document));
+}
+
+#[test]
 fn a_start_out_of_range_is_refused_under_strict() {
     let listed = |start: &str| {
         let numbering = format!(
@@ -873,7 +885,6 @@ fn a_property_field_takes_its_case_switches() {
         ("DOCPROPERTY Shout \\* FirstCap", "JOHN SMITH"),
         ("DOCPROPERTY Maker \\* Caps", "ACME Co"),
         ("TITLE \\* MERGEFORMAT", "annual plan report"),
-        ("DOCPROPERTY Amount \\* CHARFORMAT", "1234.5"),
     ] {
         let document = with_properties(instruction);
         assert_eq!(pages(&document), [drawn], "{instruction}");
