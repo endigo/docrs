@@ -224,21 +224,21 @@ fn has_ros(dict: &[u8]) -> Option<bool> {
 fn index_entry(cff: &[u8], at: usize) -> Option<(&[u8], usize)> {
     let count = usize::from(be16(cff, at)?);
     if count == 0 {
-        return Some((&[], at + 2));
+        return Some((&[], at.checked_add(2)?));
     }
-    let size = usize::from(*cff.get(at + 2)?);
+    let size = usize::from(*cff.get(at.checked_add(2)?)?);
     if !(1..=4).contains(&size) {
         return None;
     }
     let offset = |index: usize| -> Option<usize> {
-        let start = at + 3 + index * size;
-        let bytes = cff.get(start..start + size)?;
+        let start = at.checked_add(3)?.checked_add(index.checked_mul(size)?)?;
+        let bytes = cff.get(start..start.checked_add(size)?)?;
         Some(bytes.iter().fold(0, |sum, b| sum << 8 | usize::from(*b)))
     };
-    let data = at + 2 + (count + 1) * size;
+    let data = at.checked_add(2 + (count + 1) * size)?;
     let (first, second, last) = (offset(0)?, offset(1)?, offset(count)?);
-    let entry = cff.get(data + first..data + second)?;
-    Some((entry, data + last))
+    let entry = cff.get(data.checked_add(first)?..data.checked_add(second)?)?;
+    Some((entry, data.checked_add(last)?))
 }
 
 #[cfg(test)]
