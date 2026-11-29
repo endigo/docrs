@@ -1846,7 +1846,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             held.end = Some(mark);
         }
         self.section_end = self.previous;
-        self.end_section_notes(|flow| flow.needs_blank_page(section))?;
+        self.end_section_notes(self.needs_blank_page(section))?;
         let blank = self.needs_blank_page(section);
         self.close_page()?;
         self.section = next;

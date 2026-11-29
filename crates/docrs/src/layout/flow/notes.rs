@@ -89,22 +89,15 @@ struct Separator<'m> {
 }
 
 impl Separator<'_> {
-    /// Its line's single height down from the top of its first line.
-    fn end(&self) -> f64 {
-        self.layout
-            .lines
-            .last()
-            .map_or(0.0, |line| line.offset + self.fit())
-    }
-
-    /// The last line's height without multiple spacing's extra.
-    fn fit(&self) -> f64 {
-        let last = self.layout.drawn.iter().rev();
-        let fit = last.filter_map(|drawn| match &drawn.item {
+    /// Down to the end of its last line's single height, without multiple
+    /// spacing's extra.
+    fn single_end(&self) -> f64 {
+        let fit = self.layout.drawn.iter().rev().find_map(|d| match &d.item {
             Item::Line(_, line) => Some(line.fit),
             Item::Row(..) => None,
         });
-        fit.into_iter().next().unwrap_or(0.0)
+        let top = self.layout.lines.last().map_or(0.0, |line| line.offset);
+        top + fit.unwrap_or(0.0)
     }
 
     /// How far down its share of the note area it starts. Word keeps its
@@ -113,7 +106,7 @@ impl Separator<'_> {
     /// single height ending on the notes.
     fn down(&self, share: f64) -> f64 {
         if self.spacing == SeparatorSpacing::Inherited || share < self.layout.content - EPSILON {
-            share - self.end()
+            share - self.single_end()
         } else {
             0.0
         }
@@ -628,7 +621,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     /// Word finishes a note that needs two or more pages on pages of its
     /// own. One page's rest goes on the page an odd or even start leaves
     /// blank; elsewhere that is not measured.
-    pub(super) fn end_section_notes(&mut self, blank: impl Fn(&Self) -> bool) -> Result<()> {
+    pub(super) fn end_section_notes(&mut self, blank: bool) -> Result<()> {
         let carry = &self.notes.area.carry;
         if carry.is_empty() {
             return Ok(());
@@ -640,7 +633,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let room = self.notes.page_bottom - self.top - self.notes.separator_height(true, true);
         if rest > room + EPSILON {
             self.new_page()?;
-        } else if !blank(self) {
+        } else if !blank {
             self.doubt(
                 StoryId::Footnotes,
                 "a footnote going on into the next section",
@@ -660,6 +653,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let separator = self.notes.separators[slot].take();
         if let Some(separator) = &separator {
             self.check_separator(separator, slot);
+        }
+        // Room for a continuation notice was measured in mode 15.
+        if self.notes.legacy && self.notes.notice > 0.0 && self.notes.area.going_on().is_some() {
+            self.doubt(StoryId::Footnotes, "a continuation notice's room");
         }
         let drawn = self.draw_notes(&laid, separator.as_ref(), &parts);
         self.notes.laid = laid;
