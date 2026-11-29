@@ -242,6 +242,8 @@ struct Scan<'s, 'd> {
     in_paragraph: Vec<(&'static str, &'static str)>,
     para_rpr: RPr,
     tables: Vec<TableScan>,
+    /// Rows times grid columns (and one) of the tables read.
+    grid_slots: u64,
     fields: Vec<Field>,
     /// The current paragraph, when it is in a contents' result.
     toc_entry: TocEntry,
@@ -273,6 +275,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             in_paragraph: Vec::new(),
             para_rpr: RPr::default(),
             tables: Vec::new(),
+            grid_slots: 0,
             fields: Vec::new(),
             toc_entry: TocEntry::default(),
             bookmarks: HashSet::new(),
@@ -670,7 +673,9 @@ impl<'s, 'd> Scan<'s, 'd> {
         if marks.approximated {
             self.note(DECORATION_APPROXIMATED, TABLE_BORDER);
         }
-        if model::unmeasured_join(&mut self.formatting, tree, tbl) {
+        let max = self.txn.document().package().limits().max_xml_nodes;
+        let slots = (&mut self.grid_slots, max);
+        if model::unmeasured_join(&mut self.formatting, tree, tbl, slots) {
             self.note(DECORATION_APPROXIMATED, "table border join");
         }
         if marks.diagonal {

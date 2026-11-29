@@ -445,8 +445,15 @@ impl TableReader {
 
 /// Whether `tbl` has a border join Word was not measured to draw
 /// ([`Edges::unmeasured_join`]), for the preflight, which lays nothing out.
+/// As layout does, it counts the table's grid slots in `slots` and resolves
+/// no borders past `max`, where layout fails.
 #[cfg(feature = "pdf")]
-pub(crate) fn unmeasured_join(fmt: &mut Formatting, tree: &XmlTree, tbl: NodeId) -> bool {
+pub(crate) fn unmeasured_join(
+    fmt: &mut Formatting,
+    tree: &XmlTree,
+    tbl: NodeId,
+    (slots, max): (&mut u64, u64),
+) -> bool {
     let mut reader = TableReader::new(fmt, tree, tbl);
     let grid_rows: Vec<Vec<GridCell>> = rows(tree, tbl)
         .enumerate()
@@ -463,7 +470,9 @@ pub(crate) fn unmeasured_join(fmt: &mut Formatting, tree: &XmlTree, tbl: NodeId)
                 .collect()
         })
         .collect();
-    Edges::resolve(&grid_rows, reader.grid.len()).unmeasured_join(grid_rows.len())
+    let columns = reader.grid.len();
+    *slots = slots.saturating_add((grid_rows.len() as u64).saturating_mul(columns as u64 + 1));
+    *slots <= max && Edges::resolve(&grid_rows, columns).unmeasured_join(grid_rows.len())
 }
 
 /// The children of `tbl` before each row, and after the last.
