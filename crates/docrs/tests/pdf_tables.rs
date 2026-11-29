@@ -752,13 +752,13 @@ fn a_nested_table_is_drawn_in_its_cell_over_the_cells_fill() {
     assert!(position(outer_fill) < position(inner_fill));
     let lines = coloured(page, 0x4472C4);
     assert!(!lines.is_empty());
-    // As wide as the outer cell, the nested table keeps its width, as Word's
-    // does, past that cell's borders.
+    // As wide as the outer cell, the nested table gives up what that cell's
+    // borders push past its right edge.
     for shape in lines.iter().chain([&inner_fill]) {
-        assert!(shape.left >= outer_fill.left);
+        assert!(shape.left >= outer_fill.left && shape.right <= outer_fill.right + 0.001);
         assert!(shape.top >= outer_fill.top && shape.bottom <= outer_fill.bottom);
     }
-    let nested = records.iter().filter(|r| r.width == 120.0).count();
+    let nested = records.iter().filter(|r| r.width < 200.0).count();
     assert_eq!(nested, 2, "{records:?}");
     assert_eq!(
         page_texts(&bytes)[0],
@@ -1510,9 +1510,20 @@ fn a_double_meeting_an_unlike_border_warns() {
         ("top", "double", 4, "000000"),
         ("insideV", "single", 4, "000000"),
     ]);
+    let document = one_row(&tbl_pr, 2);
     assert_eq!(
-        warnings(&one_row(&tbl_pr, 2)),
+        warnings(&document),
         [("pdf_decoration_approximated", "table border join")]
+    );
+    let found: Vec<_> = preflight(&document)
+        .unwrap()
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.subject, w.count))
+        .collect();
+    assert_eq!(
+        found,
+        [("pdf_decoration_approximated", "table border join", 1)]
     );
 }
 
@@ -1539,4 +1550,74 @@ fn a_header_merge_running_below_a_repeated_header_warns() {
             "header cell merged into the rows below"
         )]
     );
+}
+
+/// Each page's lowest baseline above the 3 pt blue line closing a table on
+/// it, and that line's top, both from the page's top.
+fn baselines_and_closing(document: &Document) -> Vec<(f64, f64)> {
+    let bytes = pdf(document);
+    let pages = shapes(&bytes);
+    let glyphs = glyphs::glyphs(&Pdf::parse(&bytes).unwrap());
+    pages
+        .iter()
+        .zip(&glyphs)
+        .filter_map(|(page, glyphs)| {
+            let closing = across(page, 0x0000FF).first()?.top;
+            let lowest = glyphs.iter().map(|glyph| glyph.y);
+            Some((lowest.fold(0.0, f64::max), closing))
+        })
+        .collect()
+}
+
+#[test]
+fn no_closing_border_crosses_a_merges_hanging_line_or_a_cut_last_row() {
+    let tall: String = (0..9).map(|n| para(&format!("merged {n}"))).collect();
+    for row_pr in ["", "<w:cantSplit/>"] {
+        // The merge starts in the second row; the last row is two lines.
+        let rows: Vec<String> = (0..7)
+            .map(|n| {
+                let (merge, content) = match n {
+                    0 => ("", para("a")),
+                    1 => (r#"<w:vMerge w:val="restart"/>"#, tall.clone()),
+                    _ => ("<w:vMerge/>", para("")),
+                };
+                let value = para("value").repeat(if n == 3 { 2 } else { 1 });
+                row(row_pr, &[cell(merge, &content), cell("", &value)])
+            })
+            .collect();
+        // Every line the table may break at. Nothing follows it, so all the
+        // text of a page it is on is above its closing border.
+        for before in 36..52 {
+            let body = para("filler").repeat(before) + &table(&borders(&RULES), 2, &rows);
+            for (lowest, closing) in baselines_and_closing(&document(&body)) {
+                assert!(
+                    lowest < closing,
+                    "{row_pr} {before}: {lowest} under {closing}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_nested_table_overflows_only_a_last_cell_with_no_margins() {
+    let inner = table(&all_borders("single", 8, "4472C4"), 1, &[plain_row(&["n"])]);
+    let holder = cell("", &(inner + &para("after")));
+    let other = cell("", &para("beside"));
+    let no_margins = r#"<w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#;
+    let margins = r#"<w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>"#;
+    // The nested table is as wide as the 120 pt cell holding it.
+    let width = |tbl_pr: &str, cells: &[String]| {
+        let tbl_pr = all_borders("single", 8, "404040") + tbl_pr;
+        let outer = table(&tbl_pr, cells.len(), &[row("", cells)]);
+        let records = row_records(&document(&outer));
+        records.iter().map(|r| r.width).fold(f64::MAX, f64::min)
+    };
+    let alone = std::slice::from_ref(&holder);
+    let beside = [holder.clone(), other];
+    // Word for Mac's case, unnarrowed.
+    assert_eq!(width(no_margins, alone), 120.0);
+    // Unmeasured: narrowed so that nothing beside is covered.
+    assert!(width(no_margins, &beside) < 120.0);
+    assert!(width(margins, alone) < 120.0);
 }

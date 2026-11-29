@@ -134,6 +134,17 @@ struct Exception {
     borders: [Option<Edge>; 6],
 }
 
+/// A cell as far as its borders take: its width, formats, fill and
+/// alignment, place in a vertical merge (none 0, first 1, later 2) and
+/// candidate edges on the grid.
+struct ReadCell {
+    width: f64,
+    regions: Vec<(Part, Region)>,
+    look: (Option<Rgb>, VAlign),
+    vmerge: u8,
+    grid: GridCell,
+}
+
 /// What reading a table's rows shares: the table-wide properties, and the
 /// grid as the rows extend it.
 struct TableReader {
@@ -298,9 +309,13 @@ impl TableReader {
     ) -> (Cell, GridCell) {
         let tc_pr = w_child(tree, tc, "tcPr");
         let prop = |name: &str| tc_pr.and_then(|p| w_child(tree, p, name));
-        let (width, regions, fill, valign, grid_cell) =
-            self.grid_cell(tree, tc, at, Place { column, span }, exception);
-        let vmerge = grid_cell.1;
+        let ReadCell {
+            width,
+            regions,
+            look: (fill, valign),
+            vmerge,
+            grid,
+        } = self.grid_cell(tree, tc, at, Place { column, span }, exception);
         let mut cell_margins = exception.margins;
         set(&mut cell_margins, margins(tree, prop("tcMar")));
         let ctx = TableCtx::new(&self.format, parts_of(&regions));
@@ -316,11 +331,9 @@ impl TableReader {
             valign,
             merge_shift: None,
         };
-        (cell, grid_cell.0)
+        (cell, grid)
     }
 
-    /// A cell's width, formats and look, its candidate edges on the grid,
-    /// and its part in a vertical merge: none (0), first (1) or later (2).
     fn grid_cell(
         &mut self,
         tree: &XmlTree,
@@ -328,13 +341,7 @@ impl TableReader {
         at: Position,
         Place { column, span }: Place,
         exception: &Exception,
-    ) -> (
-        f64,
-        Vec<(Part, Region)>,
-        Option<Rgb>,
-        VAlign,
-        (GridCell, u8),
-    ) {
+    ) -> ReadCell {
         let tc_pr = w_child(tree, tc, "tcPr");
         let prop = |name: &str| tc_pr.and_then(|p| w_child(tree, p, name));
         let width = self.width(column, span, prop("tcW"), tree);
@@ -348,7 +355,7 @@ impl TableReader {
         };
         let regions = self.format.look.parts(at, self.bands);
         let own = read_cell_props(tree, tc_pr, &self.palette);
-        let (fill, valign) = self.look(&regions, &own, column, vmerge);
+        let look = self.look(&regions, &own, column, vmerge);
         let (edges, cut) = self.edges(&regions, &own, exception, at);
         let grid_cell = GridCell {
             column,
@@ -357,7 +364,13 @@ impl TableReader {
             edges,
             cut,
         };
-        (width, regions, fill, valign, (grid_cell, vmerge))
+        ReadCell {
+            width,
+            regions,
+            look,
+            vmerge,
+            grid: grid_cell,
+        }
     }
 
     /// A cell's width from the grid, else its own; the grid grows to hold it.
@@ -465,7 +478,7 @@ pub(crate) fn unmeasured_join(
                 .map(|(cell, tc)| {
                     let at = reader.position(fmt, index, (cell, columns));
                     let place = reader.places[index][cell];
-                    reader.grid_cell(tree, tc, at, place, &exception).4.0
+                    reader.grid_cell(tree, tc, at, place, &exception).grid
                 })
                 .collect()
         })

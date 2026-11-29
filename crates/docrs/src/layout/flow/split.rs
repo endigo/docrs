@@ -239,12 +239,14 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.reserve(&refs, self.y + kept)?;
             self.hanging = self.hanging.max(self.y + kept);
             let mut height = if last {
-                rests
+                // With the table's bottom border, below its last row.
+                let content = rests
                     .iter()
                     .zip(&row.cells)
                     .filter(|(rest, _)| !rest.done)
                     .map(|(rest, cell)| rest.height(cell))
-                    .fold(0.0, f64::max)
+                    .fold(0.0, f64::max);
+                content + row.border_bottom
             } else if row.height.is_some() {
                 self.bottom - self.y
             } else {
@@ -292,7 +294,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 // Only the row's last part aligns its content vertically.
                 let shift = if last && cell.vmerge == 0 {
-                    cell.valign.share() * (height - closed - rest.height(cell)).max(0.0)
+                    let room = height - closed - row.border_bottom - rest.height(cell);
+                    cell.valign.share() * room.max(0.0)
                 } else {
                     0.0
                 };

@@ -74,9 +74,7 @@ use props::twips;
 #[cfg(feature = "pdf")]
 pub(crate) use props::{Frame, RPr, horizontal};
 #[cfg(feature = "pdf")]
-#[cfg(feature = "pdf")]
-pub(crate) use table::unmeasured_join;
-pub(crate) use table::{TableCtx, cell_deleted, header_rows, row_deleted};
+pub(crate) use table::{TableCtx, cell_deleted, header_rows, row_deleted, unmeasured_join};
 use theme::read_font_kinds;
 
 /// Page geometry in points.
