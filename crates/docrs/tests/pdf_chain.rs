@@ -363,22 +363,23 @@ fn japanese(mut font: Vec<u8>) -> Vec<u8> {
 }
 
 #[test]
-fn an_east_asian_font_with_an_unmeasured_line_height_refuses_strict() {
-    for (family, unmeasured) in [("SimSun", true), ("Meiryo", false)] {
-        let east_asian = japanese(renamed(font(SERIF), family));
-        let fonts = set(vec![font(INTER), east_asian], |_| {});
-        let document = html(&para(family, "Total"));
+fn a_font_claiming_an_east_asian_code_page_takes_words_line_under_strict() {
+    let document = html(&para("Song", "Total<br>Total<br>Total"));
+    let pitch = |song: Vec<u8>| {
+        let fonts = set(vec![font(INTER), song], |_| {});
         let mut options = options(&fonts);
-        let (_, report, _) = pdf(&document, &options);
-        let expected: &[_] = if unmeasured {
-            &[("pdf_line_height_approximated", 1)]
-        } else {
-            &[]
-        };
-        assert_eq!(codes(&report), expected, "{family}");
         options.strict = true;
-        assert_eq!(render(&document, &options).is_err(), unmeasured, "{family}");
-    }
+        let (_, report, glyphs) = pdf(&document, &options);
+        assert_eq!(codes(&report), []);
+        glyphs[5].y - glyphs[0].y
+    };
+    let latin = renamed(font(SERIF), "Song");
+    let ratio = pitch(japanese(latin.clone())) / pitch(latin.clone());
+    let face = docrs::layout::Face::parse_file(&latin).remove(0);
+    let with_gap = face.line_height();
+    // Liberation Serif: ascender 1825, descender 443, line gap 87.
+    let expected = 1.3 * (with_gap - 87.0 / 2048.0) / with_gap;
+    assert!((ratio - expected).abs() < 1e-3, "{ratio} {expected}");
 }
 
 /// `font` with its subfamily (name id 2) renamed Bold.

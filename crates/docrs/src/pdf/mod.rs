@@ -183,10 +183,6 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
         "a symbol was drawn as the character it stands for in another font, or as a box",
     ),
     (
-        "pdf_line_height_approximated",
-        "an East Asian font's lines may not be as tall as in Word, so lines may fall on other pages",
-    ),
-    (
         "pdf_font_not_embedded",
         "a font is referenced by name and not embedded; viewers without it substitute another",
     ),

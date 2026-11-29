@@ -95,16 +95,9 @@ impl Stroke {
     }
 }
 
-/// Families whose 1.3 times taller line is within 0.3 pt of Word for Mac's:
-/// MS Gothic by the corpus's task lists, the others by a Word check. SimSun,
-/// PMingLiU and Batang measured otherwise.
-const TALL_LINE_FAMILIES: [&str; 5] = [
-    "MS Gothic",
-    "MS Mincho",
-    "Meiryo",
-    "Microsoft YaHei",
-    "Malgun Gothic",
-];
+/// The bundled table's families whose fonts claim an East Asian code page,
+/// which the table does not record.
+const EAST_ASIAN_BUILTINS: [&str; 2] = ["Brush Script MT", "MS Gothic"];
 
 /// Arial's lines, for faces that give none (Word check pending).
 const UNDERLINE: Stroke = Stroke {
@@ -400,28 +393,15 @@ impl Face {
         (self.ascender + self.descender + self.line_gap) / self.units_per_em
     }
 
-    /// The height and ascent a run's line takes, in ems. Word for Mac adds
-    /// 0.3 of the height of a [`TALL_LINE_FAMILIES`] font, half above and
-    /// half below.
+    /// The height and ascent a run's line takes, in ems. For a font claiming
+    /// an East Asian code page, Word for Mac drops the line gap and adds 0.3
+    /// of the remaining height, half above and half below.
     pub(crate) fn line_box(&self) -> (f64, f64) {
-        let (height, ascent) = (self.line_height(), self.ascent());
-        let lead = if self.tall_line() { 0.15 * height } else { 0.0 };
-        (height + 2.0 * lead, ascent + lead)
-    }
-
-    fn tall_line(&self) -> bool {
-        TALL_LINE_FAMILIES
-            .iter()
-            .any(|family| self.family.eq_ignore_ascii_case(family))
-    }
-
-    /// An East Asian font whose line height in Word is not known.
-    #[cfg_attr(
-        not(feature = "pdf"),
-        allow(dead_code, reason = "the PDF report reads it")
-    )]
-    pub(crate) fn line_box_unmeasured(&self) -> bool {
-        self.east_asian && !self.tall_line()
+        if !self.east_asian {
+            return (self.line_height(), self.ascent());
+        }
+        let height = (self.ascender + self.descender) / self.units_per_em;
+        (1.3 * height, self.ascender() + 0.15 * height)
     }
 
     /// A `family` face with these metrics in 2048 units: hhea ascender, descender and
@@ -1191,11 +1171,11 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
         }
         kerning.sort_unstable_by_key(|(key, _)| *key);
         out.push(Arc::new(Face {
+            east_asian: EAST_ASIAN_BUILTINS.contains(&family.as_str()),
             family,
             bold: flags & 1 != 0,
             italic: flags & 2 != 0,
             symbol: flags & 4 != 0,
-            east_asian: false,
             embeddable: false,
             units_per_em,
             ascender,
@@ -2053,30 +2033,55 @@ mod coverage {
         assert!((symbol.advance('\u{B7}') - symbol.advance('\u{F0B7}')).abs() < 1e-9);
     }
 
+    /// `hhea` ascender, descender and line gap of fonts Word ships, and the
+    /// line Word for Mac 16.115 gives each at 11 pt.
     #[test]
-    fn only_measured_families_take_the_taller_line() {
-        let face = Face::with_script_metrics("Test", [1800, 400, 0, 1300, 900, 300]);
-        let height = face.line_height();
-        for (family, tall) in [
-            ("MS Gothic", true),
-            ("MS Mincho", true),
-            ("meiryo", true),
-            ("Microsoft YaHei", true),
-            ("Malgun Gothic", true),
-            ("MS PGothic", false),
-            ("SimSun", false),
-            ("Yu Gothic", false),
+    fn an_east_asian_line_is_words() {
+        for (family, [upm, ascender, descender, line_gap], word) in [
+            ("MS Mincho", [256, 220, 36, 0], 14.23),
+            ("SimSun", [256, 220, 36, 36], 14.23),
+            ("PMingLiU", [1024, 820, 204, 204], 14.23),
+            ("Batang", [1024, 879, 145, 152], 14.23),
+            ("Yu Gothic", [2048, 1802, 455, 1024], 15.91),
+            ("DengXian", [2048, 1659, 475, 0], 14.95),
+            ("Meiryo", [2048, 2171, 901, 0], 21.43),
+            ("Microsoft YaHei", [2048, 2167, 536, 0], 19.03),
+            ("Arial Unicode MS", [2048, 2189, 555, 0], 19.27),
+            ("Brush Script MT", [2048, 1820, 692, 0], 17.35),
         ] {
+            let [upm, ascender, descender, line_gap] =
+                [upm, ascender, descender, line_gap].map(f64::from);
             let face = Face {
                 east_asian: true,
-                ..face.restyled(family, false, false)
+                units_per_em: upm,
+                ascender,
+                descender,
+                line_gap,
+                ..(*builtin()[0]).clone()
             };
-            let factor = if tall { 1.3 } else { 1.0 };
-            assert!(
-                (face.line_box().0 - factor * height).abs() < 1e-9,
-                "{family}"
-            );
-            assert_eq!(face.line_box_unmeasured(), !tall, "{family}");
+            let (height, ascent) = face.line_box();
+            assert!((11.0 * height - word).abs() <= 0.25, "{family}");
+            let above = 11.0 * (ascender + 0.15 * (ascender + descender)) / upm;
+            assert!((11.0 * ascent - above).abs() < 1e-9, "{family}");
+
+            let latin = Face {
+                east_asian: false,
+                ..face
+            };
+            assert_eq!(latin.line_box(), (latin.line_height(), latin.ascent()));
+        }
+    }
+
+    #[test]
+    fn the_bundled_east_asian_faces_take_the_taller_line() {
+        let mut book = FontBook::default();
+        for (family, height) in [
+            ("MS Gothic", 1.3),
+            ("Brush Script MT", 1.3 * 2512.0 / 2048.0),
+            ("Arial", 2355.0 / 2048.0),
+        ] {
+            let face = book.face(family, false, false, FontKind::Sans);
+            assert!((face.line_box().0 - height).abs() < 1e-9, "{family}");
         }
     }
 
