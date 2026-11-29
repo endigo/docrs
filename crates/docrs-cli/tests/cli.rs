@@ -1442,22 +1442,48 @@ fn each_convert_command_writes_pdf_with_format_pdf() {
     );
 }
 
-#[test]
-fn pdf_warns_of_an_aligned_merge_across_pages_and_strict_exits_3() {
-    let dir = tempfile::tempdir().unwrap();
-    let html = dir.path().join("merge.html");
+/// A table whose middle-aligned merged cell goes on to a second page, which
+/// a PDF warns of.
+fn merge_across_pages_html() -> String {
     let rows: String = (1..80)
         .map(|n| format!("<tr><td>row {n}</td></tr>"))
         .collect();
     // More lines than the first page holds: Word was not measured there.
     let merged = "merged<br>".repeat(60);
-    std::fs::write(
-        &html,
-        format!(
-            r#"<table><tbody><tr><td rowspan="80" style="vertical-align: middle">{merged}</td><td>row 0</td></tr>{rows}</tbody></table>"#
-        ),
+    format!(
+        r#"<table><tbody><tr><td rowspan="80" style="vertical-align: middle">{merged}</td><td>row 0</td></tr>{rows}</tbody></table>"#
     )
-    .unwrap();
+}
+
+#[test]
+fn a_conversion_to_pdf_prints_the_pdf_s_warnings() {
+    let dir = tempfile::tempdir().unwrap();
+    let html = dir.path().join("merge.html");
+    std::fs::write(&html, merge_across_pages_html()).unwrap();
+    let output = bin()
+        .arg("from-html")
+        .arg(&html)
+        .arg("--reference")
+        .arg(repo("tests/fixtures/pdf/references/inter.docx"))
+        .args(["--format", "pdf", "--out"])
+        .arg(dir.path().join("merge.pdf"))
+        .arg("--font-dir")
+        .arg(repo(INTER_DIR))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("\n  warning: pdf_layout_feature_ignored: "),
+        "{text}"
+    );
+}
+
+#[test]
+fn pdf_warns_of_an_aligned_merge_across_pages_and_strict_exits_3() {
+    let dir = tempfile::tempdir().unwrap();
+    let html = dir.path().join("merge.html");
+    std::fs::write(&html, merge_across_pages_html()).unwrap();
     let docx = dir.path().join("merge.docx");
     let output = bin()
         .arg("from-html")

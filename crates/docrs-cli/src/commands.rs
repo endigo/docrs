@@ -788,13 +788,16 @@ fn pdf_text(report: &docrs::pdf::PdfReport, out: &Path) -> String {
         out.display(),
         report.pages.unwrap_or(0)
     );
-    for warning in &report.warnings {
-        text.push_str(&format!(
-            "\n  warning: {}: {}",
-            warning.code, warning.message
-        ));
-    }
+    text.push_str(&pdf_warnings_text(report));
     text
+}
+
+fn pdf_warnings_text(report: &docrs::pdf::PdfReport) -> String {
+    report
+        .warnings
+        .iter()
+        .map(|warning| format!("\n  warning: {}: {}", warning.code, warning.message))
+        .collect()
 }
 
 fn preflight_text(report: &docrs::pdf::PdfReport, set_aside: &[String]) -> String {
@@ -988,6 +991,9 @@ fn convert(
             text.push_str(&format!("\n  reference package: {item}"));
         }
         text.push_str(&fonts.skipped_text());
+        if let Some(pdf) = &pdf {
+            text.push_str(&pdf_warnings_text(pdf));
+        }
         if !report.created_styles.is_empty() {
             text.push_str(&format!(
                 "\n  added styles missing from the reference: {}",
