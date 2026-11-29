@@ -1,5 +1,6 @@
 use super::colour::{Colour, Palette, Rgb, highlight};
 use super::look::{Border, ParaBorders, Underline, VertAlign, read_border, read_underline};
+use super::numbering::list_id;
 use super::{Align, Leader, LineRule, TabKind, TabStop};
 use crate::units::TWIPS_PER_PT;
 use crate::wml::{W, w_attr, w_child, w_children};
@@ -345,7 +346,9 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
                 let ilvl = w_child(tree, child, "ilvl")
                     .and_then(|n| w_attr(tree, n, "val"))
                     .and_then(|v| v.parse().ok());
-                if let Some(id) = w_child(tree, child, "numId").and_then(|n| w_attr(tree, n, "val"))
+                if let Some(id) = w_child(tree, child, "numId")
+                    .and_then(|n| w_attr(tree, n, "val"))
+                    .and_then(list_id)
                 {
                     out.num = Some((id.to_string(), ilvl));
                 }

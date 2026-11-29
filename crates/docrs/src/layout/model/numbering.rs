@@ -18,6 +18,14 @@ const MAX_START: i64 = i32::MAX as i64;
 /// 31 ([MS-OI29500] 17.9.11).
 const MAX_LABEL: usize = 255;
 
+/// Bytes of a `w:numId` or `w:abstractNumId` read. Both are numbers, and
+/// each list item copies and hashes them.
+const MAX_ID: usize = 255;
+
+pub(super) fn list_id(value: &str) -> Option<&str> {
+    (value.len() <= MAX_ID).then_some(value)
+}
+
 pub(super) struct Level {
     format: String,
     text: String,
@@ -73,7 +81,7 @@ impl Numbering {
         };
         let root = tree.root();
         for abs in w_children(tree, root, "abstractNum") {
-            let Some(id) = w_attr(tree, abs, "abstractNumId") else {
+            let Some(id) = w_attr(tree, abs, "abstractNumId").and_then(list_id) else {
                 continue;
             };
             let mut levels = HashMap::new();
@@ -85,11 +93,12 @@ impl Numbering {
             out.abstracts.insert(id.to_string(), levels);
         }
         for num in w_children(tree, root, "num") {
-            let Some(id) = w_attr(tree, num, "numId") else {
+            let Some(id) = w_attr(tree, num, "numId").and_then(list_id) else {
                 continue;
             };
             let abs = w_child(tree, num, "abstractNumId")
                 .and_then(|n| w_attr(tree, n, "val"))
+                .and_then(list_id)
                 .unwrap_or("")
                 .to_string();
             let mut levels = HashMap::new();
@@ -251,7 +260,7 @@ fn repeated(value: i64, cycle: i64, symbol: impl Fn(usize) -> char) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_LABEL, Numbering, format_number};
+    use super::{MAX_ID, MAX_LABEL, Numbering, format_number, read_ppr};
     use crate::layout::model::colour::Palette;
     use crate::wml::W;
 
@@ -283,6 +292,25 @@ mod tests {
         }
         let mut list = numbering("decimal", "Article %1.");
         assert_eq!(list.label("1", 0).unwrap(), "Article 32767.");
+    }
+
+    #[test]
+    fn a_long_list_id_is_not_read() {
+        let long = "7".repeat(10_000);
+        let xml = format!(
+            r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="{long}"/><w:num w:numId="1"><w:abstractNumId w:val="{long}"/></w:num><w:num w:numId="{long}"/><w:pPr><w:numPr><w:numId w:val="{long}"/></w:numPr></w:pPr></w:numbering>"#
+        );
+        let tree = crate::xml::parse_str(&xml).unwrap();
+        let list = Numbering::read(Some(&tree), &Palette::default());
+        let ids = list
+            .nums
+            .iter()
+            .flat_map(|(id, (abs, ..))| [id, abs])
+            .chain(list.abstracts.keys());
+        assert!(ids.clone().all(|id| id.len() <= MAX_ID));
+        assert_eq!(ids.count(), 2);
+        let ppr = crate::wml::w_child(&tree, tree.root(), "pPr");
+        assert!(read_ppr(&tree, ppr, &Palette::default()).num.is_none());
     }
 
     #[test]
