@@ -7,6 +7,9 @@ use crate::layout::fields::{MAX_REPEATS, roman};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
+/// Word for Mac writes a roman numeral in full up to here (measured).
+const MAX_ROMAN: i64 = i16::MAX as i64;
+
 /// Word keeps `w:start` and `w:startOverride` at 0 or more; the schema's
 /// type is a 32-bit integer.
 const MAX_START: i64 = i32::MAX as i64;
@@ -150,7 +153,18 @@ impl Numbering {
             {
                 chars.next();
                 let index = (d as usize).saturating_sub(1).min(8);
-                out.push_str(&format_number(values[index], &level.format));
+                let mut value = values[index];
+                // A level with no item yet is not the value 0 Word writes
+                // empty: letters and symbols start at their first.
+                if value < starts_by_level[index]
+                    && matches!(
+                        level.format.as_str(),
+                        "chicago" | "lowerLetter" | "upperLetter"
+                    )
+                {
+                    value = value.max(1);
+                }
+                out.push_str(&format_number(value, &level.format));
                 continue;
             }
             out.push(c);
@@ -190,20 +204,24 @@ pub(super) fn writes_format(format: &str) -> bool {
     )
 }
 
-/// Roman numerals past 3999, and letters or note symbols past
-/// [`MAX_REPEATS`] repeats, are written in arabic, so a label stays short.
+/// Word for Mac starts letters and note symbols over past [`MAX_REPEATS`]
+/// repeats and roman numerals past [`MAX_ROMAN`], and writes their 0 empty.
 pub(super) fn format_number(value: i64, format: &str) -> String {
-    let text = match format {
+    match format {
         "chicago" => repeated(value, 4, |i| ['*', '\u{2020}', '\u{2021}', '\u{00A7}'][i]),
         "lowerLetter" => repeated(value, 26, letter),
-        "upperLetter" => repeated(value, 26, letter).map(|s| s.to_uppercase()),
-        "lowerRoman" => (value < 4000).then(|| roman(value)),
-        "upperRoman" => (value < 4000).then(|| roman(value).to_uppercase()),
-        "decimalZero" => Some(format!("{value:02}")),
-        "none" => Some(String::new()),
-        _ => None,
-    };
-    text.unwrap_or_else(|| value.to_string())
+        "upperLetter" => repeated(value, 26, letter).to_uppercase(),
+        "lowerRoman" => roman(wrapped(value, MAX_ROMAN)),
+        "upperRoman" => roman(wrapped(value, MAX_ROMAN)).to_uppercase(),
+        "decimalZero" => format!("{value:02}"),
+        "none" => String::new(),
+        _ => value.to_string(),
+    }
+}
+
+/// `value` counted from 1 to `last` and over again; 0 for 0 and below.
+fn wrapped(value: i64, last: i64) -> i64 {
+    if value > 0 { (value - 1) % last + 1 } else { 0 }
 }
 
 fn letter(index: usize) -> char {
@@ -212,16 +230,62 @@ fn letter(index: usize) -> char {
 
 /// The `value`th of `cycle` symbols, written once more each time round:
 /// y, z, aa, bb.
-fn repeated(value: i64, cycle: i64, symbol: impl Fn(usize) -> char) -> Option<String> {
-    let n = value.max(1) - 1;
-    let repeats = n / cycle + 1;
-    (repeats <= MAX_REPEATS)
-        .then(|| std::iter::repeat_n(symbol((n % cycle) as usize), repeats as usize).collect())
+fn repeated(value: i64, cycle: i64, symbol: impl Fn(usize) -> char) -> String {
+    let n = wrapped(value, cycle * MAX_REPEATS) - 1;
+    if n < 0 {
+        return String::new();
+    }
+    std::iter::repeat_n(symbol((n % cycle) as usize), (n / cycle + 1) as usize).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::format_number;
+
+    #[test]
+    fn letters_and_symbols_start_over_past_thirty_repeats() {
+        let z = "z".repeat(30);
+        for (value, written) in [(780, z.as_str()), (781, "a"), (782, "b"), (32767, "g")] {
+            assert_eq!(format_number(value, "lowerLetter"), written, "{value}");
+        }
+        assert_eq!(format_number(781, "upperLetter"), "A");
+        assert_eq!(format_number(100_000, "lowerLetter"), "d".repeat(7));
+        let sections = "\u{a7}".repeat(30);
+        for (value, written) in [(120, sections.as_str()), (121, "*"), (122, "\u{2020}")] {
+            assert_eq!(format_number(value, "chicago"), written, "{value}");
+        }
+    }
+
+    #[test]
+    fn roman_numerals_run_to_32767_and_start_over() {
+        let longest = "m".repeat(32) + "dcclxvii";
+        for (value, written) in [
+            (3999, "mmmcmxcix"),
+            (4000, "mmmm"),
+            (32767, longest.as_str()),
+            (32768, "i"),
+            (65535, "i"),
+            (100_000, "mdcxcix"),
+        ] {
+            assert_eq!(format_number(value, "lowerRoman"), written, "{value}");
+        }
+        assert_eq!(format_number(4003, "upperRoman"), "MMMMIII");
+    }
+
+    #[test]
+    fn zero_is_written_empty_but_in_decimal() {
+        for format in [
+            "lowerLetter",
+            "upperLetter",
+            "lowerRoman",
+            "upperRoman",
+            "chicago",
+        ] {
+            assert_eq!(format_number(0, format), "", "{format}");
+        }
+        assert_eq!(format_number(0, "decimal"), "0");
+        assert_eq!(format_number(100_000, "decimal"), "100000");
+    }
 
     #[test]
     fn every_format_at_the_extremes_is_written_short() {
@@ -242,7 +306,9 @@ mod tests {
         for format in formats {
             for value in extremes {
                 let written = format_number(value, format);
-                assert!(written.chars().count() <= 32, "{format} {value}: {written}");
+                // The longest: 31888 in roman, 43 characters.
+                assert!(written.len() <= 64, "{format} {value}: {written}");
+                assert!(written.capacity() <= 128, "{format} {value}");
             }
         }
     }

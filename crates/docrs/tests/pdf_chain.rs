@@ -844,7 +844,7 @@ fn note_marks_are_counted_as_each_section_numbers_them() {
 }
 
 /// Word reads `w:numStart` as an unsignedShort: chicago marks from the
-/// largest 32-bit start are drawn from 65535, in arabic.
+/// largest 32-bit start are drawn from 65535, counted over from `*`.
 #[test]
 fn note_marks_from_an_extreme_start_are_drawn_short() {
     let cite = |id: u32| {
@@ -877,7 +877,8 @@ fn note_marks_from_an_extreme_start_are_drawn_short() {
         .iter()
         .map(|g| g.text.as_str())
         .collect();
-    assert!(texts.contains("One6553565536"), "{texts}");
+    let marks = "\u{2021}".repeat(4) + &"\u{a7}".repeat(4);
+    assert!(texts.contains(&format!("One{marks}")), "{texts}");
 }
 
 /// "Plain line", an upright equation of `equation`, and a `TITLE` field showing

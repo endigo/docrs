@@ -25,8 +25,7 @@ pub(crate) const FIELD_SWITCH_IGNORED: &str = "pdf_field_switch_ignored";
 /// A number format layout does not write is written in arabic.
 pub(crate) const FIELD_FORMAT_APPROXIMATED: &str = "pdf_field_format_approximated";
 
-/// Letters and note symbols are written up to this many repeats (zz…z,
-/// 780), arabic past it.
+/// The most times a letter or note symbol is repeated (zz…z, 780).
 pub(crate) const MAX_REPEATS: i64 = 30;
 
 /// How a page number is written (`\*` switches, `w:pgNumType w:fmt`).
@@ -89,10 +88,18 @@ impl NumberFormat {
         }
     }
 
-    /// Roman numerals past 3999, letters past 30 repeats, and letters or
-    /// numerals for 0 and below are written in arabic.
+    /// Letters and numerals write 0 empty, as Word does. Roman past 3999,
+    /// letters past 30 repeats and negative numbers are written in arabic.
     pub(crate) fn write(self, n: i64) -> String {
         match self {
+            NumberFormat::LowerRoman
+            | NumberFormat::UpperRoman
+            | NumberFormat::LowerLetter
+            | NumberFormat::UpperLetter
+                if n == 0 =>
+            {
+                String::new()
+            }
             NumberFormat::LowerRoman | NumberFormat::UpperRoman if (1..4000).contains(&n) => {
                 let roman = roman(n);
                 if self == NumberFormat::UpperRoman {
@@ -975,7 +982,15 @@ mod tests {
         assert_eq!(write(NumberFormat::LowerLetter, 1), "a");
         assert_eq!(write(NumberFormat::LowerLetter, 28), "bb");
         assert_eq!(write(NumberFormat::UpperLetter, 26), "Z");
-        assert_eq!(write(NumberFormat::LowerLetter, 0), "0");
+        for format in [
+            NumberFormat::LowerRoman,
+            NumberFormat::UpperRoman,
+            NumberFormat::LowerLetter,
+            NumberFormat::UpperLetter,
+        ] {
+            assert_eq!(write(format, 0), "", "{format:?}");
+        }
+        assert_eq!(write(NumberFormat::Arabic, 0), "0");
     }
 
     #[test]
