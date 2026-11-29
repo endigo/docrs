@@ -257,7 +257,7 @@ fn open_reference(
     };
     match reference {
         Some(bytes) => Document::open_bytes_with(bytes, limits, tolerance),
-        None => Ok((Document::new(), Vec::new())),
+        None => Ok((Document::new_with(limits)?, Vec::new())),
     }
 }
 
@@ -1721,6 +1721,24 @@ mod tests {
             member_names(declared("DocumentCliError")),
             BTreeSet::from(["details".to_string()])
         );
+    }
+
+    #[test]
+    fn serverless_limits_hold_without_a_reference() {
+        let rows = "<tr></tr>".repeat(700);
+        let html = format!("<table><tr><td colspan=\"63\">a</td></tr>{rows}</table>");
+        let converted = |limits: Option<&str>| {
+            let options = Options {
+                limits: limits.map(str::to_string),
+                ..Options::default()
+            };
+            convert(&html, InputFormat::Html, options, Timestamp::from_unix(0))
+        };
+        assert_eq!(
+            converted(Some("serverless")).unwrap_err().reason(),
+            "max_xml_nodes"
+        );
+        converted(None).unwrap();
     }
 
     #[test]

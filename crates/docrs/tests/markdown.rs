@@ -4839,36 +4839,85 @@ fn refreshing_right_page_numbers_leaves_the_package_as_it_was() {
     assert!(before == after);
 }
 
-#[test]
-fn empty_table_cells_past_max_xml_nodes_are_refused_before_they_are_written() {
+/// `source` converted into the reference under the serverless budgets, which
+/// allow 37,500 unwritten table cells.
+fn insert_serverless(source: &str, format: InputFormat) -> docrs::Result<Document> {
     let bytes = reference().patch_bytes().unwrap().0;
-    // Short rows of 63 columns: 2 bytes of Markdown, 9 of HTML, each.
-    let pipes = |rows: usize| {
-        let head = "|".to_string() + &"h|".repeat(63);
-        let rule = "|".to_string() + &"-|".repeat(63);
-        format!("{head}\n{rule}\n{}", "x\n".repeat(rows))
+    let mut document = Document::open_bytes(&bytes, &Limits::serverless()).unwrap();
+    insert_source(&mut document, source, format, &MarkdownOptions::default())?;
+    Ok(document)
+}
+
+fn pipe_table(columns: usize, rows: &str) -> String {
+    let head = "h|".repeat(columns);
+    let rule = "-|".repeat(columns);
+    format!("|{head}\n|{rule}\n{rows}")
+}
+
+#[test]
+fn table_cells_the_source_did_not_write_are_bounded_by_max_xml_nodes() {
+    use InputFormat::{Html, Markdown};
+    // 62 unwritten cells a row in each, and one more row in the spanned.
+    let short = |rows: usize| pipe_table(63, &"x\n".repeat(rows));
+    let wide = |rows: usize| {
+        let row = "<tr><td colspan=\"63\">a</td></tr>";
+        format!("<table>{}</table>", row.repeat(rows))
     };
-    let html = |rows: usize| {
+    let empty = |rows: usize| {
         let head = "<tr><td colspan=\"63\">a</td></tr>";
         format!("<table>{head}{}</table>", "<tr></tr>".repeat(rows))
     };
-    let insert = |source: &str, format| {
-        let mut document = Document::open_bytes(&bytes, &Limits::serverless()).unwrap();
-        let options = MarkdownOptions::default();
-        insert_source(&mut document, source, format, &options)
+    let tall = |rows: usize| {
+        let cells = format!("<td rowspan=\"{}\">a</td>", rows + 1).repeat(62);
+        let below = "<tr><td>b</td></tr>".repeat(rows);
+        format!("<table><tr>{cells}</tr>{below}</table>")
     };
     for (source, format) in [
-        (pipes(700), InputFormat::Markdown),
-        (html(700), InputFormat::Html),
+        (short(605), Markdown),
+        (wide(605), Html),
+        (empty(595), Html),
+        (tall(605), Html),
     ] {
-        let error = insert(&source, format).err().unwrap();
+        let error = insert_serverless(&source, format).err().unwrap();
         assert_eq!(error.reason(), "max_xml_nodes");
         assert!(
-            error.message().contains("empty table cells"),
+            error.message().contains("the source did not write"),
             "{}",
             error.message()
         );
     }
-    insert(&pipes(100), InputFormat::Markdown).unwrap();
-    insert(&html(100), InputFormat::Html).unwrap();
+    for (source, format) in [
+        (short(604), Markdown),
+        (wide(604), Html),
+        (empty(594), Html),
+        (tall(604), Html),
+    ] {
+        insert_serverless(&source, format).unwrap();
+    }
+}
+
+#[test]
+fn blank_table_cells_the_source_wrote_are_not_bounded() {
+    let rows = |row: String| pipe_table(10, &format!("{row}\n").repeat(3_800));
+    let html = format!(
+        "<table>{}</table>",
+        format!("<tr>{}</tr>", "<td></td>".repeat(10)).repeat(3_800)
+    );
+    for (source, format) in [
+        (rows("|".repeat(11)), InputFormat::Markdown),
+        (rows("| ".repeat(10) + "|"), InputFormat::Markdown),
+        (html, InputFormat::Html),
+    ] {
+        insert_serverless(&source, format).unwrap();
+    }
+}
+
+#[test]
+fn padding_a_short_row_writes_the_same_cells_as_writing_them_empty() {
+    let xml = |row: &str| {
+        let document = insert_serverless(&pipe_table(3, row), InputFormat::Markdown).unwrap();
+        let main = document.package().main_part_name().to_string();
+        docrs::xml::serialize(document.package().xml(&main).unwrap())
+    };
+    assert!(xml("|x\n") == xml("|x|||\n"));
 }

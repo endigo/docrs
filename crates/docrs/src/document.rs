@@ -100,7 +100,12 @@ impl Document {
 
     /// A new blank document (upstream `Document()` with no argument).
     pub fn new() -> Document {
-        Self::open_bytes(DEFAULT_DOCX, &Limits::default()).expect("bundled default.docx opens")
+        Self::new_with(&Limits::default()).expect("bundled default.docx opens")
+    }
+
+    /// [`Document::new`] held to `limits`, which must admit the blank package.
+    pub fn new_with(limits: &Limits) -> Result<Document> {
+        Self::open_bytes(DEFAULT_DOCX, limits)
     }
 
     /// Session-local identity.

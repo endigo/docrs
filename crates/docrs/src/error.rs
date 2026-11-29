@@ -241,15 +241,15 @@ impl Error {
         }
     }
 
-    /// `max_xml_nodes` passed by the empty table cells a conversion would
-    /// write.
+    /// `max_xml_nodes` passed by the table cells a conversion would build
+    /// beyond those its source wrote.
     #[cfg(feature = "markdown")]
-    pub(crate) fn empty_cells(allowed: u64, observed: u64) -> Self {
+    pub(crate) fn unwritten_cells(allowed: u64, observed: u64) -> Self {
         let message = format!(
-            "resource budget max_xml_nodes exceeded by empty table cells (short rows are \
-             padded to the table's columns), at four nodes each: allowed {allowed}, observed \
-             at least {observed}; this is a configured policy limit, not evidence the input \
-             is malformed"
+            "resource budget max_xml_nodes exceeded by table cells the source did not write \
+             (short rows padded to the table's columns, and columns or rows a span covers), \
+             at four nodes each: allowed {allowed}, observed at least {observed}; this is a \
+             configured policy limit, not evidence the input is malformed"
         );
         Error {
             message,

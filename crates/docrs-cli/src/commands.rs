@@ -1095,7 +1095,7 @@ fn open_reference(
     };
     match path {
         Some(path) => Document::open_path_with(path, limits, tolerance),
-        None => Ok((Document::new(), Vec::new())),
+        None => Ok((Document::new_with(limits)?, Vec::new())),
     }
 }
 
