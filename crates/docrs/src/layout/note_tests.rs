@@ -402,7 +402,7 @@ fn footnote_numbers_restart_on_each_page_when_settings_say_so() {
 }
 
 /// Word reads `w:numStart` as an unsignedShort: a larger start is kept at
-/// 65535, which a format past its longest mark writes in arabic.
+/// 65535, which a format past its longest mark counts over from.
 #[test]
 fn a_note_mark_at_an_extreme_start_stays_short() {
     let formats = [
@@ -438,11 +438,7 @@ fn a_note_mark_at_an_extreme_start_stays_short() {
             });
             let records = records(&doc);
             let cited = records.iter().find(|r| r.text.starts_with("One")).unwrap();
-            assert!(
-                cited.text.chars().count() <= 20,
-                "{format} {start}: {}",
-                cited.text
-            );
+            assert!(cited.text.len() <= 64, "{format} {start}: {}", cited.text);
         }
     }
     let marks = |format: &str, start: &str| {
@@ -461,12 +457,44 @@ fn a_note_mark_at_an_extreme_start_stays_short() {
             .unwrap()
             .text
     };
-    assert_eq!(marks("chicago", "4294967295"), "One65535");
+    // (65535 - 1) mod 120 is 14: the third symbol, four times.
     assert_eq!(
-        marks("chicago", "120"),
-        format!("One{}", "\u{a7}".repeat(30))
+        marks("chicago", "4294967295"),
+        format!("One{}", "\u{2021}".repeat(4))
     );
-    assert_eq!(marks("lowerLetter", "-1"), "Onea");
+    assert_eq!(marks("lowerLetter", "-1"), "One ");
+}
+
+/// Word for Mac's note marks past each format's longest, and its 0.
+#[test]
+fn note_marks_start_over_and_write_0_as_in_word() {
+    let marks = |format: &str, start: u32| {
+        let settings = format!(
+            r#"<w:footnotePr><w:numFmt w:val="{format}"/><w:numStart w:val="{start}"/></w:footnotePr>"#
+        );
+        let doc = document(Parts {
+            body: &(cited("One", &[1]) + &cited("Two", &[2])),
+            footnotes: &(footnote(1, &["First."]) + &footnote(2, &["Second."])),
+            settings: &settings,
+            ..NONE
+        });
+        let records = records(&doc);
+        ["One", "Two"].map(|body| {
+            let line = records.iter().find(|r| r.text.starts_with(body)).unwrap();
+            line.text[body.len()..].to_string()
+        })
+    };
+    assert_eq!(marks("chicago", 120), ["\u{a7}".repeat(30), "*".into()]);
+    assert_eq!(marks("lowerLetter", 780), ["z".repeat(30), "a".into()]);
+    assert_eq!(marks("upperRoman", 3999), ["MMMCMXCIX", "MMMM"]);
+    assert_eq!(marks("lowerRoman", 32768), ["i", "ii"]);
+    for (format, zero, next) in [
+        ("lowerLetter", " ", "a"),
+        ("lowerRoman", " ", "i"),
+        ("chicago", "", "*"),
+    ] {
+        assert_eq!(marks(format, 0), [zero, next], "{format}");
+    }
 }
 
 #[test]

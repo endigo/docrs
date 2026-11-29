@@ -129,7 +129,7 @@ fn a_page_number_at_an_extreme_start_stays_short() {
                 even_and_odd: false,
             };
             for shown in doc.story_text("footer") {
-                assert!(shown.chars().count() <= 32, "{format} {start}: {shown}");
+                assert!(shown.len() <= 64, "{format} {start}: {shown}");
             }
         }
     }

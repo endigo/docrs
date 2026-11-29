@@ -52,7 +52,8 @@ use crate::layout::fonts::{FaceSource, FontBook, bundled};
 use crate::layout::model::{Model, Piece, StoryId};
 use crate::layout::{
     FIELD_CACHED, FIELD_FORMAT_APPROXIMATED, FIELD_SWITCH_IGNORED, Face, FontSet, LayoutTarget,
-    PROPERTY_FIELD, STORY_OVERFLOW, Settled, model_of, settle, show_body_properties,
+    PAGE_NUMBER_PAST_FORMAT, PAGE_ZERO_REFERENCE, PROPERTY_FIELD, STORY_OVERFLOW, Settled,
+    model_of, settle, show_body_properties,
 };
 use crate::package::rels::rt;
 use crate::txn::Txn;
@@ -143,7 +144,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         FIELD_FORMAT_APPROXIMATED,
-        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, is shown in arabic digits; a document property is shown without such a format",
+        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, or a page number past 780 in letters or 3999 in roman numerals, is shown in arabic digits; a document property is shown without such a format; a page reference or contents number to a page numbered 0 in letters or roman numerals is a space, as Word writes such a page number, but unmeasured for a reference",
     ),
     (
         STORY_OVERFLOW,
@@ -221,6 +222,12 @@ fn message(code: &str, subject: &str) -> &'static str {
         }
         (FIELD_CACHED, "page field in a note") => {
             "a page field in a note or separator is not computed: the PDF shows the number saved in the document"
+        }
+        (FIELD_FORMAT_APPROXIMATED, PAGE_NUMBER_PAST_FORMAT) => {
+            "a page number past 780 in letters or 3999 in roman numerals is shown in arabic digits; how Word for Mac writes it is unmeasured"
+        }
+        (FIELD_FORMAT_APPROXIMATED, PAGE_ZERO_REFERENCE) => {
+            "a page reference or contents number to a page numbered 0 in letters or roman numerals is shown as a space; how Word for Mac writes it is unmeasured"
         }
         (FIELD_FORMAT_APPROXIMATED, "note number format") => {
             "note numbers in a format the PDF engine does not write are shown in arabic digits"

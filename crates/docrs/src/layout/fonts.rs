@@ -262,10 +262,13 @@ impl Face {
         self.glyphs.get(self.mapped(ch)?).copied()
     }
 
-    /// The character whose glyph shows `ch`: a hyphen-minus for a no-break
-    /// hyphen the face lacks.
+    /// The character whose glyph shows `ch`: a hyphen-minus for a literal
+    /// U+00AD, which Word for Mac draws as one (measured), but in a symbol
+    /// font, and for a no-break hyphen the face lacks. Word's own symbol
+    /// font files map Unicode too, so they are known by their names.
     pub(crate) fn shown_as(&self, ch: char) -> char {
-        if ch == '\u{2011}' && self.glyph(ch).is_none() {
+        let soft = ch == '\u{AD}' && !self.symbol && !symbol_encoded(&self.family);
+        if soft || ch == '\u{2011}' && self.glyph(ch).is_none() {
             '-'
         } else {
             ch
@@ -1525,6 +1528,12 @@ pub(crate) fn symbol_font(family: &str) -> bool {
     )
 }
 
+/// A [`symbol_font`] whose codes are its own glyphs: all but MS Gothic, a
+/// Unicode font.
+pub(crate) fn symbol_encoded(family: &str) -> bool {
+    symbol_font(family) && !family.trim().eq_ignore_ascii_case("ms gothic")
+}
+
 #[derive(Clone, Copy)]
 enum Source {
     Own,
@@ -2002,6 +2011,23 @@ mod coverage {
         let symbol = book.face("Symbol", false, false, FontKind::Serif);
         assert!(symbol.advance('\u{F0B7}') > 0.2);
         assert!((symbol.advance('\u{B7}') - symbol.advance('\u{F0B7}')).abs() < 1e-9);
+    }
+
+    /// Word's own symbol font files map Unicode too, so they are not marked
+    /// as symbol fonts by their tables.
+    #[test]
+    fn a_literal_u00ad_stays_its_own_code_in_a_symbol_font() {
+        let mut book = FontBook::new(Vec::new());
+        let mut face = Face::clone(&book.face("Arial", false, false, FontKind::Sans));
+        face.symbol = false;
+        for family in ["Symbol", "Wingdings", "Wingdings 2", "Webdings"] {
+            face.family = family.to_string();
+            assert_eq!(face.shown_as('\u{AD}'), '\u{AD}', "{family}");
+        }
+        for family in ["Arial", "MS Gothic"] {
+            face.family = family.to_string();
+            assert_eq!(face.shown_as('\u{AD}'), '-', "{family}");
+        }
     }
 }
 

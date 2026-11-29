@@ -648,7 +648,7 @@ fn a_label_aligns_on_the_first_line_indent() {
 }
 
 /// Word keeps a list's start at 0 or more; the schema's type is a 32-bit
-/// integer. A label past a format's longest is written in arabic.
+/// integer. A label stays short at any start.
 #[test]
 fn a_list_label_at_an_extreme_start_stays_short() {
     let formats = [
@@ -694,8 +694,8 @@ fn a_list_label_at_an_extreme_start_stays_short() {
                 let document = raw(&item.repeat(2), &numbering, "");
                 let (lines, _) = records(&document, &fonts());
                 for line in &lines {
-                    let label = &line.label.as_ref().unwrap().text;
-                    assert!(label.chars().count() <= 32, "{format} {start}: {label}");
+                    let label = line.label.as_ref().map_or("", |l| l.text.as_str());
+                    assert!(label.len() <= 64, "{format} {start}: {label}");
                 }
                 pdf_of(&document);
             }
@@ -703,10 +703,9 @@ fn a_list_label_at_an_extreme_start_stays_short() {
     }
 }
 
-/// Letters and note symbols repeat up to 30 times, and roman numerals
-/// run to 3999, before a label is written in arabic.
+/// Word for Mac's list labels past each format's longest, and its 0.
 #[test]
-fn a_list_label_past_its_format_is_written_in_arabic() {
+fn a_list_label_past_its_format_starts_over_as_in_word() {
     let labels = |format: &str, start: i64| {
         let numbering = format!(
             r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="{start}"/><w:numFmt w:val="{format}"/><w:lvlText w:val="%1"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#
@@ -718,17 +717,53 @@ fn a_list_label_past_its_format_is_written_in_arabic() {
         let (lines, _) = records(&raw(&item.repeat(2), &numbering, ""), &fonts());
         lines
             .iter()
-            .map(|line| line.label.as_ref().unwrap().text.clone())
+            .map(|line| {
+                line.label
+                    .as_ref()
+                    .map_or_else(String::new, |l| l.text.clone())
+            })
             .collect::<Vec<_>>()
     };
-    assert_eq!(labels("lowerLetter", 780), ["z".repeat(30), "781".into()]);
-    assert_eq!(labels("chicago", 120), ["\u{a7}".repeat(30), "121".into()]);
-    assert_eq!(labels("upperRoman", 3999), ["MMMCMXCIX", "4000"]);
-    assert_eq!(
-        labels("decimal", 9_999_999_999),
-        ["2147483647", "2147483648"]
+    assert_eq!(labels("lowerLetter", 780), ["z".repeat(30), "a".into()]);
+    assert_eq!(labels("upperLetter", 781), ["A", "B"]);
+    assert_eq!(labels("chicago", 120), ["\u{a7}".repeat(30), "*".into()]);
+    assert_eq!(labels("lowerLetter", 32767), ["g", "h"]);
+    assert_eq!(labels("upperRoman", 3999), ["MMMCMXCIX", "MMMM"]);
+    let longest = "m".repeat(32) + "dcclxvii";
+    assert_eq!(labels("lowerRoman", 32767), [longest, "i".into()]);
+    assert_eq!(labels("decimal", 32767), ["32767", "32768"]);
+    for (format, zero, next) in [
+        ("lowerLetter", " ", "a"),
+        ("upperRoman", " ", "I"),
+        ("chicago", "", "*"),
+    ] {
+        assert_eq!(labels(format, 0), [zero, next], "{format}");
+    }
+}
+
+/// A level no item has reached yet is not one numbered 0.
+#[test]
+fn a_letter_list_starting_at_its_second_level_keeps_its_first_letter() {
+    let level = |ilvl: u8, text: &str| {
+        format!(
+            r#"<w:lvl w:ilvl="{ilvl}"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="{text}"/></w:lvl>"#
+        )
+    };
+    let numbering = format!(
+        r#"<w:abstractNum w:abstractNumId="0">{}{}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
+        level(0, "%1"),
+        level(1, "%1.%2")
     );
-    assert_eq!(labels("lowerLetter", -5), ["a", "a"]);
+    let item = format!(
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr></w:pPr>{}</w:p>"#,
+        text("Item")
+    );
+    let (lines, _) = records(&raw(&item, &numbering, ""), &fonts());
+    assert_eq!(lines[0].label.as_ref().unwrap().text, "a.a");
+    // Nor does an unreached roman level take the space Word writes for 0.
+    let roman = numbering.replace("lowerLetter", "lowerRoman");
+    let (lines, _) = records(&raw(&item, &roman, ""), &fonts());
+    assert_eq!(lines[0].label.as_ref().unwrap().text, ".i");
 }
 
 /// Word spreads a justified line that ends in a line break, unless the

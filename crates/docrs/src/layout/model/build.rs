@@ -777,12 +777,6 @@ impl Builder<'_> {
                     for node in tree.children(child) {
                         if let NodeData::Text(text) = tree.data(*node) {
                             for ch in text.chars() {
-                                if ch == SOFT_HYPHEN {
-                                    previous = None;
-                                    let piece = self.soft_hyphen(&rpr, pen);
-                                    para.pieces.push(piece);
-                                    continue;
-                                }
                                 if let Some(left) = previous {
                                     let kern = pen.measurer.kern(left, ch);
                                     if let (true, Some(Piece::Char { width, .. })) =
@@ -1077,7 +1071,8 @@ impl Measurer {
         if !self.kern || !Arc::ptr_eq(face(left), face(right)) || self.caps != Caps::None {
             return 0.0;
         }
-        face(left).kern(left, right) * self.size * self.scale
+        let face = face(left);
+        face.kern(face.shown_as(left), face.shown_as(right)) * self.size * self.scale
     }
 }
 

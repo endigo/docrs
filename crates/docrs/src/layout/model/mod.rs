@@ -315,6 +315,12 @@ pub enum Piece {
 
 pub(crate) const SOFT_HYPHEN: char = '\u{AD}';
 
+/// What the text of a PDF or of `layout --lines` reads for a drawn `ch`: a
+/// literal U+00AD is a hyphen-minus, as in Word for Mac's PDFs.
+pub(crate) fn read_as(ch: char) -> char {
+    if ch == SOFT_HYPHEN { '-' } else { ch }
+}
+
 impl Piece {
     /// The soft hyphen of a hyphen's character piece.
     fn into_soft_hyphen(self) -> Piece {
