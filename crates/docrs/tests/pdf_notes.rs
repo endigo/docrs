@@ -1005,11 +1005,11 @@ fn an_unlisted_separator_s_spacing_takes_no_room_above_a_note_going_on() {
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(spaced, plain);
 
-    // After a note that fits whole, the separator was counted in full.
+    // Nor after a note that fits whole.
     let body = tight("footnote", &(text("first") + &cite(1)))
         + &tight("footnote", &(text("second") + &cite(2)));
     let (_, warnings) = drawn(240, &body, &(note(1, 1) + &note(2, 70)));
-    assert_eq!(warnings, ["a note separator's spacing"]);
+    assert!(warnings.is_empty(), "{warnings:?}");
 }
 
 #[test]
@@ -1129,28 +1129,31 @@ fn an_unlisted_note_split_that_was_not_measured_warns() {
     assert_eq!(long(280), ["a note separator's spacing"]);
 }
 
-/// No unlisted separator setting its own spacing was measured, not even to
-/// zero over spaced defaults.
+/// An unlisted separator setting its own spacing, zero included, was
+/// measured only as the footnote separator in mode 15.
 #[test]
-fn an_unlisted_separator_s_own_spacing_warns_even_at_zero() {
+fn an_unlisted_separator_s_own_spacing_warns_where_unmeasured() {
     let zero = r#"<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>"#;
-    let doubted = |kind: &str, listed, count| {
-        let notes = ruled(kind, zero, "") + &lined(kind, 1, count);
+    let doubted = |kind: &str, mode, listed| {
+        let notes = ruled(kind, zero, "") + &lined(kind, 1, 2);
         let (footnotes, endnotes) = if kind == "footnote" {
             (notes.as_str(), "")
         } else {
             ("", notes.as_str())
         };
         doubts(&spaced_by_default(
-            (15, listed, 160),
+            (mode, listed, 160),
             &cites(kind, &[1]),
             footnotes,
             endnotes,
         ))
     };
+    let warned = ["a note separator's spacing"];
+    assert!(doubted("footnote", 15, false).is_empty());
+    assert_eq!(doubted("footnote", 14, false), warned);
+    assert_eq!(doubted("endnote", 15, false), warned);
     for kind in ["footnote", "endnote"] {
-        assert_eq!(doubted(kind, false, 2), ["a note separator's spacing"]);
-        assert!(doubted(kind, true, 2).is_empty());
+        assert!(doubted(kind, 15, true).is_empty());
     }
     // The continuation separator's, on a page that draws it.
     let continuation = separators("footnote").replace(

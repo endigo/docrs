@@ -6,6 +6,8 @@
 //! here and go on under the continuation separator, when one of its lines
 //! fits. The notes sit on the body's bottom edge (`w:pos` `pageBottom`), a
 //! page whose note goes on keeping room for the continuation notice below.
+//! In mode 15 every body line on a page with footnotes keeps its height and
+//! its paragraph's space after above them.
 //! Endnotes going on to another page move down under their continuation
 //! separator without changing the page's lines.
 
@@ -148,14 +150,15 @@ impl Separator<'_> {
         }
     }
 
-    /// Whether Word was measured counting and placing it this way as a
-    /// footnote separator: a listed one with spacing in mode 15, an
-    /// unlisted one where it sets no spacing itself, not even to zero.
-    fn measured(&self, legacy: bool) -> bool {
+    /// Whether Word was measured counting and placing it this way: a listed
+    /// one with spacing in mode 15, an unlisted footnote separator in mode
+    /// 15 whatever its spacing, other unlisted ones where they set none
+    /// themselves, not even to zero.
+    fn measured(&self, continued: bool, legacy: bool) -> bool {
         if self.listed {
             self.spacing == SeparatorSpacing::Plain || !legacy
         } else {
-            !self.own
+            !self.own || !continued && !legacy
         }
     }
 
@@ -225,14 +228,14 @@ impl<'m> Notes<'m> {
 
     /// The separator's height, its paragraph spacing included (Word for
     /// Mac 16.115, corpus and Word checks) except an unlisted one's: the
-    /// continuation separator's inherited spacing; the separator's, below
-    /// mode 15, while the page's notes fit whole; and in mode 15, above a
-    /// note going on, all but its line's single height.
+    /// separator's in mode 15, which takes its line's single height alone;
+    /// below mode 15, while the page's notes fit whole; and the continuation
+    /// separator's inherited spacing.
     fn separator_height(&self, continued: bool, going_on: bool) -> f64 {
         let Some(separator) = self.separators[usize::from(continued)].as_ref() else {
             return 0.0;
         };
-        if !separator.listed && !continued && going_on && !self.legacy {
+        if !separator.listed && !continued && !self.legacy {
             return separator.single_height();
         }
         let line_alone = !separator.listed
@@ -398,10 +401,10 @@ impl Area {
     }
 }
 
-/// Where a line at `top` ends for the notes below it. Multiple spacing's
-/// extra may run past the bottom margin or into the notes, but a line
-/// citing footnotes keeps it and its paragraph's space after above them
-/// (Word for Mac 16.115).
+/// Where a line at `top` ends for the bottom margin and the notes on it,
+/// unless mode 15 has footnotes above the line. Multiple spacing's extra may
+/// run past them, but a line citing footnotes keeps it and its paragraph's
+/// space after above them (Word for Mac 16.115).
 fn note_bottom(refs: &[NoteId], para: &Para, line: &Line, top: f64) -> f64 {
     if refs.iter().all(|n| n.kind != NoteKind::Footnote) {
         return top + line.fit;
@@ -587,10 +590,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     ) -> Result<bool> {
         let refs = self.refs(para, line);
         let top = line_bottom - line.fit;
-        let bottom = if area.continued && self.carried_spacing_measured() {
-            citing_bottom(para, line, top)
-        } else {
+        // Mode 15 keeps every line under footnotes, cited or not, whole above
+        // them with its paragraph's space after.
+        let bottom = if self.notes.legacy || area.is_empty() {
             note_bottom(&refs, para, line, top)
+        } else {
+            citing_bottom(para, line, top)
         };
         self.admit(area, &refs, bottom)
     }
@@ -603,17 +608,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.reserve(&refs, bottom)
     }
 
-    /// Under a note going on from the page before, Word keeps every line's
-    /// space after above the notes, cited or not: measured in mode 15 only.
-    fn carried_spacing_measured(&self) -> bool {
-        !self.notes.legacy
-    }
-
-    /// Elsewhere a line keeps it only when it cites a footnote. Report a
-    /// placed line that keeping it would have moved.
+    /// Below mode 15 a line keeps its space after above the notes only when
+    /// it cites a footnote, which is not measured under a note going on from
+    /// the page before. Report a line that keeping it would have moved.
     fn check_carried_spacing(&mut self, para: &Para, line: &Line, top: f64, bottom: f64) {
         let area = &self.notes.area;
-        if !area.continued || self.carried_spacing_measured() {
+        if !area.continued || !self.notes.legacy {
             return;
         }
         let edge = self.notes.page_bottom - area.height + EPSILON;
@@ -796,14 +796,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     fn check_separator(&mut self, separator: &Separator<'m>, slot: usize) {
-        // Counted in full for notes fitting whole before one went on.
-        let area = &self.notes.area;
-        let overcounted = slot == 0
-            && !separator.listed
-            && !self.notes.legacy
-            && area.going_on().is_some()
-            && area.separator > separator.single_height() + EPSILON;
-        if overcounted || !separator.measured(self.notes.legacy) {
+        if !separator.measured(slot == 1, self.notes.legacy) {
             self.doubt(StoryId::Footnotes, "a note separator's spacing");
         }
         // Below mode 15 the continuation rule was measured without indents.

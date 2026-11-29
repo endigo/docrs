@@ -259,23 +259,50 @@ fn a_reference_line_that_fits_without_its_note_moves_with_it() {
     assert_eq!(notes.len(), 2);
 }
 
-#[test]
-fn multiple_spacing_s_extra_runs_into_the_notes() {
-    // The double-spaced line's text ends above the separator at 155.85,
-    // its extra height below it. Extrapolated: Word is measured only to
-    // 1.5 pt of intrusion.
-    let double =
-        r#"<w:p><w:pPr><w:spacing w:line="480"/></w:pPr><w:r><w:t>Double</w:t></w:r></w:p>"#;
-    let body = cited("Cited", &[1]) + &filler(7) + double;
+/// The page of `line` after a citing line and seven fillers, under a
+/// one-line note: its single-height separator starts at 155.85, and `line`
+/// at 137.2.
+fn page_above_the_note(settings: &str, separator_ppr: &str, line: &str) -> u32 {
+    let separator = format!(
+        r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr>{separator_ppr}</w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>"#
+    );
+    let line = format!(r#"<w:p><w:pPr>{line}</w:pPr><w:r><w:t>Tested</w:t></w:r></w:p>"#);
     let doc = document(Parts {
-        body: &body,
-        footnotes: &footnote(1, &["The note."]),
+        body: &(cited("Cited", &[1]) + &filler(7) + &line),
+        footnotes: &(separator + &footnote(1, &["The note."])),
+        settings,
         ..NONE
     });
-    let records = records(&doc);
-    let double = find(&records, "Double");
-    assert_eq!(double.page, 1);
-    assert!(double.y + double.height > of_story(&records, "footnotes")[0].y);
+    find(&records(&doc), "Tested").page
+}
+
+const MODE_15: &str = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+/// Double spacing: the text ends at 149.85, the line at 162.5.
+const DOUBLE: &str = r#"<w:spacing w:line="480"/>"#;
+/// The line ends at 149.85, its 8 points after it at 157.85.
+const SPACED: &str = r#"<w:spacing w:after="160"/>"#;
+
+#[test]
+fn below_mode_15_multiple_spacing_s_extra_and_space_after_run_into_the_notes() {
+    assert_eq!(page_above_the_note("", "", DOUBLE), 1);
+    assert_eq!(page_above_the_note("", "", SPACED), 1);
+}
+
+#[test]
+fn in_mode_15_a_line_under_footnotes_stays_above_them_with_its_space_after() {
+    assert_eq!(page_above_the_note(MODE_15, "", ""), 1);
+    assert_eq!(page_above_the_note(MODE_15, "", DOUBLE), 2);
+    assert_eq!(page_above_the_note(MODE_15, "", SPACED), 2);
+    let less = r#"<w:spacing w:after="100"/>"#;
+    assert_eq!(page_above_the_note(MODE_15, "", less), 1);
+}
+
+#[test]
+fn a_separator_s_spacing_takes_room_only_where_the_settings_list_it() {
+    let spaced = r#"<w:spacing w:after="240"/>"#;
+    let listed = format!(r#"<w:footnotePr><w:footnote w:id="-1"/></w:footnotePr>{MODE_15}"#);
+    assert_eq!(page_above_the_note(MODE_15, spaced, ""), 1);
+    assert_eq!(page_above_the_note(&listed, spaced, ""), 2);
 }
 
 #[test]
