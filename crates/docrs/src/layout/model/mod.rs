@@ -473,8 +473,10 @@ pub struct Row {
     /// the row's height.
     pub border_top: f64,
     pub border_bottom: f64,
-    /// The border above the row's part on a page it continues on.
+    /// The border above the row's part on a page it continues on, and
+    /// below its part where a page break ends the table's share of a page.
     pub border_cut: f64,
+    pub border_close: f64,
     pub cant_split: bool,
     pub header: bool,
     pub node: Option<NodeId>,
@@ -518,8 +520,16 @@ impl Table {
         match self.align {
             TableAlign::Left => self.indent,
             TableAlign::Center => (room - self.width()) / 2.0 - self.shift,
-            TableAlign::Right => room - self.width() - self.shift,
+            // The right line's outer edge is on the column's.
+            TableAlign::Right => room - self.width() - self.shift - self.right_half(),
         }
+    }
+
+    fn right_half(&self) -> f64 {
+        let right = self.grid.len().saturating_sub(1);
+        self.edges
+            .vertical(0, right)
+            .map_or(0.0, |border| border.thickness() / 2.0)
     }
 
     /// Each cell's left edge in `row`, from the table's: its grid line, or

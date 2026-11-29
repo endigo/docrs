@@ -29,10 +29,10 @@ it with `DOCRS_UPDATE_SNAPSHOTS=1 cargo test -p docrs --test pdf_warning_docs`.
 | `pdf_image_profile_ignored` | an image's embedded colour profile is ignored: its colours are drawn as plain RGB, grey or CMYK |
 | `pdf_image_animated` | an animated image is drawn as its first frame |
 | `pdf_text_unsupported` | text that needs more than Latin script (right-to-left, complex scripts, CJK, ruby, combining marks, emoji sequences) may be drawn wrongly |
-| `pdf_layout_feature_ignored` | a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on) is ignored |
+| `pdf_layout_feature_ignored` | a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on, a header's merged cell running into the rows below a repeated header) is ignored |
 | `pdf_revisions_flattened` | tracked changes and comments are not shown: the PDF shows the text as if every change were accepted |
 | `pdf_field_cached` | a field shows the result saved in the document, not the one Word would compute, or a body document property field shows the current property where what Word shows is unmeasured |
-| `pdf_decoration_approximated` | a border style the PDF does not draw is drawn as a single line |
+| `pdf_decoration_approximated` | a border style the PDF does not draw is drawn as a single line, or a double or triple table border meets an unlike one in a join not drawn as Word draws it |
 | `pdf_field_switch_ignored` | a field switch is ignored: a page reference's \p shows the page number, not "above" or "below" |
 | `pdf_field_format_approximated` | a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, or a page number past 780 in letters or 3999 in roman numerals, is shown in arabic digits; a document property is shown without such a format; a page reference or contents number to a page numbered 0 in letters or roman numerals is a space, as Word writes such a page number, but unmeasured for a reference |
 | `pdf_story_overflow` | a header or footer reaching past the middle of the page is cut off |

@@ -124,7 +124,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         "pdf_layout_feature_ignored",
-        "a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on) is ignored",
+        "a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on, a header's merged cell running into the rows below a repeated header) is ignored",
     ),
     (
         "pdf_revisions_flattened",
@@ -136,7 +136,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         "pdf_decoration_approximated",
-        "a border style the PDF does not draw is drawn as a single line",
+        "a border style the PDF does not draw is drawn as a single line, or a double or triple table border meets an unlike one in a join not drawn as Word draws it",
     ),
     (
         FIELD_SWITCH_IGNORED,

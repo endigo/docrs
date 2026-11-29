@@ -73,6 +73,10 @@ impl<'m> Furniture<'m> {
         }
     }
 
+    pub(super) fn warn(&mut self, warning: LayoutWarning) {
+        self.warnings.push(warning);
+    }
+
     pub(super) fn finish(self) -> Pages {
         Pages {
             count: self.numbers.len() as u32,

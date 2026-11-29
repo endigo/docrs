@@ -10,7 +10,7 @@ use super::props::{PPr, RPr, read_ppr, read_rpr};
 use super::styles::Styles;
 use super::table::{TableCtx, TableFormat};
 use super::theme::{Theme, read_theme};
-use crate::wml::{compat_setting, w_attr, w_child};
+use crate::wml::{compat_setting, compatibility_mode, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
 
 pub(crate) struct Formatting {
@@ -21,8 +21,10 @@ pub(crate) struct Formatting {
     /// `overrideTableStyleFontSizeAndJustification`: the standard's style
     /// order in tables, without Word 2007's exception for Normal.
     table_style_order: bool,
-    /// `differentiateMultirowTableHeaders`: the leading header rows form
-    /// one first row; without it each header row is a first row of its own.
+    /// The leading header rows form one first row, as
+    /// `differentiateMultirowTableHeaders` says; else each is a first row of
+    /// its own. Without the setting Word for Mac 16.115 groups them in mode
+    /// 15, not in mode 12.
     pub(super) grouped_heads: bool,
 }
 
@@ -50,9 +52,12 @@ impl Formatting {
             table_style_order: settings
                 .and_then(|s| compat_setting(s, "overrideTableStyleFontSizeAndJustification"))
                 .is_some_and(|v| matches!(v, "1" | "true" | "on")),
-            grouped_heads: settings
-                .and_then(|s| compat_setting(s, "differentiateMultirowTableHeaders"))
-                .is_some_and(|v| matches!(v, "1" | "true" | "on")),
+            grouped_heads: settings.is_some_and(|s| {
+                compat_setting(s, "differentiateMultirowTableHeaders").map_or_else(
+                    || compatibility_mode(s).is_some_and(|mode| mode >= 15),
+                    |v| matches!(v, "1" | "true" | "on"),
+                )
+            }),
         }
     }
 

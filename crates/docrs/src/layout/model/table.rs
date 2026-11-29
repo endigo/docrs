@@ -8,6 +8,8 @@ use super::look::{Border, EDGE_SIDES, Edge, VAlign, read_edge};
 use super::props::{side, twips};
 use super::styles::{TableStyle, band_size};
 use super::{Block, Builder, Cell, Row, Table, TableAlign};
+use crate::layout::DECORATION_APPROXIMATED;
+use crate::layout::fields::LayoutWarning;
 use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
@@ -263,6 +265,7 @@ impl TableReader {
             border_top: 0.0,
             border_bottom: 0.0,
             border_cut: 0.0,
+            border_close: 0.0,
             cant_split: flag("cantSplit"),
             header: flag("tblHeader"),
             node: Some(tr),
@@ -442,6 +445,14 @@ impl Builder<'_> {
         } else {
             Edges::default()
         };
+        if edges.unmeasured_join(rows.len()) {
+            self.warnings.push(LayoutWarning {
+                code: DECORATION_APPROXIMATED,
+                subject: "table border join",
+                story: self.story,
+                page: None,
+            });
+        }
         border_heights(&mut rows, &edges, grid.len());
         let tbl_pr = w_child(tree, tbl, "tblPr");
         let pr = |name: &str| tbl_pr.and_then(|p| w_child(tree, p, name));
@@ -461,10 +472,10 @@ impl Builder<'_> {
         if self.legacy && self.depth == 1 && align == TableAlign::Left {
             indent -= first.map_or(0.0, |cell| cell.margins[2]) + shift;
         }
-        border_insets(&mut rows, &grid_rows, &edges);
         for cell in rows.iter_mut().flat_map(|row| &mut row.cells) {
-            fit_nested(cell, shift);
+            fit_nested(cell);
         }
+        border_insets(&mut rows, &grid_rows, &edges);
         let mut x = 0.0;
         let lines = std::iter::once(0.0)
             .chain(grid.iter().map(|width| {
@@ -488,12 +499,13 @@ impl Builder<'_> {
 }
 
 /// Word adds the widest border above each row, and below the last, to its
-/// height; to a part continued from the page before, the one drawn there.
+/// height, at its drawn width; on a page the table continues from or to, the
+/// one drawn there.
 fn border_heights(rows: &mut [Row], edges: &Edges, columns: usize) {
     fn widest(columns: usize, edge: impl Fn(usize) -> Option<Border>) -> f64 {
         (0..columns)
             .filter_map(edge)
-            .map(|border| border.width)
+            .map(|border| border.thickness())
             .fold(0.0, f64::max)
     }
     let line = |line| widest(columns, |column| edges.horizontal(line, column));
@@ -501,6 +513,7 @@ fn border_heights(rows: &mut [Row], edges: &Edges, columns: usize) {
     for (index, row) in rows.iter_mut().enumerate() {
         row.border_top = line(index);
         row.border_cut = widest(columns, |column| edges.cut(index, column, true));
+        row.border_close = widest(columns, |column| edges.cut(index, column, false));
         if index + 1 == count {
             row.border_bottom = line(count);
         }
@@ -701,24 +714,18 @@ fn border_insets(rows: &mut [Row], grid_rows: &[Vec<GridCell>], edges: &Edges) {
     }
 }
 
-/// Fits a nested table no wider than its cell. Word for Mac 16.115 shrinks
-/// one of automatic width to the cell's content; for any other, unmeasured,
-/// the last column gives up what the borders push past the cell's edge.
-fn fit_nested(cell: &mut Cell, shift: f64) {
-    let (width, left) = (cell.width, shift + cell.margins[2]);
-    let room = width - cell.margins[2] - cell.margins[3];
+/// Fits a nested table no wider than its cell: Word for Mac 16.115 shrinks
+/// one of automatic width to the cell's content, and narrows no other, nor
+/// any for the borders it pushes past the cell's edge.
+fn fit_nested(cell: &mut Cell) {
+    let room = cell.width - cell.margins[2] - cell.margins[3];
+    let width = cell.width;
     for block in &mut cell.blocks {
         if let Block::Table(nested) = block
+            && nested.auto_width
             && nested.width() <= width
         {
-            let columns = nested.grid.len().saturating_sub(1);
-            let border = 2.0 * half_border(&nested.edges, 0, columns);
-            let right = nested.left(room) + nested.width() + border;
-            if nested.auto_width {
-                nested.shrink(right - room);
-            } else {
-                nested.narrow(left + right - width);
-            }
+            nested.shrink(nested.left(room) + nested.width() - room);
         }
     }
 }
@@ -734,32 +741,9 @@ impl Table {
         for line in &mut self.grid {
             *line *= scale;
         }
-        let shift = self.shift;
         for cell in self.rows.iter_mut().flat_map(|row| &mut row.cells) {
             cell.width *= scale;
-            fit_nested(cell, shift);
-        }
-    }
-
-    /// Takes `excess` from the last column, if it is wider than that.
-    fn narrow(&mut self, excess: f64) {
-        let [.., before, right] = self.grid[..] else {
-            return;
-        };
-        if excess <= 0.0 || excess >= right - before {
-            return;
-        }
-        let last = self.grid.len() - 1;
-        self.grid[last] -= excess;
-        let (grid, shift) = (&self.grid, self.shift);
-        for cell in self.rows.iter_mut().flat_map(|row| &mut row.cells) {
-            let reaches = grid
-                .get(cell.column)
-                .is_some_and(|left| left + cell.width > grid[last] + excess / 2.0);
-            if reaches {
-                cell.width -= excess;
-                fit_nested(cell, shift);
-            }
+            fit_nested(cell);
         }
     }
 }

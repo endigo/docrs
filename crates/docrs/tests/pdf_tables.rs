@@ -180,8 +180,10 @@ fn dash(style: &str) -> Option<(f64, f64)> {
 
 #[test]
 fn every_border_style_is_drawn_on_its_side_of_the_grid_line() {
-    let body: String = STYLES
-        .iter()
+    // A double's joins are Word's, checked below.
+    let styles = STYLES.into_iter().filter(|(style, _)| *style != "double");
+    let body: String = styles
+        .clone()
         .map(|(style, colour)| {
             para(style)
                 + &table(
@@ -193,13 +195,23 @@ fn every_border_style_is_drawn_on_its_side_of_the_grid_line() {
         .collect();
     let document = document(&body);
     let rows = row_records(&document);
-    let page = &shapes(&pdf(&document))[0];
-    for ((style, colour), row) in STYLES.iter().zip(&rows) {
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (bytes, report) = render(&document, &options).unwrap();
+    // A triple's joins are unmeasured.
+    let warned: Vec<_> = report
+        .warnings
+        .iter()
+        .map(|w| (w.subject, w.count))
+        .collect();
+    assert_eq!(warned, [("table border join", 1)]);
+    let page = &shapes(&bytes)[0];
+    for ((style, colour), row) in styles.zip(&rows) {
         let (top, bottom) = (device(row.y), device(row.y + row.height));
         let (left, right) = (device(row.x), device(row.x + row.width));
         let sides = [left, device(row.cells[1].x), right];
-        let across = across(page, *colour);
-        let down = down(page, *colour);
+        let across = across(page, colour);
+        let down = down(page, colour);
         if let Some(pattern) = dash(style) {
             // Stroked along the middle of one thickness below, right of or
             // above the grid line.
@@ -220,8 +232,7 @@ fn every_border_style_is_drawn_on_its_side_of_the_grid_line() {
             continue;
         }
         // Each line 0.96 thick, the gaps between them as wide.
-        let lines = match *style {
-            "double" => 2,
+        let lines = match style {
             "triple" => 3,
             _ => 1,
         };
@@ -239,7 +250,13 @@ fn every_border_style_is_drawn_on_its_side_of_the_grid_line() {
             assert!(!above.stroked && close(above.thickness(), 0.96), "{style}");
             assert!(close(above.top, top + offset), "{style}: {above:?}");
             assert!(close(below.bottom, bottom - offset), "{style}: {below:?}");
-            assert!(close(above.left, left) && close(above.right, right));
+            // To the right line's outer side.
+            let thick = if style == "triple" { 5.0 } else { 1.0 };
+            assert!(close(above.left, left), "{style}: {above:?}");
+            assert!(
+                close(above.right, device(row.x + row.width + thick)),
+                "{style}"
+            );
         }
         for (k, line) in down.iter().enumerate() {
             let x = sides[k / lines] + 2.0 * (k % lines) as f64 * 0.96;
@@ -247,6 +264,41 @@ fn every_border_style_is_drawn_on_its_side_of_the_grid_line() {
             assert!(close(line.top, top) && close(line.bottom, bottom));
         }
     }
+}
+
+#[test]
+fn two_doubles_open_into_each_other_where_they_meet() {
+    let document = document(&table(
+        &all_borders("double", 12, "000000"),
+        2,
+        &[row("", &[cell("", &para("a")), cell("", &para("b"))])],
+    ));
+    let records = row_records(&document);
+    let page = &shapes(&pdf(&document))[0];
+    let (left, top) = (records[0].x, records[0].y);
+    // The rows take the drawn width, 4.5 points, as the next paragraph would.
+    let line = records[0].height - 9.0;
+    assert!(line > 10.0 && line < 15.0, "{line}");
+    // Word's two nested boxes: the outer rectangle unbroken across the top,
+    // and each cell's inner one, which no line crosses into the next.
+    let inner_top = device(top) + 2.0 * 1.44;
+    let inner: Vec<_> = across(page, 0)
+        .into_iter()
+        .filter(|s| close(s.top, inner_top))
+        .collect();
+    let mut spans: Vec<_> = inner.iter().map(|s| (s.left, s.right)).collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // From each cell's inner left side to its inner right side.
+    let from = |x: f64| device(left + x);
+    assert_eq!(spans.len(), 2, "{spans:?}");
+    assert!(close(spans[0].0, from(0.0) + 2.0 * 1.44), "{spans:?}");
+    assert!(close(spans[0].1, from(120.0) + 1.44), "{spans:?}");
+    assert!(close(spans[1].0, from(120.0) + 2.0 * 1.44), "{spans:?}");
+    let outer = across(page, 0)
+        .into_iter()
+        .find(|s| close(s.top, device(top)))
+        .unwrap();
+    assert!(outer.right - outer.left > 240.0, "{outer:?}");
 }
 
 #[test]
@@ -314,7 +366,10 @@ fn cell_fills_are_behind_the_text_and_the_lines_over_it() {
         assert_eq!(filled.len(), 1, "{page:?}");
         let rect = filled[0];
         assert!(!rect.over_text, "{rect:?}");
-        assert!(close(rect.left, device(cell.x)) && close(rect.right, device(cell.x + cell.width)));
+        // Between the side borders, 1 pt lines centred half a point right of
+        // the grid.
+        assert!(close(rect.left, device(cell.x + 1.0)), "{rect:?}");
+        assert!(close(rect.right, device(cell.x + cell.width)), "{rect:?}");
         assert!(close(rect.top, device(rows[0].y)));
         assert!(close(rect.bottom, device(rows[0].y + rows[0].height)));
     }
@@ -412,13 +467,13 @@ fn a_merged_cell_keeps_its_fill_across_a_page_and_no_line_inside() {
                 .windows(2)
                 .all(|pair| close(pair[0].bottom, pair[1].top))
         );
-        // Only the table's top and bottom cross the merged column.
+        // Only the table's top and bottom cross the merged column: on each
+        // page, as Word closes and opens it at the break.
         let inside = across(page, 0x0070C0)
             .into_iter()
             .filter(|line| line.left < split - 1.0)
             .count();
-        let expected = usize::from(first.row == 0) + usize::from(last.row == 59);
-        assert_eq!(inside, expected, "page {}", index + 1);
+        assert_eq!(inside, 2, "page {}: {first:?} {last:?}", index + 1);
     }
 }
 
@@ -697,13 +752,13 @@ fn a_nested_table_is_drawn_in_its_cell_over_the_cells_fill() {
     assert!(position(outer_fill) < position(inner_fill));
     let lines = coloured(page, 0x4472C4);
     assert!(!lines.is_empty());
-    // As wide as the outer cell, the nested table gives up what that cell's
-    // borders push past its right edge.
+    // As wide as the outer cell, the nested table keeps its width, as Word's
+    // does, past that cell's borders.
     for shape in lines.iter().chain([&inner_fill]) {
-        assert!(shape.left >= outer_fill.left && shape.right <= outer_fill.right + 0.001);
+        assert!(shape.left >= outer_fill.left);
         assert!(shape.top >= outer_fill.top && shape.bottom <= outer_fill.bottom);
     }
-    let nested = records.iter().filter(|r| r.width < 200.0).count();
+    let nested = records.iter().filter(|r| r.width == 120.0).count();
     assert_eq!(nested, 2, "{records:?}");
     assert_eq!(
         page_texts(&bytes)[0],
@@ -1271,4 +1326,217 @@ fn a_table_whose_every_row_is_deleted_vanishes_nested_or_not() {
         ruled(&[4800], &[row("", &[cell("", &content)])])
     };
     assert_draws_as(&holding(&gone), &holding(""));
+}
+
+/// `columns` one-word cells under `tbl_pr`, as one row.
+fn one_row(tbl_pr: &str, columns: usize) -> Document {
+    let cells: Vec<String> = (0..columns).map(|_| cell("", &para("x"))).collect();
+    document(&table(tbl_pr, columns, &[row("", &cells)]))
+}
+
+/// The left and right of each line running down page 1.
+fn sides(document: &Document) -> Vec<(f64, f64)> {
+    down(&shapes(&pdf(document))[0], 0)
+        .iter()
+        .map(|s| (s.left, s.right))
+        .collect()
+}
+
+fn assert_spans(found: &[(f64, f64)], word: &[(f64, f64)]) {
+    assert!(
+        found.len() == word.len()
+            && found
+                .iter()
+                .zip(word)
+                .all(|(a, b)| close(a.0, b.0) && close(a.1, b.1)),
+        "{found:?} {word:?}"
+    );
+}
+
+#[test]
+fn a_right_aligned_tables_right_line_ends_on_the_margin() {
+    // Word for Mac's 3 pt and 0.5 pt lines end on the 540 pt margin.
+    for (eighths, word) in [(24, (537.12, 540.0)), (4, (539.52, 540.0))] {
+        let tbl_pr = format!(
+            r#"<w:jc w:val="right"/>{}"#,
+            all_borders("single", eighths, "000000")
+        );
+        let found = sides(&one_row(&tbl_pr, 2));
+        assert_spans(&found[found.len() - 1..], &[word]);
+    }
+}
+
+#[test]
+fn inner_and_right_lines_sit_half_the_left_border_right_of_their_grid_lines() {
+    let tbl_pr = borders(&[
+        ("top", "single", 4, "000000"),
+        ("left", "single", 24, "000000"),
+        ("bottom", "single", 4, "000000"),
+        ("right", "single", 4, "000000"),
+        ("insideV", "single", 4, "000000"),
+    ]);
+    let document = one_row(&tbl_pr, 2);
+    let x = row_records(&document)[0].x;
+    // Each is centred 1.5 pt right of its grid line.
+    let line = |grid: f64, width: f64, drawn: f64| {
+        let left = device(x + grid + 1.5 - width / 2.0);
+        (left, left + drawn)
+    };
+    assert_spans(
+        &sides(&document),
+        &[
+            line(0.0, 3.0, 2.88),
+            line(120.0, 0.5, 0.48),
+            line(240.0, 0.5, 0.48),
+        ],
+    );
+}
+
+/// Every page's shapes and layout's rows.
+fn drawn(document: &Document) -> (Vec<Vec<Shape>>, Vec<RowRecord>) {
+    (shapes(&pdf(document)), row_records(document))
+}
+
+const RULES: [(&str, &str, u32, &str); 6] = [
+    ("top", "single", 4, "000000"),
+    ("left", "single", 4, "000000"),
+    ("bottom", "single", 24, "0000FF"),
+    ("right", "single", 4, "000000"),
+    ("insideH", "single", 4, "FF0000"),
+    ("insideV", "single", 4, "000000"),
+];
+
+#[test]
+fn a_break_between_rows_closes_and_opens_the_table_with_its_own_borders() {
+    // Ten rows of 64.8 pt fill the 648 pt body, but the tenth leaves no room
+    // for the 3 pt bottom border Word closes the page with; the merge open
+    // at the break is closed too.
+    let rows: Vec<String> = (0..12)
+        .map(|n| {
+            let merge = match n {
+                7 => r#"<w:vMerge w:val="restart"/>"#,
+                8..=10 => "<w:vMerge/>",
+                _ => "",
+            };
+            row(
+                r#"<w:trHeight w:val="1286" w:hRule="exact"/>"#,
+                &[cell(merge, &para("a")), cell("", &para("b"))],
+            )
+        })
+        .collect();
+    let (pages, records) = drawn(&document(&table(&borders(&RULES), 2, &rows)));
+    let on_first: Vec<_> = records.iter().filter(|r| r.page == 1).collect();
+    assert_eq!(on_first.len(), 9);
+    let last = on_first[8];
+    let blue = across(&pages[0], 0x0000FF);
+    assert_eq!(blue.len(), 1, "{blue:?}");
+    assert!(close(blue[0].thickness(), 2.88));
+    assert!(blue[0].right - blue[0].left > 240.0, "{blue:?}");
+    assert!((blue[0].bottom - (last.y + last.height)).abs() < DEVICE);
+    assert!(
+        across(&pages[0], 0xFF0000)
+            .iter()
+            .all(|red| red.bottom < blue[0].top),
+    );
+    let top = across(&pages[1], 0)[0];
+    assert!(close(top.top, device(72.0)), "{top:?}");
+    assert!(top.right - top.left > 240.0, "{top:?}");
+}
+
+#[test]
+fn a_row_cut_under_a_repeated_header_has_no_table_top_border_and_closes_after_its_text() {
+    let mut rules = RULES;
+    rules[0] = ("top", "single", 24, "00B050");
+    let long: String = (0..80).map(|n| para(&format!("long {n}"))).collect();
+    let rows = [
+        row(
+            "<w:tblHeader/>",
+            &[cell("", &para("head")), cell("", &para("head"))],
+        ),
+        row("", &[cell("", &long), cell("", &para("side"))]),
+    ];
+    let (pages, records) = drawn(&document(&table(&borders(&rules), 2, &rows)));
+    // Above the header alone, not again under it.
+    assert_eq!(across(&pages[1], 0x00B050).len(), 1);
+    // The cut part closes after its last whole line, under the 0.5 pt rule
+    // above it, not at the page's bottom.
+    let line = records[0].height - 3.0;
+    let cut = records.iter().find(|r| r.page == 1 && !r.last).unwrap();
+    let lines = (cut.height - 0.5 - 3.0) / line;
+    assert!((lines - lines.round()).abs() < 1e-6, "{lines}");
+    let close_line = across(&pages[0], 0x0000FF)[0];
+    assert!((close_line.bottom - (cut.y + cut.height)).abs() < DEVICE);
+}
+
+#[test]
+fn a_tall_first_line_of_a_merge_does_not_stretch_its_first_row() {
+    let big = r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Inter" w:hAnsi="Inter"/><w:sz w:val="72"/></w:rPr><w:t>BIG</w:t></w:r></w:p>"#;
+    let mut rows = vec![row(
+        "",
+        &[
+            cell(r#"<w:vMerge w:val="restart"/>"#, big),
+            cell("", &para("r1")),
+        ],
+    )];
+    rows.extend((0..5).map(|_| row("", &[cell("<w:vMerge/>", &para("")), cell("", &para("r"))])));
+    let records = row_records(&document(&table(
+        &all_borders("single", 4, "000000"),
+        2,
+        &rows,
+    )));
+    assert!(
+        records[..5]
+            .iter()
+            .all(|r| (r.height - records[0].height).abs() < 0.01),
+        "{records:?}"
+    );
+}
+
+/// The subjects and codes a render warns of.
+fn warnings(document: &Document) -> Vec<(&'static str, &'static str)> {
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (_, report) = render(document, &options).unwrap();
+    report
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.subject))
+        .collect()
+}
+
+#[test]
+fn a_double_meeting_an_unlike_border_warns() {
+    let tbl_pr = borders(&[
+        ("top", "double", 4, "000000"),
+        ("insideV", "single", 4, "000000"),
+    ]);
+    assert_eq!(
+        warnings(&one_row(&tbl_pr, 2)),
+        [("pdf_decoration_approximated", "table border join")]
+    );
+}
+
+#[test]
+fn a_header_merge_running_below_a_repeated_header_warns() {
+    let tall: String = (0..3).map(|n| para(&format!("merged {n}"))).collect();
+    let mut rows = vec![row(
+        "<w:tblHeader/>",
+        &[
+            cell(r#"<w:vMerge w:val="restart"/>"#, &tall),
+            cell("", &para("head")),
+        ],
+    )];
+    rows.extend((0..80).map(|n| {
+        let merge = if n < 4 { "<w:vMerge/>" } else { "" };
+        row("", &[cell(merge, &para("")), cell("", &para("value"))])
+    }));
+    let rules = all_borders("single", 4, "000000");
+    let found = warnings(&document(&table(&rules, 2, &rows)));
+    assert_eq!(
+        found,
+        [(
+            "pdf_layout_feature_ignored",
+            "header cell merged into the rows below"
+        )]
+    );
 }

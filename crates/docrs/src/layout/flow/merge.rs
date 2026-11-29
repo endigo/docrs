@@ -1,7 +1,8 @@
 //! Vertical merges: the first cell's content runs on through the rows it
-//! covers. The first of them holds at least its first line, and only the
-//! last grows to hold the rest (Word for Mac 16.115, `table-merged-nested`
-//! and `banded-table-style`).
+//! covers. The first of them holds at least the space above its first line
+//! and a line no taller than its other cells' content, and only the last
+//! grows to hold the rest (Word for Mac 16.115, `table-merged-nested`,
+//! `banded-table-style` and a 36 point line beside 11 point rows).
 //!
 //! The rows are laid out from the unbroken table, so a row split over
 //! pages must end no higher against its merged lines than it does whole,
@@ -16,6 +17,21 @@ use std::collections::{BTreeMap, VecDeque};
 
 use super::{CellLayout, CellLine, CellPart, Drawn, EPSILON, Item, ParaOffset, Table, row_layout};
 use crate::layout::model::{Cell, Metric};
+
+/// A merge's first line: the space above it and its height. The default,
+/// for a cell starting none, is no line.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FirstLine {
+    above: f64,
+    height: f64,
+}
+
+impl FirstLine {
+    /// What it holds its row open by, beside cells `others` tall.
+    pub(super) fn holds(self, others: Option<f64>) -> f64 {
+        self.above + others.map_or(self.height, |others| self.height.min(others))
+    }
+}
 
 /// The merges open at a table's next row, rows taken top down.
 #[derive(Default)]
@@ -187,20 +203,23 @@ impl<'m> Merges<'m> {
     }
 
     /// The layout `cell` keeps in `row`: a merge it starts takes all of it,
-    /// leaving the height of its first line.
+    /// leaving its first line's place.
     pub(super) fn start(
         &mut self,
         table: &Table,
         row: usize,
         cell: &Cell,
         mut layout: CellLayout<'m>,
-    ) -> CellLayout<'m> {
+    ) -> (CellLayout<'m>, Option<FirstLine>) {
         if cell.vmerge != 1 || !continues(table, row, cell.column) {
-            return layout;
+            return (layout, None);
         }
         let at = self.top + table.rows[row].border_top + cell.margins[0];
         let first = layout.lines.first();
-        let first_bottom = first.map_or(0.0, |line| line.offset + line.height);
+        let first = FirstLine {
+            above: first.map_or(0.0, |line| line.offset),
+            height: first.map_or(0.0, |line| line.height),
+        };
         let whole = self.shifts.get(&(row, cell.column)).copied();
         let whole = whole.unwrap_or(0.0);
         let leaves_headers = self
@@ -225,8 +244,8 @@ impl<'m> Merges<'m> {
             drawn: std::mem::take(&mut layout.drawn).into(),
         };
         self.open.insert(cell.column, merge);
-        layout.content = first_bottom;
-        layout
+        layout.content = 0.0;
+        (layout, Some(first))
     }
 
     /// The least height, inside its borders, of `row` for the merges ending

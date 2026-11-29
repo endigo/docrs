@@ -14,8 +14,8 @@ use crate::layout::model::{
     horizontal, linear_text, linearize, on_off, patterned, section_properties, story_references,
 };
 use crate::layout::{
-    FIELD_FORMAT_APPROXIMATED, FieldShown, Properties, Unmeasured, field_lock_holds, field_locked,
-    field_properties, field_saved_in_body, field_shown,
+    DECORATION_APPROXIMATED, FIELD_FORMAT_APPROXIMATED, FieldShown, Properties, Unmeasured,
+    field_lock_holds, field_locked, field_properties, field_saved_in_body, field_shown,
 };
 use crate::package::rels::{Relationship, base_uri, rt, source_part_name};
 use crate::txn::Txn;
@@ -56,7 +56,6 @@ const FIELD: &str = "pdf_field_cached";
 const LINK: &str = "pdf_link_scheme_skipped";
 const LINK_TARGET: &str = "pdf_link_target_missing";
 const JUSTIFY: &str = "pdf_justification_unsupported";
-const APPROXIMATED: &str = "pdf_decoration_approximated";
 const FALLBACK: &str = "pdf_drawing_fallback_used";
 const NUMBER_FORMAT: &str = crate::layout::FIELD_FORMAT_APPROXIMATED;
 const NOTE_MISSING: &str = "pdf_note_reference_dropped";
@@ -524,7 +523,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             "tblCellSpacing" if spaced(tree, node) => self.note(LAYOUT, "cell spacing"),
             "tblBorders" | "tcBorders" if !in_deleted_cell(tree, node) => {
                 if approximated(tree, node) {
-                    self.note(APPROXIMATED, TABLE_BORDER);
+                    self.note(DECORATION_APPROXIMATED, TABLE_BORDER);
                 }
                 if diagonal(tree, node) {
                     self.note(NOT_YET_DRAWN, DIAGONAL);
@@ -536,7 +535,7 @@ impl<'s, 'd> Scan<'s, 'd> {
                     && patterned(tree, node)
                     && !in_deleted_cell(tree, node) =>
             {
-                self.note(APPROXIMATED, TABLE_SHADING)
+                self.note(DECORATION_APPROXIMATED, TABLE_SHADING)
             }
             "bidiVisual" if on => self.note(TEXT, RTL),
             "bidi" if parent == Some("sectPr") && on => self.note(TEXT, RTL),
@@ -628,7 +627,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             self.note(NOT_YET_DRAWN, "border");
         }
         if ppr.border_approximated() {
-            self.note(APPROXIMATED, "paragraph border");
+            self.note(DECORATION_APPROXIMATED, "paragraph border");
         }
         if !self.tables.is_empty() && ppr.boxed() {
             self.note(NOT_YET_DRAWN, CELL_PARAGRAPH_BOX);
@@ -669,13 +668,13 @@ impl<'s, 'd> Scan<'s, 'd> {
         let format = self.formatting.table(tree, tbl);
         let marks = self.formatting.table_marks(format.id.as_deref());
         if marks.approximated {
-            self.note(APPROXIMATED, TABLE_BORDER);
+            self.note(DECORATION_APPROXIMATED, TABLE_BORDER);
         }
         if marks.diagonal {
             self.note(NOT_YET_DRAWN, DIAGONAL);
         }
         if marks.patterned {
-            self.note(APPROXIMATED, TABLE_SHADING);
+            self.note(DECORATION_APPROXIMATED, TABLE_SHADING);
         }
         if marks.boxed_paragraph {
             self.note(NOT_YET_DRAWN, CELL_PARAGRAPH_BOX);
