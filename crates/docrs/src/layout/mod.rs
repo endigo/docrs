@@ -61,9 +61,9 @@ use fields::{Context, Values};
 #[cfg(feature = "pdf")]
 pub(crate) use fields::{
     FIELD_CACHED, FIELD_FORMAT_APPROXIMATED, FIELD_SWITCH_IGNORED, NumberFormat,
-    PAGE_NUMBER_PAST_FORMAT, PROPERTY as PROPERTY_FIELD, Properties, Shown as FieldShown,
-    lock_holds as field_lock_holds, locked as field_locked, properties as field_properties,
-    shown as field_shown,
+    PAGE_NUMBER_PAST_FORMAT, PAGE_ZERO_REFERENCE, PROPERTY as PROPERTY_FIELD, Properties,
+    Shown as FieldShown, lock_holds as field_lock_holds, locked as field_locked,
+    properties as field_properties, shown as field_shown,
 };
 use furniture::Pages;
 #[cfg(feature = "pdf")]
@@ -230,7 +230,7 @@ pub(crate) fn show_body_properties(model: &mut model::Model) {
     show_body(model, &Values::default());
 }
 
-fn show_body(model: &mut model::Model, values: &Values) -> bool {
+fn show_body(model: &mut model::Model, values: &Values) -> fields::Doubts {
     let context = Context { values, page: None };
     fields::show(&mut model.blocks, &context)
 }
@@ -318,7 +318,7 @@ pub(crate) fn settle(
     let mut values = Values::default();
     let mut seen: Vec<u64> = Vec::new();
     for passes in 1..=MAX_PASSES {
-        let past = show_body(&mut model, &values);
+        let doubts = show_body(&mut model, &values);
         let (pages, record) = paginate_merges(&mut model, &values)?;
         let bookmarks = bookmark_pages(&model, &record);
         let next = Values::of(
@@ -331,9 +331,7 @@ pub(crate) fn settle(
         let signature = signature(&next, record.breaks.finish());
         if !feeds_back || seen.last() == Some(&signature) {
             let mut warnings = pages.warnings;
-            if past {
-                warnings.push(LayoutWarning::past_format(StoryId::Body, None));
-            }
+            warnings.extend(doubts.warnings(StoryId::Body, None));
             let stories = model.stories.iter().filter(|s| model.shows(s.id));
             let stories = stories.map(|s| (s.id, s.blocks.as_slice()));
             let body = std::iter::once((StoryId::Body, model.blocks.as_slice()));
@@ -536,6 +534,9 @@ pub(crate) fn write_page_numbers(
     for (t, bookmark) in numbers {
         let page = settled.layout.bookmark_page(bookmark);
         let shown = match page.and_then(|page| settled.layout.page_label(page)) {
+            // Page 0 in letters or roman numerals: a contents number is
+            // left empty, not a space, so a later refresh takes it again.
+            Some(shown) if shown == " " => String::new(),
             Some(shown) => shown,
             None if blank_unplaced => String::new(),
             None => continue,

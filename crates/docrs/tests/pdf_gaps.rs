@@ -272,6 +272,24 @@ fn a_page_number_past_its_numerals_is_arabic_and_refused_under_strict() {
 }
 
 #[test]
+fn a_page_reference_to_page_zero_in_numerals_is_refused_under_strict() {
+    let roman = r#"<w:pgNumType w:fmt="lowerRoman" w:start="0"/>"#;
+    let target = format!(
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="z"/>{}<w:bookmarkEnd w:id="1"/></w:p>"#,
+        run("a")
+    );
+    let reference = paragraph(&field("PAGEREF z"));
+    let body = target + &reference + &section(6000, 8000, roman);
+    let document = document(&body, &Parts::default());
+    let (_, warnings) = rendered(&document);
+    assert_eq!(
+        warnings,
+        [("pdf_field_format_approximated", "page reference to page 0")]
+    );
+    assert!(refused_under_strict(&document));
+}
+
+#[test]
 fn an_odd_page_section_leaves_a_blank_page_with_its_paper() {
     let footer = r#"<w:footerReference w:type="default" r:id="number"/>"#;
     let odd = format!(r#"{footer}<w:type w:val="oddPage"/>"#);

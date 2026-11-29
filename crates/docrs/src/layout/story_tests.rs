@@ -628,7 +628,7 @@ fn letter_page_numbers_and_huge_starts_stay_small() {
     assert_eq!(shown("781"), ["781"]);
     assert_eq!(shown("200000000"), ["200000000"]);
     assert_eq!(shown("9223372036854775807"), ["2147483647"]);
-    assert_eq!(shown("-5"), [""]);
+    assert_eq!(shown("-5"), [" "]);
 }
 
 #[test]

@@ -29,6 +29,9 @@ pub(crate) const FIELD_FORMAT_APPROXIMATED: &str = "pdf_field_format_approximate
 pub(crate) const MAX_REPEATS: i64 = 30;
 /// The subject of a page number past what its letters or numerals write.
 pub(crate) const PAGE_NUMBER_PAST_FORMAT: &str = "page number past its format";
+/// The subject of a page reference to a page numbered 0 in letters or roman
+/// numerals.
+pub(crate) const PAGE_ZERO_REFERENCE: &str = "page reference to page 0";
 const MAX_PAGE_LETTERS: i64 = 26 * MAX_REPEATS;
 const MAX_PAGE_ROMAN: i64 = 3999;
 
@@ -102,18 +105,21 @@ impl NumberFormat {
         }
     }
 
-    /// Letters and numerals write 0 empty, as Word does. Numbers they do not
-    /// reach and negative numbers are written in arabic.
+    fn is_letters_or_roman(self) -> bool {
+        matches!(
+            self,
+            NumberFormat::LowerRoman
+                | NumberFormat::UpperRoman
+                | NumberFormat::LowerLetter
+                | NumberFormat::UpperLetter
+        )
+    }
+
+    /// Letters and numerals write 0 as a space, as Word does. Numbers they do
+    /// not reach and negative numbers are written in arabic.
     pub(crate) fn write(self, n: i64) -> String {
         match self {
-            NumberFormat::LowerRoman
-            | NumberFormat::UpperRoman
-            | NumberFormat::LowerLetter
-            | NumberFormat::UpperLetter
-                if n == 0 =>
-            {
-                String::new()
-            }
+            _ if n == 0 && self.is_letters_or_roman() => " ".to_string(),
             NumberFormat::LowerRoman | NumberFormat::UpperRoman
                 if (1..=MAX_PAGE_ROMAN).contains(&n) =>
             {
@@ -627,6 +633,10 @@ impl FieldSpan {
         // Arabic digits for every format: each writes some numbers in arabic.
         let mut chars: Vec<char> = ('0'..='9').collect();
         for format in formats {
+            // 0 is written as a space.
+            if format.is_letters_or_roman() {
+                chars.push(' ');
+            }
             match format {
                 NumberFormat::LowerRoman => chars.extend("ivxlcdm".chars()),
                 NumberFormat::UpperRoman => chars.extend("IVXLCDM".chars()),
@@ -797,9 +807,9 @@ pub(crate) struct Context<'v> {
 
 impl Context<'_> {
     /// The value of a field at piece `at` of its paragraph `node`, as the
-    /// previous pass laid it out, and whether it is a number past its
-    /// format; `None` keeps the stored result.
-    fn value(&self, kind: &FieldKind, node: Option<NodeId>, at: u32) -> Option<(String, bool)> {
+    /// previous pass laid it out, and what is unmeasured about it; `None`
+    /// keeps the stored result.
+    fn value(&self, kind: &FieldKind, node: Option<NodeId>, at: u32) -> Option<(String, Doubts)> {
         let values = self.values;
         let page = || {
             self.page.or_else(|| {
@@ -821,38 +831,81 @@ impl Context<'_> {
                 let page = values.bookmarks.get(bookmark)?;
                 (format.or(page.format), page.shown)
             }
-            FieldKind::Text(text) => return Some((text.to_string(), false)),
+            FieldKind::Text(text) => return Some((text.to_string(), Doubts::default())),
         };
-        Some((format.write(number), format.is_past(number)))
+        let doubts = Doubts {
+            past_format: format.is_past(number),
+            zero_reference: matches!(kind, FieldKind::PageRef { .. })
+                && number == 0
+                && format.is_letters_or_roman(),
+        };
+        Some((format.write(number), doubts))
     }
 }
 
-/// Write each live field's value in place of its result; whether any is a
-/// number past its format.
-pub(crate) fn show(blocks: &mut [Block], context: &Context<'_>) -> bool {
-    let mut past = false;
+/// What the values shown have that Word was not measured on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Doubts {
+    /// A page number past what its letters or numerals write.
+    pub past_format: bool,
+    /// A page reference to page 0 in letters or roman numerals.
+    pub zero_reference: bool,
+}
+
+impl Doubts {
+    /// The warnings for `story`, on `page` if it is a header or footer.
+    pub(crate) fn warnings(
+        self,
+        story: StoryId,
+        page: Option<u32>,
+    ) -> impl Iterator<Item = LayoutWarning> {
+        [
+            (self.past_format, PAGE_NUMBER_PAST_FORMAT),
+            (self.zero_reference, PAGE_ZERO_REFERENCE),
+        ]
+        .into_iter()
+        .filter(|(given, _)| *given)
+        .map(move |(_, subject)| LayoutWarning {
+            code: FIELD_FORMAT_APPROXIMATED,
+            subject,
+            story,
+            page,
+        })
+    }
+}
+
+impl std::ops::BitOrAssign for Doubts {
+    fn bitor_assign(&mut self, other: Doubts) {
+        self.past_format |= other.past_format;
+        self.zero_reference |= other.zero_reference;
+    }
+}
+
+/// Write each live field's value in place of its result; what is
+/// unmeasured about any.
+pub(crate) fn show(blocks: &mut [Block], context: &Context<'_>) -> Doubts {
+    let mut doubts = Doubts::default();
     for block in blocks {
         match block {
-            Block::Para(para) => past |= show_para(para, context).1,
+            Block::Para(para) => doubts |= show_para(para, context).1,
             Block::Table(table) => {
                 for row in &mut table.rows {
                     for cell in &mut row.cells {
-                        past |= show(&mut cell.blocks, context);
+                        doubts |= show(&mut cell.blocks, context);
                     }
                 }
             }
         }
     }
-    past
+    doubts
 }
 
 /// Rebuilds the paragraph's pieces in one forward pass and gives how many
-/// it moved into the new list, and whether any value is a number past its
-/// format.
-pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, bool) {
-    let mut past = false;
+/// it moved into the new list, and what is unmeasured about any value.
+pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubts) {
+    let mut doubts = Doubts::default();
     if para.fields.is_empty() {
-        return (0, past);
+        return (0, doubts);
     }
     let length = para.pieces.len();
     let mut stored = std::mem::take(&mut para.pieces).into_iter();
@@ -873,8 +926,8 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, bool)
         let result = stored.by_ref().take(end - start);
         // The span's start is where the previous pass laid the field out.
         match context.value(&span.kind, para.node, span.pieces.start) {
-            Some((text, past_format)) => {
-                past |= past_format;
+            Some((text, doubt)) => {
+                doubts |= doubt;
                 result.for_each(drop);
                 let text = span.case.apply(text);
                 pieces.extend(text.chars().map(|ch| span.pen.piece(ch)));
@@ -887,7 +940,7 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, bool)
     pieces.extend(stored);
     para.pieces = pieces;
     shift_marks(para, &shifts);
-    (para.pieces.len(), past)
+    (para.pieces.len(), doubts)
 }
 
 /// Moves the equations, bookmarks and anchors after each replaced result.
@@ -919,17 +972,6 @@ pub(crate) struct LayoutWarning {
     pub subject: &'static str,
     pub story: StoryId,
     pub page: Option<u32>,
-}
-
-impl LayoutWarning {
-    pub(crate) fn past_format(story: StoryId, page: Option<u32>) -> LayoutWarning {
-        LayoutWarning {
-            code: FIELD_FORMAT_APPROXIMATED,
-            subject: PAGE_NUMBER_PAST_FORMAT,
-            story,
-            page,
-        }
-    }
 }
 
 /// Whether a page field of `blocks` writes its number in its section's
@@ -1024,7 +1066,7 @@ mod tests {
             NumberFormat::LowerLetter,
             NumberFormat::UpperLetter,
         ] {
-            assert_eq!(write(format, 0), "", "{format:?}");
+            assert_eq!(write(format, 0), " ", "{format:?}");
         }
         assert_eq!(write(NumberFormat::Arabic, 0), "0");
     }

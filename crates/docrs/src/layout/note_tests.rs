@@ -462,12 +462,12 @@ fn a_note_mark_at_an_extreme_start_stays_short() {
         marks("chicago", "4294967295"),
         format!("One{}", "\u{2021}".repeat(4))
     );
-    assert_eq!(marks("lowerLetter", "-1"), "One");
+    assert_eq!(marks("lowerLetter", "-1"), "One ");
 }
 
 /// Word for Mac's note marks past each format's longest, and its 0.
 #[test]
-fn note_marks_start_over_and_write_0_empty_as_in_word() {
+fn note_marks_start_over_and_write_0_as_in_word() {
     let marks = |format: &str, start: u32| {
         let settings = format!(
             r#"<w:footnotePr><w:numFmt w:val="{format}"/><w:numStart w:val="{start}"/></w:footnotePr>"#
@@ -488,8 +488,12 @@ fn note_marks_start_over_and_write_0_empty_as_in_word() {
     assert_eq!(marks("lowerLetter", 780), ["z".repeat(30), "a".into()]);
     assert_eq!(marks("upperRoman", 3999), ["MMMCMXCIX", "MMMM"]);
     assert_eq!(marks("lowerRoman", 32768), ["i", "ii"]);
-    for (format, next) in [("lowerLetter", "a"), ("lowerRoman", "i"), ("chicago", "*")] {
-        assert_eq!(marks(format, 0), ["", next], "{format}");
+    for (format, zero, next) in [
+        ("lowerLetter", " ", "a"),
+        ("lowerRoman", " ", "i"),
+        ("chicago", "", "*"),
+    ] {
+        assert_eq!(marks(format, 0), [zero, next], "{format}");
     }
 }
 

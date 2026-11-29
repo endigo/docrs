@@ -156,13 +156,12 @@ impl Numbering {
                 let mut value = values[index];
                 // A level with no item yet is not the value 0 Word writes
                 // empty: letters and symbols start at their first.
-                if value < starts_by_level[index]
-                    && matches!(
-                        level.format.as_str(),
-                        "chicago" | "lowerLetter" | "upperLetter"
-                    )
-                {
-                    value = value.max(1);
+                if value < starts_by_level[index] {
+                    match level.format.as_str() {
+                        "chicago" | "lowerLetter" | "upperLetter" => value = value.max(1),
+                        "lowerRoman" | "upperRoman" if value == 0 => continue,
+                        _ => {}
+                    }
                 }
                 out.push_str(&format_number(value, &level.format));
                 continue;
@@ -205,9 +204,13 @@ pub(super) fn writes_format(format: &str) -> bool {
 }
 
 /// Word for Mac starts letters and note symbols over past [`MAX_REPEATS`]
-/// repeats and roman numerals past [`MAX_ROMAN`], and writes their 0 empty.
+/// repeats and roman numerals past [`MAX_ROMAN`]. It writes 0 as a space in
+/// letters and roman numerals, and as nothing in symbols.
 pub(super) fn format_number(value: i64, format: &str) -> String {
     match format {
+        "lowerLetter" | "upperLetter" | "lowerRoman" | "upperRoman" if value == 0 => {
+            " ".to_string()
+        }
         "chicago" => repeated(value, 4, |i| ['*', '\u{2020}', '\u{2021}', '\u{00A7}'][i]),
         "lowerLetter" => repeated(value, 26, letter),
         "upperLetter" => repeated(value, 26, letter).to_uppercase(),
@@ -273,16 +276,11 @@ mod tests {
     }
 
     #[test]
-    fn zero_is_written_empty_but_in_decimal() {
-        for format in [
-            "lowerLetter",
-            "upperLetter",
-            "lowerRoman",
-            "upperRoman",
-            "chicago",
-        ] {
-            assert_eq!(format_number(0, format), "", "{format}");
+    fn zero_is_a_space_in_letters_and_roman_and_nothing_in_symbols() {
+        for format in ["lowerLetter", "upperLetter", "lowerRoman", "upperRoman"] {
+            assert_eq!(format_number(0, format), " ", "{format}");
         }
+        assert_eq!(format_number(0, "chicago"), "");
         assert_eq!(format_number(0, "decimal"), "0");
         assert_eq!(format_number(100_000, "decimal"), "100000");
     }

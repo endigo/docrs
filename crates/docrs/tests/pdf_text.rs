@@ -732,8 +732,12 @@ fn a_list_label_past_its_format_starts_over_as_in_word() {
     let longest = "m".repeat(32) + "dcclxvii";
     assert_eq!(labels("lowerRoman", 32767), [longest, "i".into()]);
     assert_eq!(labels("decimal", 32767), ["32767", "32768"]);
-    for (format, next) in [("lowerLetter", "a"), ("upperRoman", "I"), ("chicago", "*")] {
-        assert_eq!(labels(format, 0), ["", next], "{format}");
+    for (format, zero, next) in [
+        ("lowerLetter", " ", "a"),
+        ("upperRoman", " ", "I"),
+        ("chicago", "", "*"),
+    ] {
+        assert_eq!(labels(format, 0), [zero, next], "{format}");
     }
 }
 
@@ -756,6 +760,10 @@ fn a_letter_list_starting_at_its_second_level_keeps_its_first_letter() {
     );
     let (lines, _) = records(&raw(&item, &numbering, ""), &fonts());
     assert_eq!(lines[0].label.as_ref().unwrap().text, "a.a");
+    // Nor does an unreached roman level take the space Word writes for 0.
+    let roman = numbering.replace("lowerLetter", "lowerRoman");
+    let (lines, _) = records(&raw(&item, &roman, ""), &fonts());
+    assert_eq!(lines[0].label.as_ref().unwrap().text, ".i");
 }
 
 /// Word spreads a justified line that ends in a line break, unless the
