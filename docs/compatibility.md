@@ -68,6 +68,13 @@ links and footnote separators follow measurements of Word for Mac's own PDFs
 metrics for some fonts (Aptos, Times New Roman), so it can paginate
 differently from both.
 
+A font whose `OS/2` claims a Japanese, Chinese or Korean code page takes 1.3
+times its `hhea` ascender plus descender as its line, without the line gap, as
+in Word for Mac: measured with Latin text in 26 families at 11 and 20 pt,
+within 0.25 pt. MS Gothic, Arial Unicode MS and Brush Script MT are among
+them. A font with East Asian glyphs that claims no such code page takes the
+ordinary line; Word was not measured on one.
+
 ### Known gaps
 
 | Construct | In the PDF |
