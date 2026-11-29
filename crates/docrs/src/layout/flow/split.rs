@@ -1,9 +1,10 @@
 //! Rows across pages: each cell continues from its own cut, page after
 //! page, and a nested table splits with the cell holding it.
 
+use super::merge::continues;
 use super::{
-    CellPart, EPSILON, Flow, HANGING_LINE, Headers, Item, ParaOffset, Placed, Point, RowLayout,
-    Sink, TopEdge, closing, notes,
+    CellLine, CellPart, EPSILON, Flow, HANGING_LINE, Headers, Item, ParaOffset, Placed, Point,
+    RowLayout, Sink, TopEdge, closing, notes,
 };
 use super::{RowSlice, Table};
 use crate::Result;
@@ -20,6 +21,8 @@ struct Rest<'a, 'm> {
     end_room: Option<f64>,
     /// The row's bottom margin, which a part needs below its last line.
     below: f64,
+    /// Holds a vertical merge going on below the row.
+    runs_on: bool,
     /// Compatibility mode under 15, or none.
     legacy: bool,
     /// Where the content starts on a later page: below the border drawn at
@@ -38,7 +41,13 @@ struct Rest<'a, 'm> {
 }
 
 impl<'a, 'm> Rest<'a, 'm> {
-    fn new(part: &'a CellPart<'m>, row: &Row, cell: &Cell, legacy: bool) -> Rest<'a, 'm> {
+    fn new(
+        part: &'a CellPart<'m>,
+        row: &Row,
+        cell: &Cell,
+        runs_on: bool,
+        legacy: bool,
+    ) -> Rest<'a, 'm> {
         let offsets = &part.layout.paras;
         let mut paras: Vec<usize> = (0..offsets.len()).collect();
         paras.sort_by(|&a, &b| offsets[a].offset.total_cmp(&offsets[b].offset));
@@ -46,6 +55,7 @@ impl<'a, 'm> Rest<'a, 'm> {
             part,
             end_room: (!part.merged).then(|| part.layout.content + cell.margins[1]),
             below: cell.margins[1],
+            runs_on,
             legacy,
             continued_top: row.border_cut + cell.margins[0],
             start: 0.0,
@@ -142,10 +152,20 @@ impl<'a, 'm> Rest<'a, 'm> {
     /// The bottom of the last line kept above `cut` when this part's top is
     /// `top`; none when no line is kept.
     fn kept_bottom(&self, top: f64, cut: Option<usize>) -> Option<f64> {
+        let line = self.last_kept(cut)?;
+        Some(top - self.start + line.offset + line.height)
+    }
+
+    /// The middle of that line.
+    fn kept_middle(&self, top: f64, cut: Option<usize>) -> Option<f64> {
+        let line = self.last_kept(cut)?;
+        Some(top - self.start + line.offset + line.height / 2.0)
+    }
+
+    fn last_kept(&self, cut: Option<usize>) -> Option<&CellLine> {
         let lines = &self.part.layout.lines;
         let end = cut.unwrap_or(lines.len());
-        let line = lines.get(self.line..end)?.last().filter(|_| !self.done)?;
-        Some(top - self.start + line.offset + line.height)
+        lines.get(self.line..end)?.last().filter(|_| !self.done)
     }
 
     /// Whether a drawn item at `offset` is in this page's part up to `cut`.
@@ -182,13 +202,38 @@ impl<'a, 'm> Rest<'a, 'm> {
     }
 }
 
-fn rests<'a, 'm>(layout: &'a RowLayout<'m>, row: &Row, legacy: bool) -> Vec<Rest<'a, 'm>> {
+fn rests<'a, 'm>(
+    layout: &'a RowLayout<'m>,
+    table: &Table,
+    index: usize,
+    legacy: bool,
+) -> Vec<Rest<'a, 'm>> {
+    let row = &table.rows[index];
     layout
         .cells
         .iter()
         .zip(&row.cells)
-        .map(|(part, cell)| Rest::new(part, row, cell, legacy))
+        .map(|(part, cell)| {
+            let runs_on = part.merged && continues(table, index, cell.column);
+            Rest::new(part, row, cell, runs_on, legacy)
+        })
         .collect()
+}
+
+/// A merge going on below the row keeps a line mostly below every other
+/// cell's. Word for Mac 16.115 moved one such line on (`row-move/q4-6`)
+/// and keeps one where the merge ends in the row (`q7`).
+fn merged_line_below_others(rests: &[Rest<'_, '_>], cuts: &[Option<usize>], first: bool) -> bool {
+    let (merged, others): (Vec<_>, Vec<_>) =
+        rests.iter().zip(cuts).partition(|(rest, _)| rest.runs_on);
+    let lowest = others
+        .iter()
+        .filter_map(|(rest, cut)| rest.kept_bottom(rest.top(first), **cut))
+        .fold(0.0, f64::max);
+    merged.iter().any(|(rest, cut)| {
+        rest.kept_middle(rest.top(first), **cut)
+            .is_some_and(|middle| middle > lowest + EPSILON)
+    })
 }
 
 /// The row's bottom margin, which all its cells share.
@@ -228,11 +273,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         layout: &RowLayout<'m>,
         y: f64,
     ) -> Result<bool> {
-        let row = &table.rows[row];
+        let index = row;
+        let row = &table.rows[index];
         if self.set_height_overflows(row, y) {
             return Ok(false);
         }
-        let rests = rests(layout, row, self.model.page_break_keeps_space);
+        let rests = rests(layout, table, index, self.model.page_break_keeps_space);
         let available = self.bottom - y - row.border_close;
         let cuts = self.cuts_with_notes(layout, &rests, true, (y, available))?;
         Ok(every_cell_lets_split(&rests, &cuts) && cuts.iter().any(Option::is_some))
@@ -255,7 +301,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if !self.at_top && self.set_height_overflows(row, self.y) {
             return Ok(false);
         }
-        let mut rests = rests(layout, row, self.model.page_break_keeps_space);
+        let mut rests = rests(layout, table, row_index, self.model.page_break_keeps_space);
         self.charge(rests.iter().map(|rest| rest.paras.len() as u64).sum())?;
         let mut first = true;
         loop {
@@ -289,8 +335,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let kept = slice_bottom(layout, &rests, &cuts, first);
             self.reserve(&refs, self.y + kept)?;
             // An earlier row's merged line reaches below all this part
-            // keeps, where the page ends.
-            if !last && self.hanging > self.y + kept + EPSILON {
+            // keeps, where the page ends, or this row's merge below the
+            // other cells.
+            if !last
+                && (self.hanging > self.y + kept + EPSILON
+                    || merged_line_below_others(&rests, &cuts, first))
+            {
                 self.doubt_table(table, HANGING_LINE);
             }
             self.hanging = self.hanging.max(self.y + kept);

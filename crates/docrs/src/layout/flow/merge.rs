@@ -149,7 +149,7 @@ pub(super) struct Shared {
     pub below: bool,
 }
 
-fn continues(table: &Table, row: usize, column: usize) -> bool {
+pub(super) fn continues(table: &Table, row: usize, column: usize) -> bool {
     cell_at(table, row + 1, column).is_some_and(|cell| cell.vmerge == 2)
 }
 
