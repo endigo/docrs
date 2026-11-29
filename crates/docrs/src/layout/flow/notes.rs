@@ -48,6 +48,9 @@ struct Laid<'m> {
     table: bool,
     /// A paragraph of it has space before or after.
     spaced: bool,
+    /// A part of it keeps its last paragraph's space after on the page, as
+    /// measured with listed separators.
+    keeps_after: bool,
 }
 
 impl Laid<'_> {
@@ -75,15 +78,25 @@ impl Laid<'_> {
         self.height(0, self.len())
     }
 
-    /// How many lines from `from` fit in `room`, the space after a
-    /// paragraph ending there included.
+    /// Widow control would not break the note before `line`.
+    fn widowed(&self, line: usize) -> bool {
+        self.layout
+            .lines
+            .get(line)
+            .is_some_and(|l| l.widow_cut.is_some())
+    }
+
+    /// How many lines from `from` fit in `room`.
     fn fitting(&self, from: usize, room: f64) -> usize {
         let start = self.start(from);
         let from = from.min(self.len());
         (from..self.len())
             .take_while(|&index| {
                 let line = &self.layout.lines[index];
-                let end = (line.offset + line.height).max(self.end(index + 1));
+                let mut end = line.offset + line.height;
+                if self.keeps_after {
+                    end = end.max(self.end(index + 1));
+                }
                 end - start <= room + EPSILON
             })
             .count()
@@ -95,10 +108,21 @@ impl Laid<'_> {
 struct Separator<'m> {
     layout: CellLayout<'m>,
     spacing: SeparatorSpacing,
+    /// Sets a spacing property itself, zero included.
+    own: bool,
     listed: bool,
 }
 
 impl Separator<'_> {
+    /// Its lines at single spacing, without paragraph spacing.
+    fn single_height(&self) -> f64 {
+        let lines = self.layout.drawn.iter().filter_map(|d| match &d.item {
+            Item::Line(_, line) => Some(line.fit),
+            Item::Row(..) => None,
+        });
+        lines.sum()
+    }
+
     /// Down to the end of its last line's single height, without multiple
     /// spacing's extra.
     fn single_end(&self) -> f64 {
@@ -112,25 +136,26 @@ impl Separator<'_> {
 
     /// How far down its share of the note area it starts. Word draws a
     /// listed separator as its paragraph, spacing after and multiple
-    /// spacing's extra below the rule; an unlisted one with its line's
-    /// single height ending on the notes.
+    /// spacing's extra below the rule. An unlisted one keeps its own
+    /// spacing where the paragraph has it; inherited spacing goes above,
+    /// the line's single height ending on the notes.
     fn down(&self, share: f64) -> f64 {
-        if self.listed {
-            0.0
-        } else {
+        let inherited = self.spacing == SeparatorSpacing::Inherited;
+        if !self.listed && (inherited || share < self.layout.content - EPSILON) {
             share - self.single_end()
+        } else {
+            0.0
         }
     }
 
     /// Whether Word was measured counting and placing it this way as a
-    /// footnote separator: a listed one in mode 15, an unlisted one with
-    /// inherited spacing, a continuation separator only below mode 15.
-    fn measured(&self, legacy: bool, continued: bool) -> bool {
-        match (self.spacing, self.listed) {
-            (SeparatorSpacing::Plain, _) => true,
-            (_, true) => !legacy,
-            (SeparatorSpacing::Inherited, false) => legacy || !continued,
-            (_, false) => false,
+    /// footnote separator: a listed one with spacing in mode 15, an
+    /// unlisted one where it sets no spacing itself, not even to zero.
+    fn measured(&self, legacy: bool) -> bool {
+        if self.listed {
+            self.spacing == SeparatorSpacing::Plain || !legacy
+        } else {
+            !self.own
         }
     }
 
@@ -199,14 +224,23 @@ impl<'m> Notes<'m> {
     }
 
     /// The separator's height, its paragraph spacing included (Word for
-    /// Mac 16.115, corpus and Word checks) except, below mode 15, an
-    /// unlisted one's: the continuation separator's, and the separator's
-    /// while the page's notes fit whole.
+    /// Mac 16.115, corpus and Word checks) except an unlisted one's: the
+    /// continuation separator's inherited spacing; the separator's, below
+    /// mode 15, while the page's notes fit whole; and in mode 15, above a
+    /// note going on, all but its line's single height.
     fn separator_height(&self, continued: bool, going_on: bool) -> f64 {
         let Some(separator) = self.separators[usize::from(continued)].as_ref() else {
             return 0.0;
         };
-        let line_alone = !separator.listed && self.legacy && (continued || !going_on);
+        if !separator.listed && !continued && going_on && !self.legacy {
+            return separator.single_height();
+        }
+        let line_alone = !separator.listed
+            && if continued {
+                separator.spacing == SeparatorSpacing::Inherited
+            } else {
+                self.legacy && !going_on
+            };
         if line_alone {
             separator.layout.lines.iter().map(|l| l.height).sum()
         } else {
@@ -259,11 +293,20 @@ impl Area {
         let (Some((last, earlier)), Some(last_height)) = (refs.split_last(), heights.last()) else {
             return false;
         };
-        let opening = self.opening(notes, refs, true);
-        let room = room - opening - (whole - last_height) - notes.notice;
         let laid = notes.laid(*last);
-        let fit = laid.fitting(0, room);
-        if room <= 0.0 || fit == 0 {
+        let lines = |opening: f64| {
+            let room = room - opening - (whole - last_height) - notes.notice;
+            (room, laid.fitting(0, room))
+        };
+        let mut opening = self.opening(notes, refs, true);
+        let (mut left, mut fit) = lines(opening);
+        // A note that then does not go on keeps the whole notes' separator.
+        let whole_opening = self.opening(notes, refs, false);
+        if fit == laid.len() && opening < whole_opening {
+            opening = whole_opening;
+            (left, fit) = lines(opening);
+        }
+        if left <= 0.0 || fit == 0 {
             return false;
         }
         self.open(opening);
@@ -456,14 +499,17 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             layout,
             table,
             spaced,
+            keeps_after: self.model.notes.footnotes.listed,
         };
         self.notes.laid.insert(note, laid);
         if self.notes.separators[0].is_none() {
             let story = &self.model.notes.footnotes;
             let listed = story.listed;
+            let first = (story.separator_spacing, story.separator_own);
+            let next = (story.continuation_spacing, story.continuation_own);
             self.notes.separators = [
-                Some(self.separator(&story.separator, story.separator_spacing, listed)?),
-                Some(self.separator(&story.continuation, story.continuation_spacing, listed)?),
+                Some(self.separator(&story.separator, first, listed)?),
+                Some(self.separator(&story.continuation, next, listed)?),
             ];
             self.notes.notice = self.stack(&story.notice)?.content;
         }
@@ -473,13 +519,14 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     fn separator(
         &mut self,
         blocks: &'m [Block],
-        spacing: SeparatorSpacing,
+        (spacing, own): (SeparatorSpacing, bool),
         listed: bool,
     ) -> Result<Separator<'m>> {
         let layout = self.stack(blocks)?;
         Ok(Separator {
             layout,
             spacing,
+            own,
             listed,
         })
     }
@@ -540,9 +587,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     ) -> Result<bool> {
         let refs = self.refs(para, line);
         let top = line_bottom - line.fit;
-        // Under a note going on from the page before, Word keeps every
-        // line's space after above the notes, cited or not.
-        let bottom = if area.continued {
+        let bottom = if area.continued && self.carried_spacing_measured() {
             citing_bottom(para, line, top)
         } else {
             note_bottom(&refs, para, line, top)
@@ -554,7 +599,27 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     pub(super) fn reserve_line(&mut self, para: &Para, line: &Line, top: f64) -> Result<()> {
         let refs = self.refs(para, line);
         let bottom = note_bottom(&refs, para, line, top);
+        self.check_carried_spacing(para, line, top, bottom);
         self.reserve(&refs, bottom)
+    }
+
+    /// Under a note going on from the page before, Word keeps every line's
+    /// space after above the notes, cited or not: measured in mode 15 only.
+    fn carried_spacing_measured(&self) -> bool {
+        !self.notes.legacy
+    }
+
+    /// Elsewhere a line keeps it only when it cites a footnote. Report a
+    /// placed line that keeping it would have moved.
+    fn check_carried_spacing(&mut self, para: &Para, line: &Line, top: f64, bottom: f64) {
+        let area = &self.notes.area;
+        if !area.continued || self.carried_spacing_measured() {
+            return;
+        }
+        let edge = self.notes.page_bottom - area.height + EPSILON;
+        if bottom <= edge && citing_bottom(para, line, top) > edge {
+            self.doubt(StoryId::Footnotes, "space after above a note going on");
+        }
     }
 
     pub(super) fn refs(&self, para: &Para, line: &Line) -> Vec<NoteId> {
@@ -708,6 +773,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let separator = self.notes.separators[slot].take();
         if let Some(separator) = &separator {
             self.check_separator(separator, slot);
+            self.check_split(&laid, separator, slot);
         }
         // Room for a continuation notice was measured in mode 15.
         if self.notes.legacy && self.notes.notice > 0.0 && self.notes.area.going_on().is_some() {
@@ -730,12 +796,55 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     fn check_separator(&mut self, separator: &Separator<'m>, slot: usize) {
-        if !separator.measured(self.notes.legacy, slot == 1) {
+        // Counted in full for notes fitting whole before one went on.
+        let area = &self.notes.area;
+        let overcounted = slot == 0
+            && !separator.listed
+            && !self.notes.legacy
+            && area.going_on().is_some()
+            && area.separator > separator.single_height() + EPSILON;
+        if overcounted || !separator.measured(self.notes.legacy) {
             self.doubt(StoryId::Footnotes, "a note separator's spacing");
         }
         // Below mode 15 the continuation rule was measured without indents.
         if slot == 1 && separator.indented_full_rule() {
             self.doubt(StoryId::Footnotes, "an indented continuation separator");
+        }
+    }
+
+    /// What else Word was not measured on where an unlisted separator's
+    /// note goes on.
+    fn check_split(
+        &mut self,
+        laid: &HashMap<NoteId, Laid<'m>>,
+        separator: &Separator<'m>,
+        slot: usize,
+    ) {
+        let area = &self.notes.area;
+        let Some(rest) = area.carry.first().filter(|_| !separator.listed) else {
+            return;
+        };
+        let note = &laid[&rest.note];
+        if !self.notes.legacy {
+            if note.widowed(rest.from) {
+                self.doubt(StoryId::Footnotes, "widow control in a split note");
+            }
+            return;
+        }
+        // Below mode 15 one file has room for more of the note than the
+        // separator's full height leaves, and another, whose next lines
+        // widow control keeps together, does not. Report a page where the
+        // line's height alone would take more of the note.
+        let gain = area.separator - separator.single_height();
+        let Some(full) = area.full_at.filter(|_| slot == 0 && gain > EPSILON) else {
+            return;
+        };
+        let room = self.notes.page_bottom - area.height - full + gain;
+        let next = (rest.from + 1..note.len())
+            .find(|&line| !note.widowed(line))
+            .unwrap_or(note.len());
+        if note.height(rest.from, next) <= room + EPSILON {
+            self.doubt(StoryId::Footnotes, "a note separator's spacing");
         }
     }
 
@@ -807,7 +916,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.place_blocks(&story.separator)?;
         self.check_endnote_separator(story);
         if !story.continuation.is_empty() {
-            let spacing = story.continuation_spacing;
+            let spacing = (story.continuation_spacing, story.continuation_own);
             let separator = self.separator(&story.continuation, spacing, story.listed)?;
             self.notes.endnote_continuation = Some(separator);
         }
@@ -828,20 +937,24 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     /// Word was measured on a listed separator's spacing in mode 15.
     fn check_endnote_separator(&mut self, story: &NoteStory) {
         let plain = story.separator_spacing == SeparatorSpacing::Plain;
-        if !plain && (!story.listed || self.notes.legacy) {
+        let unlisted_own = story.separator_own && !story.listed;
+        if unlisted_own || !plain && (!story.listed || self.notes.legacy) {
             self.doubt(StoryId::Endnotes, "a note separator's spacing");
         }
     }
 
-    /// Atop a further page of endnotes, their continuation separator; the
-    /// page keeps its lines, moved down by it (Word for Mac 16.115, listed
-    /// in mode 15).
+    /// Atop a further page of endnotes, their listed continuation separator;
+    /// the page keeps its lines, moved down by it (Word for Mac 16.115, mode
+    /// 15). An unlisted one is not measured and is not drawn.
     pub(super) fn continue_endnotes(&mut self) -> Result<()> {
         let Some(separator) = self.notes.endnote_continuation.take() else {
             return Ok(());
         };
         if !separator.listed || self.notes.legacy {
             self.doubt(StoryId::Endnotes, "an endnote continuation separator");
+        }
+        if !separator.listed {
+            return Ok(());
         }
         if separator.indented_full_rule() {
             self.doubt(StoryId::Endnotes, "an indented continuation separator");

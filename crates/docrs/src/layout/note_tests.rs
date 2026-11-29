@@ -823,12 +823,11 @@ fn below_mode_15_a_separator_s_spacing_counts_only_above_a_note_going_on() {
         close(note, 168.5) && close(separator, 155.85),
         "{separator} {note}"
     );
-    // Above a note going on, they count in either mode: below a listed
-    // separator's line, above an unlisted one's.
-    for (settings, gap) in [("", 12.65), (mode_15, 24.65)] {
+    // Above a note going on, they count in either mode.
+    for settings in ["", mode_15] {
         let (page, separator, note) = tops(settings, 20);
         assert_eq!(page, 1);
-        assert!(close(note - separator, gap), "{separator} {note}");
+        assert!(close(note - separator, 24.65), "{separator} {note}");
     }
 }
 

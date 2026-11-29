@@ -972,21 +972,44 @@ fn spaced_by_default(
     )
 }
 
-/// An unlisted continuation separator's inherited spacing is unmeasured in
-/// mode 15; a note that fits its page draws none.
+/// `long_normal`, its probes and `v15_foot` unlisted: in mode 15, unlisted
+/// separators with inherited spacing are measured; above a note going on,
+/// none of the separator's spacing takes room.
 #[test]
-fn an_unlisted_continuation_separator_with_spacing_warns_only_when_drawn() {
-    let doubted = |listed, count| {
-        doubts(&spaced_by_default(
-            (15, listed, 160),
-            &cites("footnote", &[1]),
-            &(separators("footnote") + &lined("footnote", 1, count)),
-            "",
-        ))
+fn an_unlisted_separator_s_spacing_takes_no_room_above_a_note_going_on() {
+    let tight = |kind: &str, content: &str| {
+        format!(r#"<w:p><w:pPr><w:spacing w:after="0"/></w:pPr>{content}</w:p>"#)
+            .replace("{kind}", kind)
     };
-    assert_eq!(doubted(false, 60), ["a note separator's spacing"]);
-    assert!(doubted(false, 2).is_empty());
-    assert!(doubted(true, 60).is_empty());
+    let cite = |id: u32| superscript(&format!(r#"<w:footnoteReference w:id="{id}"/>"#));
+    let note = |id: u32, count: usize| {
+        let lines: String = (0..count)
+            .map(|n| tight("footnote", &text(&format!("footnote {id} line {n}"))))
+            .collect();
+        format!(r#"<w:footnote w:id="{id}">{lines}</w:footnote>"#)
+    };
+    let drawn = |after: u32, body: &str, notes: &str| {
+        let document = spaced_by_default(
+            (15, false, after),
+            body,
+            &(separators("footnote") + notes),
+            "",
+        );
+        let first = Drawn::of(&document).baselines(0, "footnote").len();
+        (first, doubts(&document))
+    };
+    let body = tight("footnote", &(text("cites") + &cite(1)));
+    let (plain, warnings) = drawn(0, &body, &note(1, 70));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let (spaced, warnings) = drawn(1200, &body, &note(1, 70));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(spaced, plain);
+
+    // After a note that fits whole, the separator was counted in full.
+    let body = tight("footnote", &(text("first") + &cite(1)))
+        + &tight("footnote", &(text("second") + &cite(2)));
+    let (_, warnings) = drawn(240, &body, &(note(1, 1) + &note(2, 70)));
+    assert_eq!(warnings, ["a note separator's spacing"]);
 }
 
 #[test]
@@ -1038,4 +1061,110 @@ fn unmeasured_endnotes_going_on_warn() {
         endnotes(true, &(lined("endnote", 1, 2) + second), &[1, 2]),
         ["an endnote continuation separator"]
     );
+}
+
+/// A body line keeping its space after above a note going on was measured
+/// in mode 15. Below it stays as before, and is reported where keeping the
+/// space would have moved it.
+#[test]
+fn space_after_above_a_note_going_on_is_kept_only_where_measured() {
+    let spaced =
+        r#"<w:p><w:pPr><w:spacing w:after="720"/></w:pPr><w:r><w:t>after</w:t></w:r></w:p>"#;
+    let drawn = |mode, listed| {
+        let document = spaced_by_default(
+            (mode, listed, 0),
+            &(cites("footnote", &[1]) + &spaced.repeat(30)),
+            &(separators("footnote") + &lined("footnote", 1, 70)),
+            "",
+        );
+        let under_note = Drawn::of(&document).baselines(1, "after").len();
+        (under_note, doubts(&document))
+    };
+    for listed in [true, false] {
+        let (kept, warnings) = drawn(15, listed);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let (lines, warnings) = drawn(14, listed);
+        assert_eq!(lines, kept + 1, "listed {listed}");
+        assert_eq!(warnings, ["space after above a note going on"]);
+    }
+}
+
+/// Note splits apply no widow control: report one it would have moved, and
+/// below mode 15 a page the separator's line alone would take more of.
+#[test]
+fn an_unlisted_note_split_that_was_not_measured_warns() {
+    let words = "word ".repeat(30);
+    let note = |count: usize| {
+        let paragraph = para(&text(&words));
+        format!(
+            r#"<w:footnote w:id="1">{}</w:footnote>"#,
+            paragraph.repeat(count)
+        )
+    };
+    let split = |mode, filler: usize| {
+        doubts(&spaced_by_default(
+            (mode, false, 0),
+            &(paragraphs("body", filler) + &cites("footnote", &[1])),
+            &(separators("footnote") + &note(40)),
+            "",
+        ))
+    };
+    // Two-line paragraphs: one of two neighbouring page heights splits one.
+    let widowed = ["widow control in a split note"];
+    assert!((0..2).any(|filler| split(15, filler) == widowed));
+
+    // Below mode 15, a separator spaced more than a line leaves room the
+    // line's height alone would fill with another note line.
+    let tight = r#"<w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r><w:t>line</w:t></w:r></w:p>"#;
+    let long = |after| {
+        doubts(&spaced_by_default(
+            (14, false, after),
+            &cites("footnote", &[1]),
+            &(separators("footnote")
+                + &format!(r#"<w:footnote w:id="1">{}</w:footnote>"#, tight.repeat(70))),
+            "",
+        ))
+    };
+    assert!(long(0).is_empty());
+    assert_eq!(long(280), ["a note separator's spacing"]);
+}
+
+/// No unlisted separator setting its own spacing was measured, not even to
+/// zero over spaced defaults.
+#[test]
+fn an_unlisted_separator_s_own_spacing_warns_even_at_zero() {
+    let zero = r#"<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    let doubted = |kind: &str, listed, count| {
+        let notes = ruled(kind, zero, "") + &lined(kind, 1, count);
+        let (footnotes, endnotes) = if kind == "footnote" {
+            (notes.as_str(), "")
+        } else {
+            ("", notes.as_str())
+        };
+        doubts(&spaced_by_default(
+            (15, listed, 160),
+            &cites(kind, &[1]),
+            footnotes,
+            endnotes,
+        ))
+    };
+    for kind in ["footnote", "endnote"] {
+        assert_eq!(doubted(kind, false, 2), ["a note separator's spacing"]);
+        assert!(doubted(kind, true, 2).is_empty());
+    }
+    // The continuation separator's, on a page that draws it.
+    let continuation = separators("footnote").replace(
+        "<w:p><w:r><w:continuationSeparator/>",
+        &format!("<w:p><w:pPr>{zero}</w:pPr><w:r><w:continuationSeparator/>"),
+    );
+    let long = |count| {
+        doubts(&spaced_by_default(
+            (15, false, 0),
+            &cites("footnote", &[1]),
+            &(continuation.clone() + &lined("footnote", 1, count)),
+            "",
+        ))
+    };
+    assert!(long(2).is_empty());
+    assert_eq!(long(70), ["a note separator's spacing"]);
 }

@@ -218,6 +218,10 @@ pub struct NoteStory {
     pub notice: Vec<Block>,
     pub separator_spacing: SeparatorSpacing,
     pub continuation_spacing: SeparatorSpacing,
+    /// The paragraph sets a spacing property itself, zero and single
+    /// included.
+    pub separator_own: bool,
+    pub continuation_own: bool,
     /// The settings list the separators (`w:footnotePr`'s `w:footnote`), as
     /// Word's own files do; Word places listed and unlisted ones apart.
     pub listed: bool,
@@ -450,9 +454,9 @@ impl Builder<'_> {
             story.separator = self.note_blocks(tree, part.separator);
             story.continuation = self.note_blocks(tree, part.continuation);
             story.notice = self.note_blocks(tree, part.notice);
-            story.separator_spacing =
+            (story.separator_spacing, story.separator_own) =
                 self.separator_spacing(tree, part.separator, &story.separator);
-            story.continuation_spacing =
+            (story.continuation_spacing, story.continuation_own) =
                 self.separator_spacing(tree, part.continuation, &story.continuation);
             if kind == NoteKind::Endnote {
                 ignore_space_before(&mut story.separator);
@@ -494,7 +498,7 @@ impl Builder<'_> {
         tree: &XmlTree,
         note: Option<NodeId>,
         blocks: &[Block],
-    ) -> SeparatorSpacing {
+    ) -> (SeparatorSpacing, bool) {
         let paragraphs = note
             .into_iter()
             .flat_map(|note| w_children(tree, note, "p"));
@@ -502,7 +506,7 @@ impl Builder<'_> {
             Block::Para(para) => Some(para),
             Block::Table(_) => None,
         });
-        let (mut direct, mut inherited) = (false, false);
+        let (mut direct, mut inherited, mut any_own) = (false, false, false);
         for (p, para) in paragraphs.zip(laid) {
             let ppr = w_child(tree, p, "pPr");
             let own = read_ppr(tree, ppr, &self.fmt.theme.palette);
@@ -517,17 +521,19 @@ impl Builder<'_> {
                 ),
                 (para.line != LineSpacing::Multiple(1.0), own.line.is_some()),
             ];
+            any_own |= set.iter().any(|(_, own)| *own);
             for (_, own) in set.into_iter().filter(|(shown, _)| *shown) {
                 direct |= own;
                 inherited |= !own;
             }
         }
-        match (direct, inherited) {
+        let spacing = match (direct, inherited) {
             (false, false) => SeparatorSpacing::Plain,
             (true, false) => SeparatorSpacing::Direct,
             (false, true) => SeparatorSpacing::Inherited,
             (true, true) => SeparatorSpacing::Mixed,
-        }
+        };
+        (spacing, any_own)
     }
 }
 
