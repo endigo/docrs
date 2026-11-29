@@ -424,6 +424,68 @@ fn a_merged_cell_keeps_its_fill_across_a_page_and_no_line_inside() {
     }
 }
 
+/// `before` one-line rows, then five whose first cell is merged, holding
+/// `lines` lines aligned `valign`.
+fn aligned_merge(before: usize, valign: &str, lines: usize) -> Document {
+    let one = |text: &str| row("", &[cell("", &para(text)), cell("", &para(text))]);
+    let content: String = (0..lines).map(|n| para(&format!("merged {n}"))).collect();
+    let restart = format!(r#"<w:vMerge w:val="restart"/><w:vAlign w:val="{valign}"/>"#);
+    let rows: Vec<String> = (0..before)
+        .map(|_| one("before"))
+        .chain([row("", &[cell(&restart, &content), cell("", &para("row"))])])
+        .chain((0..4).map(|_| {
+            row(
+                "",
+                &[cell("<w:vMerge/>", &para("")), cell("", &para("row"))],
+            )
+        }))
+        .collect();
+    document(&table("", 2, &rows))
+}
+
+#[test]
+fn an_aligned_merge_across_a_page_is_refused_as_not_drawn() {
+    let render_with = |document: &Document, strict| {
+        let mut options = PdfOptions::default();
+        options.fonts = fonts();
+        options.strict = strict;
+        render(document, &options).map(|(_, report)| report.pages.unwrap())
+    };
+    // The page break moves down the merged rows as rows are added before it.
+    let crossing = (30..60)
+        .find(|&before| {
+            let records = row_records(&aligned_merge(before, "top", 1));
+            records[before].page == 1 && records[before + 4].page == 2
+        })
+        .unwrap();
+    for valign in ["center", "bottom"] {
+        let document = aligned_merge(crossing, valign, 1);
+        for strict in [false, true] {
+            let err = render_with(&document, strict).unwrap_err();
+            assert_eq!(err.reason(), "pdf_not_yet_drawn", "{valign}: {err}");
+            assert!(err.message().contains("merged cell across pages"), "{err}");
+        }
+        assert_eq!(render_with(&aligned_merge(0, valign, 1), true).unwrap(), 1);
+        // Content filling its box sits the same however it is aligned.
+        assert_eq!(
+            render_with(&aligned_merge(crossing, valign, 8), true).unwrap(),
+            2
+        );
+    }
+    assert_eq!(
+        render_with(&aligned_merge(crossing, "top", 1), true).unwrap(),
+        2
+    );
+    // A merge that moves to the next page whole is aligned there.
+    let moved = (30..60)
+        .find(|&before| row_records(&aligned_merge(before, "top", 1))[before].page == 2)
+        .unwrap();
+    assert_eq!(
+        render_with(&aligned_merge(moved, "bottom", 1), true).unwrap(),
+        2
+    );
+}
+
 #[test]
 fn a_row_cut_by_the_page_shows_the_tables_bottom_and_top_at_the_seam() {
     let lines: String = (0..70).map(|n| para(&format!("line {n}"))).collect();
