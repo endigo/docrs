@@ -705,6 +705,8 @@ fn a_page_number_past_its_letters_or_numerals_warns_wherever_it_shows() {
         let warnings = doc.settle().unwrap().warnings;
         warnings
             .iter()
+            // A start past 780 is warned of itself, whatever the format.
+            .filter(|w| w.subject != "page number start")
             .map(|w| (w.subject, w.story))
             .collect::<Vec<_>>()
     };
@@ -812,4 +814,24 @@ fn a_split_row_waits_for_a_page_with_room_for_its_line() {
     assert_eq!(at("A 54").0, 1);
     assert_eq!(at("B 55").0, 2);
     assert_eq!(at("Tall"), (3, 72.0));
+}
+
+/// `w10-continuous` (Word for Mac 16.115): the page the section starts on
+/// keeps its number, and the next one counts from the start as if it had.
+#[test]
+fn a_continuous_section_restarts_numbering_from_the_next_page() {
+    let first = break_para(&sect(&["footer:default:f1"], ""));
+    let restart = r#"<w:type w:val="continuous"/><w:pgNumType w:start="5"/>"#;
+    let doc = Doc {
+        body: body(first + &lines(2 * LINES_PER_PAGE), sect(&[], restart)),
+        stories: vec![("f1", para(&field("PAGE", "1")))],
+        even_and_odd: false,
+    };
+    let shown: Vec<String> = doc
+        .lines()
+        .into_iter()
+        .filter(|(_, story, ..)| story.starts_with("footer"))
+        .map(|(.., text)| text)
+        .collect();
+    assert_eq!(shown, ["1", "6", "7"]);
 }

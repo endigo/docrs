@@ -223,8 +223,8 @@ let (pdf, report) = render(&document, &options)?;
   computed from the PDF's own pages.
 * Several sections, each with its own paper, headers and footers.
 * `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS` and `DOCPROPERTY` fields, as
-  Word for Mac exports them: headers show the document's current properties,
-  and the body keeps the saved results (`KEYWORDS` excepted). A body field
+  Word for Mac exports them: headers and footers show the document's current
+  properties, and the body and footnotes keep the saved results. A field there
   marked dirty, in a document that updates fields on open, or with an empty
   saved result shows the current property with a warning, which `strict`
   refuses (unmeasured in Word).

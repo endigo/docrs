@@ -11,7 +11,7 @@ mod text;
 
 use std::path::PathBuf;
 
-use docrs::layout::{FontSet, FontSetBuilder};
+use docrs::layout::{FontKind, FontSet, FontSetBuilder};
 use docrs::pdf::{PdfOptions, PdfReport, preflight, render, used_fonts};
 use docrs::{Document, Limits};
 use reader::{Pdf, Value};
@@ -46,6 +46,7 @@ struct Parts {
     /// `(relationship id, kind, content)` of each header and footer.
     stories: Vec<(&'static str, &'static str, String)>,
     footnote: Option<String>,
+    endnote: Option<String>,
     /// `dc:` and `cp:` elements of the core properties.
     core: String,
     /// `(name, value)` custom text properties.
@@ -85,6 +86,12 @@ fn document(body: &str, parts: &Parts) -> Document {
             r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:id="1">{note}</w:footnote>"#
         );
         part("footnotes", "footnotes", "w:footnotes", &content);
+    }
+    if let Some(note) = &parts.endnote {
+        let content = format!(
+            r#"<w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote><w:endnote w:id="1">{note}</w:endnote>"#
+        );
+        part("endnotes", "endnotes", "w:endnotes", &content);
     }
     if let Some(numbering) = &parts.numbering {
         part("numbering", "numbering", "w:numbering", numbering);
@@ -268,10 +275,13 @@ fn a_page_number_past_its_numerals_is_arabic_and_refused_under_strict() {
     assert!(drawn.contains("4000"), "{drawn}");
     assert_eq!(
         warnings,
-        [(
-            "pdf_field_format_approximated",
-            "page number past its format"
-        )]
+        [
+            ("pdf_field_format_approximated", "page number start"),
+            (
+                "pdf_field_format_approximated",
+                "page number past its format"
+            ),
+        ]
     );
     assert!(refused_under_strict(&document));
 }
@@ -292,6 +302,96 @@ fn a_page_reference_to_page_zero_in_numerals_is_refused_under_strict() {
         [("pdf_field_format_approximated", "page reference to page 0")]
     );
     assert!(refused_under_strict(&document));
+}
+
+#[test]
+fn a_computed_field_with_charformat_is_refused_under_strict() {
+    let document = with_properties("DOCPROPERTY Amount \\* CHARFORMAT");
+    let (drawn, warnings) = rendered(&document);
+    assert_eq!(drawn, "1234.5");
+    assert_eq!(
+        warnings,
+        [("pdf_field_format_approximated", "field CHARFORMAT")]
+    );
+    assert!(refused_under_strict(&document));
+}
+
+#[test]
+fn a_picture_beside_text_under_balanced_byte_widths_is_warned_of() {
+    let picture = r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="127000" cy="127000"/><wp:docPr id="1" name="p"/></wp:inline></w:drawing></w:r>"#;
+    let noted = |compat: &str| {
+        let parts = Parts {
+            settings: Some(format!("<w:compat>{compat}</w:compat>")),
+            ..Parts::default()
+        };
+        let body = paragraph(&(picture.to_string() + &run("sits"))) + &section(6000, 8000, "");
+        let report = preflight(&document(&body, &parts)).unwrap();
+        report
+            .warnings
+            .iter()
+            .any(|w| w.subject == "spacing beside a picture under balanced byte widths")
+    };
+    assert!(noted("<w:balanceSingleByteDoubleByteWidth/>"));
+    assert!(!noted("<w:useFELayout/>"));
+}
+
+#[test]
+fn a_start_out_of_range_is_refused_under_strict() {
+    let listed = |start: &str| {
+        let numbering = format!(
+            r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="{start}"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#
+        );
+        let item = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p>"#;
+        let parts = Parts {
+            numbering: Some(numbering),
+            ..Parts::default()
+        };
+        document(&(item.to_string() + &section(6000, 8000, "")), &parts)
+    };
+    let numbered = |start: &str| {
+        let start = format!(r#"<w:pgNumType w:start="{start}"/>"#);
+        let body = paragraph(&run("a")) + &section(6000, 8000, &start);
+        document(&body, &Parts::default())
+    };
+    let warned = |document: &Document| rendered(document).1;
+    for start in ["-5", "4294967295", "99999999999999999999999"] {
+        assert_eq!(
+            warned(&listed(start)),
+            [("pdf_field_format_approximated", "list number start")],
+            "{start}"
+        );
+    }
+    for start in ["-1", "781", "9223372036854775807"] {
+        assert_eq!(
+            warned(&numbered(start)),
+            [("pdf_field_format_approximated", "page number start")],
+            "{start}"
+        );
+    }
+    assert!(refused_under_strict(&numbered("781")));
+    assert_eq!(warned(&listed("2147483647")), []);
+    assert_eq!(warned(&numbered("780")), []);
+}
+
+#[test]
+fn an_empty_paragraph_measured_by_a_fallback_is_reported() {
+    let mark = r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/></w:rPr></w:pPr></w:p>"#;
+    let body = paragraph(&run("text")) + mark + &section(6000, 8000, "");
+    let document = document(&body, &Parts::default());
+    let mut options = PdfOptions::default();
+    options.fonts = fonts_with(|builder| {
+        builder.fallback(FontKind::Serif, "Inter");
+    });
+    let (_, report) = render(&document, &options).unwrap();
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert_eq!(report.warnings[0].code, "pdf_font_substituted");
+    assert!(
+        report.warnings[0]
+            .message
+            .contains("Calibri Regular (drawn in Inter")
+    );
+    options.strict = true;
+    assert!(render(&document, &options).is_err());
 }
 
 /// A page field with no saved result: only painting finds what it draws.
@@ -421,7 +521,7 @@ const PROPERTY_FIELDS: [&str; 5] = [
 ];
 
 #[test]
-fn header_and_note_property_fields_show_the_current_properties() {
+fn header_property_fields_show_the_current_properties_and_footnotes_the_saved() {
     let header = in_header(&PROPERTY_FIELDS.map(field).concat(), named_properties());
     assert_eq!(pages(&header), ["PlanJoROOFa, bAcme"]);
     let note =
@@ -430,8 +530,9 @@ fn header_and_note_property_fields_show_the_current_properties() {
         footnote: Some(paragraph(&field("DOCPROPERTY &quot;Client&quot;"))),
         ..named_properties()
     };
-    let drawn = pages(&document(&note, &parts)).concat();
-    assert!(drawn.ends_with("Acme"), "{drawn}");
+    let (drawn, warnings) = rendered(&document(&note, &parts));
+    assert!(drawn.ends_with("saved"), "{drawn}");
+    assert_eq!(warnings, []);
 }
 
 #[test]
@@ -472,10 +573,12 @@ fn body_property_fields_keep_their_saved_results() {
     let text: String = drawn[0].iter().map(|g| g.text.as_str()).collect();
     assert_eq!(text, "saved".repeat(5));
     assert_eq!(strict(&saved).1.warnings, []);
-    // `KEYWORDS`, and a field with no saved result, are unmeasured.
-    let current = field("KEYWORDS") + &complex_field("TITLE", None);
-    let body = paragraph(&current) + &section(12000, 8000, "");
-    assert_eq!(pages(&document(&body, &named_properties())), ["a, bPlan"]);
+    // `KEYWORDS` keeps its result too, and with none a field shows nothing.
+    let rest = run("[") + &field("KEYWORDS") + &complex_field("TITLE", None) + &run("]");
+    let body = paragraph(&rest) + &section(12000, 8000, "");
+    let (drawn, warnings) = rendered(&document(&body, &named_properties()));
+    assert_eq!(drawn, "[saved]");
+    assert_eq!(warnings, []);
 }
 
 /// Each preflight warning's count, and whether it is of an unmeasured field.
@@ -808,7 +911,6 @@ fn a_property_field_takes_its_case_switches() {
         ("DOCPROPERTY Shout \\* FirstCap", "JOHN SMITH"),
         ("DOCPROPERTY Maker \\* Caps", "ACME Co"),
         ("TITLE \\* MERGEFORMAT", "annual plan report"),
-        ("DOCPROPERTY Amount \\* CHARFORMAT", "1234.5"),
     ] {
         let document = with_properties(instruction);
         assert_eq!(pages(&document), [drawn], "{instruction}");
@@ -882,11 +984,14 @@ fn used_fonts_lists_every_face_a_pdf_asks_for() {
     let body = [
         paragraph(&complex(&latin("Inter"), "KEYWORDS", "")),
         // The saved result is ASCII; the property takes the other font slot.
-        paragraph(&complex(
-            accented,
-            "KEYWORDS",
-            &in_fonts(accented, "<w:t>saved</w:t>"),
-        )),
+        paragraph(
+            &complex(
+                accented,
+                "KEYWORDS",
+                &in_fonts(accented, "<w:t>saved</w:t>"),
+            )
+            .replace(r#""begin""#, r#""begin" w:dirty="1""#),
+        ),
         section(
             6000,
             8000,
@@ -1084,10 +1189,12 @@ fn repeated_property(bytes: usize, references: usize) -> Document {
         custom: vec![("Big", "a".repeat(bytes).leak())],
         ..Parts::default()
     };
-    let body =
-        paragraph(r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#) + &section(12000, 15000, "");
+    // A page tall enough that a 4 KB header stays above its middle.
+    let reference = r#"<w:headerReference w:type="default" r:id="head"/>"#;
+    let body = paragraph("") + &section(12000, 31000, reference);
+    let header = paragraph(&field("DOCPROPERTY Big").repeat(references));
     let parts = Parts {
-        footnote: Some(paragraph(&field("DOCPROPERTY Big").repeat(references))),
+        stories: vec![("head", "header", header)],
         ..parts
     };
     document(&body, &parts)
@@ -1117,4 +1224,59 @@ fn a_property_longer_than_4096_bytes_keeps_its_saved_result() {
     assert!(text.ends_with("saved"), "{text}");
     let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, ["pdf_field_cached"]);
+}
+
+/// Word was not measured on an endnote's property field, nor on one inside
+/// another field's result.
+#[test]
+fn an_endnote_s_or_a_nested_property_field_is_warned_of() {
+    let note =
+        paragraph(r#"<w:r><w:endnoteReference w:id="1"/></w:r>"#) + &section(12000, 8000, "");
+    let parts = Parts {
+        endnote: Some(paragraph(&field("DOCPROPERTY Client"))),
+        ..named_properties()
+    };
+    assert_eq!(preflighted(&document(&note, &parts)), [(1, true)]);
+    let inner = field("DOCPROPERTY Client");
+    let mark = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+    let outer = format!(
+        r#"{}<w:r><w:instrText> HYPERLINK "https://example.com" </w:instrText></w:r>{}{inner}{}"#,
+        mark("begin"),
+        mark("separate"),
+        mark("end")
+    );
+    let body = paragraph(&outer) + &section(12000, 8000, "");
+    assert_eq!(
+        preflighted(&document(&body, &named_properties())),
+        [(1, true)]
+    );
+}
+
+/// Word was not measured on a title page or a vertical alignment of a
+/// section starting on a page another opened.
+#[test]
+fn a_title_page_or_alignment_starting_mid_page_is_warned_of() {
+    let warned = |extra: &str| {
+        let body = paragraph(&run("one"))
+            + &ending(&section(6000, 8000, ""))
+            + &paragraph(&run("two"))
+            + &section(
+                6000,
+                8000,
+                &format!(r#"<w:type w:val="continuous"/>{extra}"#),
+            );
+        let parts = Parts {
+            stories: vec![("first", "header", paragraph(&run("title")))],
+            ..Parts::default()
+        };
+        let (_, warnings) = rendered(&document(&body, &parts));
+        warnings
+            .iter()
+            .any(|w| w.1 == "title page or vertical alignment of a section starting mid-page")
+    };
+    let first = r#"<w:headerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" w:type="first" r:id="first"/>"#;
+    assert!(warned(r#"<w:vAlign w:val="center"/>"#));
+    assert!(warned(&format!("{first}<w:titlePg/>")));
+    assert!(!warned(first));
+    assert!(!warned("<w:titlePg/>"));
 }

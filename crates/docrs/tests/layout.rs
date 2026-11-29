@@ -377,25 +377,77 @@ fn table_rows_add_their_borders_and_cells_drop_contextual_space_after() {
     let arial = 2355.0 / 2048.0 * 11.0;
     // A 1.5-point inside border adds 1.5 points to every row.
     assert!((row_pitch(&styles, "Lined", "Normal") - (arial + 1.5)).abs() < 0.01);
-    // 2 points before and after; contextual spacing drops the after.
+    // 2 points before and after; between cells of one style contextual
+    // spacing leaves one of them.
     assert!((row_pitch(&styles, "TableNormal", "Spaced") - (arial + 4.0)).abs() < 0.01);
     assert!((row_pitch(&styles, "TableNormal", "Context") - (arial + 2.0)).abs() < 0.01);
 }
 
+/// `p1-cell-mark-contextual` and `p5-corpus-code-cell` (Word for Mac
+/// 16.115): rows of small text under 11 pt marks are as tall as the text,
+/// and a lone contextual paragraph in a cell keeps both its spacings.
 #[test]
-fn a_cells_last_line_is_as_tall_as_its_paragraph_mark() {
-    let small = "<w:p><w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:t>code</w:t></w:r></w:p>";
-    let cell = format!("<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>{small}</w:tc>");
-    let body = format!(
-        "<w:tbl><w:tblPr><w:tblW w:w=\"4000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr>{cell}</w:tr></w:tbl>{small}{}",
-        para("after", "")
-    );
-    let placed = estimate(&body, "").placed;
-    let arial = |size: f64| 2355.0 / 2048.0 * size;
-    let y = |index: usize| placed[index].y;
-    // The cell's paragraph, its row end, then two body paragraphs.
-    assert!((y(2) - y(0) - arial(11.0)).abs() < 0.01, "{placed:?}");
-    assert!((y(3) - y(2) - arial(8.0)).abs() < 0.01, "{placed:?}");
+fn a_cell_paragraph_s_mark_takes_no_room_and_a_lone_one_keeps_its_spacing() {
+    let arial = 2355.0 / 2048.0 * 8.0;
+    for (ppr, spacing) in [
+        ("", 0.0),
+        ("<w:contextualSpacing/>", 0.0),
+        (
+            "<w:spacing w:before=\"40\" w:after=\"40\"/><w:contextualSpacing/>",
+            4.0,
+        ),
+    ] {
+        let small = format!(
+            "<w:p><w:pPr>{ppr}</w:pPr><w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:t>code</w:t></w:r></w:p>"
+        );
+        let cell =
+            format!("<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>{small}</w:tc>");
+        let row = format!("<w:tr>{cell}</w:tr>");
+        let body = format!(
+            "<w:tbl><w:tblPr><w:tblW w:w=\"4000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid>{row}{row}</w:tbl>"
+        );
+        let placed = estimate(&body, "").placed;
+        let pitch = placed[2].y - placed[0].y;
+        assert!((pitch - arial - spacing).abs() < 0.01, "{ppr}: {pitch}");
+    }
+}
+
+/// `q1-cell-contextual-columns` (Word for Mac 16.115) and the corpus's row
+/// of inline code beside text: a cell drops its space after before its
+/// style to its right, whatever that paragraph's contextual spacing, and a
+/// row's last cell keeps its own, so the neighbour holds the code row.
+#[test]
+fn a_cell_drops_its_contextual_space_after_only_before_its_style_to_its_right() {
+    let arial = 2355.0 / 2048.0 * 11.0;
+    let pitch_of = |styles: [&str; 2], lines: [usize; 2], right: &str| {
+        let cell = |style: &str, lines: usize, ppr: &str| {
+            let text = vec!["<w:t>x</w:t>"; lines].join("<w:br/>");
+            format!(
+                "<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"{style}\"/>{ppr}</w:pPr><w:r>{text}</w:r></w:p></w:tc>"
+            )
+        };
+        let row = format!(
+            "<w:tr>{}{}</w:tr>",
+            cell(styles[0], lines[0], ""),
+            cell(styles[1], lines[1], right)
+        );
+        let body = format!(
+            "<w:tbl><w:tblPr><w:tblW w:w=\"8000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/><w:gridCol w:w=\"4000\"/></w:tblGrid>{row}{row}</w:tbl>"
+        );
+        let placed = estimate(&body, SPACING_STYLES).placed;
+        placed[3].y - placed[0].y
+    };
+    let pitch = |styles, right_lines| pitch_of(styles, [1, right_lines], "");
+    // The right cell's contextual spacing off: the left still drops its
+    // after, and the right keeps both.
+    let off = "<w:contextualSpacing w:val=\"0\"/>";
+    assert!((pitch_of(["Context"; 2], [3, 1], off) - 3.0 * arial - 2.0).abs() < 0.01);
+    assert!((pitch_of(["Context"; 2], [1, 1], off) - arial - 4.0).abs() < 0.01);
+    // Same style: the right cell drops the before and keeps the after.
+    assert!((pitch(["Context"; 2], 1) - arial - 2.0).abs() < 0.01);
+    assert!((pitch(["Context"; 2], 3) - 3.0 * arial - 2.0).abs() < 0.01);
+    // Another style to the right: neither drops.
+    assert!((pitch(["Context", "Spaced"], 1) - arial - 4.0).abs() < 0.01);
 }
 
 /// The lines of `word` in bold, in a cell `twips` wide with `margin` twips
@@ -2839,24 +2891,230 @@ fn a_package_with_no_styles_part_gets_words_built_in_spacing() {
     }
 }
 
+/// `w1-tables` (Word for Mac 16.115): a table style's indent and the cell
+/// margins of its conditional formats apply.
 #[test]
-fn a_styles_part_without_defaults_keeps_single_spacing() {
-    let run = r#"<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="24"/></w:rPr><w:t>one</w:t></w:r>"#;
-    let document = format!(
-        "<w:document xmlns:w=\"{W}\"><w:body><w:p>{run}</w:p><w:p>{run}</w:p></w:body></w:document>"
+fn a_table_style_s_indent_and_conditional_margins_apply() {
+    let style = r#"<w:style w:type="table" w:styleId="Ind"><w:name w:val="Ind"/><w:tblPr><w:tblInd w:w="720" w:type="dxa"/></w:tblPr><w:tblStylePr w:type="firstRow"><w:tcPr><w:tcMar><w:top w:w="400" w:type="dxa"/></w:tcMar></w:tcPr></w:tblStylePr></w:style>"#;
+    let row = "<w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr>";
+    let body = format!(
+        r#"<w:tbl><w:tblPr><w:tblStyle w:val="Ind"/><w:tblLook w:firstRow="1"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>{row}{row}</w:tbl>"#
     );
-    let types = CT_XML.replace(
-        "</Types>",
-        "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>",
+    let doc = Document::open_bytes(&styled_package(&body, style), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    let lines: Vec<&LineRecord> = text_lines(&records).filter(|l| l.text == "cell").collect();
+    let plain = styled_package(&body.replace(r#"<w:tblStyle w:val="Ind"/>"#, ""), style);
+    let plain = records_of(&Document::open_bytes(&plain, &Limits::default()).unwrap());
+    let plain: Vec<&LineRecord> = text_lines(&plain).filter(|l| l.text == "cell").collect();
+    assert!((lines[0].x - plain[0].x - 36.0).abs() < 0.01);
+    assert!((lines[0].y - plain[0].y - 20.0).abs() < 0.01);
+    let pitch = |l: &[&LineRecord]| l[1].y - l[0].y;
+    assert!((pitch(&lines) - pitch(&plain)).abs() < 0.01);
+}
+
+/// `w1-tables` T8: a merge-start cell's line taller than its neighbours,
+/// space before and all, holds none of the first row.
+#[test]
+fn a_merged_cell_s_taller_first_line_does_not_hold_its_first_row() {
+    let cell = |merge: &str, content: &str| {
+        format!(r#"<w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/>{merge}</w:tcPr>{content}</w:tc>"#)
+    };
+    let tall = r#"<w:p><w:pPr><w:spacing w:before="240"/></w:pPr><w:r><w:rPr><w:sz w:val="60"/></w:rPr><w:t>tall</w:t></w:r></w:p>"#;
+    let rows = format!(
+        "<w:tr>{}{}</w:tr><w:tr>{}{}</w:tr>",
+        cell(r#"<w:vMerge w:val="restart"/>"#, tall),
+        cell("", &para("a", "")),
+        cell("<w:vMerge/>", "<w:p/>"),
+        cell("", &para("b", "")),
     );
-    let rels = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>";
-    let styles = format!("<w:styles xmlns:w=\"{W}\"/>");
-    let found = pitches(&[
-        RawMember::new("[Content_Types].xml", types.as_bytes()),
-        RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
-        RawMember::new("word/document.xml", document.as_bytes()),
-        RawMember::new("word/_rels/document.xml.rels", rels.as_bytes()),
-        RawMember::new("word/styles.xml", styles.as_bytes()),
-    ]);
-    assert!((found[0] - 13.799).abs() < 0.01, "{found:?}");
+    let body = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>{rows}</w:tbl>"#
+    );
+    let records =
+        records_of(&Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap());
+    let y = |text: &str| text_lines(&records).find(|l| l.text == text).unwrap().y;
+    assert!((y("b") - y("a") - 2355.0 / 2048.0 * 11.0).abs() < 0.01);
+}
+
+/// `w2-cut-height`, `v2-set-short`: a row whose set height does not fit
+/// moves; one split keeps the set height on its continued part.
+#[test]
+fn a_row_s_set_height_moves_it_or_holds_its_continued_part() {
+    let pages = |height: u32, content: usize| {
+        let cell: String = (0..content).map(|n| para(&format!("c{n}"), "")).collect();
+        let filler: String = (0..44).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="{height}"/></w:trPr><w:tc>{cell}</w:tc></w:tr></w:tbl>{}"#,
+            para("after", "")
+        );
+        let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+        let records = records_of(&doc);
+        let found = |text: &str| {
+            let line = text_lines(&records).find(|l| l.text == text).unwrap();
+            (line.page, line.y)
+        };
+        (
+            found("c0"),
+            found(&format!("c{}", content - 1)),
+            found("after"),
+        )
+    };
+    // The page has room for some 7 lines below the filler.
+    let (first, last, _) = pages(4000, 8);
+    assert_eq!((first.0, last.0), (2, 2));
+    let (first, last, after) = pages(800, 10);
+    assert_eq!((first.0, last.0, after.0), (1, 2, 2));
+    assert!(after.1 - 72.0 >= 40.0 - 0.01, "{after:?}");
+}
+
+/// `w8-lines` (Word for Mac 16.115): characters of an East Asian `w:hAnsi`
+/// font take its line beside another `w:ascii` one.
+#[test]
+fn an_east_asian_h_ansi_font_heightens_its_characters_lines() {
+    let pitch = |text: &str| {
+        let run = format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="MS Gothic"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+        );
+        let placed = estimate(&format!("{run}{run}"), "").placed;
+        placed[1].y - placed[0].y
+    };
+    assert!((pitch("plain") - 2355.0 / 2048.0 * 11.0).abs() < 0.01);
+    assert!(pitch("caf\u{e9}") > 1.25 * 11.0);
+}
+
+/// `p4-hansi-line-height` (Word for Mac 16.115): any other font of the
+/// `w:hAnsi` slot gives its characters its line too.
+#[test]
+fn an_h_ansi_font_gives_its_characters_its_line() {
+    let pitch = |text: &str| {
+        let run = format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Verdana"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+        );
+        let placed = estimate(&format!("{run}{run}"), "").placed;
+        placed[1].y - placed[0].y
+    };
+    assert!((pitch("plain") - 2355.0 / 2048.0 * 11.0).abs() < 0.01);
+    // Verdana's line is 1.215 em, Arial's 1.150.
+    assert!(pitch("caf\u{e9}") > 1.2 * 11.0);
+}
+
+/// `p2-keep-next-page-break` (Word for Mac 16.115): a manual page break
+/// ends what keep-with-next has to fit.
+#[test]
+fn keep_with_next_needs_no_more_than_the_lines_up_to_a_page_break() {
+    let broken = r#"<w:r><w:t>before</w:t><w:br w:type="page"/><w:t>after</w:t></w:r>"#;
+    let heading_page = |head: &str, next: &str| {
+        // 51 lines fit the page; the heading is the 50th.
+        let filler: String = (0..49).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!("{filler}{head}{next}");
+        let placed = estimate(&body, "").placed;
+        placed[49].page
+    };
+    let head = para("HEAD", "<w:keepNext/>");
+    for ppr in ["", "<w:keepLines/>", "<w:widowControl w:val=\"0\"/>"] {
+        let next = format!("<w:p><w:pPr>{ppr}</w:pPr>{broken}</w:p>");
+        assert_eq!(heading_page(&head, &next), 1, "{ppr}");
+    }
+    let head = format!("<w:p><w:pPr><w:keepNext/></w:pPr>{broken}</w:p>");
+    assert_eq!(heading_page(&head, &para("end", "")), 1);
+}
+
+/// `r1-row-split-cells` (Word for Mac 16.115): a row splits at a page's
+/// foot only where every cell with a line places one, and no cell places a
+/// paragraph's first line alone; else the row moves whole.
+#[test]
+fn a_row_splits_only_where_every_cell_with_a_line_places_one() {
+    let lines = |name: &str, count: usize| -> String {
+        (0..count)
+            .map(|n| para(&format!("{name}{n}"), ""))
+            .collect()
+    };
+    let wrapped = |count: usize| {
+        let text: String = (0..count)
+            .map(|n| format!("<w:r><w:t>w{n}</w:t><w:br/></w:r>"))
+            .collect();
+        format!("<w:p>{text}<w:r><w:t>end</w:t></w:r></w:p>")
+    };
+    // The page the row's first cell starts on, with room for some lines
+    // below `filler` ones.
+    let starts = |filler: usize, other: &str| {
+        let body = format!(
+            r#"{}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{}</w:tc><w:tc>{other}</w:tc></w:tr></w:tbl>"#,
+            lines("f", filler),
+            lines("c", 6),
+        );
+        let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+        let records = records_of(&doc);
+        text_lines(&records).find(|l| l.text == "c0").unwrap().page
+    };
+    // 51 lines fit the page: two below the filler.
+    let filler = 49;
+    assert_eq!(starts(filler, &lines("o", 1)), 1);
+    assert_eq!(starts(filler, &para("", "")), 1);
+    let tall = para("tall", r#"<w:spacing w:before="720"/>"#);
+    assert_eq!(starts(filler, &tall), 2);
+    // Three lines under widow control: none goes with room for two.
+    assert_eq!(starts(filler, &wrapped(2)), 2);
+    assert_eq!(starts(filler - 1, &wrapped(2)), 1);
+}
+
+/// `r2`, `r3`, `r4` (Word for Mac 16.115): absent or empty `w:docDefaults`
+/// take Word's defaults, as a package with no styles part does, with the
+/// theme's minor font.
+#[test]
+fn absent_or_empty_document_defaults_take_word_s() {
+    let package = |body: &str, styles: Option<&str>| {
+        let document = format!(r#"<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>"#);
+        let styles = styles.map(|inner| format!(r#"<w:styles xmlns:w="{W}">{inner}</w:styles>"#));
+        let kind = "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
+        let part =
+            format!(r#"<Override PartName="/word/styles.xml" ContentType="{kind}"/></Types>"#);
+        let ct = CT_XML.replace("</Types>", &part);
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+        let mut members = vec![
+            RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
+            RawMember::new("word/document.xml", document.as_bytes()),
+        ];
+        match &styles {
+            Some(styles) => members.extend([
+                RawMember::new("[Content_Types].xml", ct.as_bytes()),
+                RawMember::new("word/_rels/document.xml.rels", rels.as_bytes()),
+                RawMember::new("word/styles.xml", styles.as_bytes()),
+            ]),
+            None => members.push(RawMember::new("[Content_Types].xml", CT_XML.as_bytes())),
+        }
+        build_zip(&members)
+    };
+    let body = format!("{}{}", para("one", ""), para("two", ""));
+    let pitch = |styles: Option<&str>| {
+        let doc = Document::open_bytes(&package(&body, styles), &Limits::default()).unwrap();
+        let records = records_of(&doc);
+        let y = |text: &str| text_lines(&records).find(|l| l.text == text).unwrap().y;
+        y("two") - y("one")
+    };
+    let none = pitch(None);
+    assert!(none > 20.0, "{none}");
+    for styles in ["", "<w:docDefaults/>"] {
+        assert!((pitch(Some(styles)) - none).abs() < 0.01, "{styles}");
+    }
+    assert!(pitch(Some("<w:docDefaults><w:rPrDefault/></w:docDefaults>")) < 13.0);
+}
+
+/// A continued part keeps the row's set height no further than the page's
+/// bottom.
+#[test]
+fn a_continued_part_of_a_set_height_row_stays_above_the_bottom_margin() {
+    let lines: String = (0..60).map(|n| para(&format!("c{n}"), "")).collect();
+    let body = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc>{}</w:tc></w:tr><w:tr><w:trPr><w:trHeight w:val="14000"/></w:trPr><w:tc>{lines}</w:tc></w:tr></w:tbl>{}"#,
+        para("header", ""),
+        para("after", "")
+    );
+    let records =
+        records_of(&Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap());
+    let parts: Vec<_> = row_parts(&records).collect();
+    assert!(parts.iter().any(|part| part.row == 1 && !part.first));
+    for part in parts {
+        assert!(part.y + part.height <= 720.0 + 0.01, "{part:?}");
+    }
 }

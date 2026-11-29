@@ -107,7 +107,34 @@ impl<'b> Chain<'b> {
             self.count_para(model, para);
             self.decide_fields(model, para, &formats);
         });
+        self.count_line_boxes(model);
+        each_drawn_para(model, &mut |para| self.count_empty_line(model, para));
         self.refusal().map_or(Ok(()), Err)
+    }
+
+    /// Every face layout measured, as an empty line takes its height too.
+    fn count_line_boxes(&mut self, model: &Model) {
+        for run in &model.faces {
+            if run.face.line_box_unmeasured() {
+                let item = run.face.family.clone();
+                let noted = self.warn("pdf_layout_feature_ignored", "East Asian line height", item);
+                self.warnings[noted.at].count += 1;
+            }
+        }
+    }
+
+    /// An empty paragraph is as tall as its mark's face, which draws no
+    /// character to report a substitute by.
+    fn count_empty_line(&mut self, model: &Model, para: &Para) {
+        let run = &model.faces[para.mark_face as usize];
+        let substitute = matches!(
+            run.source,
+            FaceSource::Fallback | FaceSource::Alias { tested: false }
+        );
+        if substitute && para.pieces.is_empty() && para.label.is_none() {
+            let noted = self.warn("pdf_font_substituted", "font", substituted(run, ""));
+            self.warnings[noted.at].count += 1;
+        }
     }
 
     /// Decides the characters of `para`: its label, its text and its tab
@@ -306,10 +333,7 @@ impl<'b> Chain<'b> {
         } else {
             ""
         };
-        let substituted = || {
-            let item = format!("{} {style} ({licence}drawn in {})", run.family, face.family);
-            Some(("pdf_font_substituted", "font", item))
-        };
+        let substituted = || Some(("pdf_font_substituted", "font", substituted(run, licence)));
         let (source, warning) = match run.source {
             FaceSource::Document => ("document", None),
             FaceSource::Supplied => ("supplied", None),
@@ -492,6 +516,13 @@ fn quote(items: &mut Vec<Arc<str>>, item: &Arc<str>) {
     if items.len() < MAX_ITEMS && !items.contains(item) {
         items.push(item.clone());
     }
+}
+
+/// `run`'s family named with the face standing in for it.
+fn substituted(run: &RunFace, licence: &str) -> String {
+    let style = style_name(run.bold, run.italic);
+    let face = &run.face.family;
+    format!("{} {style} ({licence}drawn in {face})", run.family)
 }
 
 /// Each section's page number format.

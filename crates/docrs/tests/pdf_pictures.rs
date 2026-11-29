@@ -1332,3 +1332,63 @@ fn a_package_with_no_styles_part_is_kerned_as_word_kerns_it() {
     let (default, unkerned) = (width(""), width(r#"<w:kern w:val="0"/>"#));
     assert!(default < unkerned - 1.0, "{default} {unkerned}");
 }
+
+/// `w1-tables` and `w8-lines` (Word for Mac 16.115): a picture anchored by
+/// its column in a table cell starts at the cell's text, and one taller
+/// than a line of exact height is clipped to it.
+#[test]
+fn pictures_follow_their_cell_and_are_clipped_to_an_exact_line() {
+    let anchored = anchor(
+        40.0,
+        20.0,
+        r#"behindDoc="0" relativeHeight="1""#,
+        &offset("H", "column", 0.0),
+        &offset("V", "paragraph", 0.0),
+    );
+    let cell = |content: &str| {
+        format!(r#"<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>{content}</w:tc>"#)
+    };
+    let table = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr>{}{}</w:tr></w:tbl>"#,
+        cell(&para(&text("left"))),
+        cell(&para(&(anchored + &text("right"))))
+    );
+    let exact = format!(
+        r#"<w:p><w:pPr><w:spacing w:line="280" w:lineRule="exact"/></w:pPr>{}</w:p>"#,
+        inline(40.0, 60.0, "", "")
+    );
+    let document = body(&(table + &exact)).document();
+    let (pdf, report) = rendered(&document);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let drawn = images(&marks(&pdf)[0]);
+    let right = lines(&document)
+        .into_iter()
+        .find(|line| line.text == "right")
+        .unwrap();
+    let starts = |x: f64| {
+        drawn
+            .iter()
+            .any(|(_, ctm, _)| (bounds(*ctm, PAGE_HEIGHT)[0] - x).abs() < 0.01)
+    };
+    assert!(starts(right.x), "{drawn:?}");
+    assert!(drawn.iter().any(|(.., clipped)| *clipped), "{drawn:?}");
+}
+
+/// Placements and settings Word was measured to treat otherwise.
+#[test]
+fn unmeasured_cell_placements_and_balanced_widths_are_warned_of() {
+    let page = anchor(
+        40.0,
+        20.0,
+        r#"behindDoc="0" relativeHeight="1""#,
+        &offset("H", "page", 0.0),
+        &offset("V", "paragraph", 0.0),
+    );
+    let table = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>"#,
+        para(&(page + &text("cell")))
+    );
+    let (_, report) = rendered(&body(&table).document());
+    let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(codes, ["pdf_layout_feature_ignored"]);
+}

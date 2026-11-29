@@ -46,7 +46,7 @@ impl Formatting {
     ) -> Formatting {
         let theme = read_theme(theme);
         Formatting {
-            styles: Styles::read(styles, &theme.palette),
+            styles: Styles::read(styles, &theme),
             numbering: Numbering::read(numbering, &theme.palette),
             theme,
             table_style_order: settings

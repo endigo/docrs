@@ -6,7 +6,7 @@ use super::colour::{Palette, Rgb};
 use super::edges::{Edges, GridCell};
 use super::look::{Border, EDGE_SIDES, Edge, VAlign, read_edge};
 use super::props::{side, twips};
-use super::styles::{TableStyle, band_size};
+use super::styles::{self, TableStyle, band_size};
 use super::{Block, Builder, Cell, Formatting, Row, Table, TableAlign};
 use crate::layout::DECORATION_APPROXIMATED;
 use crate::layout::fields::LayoutWarning;
@@ -26,6 +26,7 @@ pub(super) struct CellProps {
     valign: Option<VAlign>,
     /// By `EDGE_SIDES`.
     borders: [Option<Edge>; 6],
+    margins: [Option<f64>; 4],
 }
 
 impl CellProps {
@@ -33,6 +34,7 @@ impl CellProps {
         self.fill = other.fill.or(self.fill);
         self.valign = other.valign.or(self.valign);
         set(&mut self.borders, other.borders);
+        set(&mut self.margins, other.margins);
     }
 
     pub(super) fn clear_borders(&mut self) {
@@ -61,6 +63,7 @@ pub(super) fn read_cell_props(
         fill: w_child(tree, tc_pr, "shd").map(|shd| palette.shading(tree, shd)),
         valign: w_child(tree, tc_pr, "vAlign").and_then(|v| VAlign::read(w_attr(tree, v, "val"))),
         borders: read_edges(tree, w_child(tree, tc_pr, "tcBorders"), palette),
+        margins: margins(tree, w_child(tree, tc_pr, "tcMar")),
     }
 }
 
@@ -309,6 +312,7 @@ impl TableReader {
             grid,
         } = self.grid_cell(tree, tc, at, Place { column, span }, exception);
         let mut cell_margins = exception.margins;
+        set(&mut cell_margins, self.style_margins(&regions));
         set(&mut cell_margins, margins(tree, prop("tcMar")));
         let ctx = TableCtx::new(&self.format, parts_of(&regions));
         let mut blocks = Vec::new();
@@ -381,6 +385,17 @@ impl TableReader {
     /// A cell's fill and vertical alignment: its own, else its formats'
     /// (the last to apply first), the style's and the table's;
     /// a merge's continuation keeps its first cell's.
+    /// The margins the table style's cell properties set in a cell
+    /// `regions` reach, the last format to apply winning.
+    fn style_margins(&self, regions: &[(Part, Region)]) -> [Option<f64>; 4] {
+        let style = &self.format.style;
+        let mut out = style.cell.margins;
+        for look in regions.iter().filter_map(|(part, _)| style.part(*part)) {
+            set(&mut out, look.cell.margins);
+        }
+        out
+    }
+
     fn look(
         &mut self,
         regions: &[(Part, Region)],
@@ -514,6 +529,7 @@ impl Builder<'_> {
         for &node in between.last().into_iter().flatten() {
             self.loose_bookmarks(tree, node);
         }
+        let style_indent = reader.format.style.indent;
         let grid = reader.grid;
         let edges = if self.charge_grid(rows.len(), grid.len()) {
             Edges::resolve(&grid_rows, grid.len())
@@ -536,9 +552,9 @@ impl Builder<'_> {
             Some("right" | "end") => TableAlign::Right,
             _ => TableAlign::Left,
         };
-        let mut indent = pr("tblInd")
-            .filter(|ind| w_attr(tree, *ind, "type").is_none_or(|t| t == "dxa"))
-            .and_then(|ind| twips(tree, ind, "w"))
+        let mut indent = tbl_pr
+            .and_then(|tbl_pr| styles::indent(tree, tbl_pr))
+            .or(style_indent)
             .unwrap_or(0.0);
         let first = rows.first().and_then(|row| row.cells.first());
         let shift = first.map_or(0.0, |cell| half_border(&edges, 0, cell.column));

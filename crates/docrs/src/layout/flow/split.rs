@@ -90,6 +90,12 @@ impl<'a, 'm> Rest<'a, 'm> {
         }
     }
 
+    /// Whether nothing of this cell keeps the row from splitting at `cut`:
+    /// it places a line there, or has none left.
+    fn lets_split(&self, cut: Option<usize>) -> bool {
+        self.done || self.line >= self.part.layout.lines.len() || self.places_a_line(cut)
+    }
+
     fn places_a_line(&self, cut: Option<usize>) -> bool {
         let lines = &self.part.layout.lines;
         !self.done
@@ -173,7 +179,22 @@ fn any_places_a_line(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
         .any(|(rest, cut)| rest.places_a_line(*cut))
 }
 
+/// Word for Mac 16.115 splits a row between lines only where every cell
+/// with a line left places one; else it moves the row whole.
+fn every_cell_lets_split(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
+    rests
+        .iter()
+        .zip(cuts)
+        .all(|(rest, cut)| rest.lets_split(*cut))
+}
+
 impl<'m, S: Sink> Flow<'m, '_, S> {
+    /// Word for Mac moves, not splits, a row whose set height does not fit
+    /// below `y`.
+    fn set_height_overflows(&self, row: &Row, y: f64) -> bool {
+        matches!(row.height, Some((set, false)) if y + set + row.border_close > self.bottom + EPSILON)
+    }
+
     /// Whether [`Self::split_row`] would place a part of the row at `y`
     /// below other content, leaving the rest for the next page.
     pub(super) fn splits_at(
@@ -184,16 +205,20 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         y: f64,
     ) -> Result<bool> {
         let row = &table.rows[row];
+        if self.set_height_overflows(row, y) {
+            return Ok(false);
+        }
         let rests = rests(layout, row);
         let available = self.bottom - y - row.border_close;
         let cuts = self.cuts_with_notes(layout, &rests, true, (y, available))?;
-        Ok(any_places_a_line(&rests, &cuts) && cuts.iter().any(Option::is_some))
+        Ok(every_cell_lets_split(&rests, &cuts) && cuts.iter().any(Option::is_some))
     }
 
     /// Split a row between lines, page after page until all of it is
     /// placed; false, with nothing placed, when no line of it fits here
     /// or all of them do. `top` is drawn above its first part, and each
     /// part a page ends with keeps room for the table's bottom border.
+    /// Below other content it starts only where every cell lets it.
     pub(super) fn split_row(
         &mut self,
         table: &'m Table,
@@ -203,6 +228,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         following: Option<&RowLayout<'m>>,
     ) -> Result<bool> {
         let row = &table.rows[row_index];
+        if !self.at_top && self.set_height_overflows(row, self.y) {
+            return Ok(false);
+        }
         let mut rests = rests(layout, row);
         self.charge(rests.iter().map(|rest| rest.paras.len() as u64).sum())?;
         let mut first = true;
@@ -224,7 +252,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 if !any_places_a_line(&rests, &cuts) {
                     cuts = rests.iter().map(Rest::forced).collect();
                 }
-            } else if !any_places_a_line(&rests, &cuts) {
+            } else if !every_cell_lets_split(&rests, &cuts) {
                 return Ok(false);
             }
             let last = cuts.iter().all(Option::is_none);
@@ -251,7 +279,21 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     .filter(|(rest, _)| !rest.done)
                     .map(|(rest, cell)| rest.height(cell))
                     .fold(0.0, f64::max);
-                content + row.border_bottom
+                // A continued part is at least the row's set height
+                // (measured), no further than the page's bottom, which
+                // Word was not measured against.
+                let room = self.bottom - self.y - closing(table, row_index);
+                let set = match row.height {
+                    Some((set, false)) if !first => {
+                        let set = set + row.border_top + row.border_bottom;
+                        if set > room + EPSILON {
+                            self.doubt_table(table, "a set row height past the bottom margin");
+                        }
+                        set.min(room)
+                    }
+                    _ => 0.0,
+                };
+                (content + row.border_bottom).max(set)
             } else if row.height.is_some() {
                 self.bottom - self.y
             } else {

@@ -24,6 +24,7 @@ pub(crate) use boxes::ParaBox;
 use merge::MergeRoom;
 use merge::Merges;
 pub(crate) use merge::{MergeKey, Placement};
+use notes::Area;
 
 use super::FEATURE_IGNORED;
 use super::fields::{LayoutWarning, Values};
@@ -811,21 +812,6 @@ impl Breaker<'_> {
     }
 }
 
-/// Word for Mac 16.115 holds a cell paragraph's last line as tall as its
-/// mark even beside smaller text, the difference below the baseline (the
-/// corpus's cell of inline code alone).
-fn hold_mark(line: &mut Line, para: &Para, metrics: &[Metric]) {
-    let multiple = match para.line {
-        LineSpacing::Exact(_) => return,
-        LineSpacing::Multiple(multiple) => multiple,
-        LineSpacing::AtLeast(_) => 1.0,
-    };
-    let mark = metric(metrics, para.mark).height;
-    let short = (mark * multiple - line.height).max(0.0);
-    line.height += short;
-    line.fit = line.fit.max(mark);
-}
-
 /// Break `para` into lines `width` points wide.
 pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f64) -> Vec<Line> {
     let extra = match para.line {
@@ -970,8 +956,8 @@ struct CellLine {
     /// top border and end move with them.
     cut: f64,
     /// Where the row splits instead when this is the first line that does
-    /// not fit: the line before it, when widow control would otherwise
-    /// leave one line of the paragraph behind or send one ahead.
+    /// not fit, when widow control would otherwise leave one line of the
+    /// paragraph behind or send one ahead: an earlier line's top.
     widow_cut: Option<f64>,
 }
 
@@ -1054,10 +1040,11 @@ pub(super) struct CellLayout<'m> {
 enum Column<'m> {
     Story,
     /// A cell: automatic spacing at its top and bottom is dropped. With
-    /// the last paragraph of the cell before it in the row, and whether
-    /// only its height is wanted.
+    /// the last paragraph of the cell before it in the row and the first of
+    /// the cell after it, and whether only its height is wanted.
     Cell {
         left: Option<&'m Para>,
+        right: Option<&'m Para>,
         measuring: bool,
     },
 }
@@ -1104,13 +1091,11 @@ fn cell_layout<'m>(
                     down: 0.0,
                     row_end: false,
                 });
-                let mut para_lines = lines(para, metrics, width, default_tab);
-                if let Some(last) = para_lines.last_mut().filter(|_| cell) {
-                    hold_mark(last, para, metrics);
-                }
+                let para_lines = lines(para, metrics, width, default_tab);
                 let count = para_lines.len();
                 out.work += (para.pieces.len() + count) as u64;
                 let mut above = y;
+                let top = y;
                 for (index, line) in para_lines.into_iter().enumerate() {
                     let height = line.height;
                     let widow = para.widow_control
@@ -1120,7 +1105,9 @@ fn cell_layout<'m>(
                         offset: y,
                         height,
                         cut: y,
-                        widow_cut: widow.then_some(above),
+                        // Not between the first two lines, which would
+                        // leave one (Word moves the row whole).
+                        widow_cut: widow.then_some(if index <= 2 { top } else { above }),
                     });
                     above = y;
                     out.drawn.push(Drawn {
@@ -1208,12 +1195,10 @@ fn cell_layout<'m>(
             }
         }
     }
-    if let Some(last) = previous {
-        // A cell's last paragraph keeps no automatic spacing, nor any
-        // space after when it has contextual spacing.
-        if !(cell && (last.after_auto || last.contextual)) {
-            y += last.after_spacing();
-        }
+    if let Some(last) = previous
+        && !drops_after(column, last)
+    {
+        y += last.after_spacing();
     }
     out.content = y;
     // A nested row's cells put their lines side by side.
@@ -1229,6 +1214,19 @@ fn closes_nested_table(blocks: &[Block], index: usize) -> bool {
     index + 1 == blocks.len()
         && matches!(&blocks[index], Block::Para(para) if empty(para) && para.anchors.is_empty())
         && matches!(blocks[..index].last(), Some(Block::Table(_)))
+}
+
+/// A cell's last paragraph keeps no automatic spacing. With contextual
+/// spacing it drops its space after only before a paragraph of its style
+/// starting the cell to its right, and keeps it in a row's last cell (Word
+/// for Mac 16.115, a lone cell paragraph and the corpus's cell of inline
+/// code beside text).
+fn drops_after(column: Column<'_>, last: &Para) -> bool {
+    let Column::Cell { right, .. } = column else {
+        return false;
+    };
+    let contextual = last.contextual && right.is_some_and(|right| right.style == last.style);
+    last.after_auto || contextual
 }
 
 /// The space above a cell's first paragraph. Word drops a contextual
@@ -1328,10 +1326,15 @@ fn row_layout<'m>(
     let mut left = None;
     let mut merged = Vec::new();
     let mut others: Option<f64> = None;
-    for (cell, x) in row.cells.iter().zip(lefts) {
+    for (index_in_row, (cell, x)) in row.cells.iter().zip(lefts).enumerate() {
         let width = (cell.width - cell.margins[2] - cell.margins[3]).max(1.0);
+        let next = row.cells.get(index_in_row + 1);
         let column = Column::Cell {
             left,
+            right: match next.and_then(|next| next.blocks.first()) {
+                Some(Block::Para(para)) => Some(para),
+                _ => None,
+            },
             measuring: merges.measuring,
         };
         let layout = cell_layout(&cell.blocks, metrics, width, default_tab, column);
@@ -2043,8 +2046,14 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if section.start == SectionStart::Continuous
             && same_paper(section, &self.model.sections[self.section()])
         {
+            if !self.at_top {
+                self.doubt_mid_page(section);
+            }
             self.section = next;
             self.section_notes();
+            if let Some(start) = section.page_start {
+                self.furniture.restart_after(start);
+            }
             return Ok(());
         }
         // Word gives an empty section-break paragraph ending a page no height.
@@ -2064,6 +2073,24 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.new_page()?;
         self.at_section_start = true;
         Ok(())
+    }
+
+    /// Word was not measured on a title page or a vertical alignment of a
+    /// section starting on a page another opened.
+    fn doubt_mid_page(&mut self, section: &Section) {
+        let own_first = |slots: crate::layout::model::Slots| slots.first != slots.default;
+        let title = section.title_page
+            && [section.headers, section.footers]
+                .into_iter()
+                .any(own_first);
+        if title || section.valign != VAlign::Top {
+            self.furniture.warn(LayoutWarning {
+                code: FEATURE_IGNORED,
+                subject: "title page or vertical alignment of a section starting mid-page",
+                story: crate::layout::StoryId::Body,
+                page: Some(self.page),
+            });
+        }
     }
 
     /// Word gives an even or odd start the parity of the number its first
@@ -2122,7 +2149,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             && total <= self.body_height()
             && !lines.iter().any(|l| l.page_break)
             && (self.y + total > self.bottom + EPSILON
-                || !self.notes.legacy && self.admitted(para, &lines, self.y + lead)? < lines.len())
+                || !self.notes.legacy && {
+                    let mut area = self.notes.area.clone();
+                    self.admitted(&mut area, para, &lines, self.y + lead)? < lines.len()
+                })
         {
             self.new_page()?;
             above = (0.0, 0.0);
@@ -2131,7 +2161,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let mut index = 0;
         while index < lines.len() {
             let lead = if first { lead } else { 0.0 };
-            let mut fit = self.admitted(para, &lines[index..], self.y + lead)?;
+            let mut area = self.notes.area.clone();
+            let mut fit = self.admitted(&mut area, para, &lines[index..], self.y + lead)?;
             let remaining = lines.len() - index;
             let hard = lines[index..index + fit].iter().any(|l| l.page_break);
             if fit < remaining && !hard && para.widow_control && remaining >= 2 {
@@ -2207,12 +2238,17 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     /// How many of `lines` from `y` down fit on the page with their notes,
-    /// up to a page break.
-    fn admitted(&mut self, para: &Para, lines: &[Line], mut y: f64) -> Result<usize> {
-        let mut area = self.notes.area.clone();
+    /// added to `area`, up to a page break.
+    fn admitted(
+        &mut self,
+        area: &mut Area,
+        para: &Para,
+        lines: &[Line],
+        mut y: f64,
+    ) -> Result<usize> {
         let mut count = 0;
         for line in lines {
-            if !self.admit_line(&mut area, para, line, y + line.fit)? {
+            if !self.admit_line(area, para, line, y + line.fit)? {
                 break;
             }
             y += line.height;
@@ -2376,27 +2412,40 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     /// Before a keep-with-next chain: break the page when the chain and
-    /// the first lines of what follows it do not fit.
+    /// the first lines of what follows it, with their footnotes, do not fit.
+    /// A manual page break ends what has to fit, with its line.
     fn keep_chain(&mut self, blocks: &'m [Block], start: usize) -> Result<()> {
         let mut need = 0.0;
         let mut previous = self.previous;
         let mut at_top = self.at_top;
         let mut index = start;
+        let mut area = self.notes.area.clone();
+        let mut admitted = true;
+        let mut broken = false;
         while let Some(Block::Para(para)) = blocks.get(index) {
             let lines = self.lines(para)?;
             let (lead, tail) = Joins::of(blocks, index).extents(para);
             let space = lead + if at_top { 0.0 } else { gap(previous, para) };
+            let y = self.y + need + space;
+            let to_break = lines.iter().position(|l| l.page_break).map(|at| at + 1);
             if !para.keep_next {
                 let mut count = if para.widow_control { 2 } else { 1 }.min(lines.len());
-                // In mode 15 lines under the page's footnotes need their full
-                // height above them; a paragraph that ends with these lines,
-                // or that widow control keeps whole, its space after too.
-                let under_notes = !self.notes.legacy && !self.notes.area.is_empty();
-                let whole = count == lines.len() || para.widow_control && lines.len() <= 3;
-                if under_notes && whole {
+                // A paragraph that moves whole takes all its lines along.
+                let height: f64 = lines.iter().map(|l| l.height).sum();
+                if to_break.is_none()
+                    && (para.keep_lines && height <= self.body_height()
+                        || para.widow_control && lines.len() <= 3)
+                {
                     count = lines.len();
                 }
+                count = count.min(to_break.unwrap_or(count));
+                // In mode 15 lines under the page's footnotes need their full
+                // height above them; a paragraph that ends with these lines,
+                // or that moves whole, its space after too.
+                let under_notes = !self.notes.legacy && !self.notes.area.is_empty();
+                let whole = count == lines.len();
                 let taken = &lines[..count];
+                admitted &= self.admitted(&mut area, para, taken, y)? == count;
                 need += space + taken.iter().map(|l| l.height).sum::<f64>();
                 if !under_notes {
                     // The last of them only needs its fitting height.
@@ -2406,18 +2455,27 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 break;
             }
-            need += space + lines.iter().map(|l| l.height).sum::<f64>() + tail;
+            let taken = &lines[..to_break.unwrap_or(lines.len())];
+            admitted &= self.admitted(&mut area, para, taken, y)? == taken.len();
+            need += space + taken.iter().map(|l| l.height).sum::<f64>();
+            if to_break.is_some() {
+                broken = true;
+                break;
+            }
+            need += tail;
             previous = Some(para);
             at_top = false;
             index += 1;
         }
         if let Some(Block::Table(table)) = blocks.get(index)
+            && !broken
             && !table.rows.is_empty()
         {
             let after = previous.map_or(0.0, |p| p.after_spacing());
             need += after + self.row_layout(table, 0, &mut Merges::default())?.height;
         }
-        if !self.at_top && self.y + need > self.bottom + EPSILON && need <= self.body_height() {
+        let fits = admitted && self.y + need <= self.bottom + EPSILON;
+        if !self.at_top && !fits && need <= self.body_height() {
             self.new_page()?;
         }
         Ok(())

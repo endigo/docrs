@@ -1,8 +1,9 @@
 //! Vertical merges: the first cell's content runs on through the rows it
-//! covers. The first of them holds at least the space above its first line
-//! and a line no taller than its other cells' content, and only the last
-//! grows to hold the rest (Word for Mac 16.115, `table-merged-nested`,
-//! `banded-table-style` and a 36 point line beside 11 point rows).
+//! covers. The first of them holds at least the first line and the space
+//! above it, unless that line is taller than its other cells' content, and
+//! only the last grows to hold the rest (Word for Mac 16.115,
+//! `table-merged-nested`, `banded-table-style` and 30 and 36 point lines,
+//! with and without space before, beside 10 and 11 point rows).
 //!
 //! The rows are laid out from the unbroken table, so a row split over
 //! pages must end no higher against its merged lines than it does whole,
@@ -29,7 +30,10 @@ pub(super) struct FirstLine {
 impl FirstLine {
     /// What it holds its row open by, beside cells `others` tall.
     pub(super) fn holds(self, others: Option<f64>) -> f64 {
-        self.above + others.map_or(self.height, |others| self.height.min(others))
+        match others {
+            Some(others) if self.height > others + EPSILON => others,
+            _ => self.above + self.height,
+        }
     }
 }
 

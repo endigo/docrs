@@ -7,8 +7,9 @@ use super::colour::{Palette, Rgb};
 use super::look::Edge;
 #[cfg(feature = "pdf")]
 use super::marks::TableMarks;
-use super::props::{FontRef, PPr, RPr, read_ppr, read_rpr};
+use super::props::{FontRef, PPr, RPr, read_ppr, read_rpr, twips};
 use super::table::{CellProps, margins, read_cell_props, read_edges};
+use super::theme::Theme;
 use super::{LineRule, TabKind};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
@@ -17,8 +18,9 @@ pub(super) struct StyleDef {
     based_on: Option<String>,
     ppr: PPr,
     rpr: RPr,
-    /// Table styles: whole-table cell margins, borders, fill and band
-    /// sizes, and the conditional formats.
+    /// Table styles: whole-table indent, cell margins, borders, fill and
+    /// band sizes, and the conditional formats.
+    indent: Option<f64>,
     cell_margins: [Option<f64>; 4],
     borders: [Option<Edge>; 6],
     fill: Option<Option<Rgb>>,
@@ -58,6 +60,7 @@ pub(crate) struct TableStyle {
     pub(super) cell: CellProps,
     /// By `Part`, base styles' first.
     parts: [Option<PartLook>; 12],
+    pub(super) indent: Option<f64>,
     pub(super) margins: [Option<f64>; 4],
     pub(super) borders: [Option<Edge>; 6],
     pub(super) fill: Option<Option<Rgb>>,
@@ -86,6 +89,13 @@ impl TableStyle {
     }
 }
 
+/// `w:tblInd` in `tbl_pr`, in points, where it is a length.
+pub(super) fn indent(tree: &XmlTree, tbl_pr: NodeId) -> Option<f64> {
+    w_child(tree, tbl_pr, "tblInd")
+        .filter(|ind| w_attr(tree, *ind, "type").is_none_or(|t| t == "dxa"))
+        .and_then(|ind| twips(tree, ind, "w"))
+}
+
 /// A band size is an `ST_DecimalNumber`, a 32-bit integer.
 pub(super) fn band_size(tree: &XmlTree, tbl_pr: Option<NodeId>, name: &str) -> Option<usize> {
     tbl_pr
@@ -96,7 +106,8 @@ pub(super) fn band_size(tree: &XmlTree, tbl_pr: Option<NodeId>, name: &str) -> O
 }
 
 impl Styles {
-    pub(super) fn read(tree: Option<&XmlTree>, palette: &Palette) -> Styles {
+    pub(super) fn read(tree: Option<&XmlTree>, theme: &Theme) -> Styles {
+        let palette = &theme.palette;
         let mut styles = Styles {
             defs: HashMap::new(),
             default_para: None,
@@ -108,11 +119,16 @@ impl Styles {
             default_table_style: None,
         };
         let Some(tree) = tree else {
-            styles.word_defaults();
+            styles.word_defaults(theme);
             return styles;
         };
         let root = tree.root();
-        if let Some(defaults) = w_child(tree, root, "docDefaults") {
+        let defaults =
+            w_child(tree, root, "docDefaults").filter(|&d| tree.child_elements(d).next().is_some());
+        if defaults.is_none() {
+            styles.word_defaults(theme);
+        }
+        if let Some(defaults) = defaults {
             let rpr = w_child(tree, defaults, "rPrDefault").and_then(|d| w_child(tree, d, "rPr"));
             let ppr = w_child(tree, defaults, "pPrDefault").and_then(|d| w_child(tree, d, "pPr"));
             styles.default_rpr = read_rpr(tree, rpr, palette);
@@ -168,6 +184,7 @@ impl Styles {
                         .map(str::to_string),
                     ppr: whole.ppr,
                     rpr: whole.rpr,
+                    indent: tbl_ppr.and_then(|t| indent(tree, t)),
                     cell_margins: margins(
                         tree,
                         tbl_ppr.and_then(|t| w_child(tree, t, "tblCellMar")),
@@ -197,15 +214,16 @@ impl Styles {
         styles
     }
 
-    /// What Word for Mac 16.115.2 gives a package with no styles part,
-    /// measured: Aptos 12 pt, kerned, 8 pt after, 278/240 line spacing. A part
-    /// without `docDefaults` is not measured and gets none of it.
-    fn word_defaults(&mut self) {
+    /// What Word for Mac 16.115 gives a document with no styles part, or
+    /// one whose `docDefaults` is absent or empty, measured: the theme's
+    /// minor font (Aptos without one) 12 pt, kerned, 8 pt after, 278/240
+    /// line spacing.
+    fn word_defaults(&mut self, theme: &Theme) {
         self.default_ppr.after = Some(8.0);
         self.default_ppr.line = Some((278.0, LineRule::Auto));
-        let aptos = FontRef::Name("Aptos".to_string());
-        self.default_rpr.ascii = Some(aptos.clone());
-        self.default_rpr.hansi = Some(aptos);
+        let font = FontRef::Name(theme.minor.clone().unwrap_or_else(|| "Aptos".to_string()));
+        self.default_rpr.ascii = Some(font.clone());
+        self.default_rpr.hansi = Some(font);
         self.default_rpr.size = Some(12.0);
         self.default_rpr.kern = Some(1.0);
     }
@@ -263,6 +281,7 @@ impl Styles {
             }
             style.cell.clear_borders();
             style.fill = lineage.iter().find_map(|def| def.fill);
+            style.indent = lineage.iter().find_map(|def| def.indent);
             let size = |pick: fn(&StyleDef) -> Option<usize>| {
                 lineage.iter().find_map(|def| pick(def)).unwrap_or(1)
             };

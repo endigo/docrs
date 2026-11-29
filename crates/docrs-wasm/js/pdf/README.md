@@ -171,7 +171,7 @@ merges, rows across pages, repeated headers), inline and anchored pictures
 own pages, footnotes and endnotes, equations (as a line of text), links,
 bookmarks and an outline of the headings, several sections, document property
 fields (`TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS`, `DOCPROPERTY`; in the body
-all but `KEYWORDS` keep their saved results, as Word exports them, unless
+and footnotes they keep their saved results, as Word exports them, unless
 marked dirty, set to update on open or saved empty, which warns) and soft and
 no-break hyphens.
 

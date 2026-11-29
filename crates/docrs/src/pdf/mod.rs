@@ -124,7 +124,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         "pdf_layout_feature_ignored",
-        "a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on, a header's merged cell running into the rows below a repeated header, the clipping of text below an exact-height row, a page break beside a merged cell's hanging line) is ignored",
+        "a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on, a header's merged cell running into the rows below a repeated header, the clipping of text below an exact-height row, a page break beside a merged cell's hanging line, the line height of a font with Han, kana or Hangul glyphs that claims no East Asian code page, a picture's position in a table cell, the wider space Word leaves beside a picture under balanced single and double byte widths), or is drawn where Word was not measured (a row's set height cut by the bottom margin after a page break, a title page or vertical alignment of a section starting mid-page, the line height of PingFang or of a font with CFF outlines and East Asian glyphs) is ignored or approximated",
     ),
     (
         "pdf_revisions_flattened",
@@ -132,7 +132,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         FIELD_CACHED,
-        "a field shows the result saved in the document, not the one Word would compute, or a body document property field shows the current property where what Word shows is unmeasured",
+        "a field shows the result saved in the document, not the one Word would compute, or a body document property field shows the current property where what Word shows is unmeasured, or an endnote's property field or one inside another field's result shows a saved result Word was not measured to keep",
     ),
     (
         "pdf_decoration_approximated",
@@ -144,7 +144,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         FIELD_FORMAT_APPROXIMATED,
-        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, or a page number past 780 in letters or 3999 in roman numerals, is shown in arabic digits; a document property is shown without such a format; a page reference or contents number to a page numbered 0 in letters or roman numerals is a space, as Word writes such a page number, but unmeasured for a reference",
+        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, or a page number past 780 in letters or 3999 in roman numerals, is shown in arabic digits; a document property is shown without such a format; a page reference or contents number to a page numbered 0 in letters or roman numerals is a space, as Word writes such a page number, measured for a header's reference only; a list or page number start out of range is drawn as the nearest number read; a field's \\* CHARFORMAT is ignored",
     ),
     (
         STORY_OVERFLOW,
@@ -230,7 +230,16 @@ fn message(code: &str, subject: &str) -> &'static str {
             "a page number past 780 in letters or 3999 in roman numerals is shown in arabic digits; how Word for Mac writes it is unmeasured"
         }
         (FIELD_FORMAT_APPROXIMATED, PAGE_ZERO_REFERENCE) => {
-            "a page reference or contents number to a page numbered 0 in letters or roman numerals is shown as a space; how Word for Mac writes it is unmeasured"
+            "a page reference or contents number to a page numbered 0 in letters or roman numerals is shown as a space; Word for Mac was measured on a header's page reference only"
+        }
+        (FIELD_FORMAT_APPROXIMATED, "field CHARFORMAT") => {
+            "a computed field with \\* CHARFORMAT is written in its result's formatting, not its instruction's, which Word uses"
+        }
+        (FIELD_FORMAT_APPROXIMATED, "list number start") => {
+            "a list starts at a number below 0 or past 2147483647, or not written as one: the PDF writes the nearest it reads, which Word was not measured on"
+        }
+        (FIELD_FORMAT_APPROXIMATED, "page number start") => {
+            "page numbers start below 0 or past 780, where Word for Mac saves no PDF to compare: the PDF writes the nearest it reads"
         }
         (FIELD_FORMAT_APPROXIMATED, "note number format") => {
             "note numbers in a format the PDF engine does not write are shown in arabic digits"

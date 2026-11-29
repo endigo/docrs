@@ -505,7 +505,7 @@ fn aligned_merge(before: usize, valign: &str, lines: usize) -> Document {
 }
 
 /// The pages of a permissive render, whether it warns of a merge's
-/// alignment, and that `strict` refuses exactly then.
+/// alignment, and that `strict` refuses exactly when it does.
 fn renders_aligned_merges(document: &Document) -> (u32, bool) {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -882,8 +882,14 @@ fn styled_document(body: &str, styles: &str) -> Document {
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}"><w:body>{body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#
     );
+    // Absent or empty `w:docDefaults` take Word's defaults; these take none.
+    let defaults = if styles.contains("<w:docDefaults") {
+        ""
+    } else {
+        "<w:docDefaults><w:rPrDefault/></w:docDefaults>"
+    };
     let styles = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}">{styles}</w:styles>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}">{defaults}{styles}</w:styles>"#
     );
     let types = CT_XML.replace(
         "</Types>",
@@ -1731,4 +1737,43 @@ fn a_page_break_beside_a_merged_cells_hanging_line_warns() {
             assert!(outcomes.contains(&true), "{row_pr}: {outcomes:?}");
         }
     }
+}
+
+/// A split row's set height is warned of only where the bottom margin cuts
+/// it (`v2-set-short` matches Word otherwise); a nested table broken between
+/// rows is drawn as Word draws it (`r5-nested-table-rows`).
+#[test]
+fn a_split_set_height_row_warns_only_past_the_bottom_margin() {
+    let subjects = |body: String| {
+        let mut options = PdfOptions::default();
+        options.fonts = fonts();
+        let (_, report) = render(&document(&body), &options).unwrap();
+        report
+            .warnings
+            .iter()
+            .map(|w| w.subject)
+            .collect::<Vec<_>>()
+    };
+    let lines = |count| para("line").repeat(count);
+    let set = |twips: u32| format!(r#"<w:trHeight w:val="{twips}"/>"#);
+    let one = |tr_pr: &str, content: &str| table("", 1, &[row(tr_pr, &[cell("", content)])]);
+    assert_eq!(subjects(one(&set(400), &lines(80))), [""; 0]);
+    // Taller than the page's 648 points.
+    assert_eq!(
+        subjects(one(&set(14000), &lines(80))),
+        ["a set row height past the bottom margin"]
+    );
+    assert_eq!(subjects(one("", &lines(80))), [""; 0]);
+    // 40 lines fit the page with the nested table, which 30 lines follow.
+    let nested = |tr_pr: &str, rows: usize, height: usize| {
+        let rows: Vec<String> = (0..rows)
+            .map(|n| {
+                let header = if n == 0 { tr_pr } else { "" };
+                row(header, &[cell("", &lines(height))])
+            })
+            .collect();
+        one("", &(lines(40) + &table("", 1, &rows) + &para("")))
+    };
+    assert_eq!(subjects(nested("", 30, 1)), [""; 0]);
+    assert_eq!(subjects(nested("<w:tblHeader/>", 2, 30)), [""; 0]);
 }
