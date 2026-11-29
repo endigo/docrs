@@ -675,7 +675,7 @@ impl Breaker<'_> {
     /// Whether `width` more fits on the line, its spaces shrunk when
     /// justified.
     fn fits(&self, width: f64) -> bool {
-        let shrink = if self.para.align.justified() {
+        let shrink = if self.para.align.justified() && self.para.shrinks_spaces {
             JUSTIFIED_SHRINK * self.line.spaces
         } else {
             0.0
@@ -2792,6 +2792,9 @@ mod tests {
         }
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 2);
         p.align = Align::Both;
+        // Below compatibility mode 15 they give up nothing.
+        assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 2);
+        p.shrinks_spaces = true;
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 1);
         assert_eq!(lines(&p, &METRICS, 98.0, 36.0).len(), 2);
     }
@@ -2988,6 +2991,7 @@ mod tests {
             }
         }
         p.align = Align::Both;
+        p.shrinks_spaces = true;
         let lines = lines(&p, &METRICS, 100.0, 36.0);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].pieces, 0..30);

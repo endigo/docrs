@@ -14,6 +14,12 @@ use crate::layout::model::{Cell, Row};
 /// the top of this page's part.
 struct Rest<'a, 'm> {
     part: &'a CellPart<'m>,
+    /// Where the content ends with the space after its last paragraph and
+    /// the cell's bottom margin, which the last line needs room for; none
+    /// in a vertical merge's part.
+    end_room: Option<f64>,
+    /// Compatibility mode under 15, or none.
+    legacy: bool,
     /// Where the content starts on a later page: below the border drawn at
     /// the cut and the cell's top margin.
     continued_top: f64,
@@ -30,12 +36,14 @@ struct Rest<'a, 'm> {
 }
 
 impl<'a, 'm> Rest<'a, 'm> {
-    fn new(part: &'a CellPart<'m>, row: &Row, cell: &Cell) -> Rest<'a, 'm> {
+    fn new(part: &'a CellPart<'m>, row: &Row, cell: &Cell, legacy: bool) -> Rest<'a, 'm> {
         let offsets = &part.layout.paras;
         let mut paras: Vec<usize> = (0..offsets.len()).collect();
         paras.sort_by(|&a, &b| offsets[a].offset.total_cmp(&offsets[b].offset));
         Rest {
             part,
+            end_room: (!part.merged).then(|| part.layout.content + cell.margins[1]),
+            legacy,
             continued_top: row.border_cut + cell.margins[0],
             start: 0.0,
             line: 0,
@@ -56,14 +64,18 @@ impl<'a, 'm> Rest<'a, 'm> {
         }
         let lines = &self.part.layout.lines;
         let shift = top - self.start;
-        let Some(k) = (self.line..lines.len())
-            .find(|&k| shift + lines[k].offset + lines[k].height > available + EPSILON)
-        else {
+        let over = |end: f64| shift + end > available + EPSILON;
+        let found = (self.line..lines.len()).find(|&k| over(lines[k].offset + lines[k].height));
+        // Word for Mac 16.115 moves the last line when only what follows it
+        // does not fit, before Word 2013 even alone.
+        let trailing =
+            found.is_none() && self.line < lines.len() && self.end_room.is_some_and(over);
+        let Some(k) = found.or_else(|| trailing.then(|| lines.len() - 1)) else {
             return (None, (lines.len() - self.line) as u64);
         };
         let at = lines[k]
             .widow_cut
-            .filter(|cut| *cut >= self.start - EPSILON)
+            .filter(|cut| *cut >= self.start - EPSILON && !(trailing && self.legacy))
             .unwrap_or(lines[k].offset);
         let cut = self.line + lines[self.line..k].partition_point(|l| l.offset < at - EPSILON);
         (Some(cut), (k + 1 - self.line) as u64)
@@ -163,12 +175,12 @@ impl<'a, 'm> Rest<'a, 'm> {
     }
 }
 
-fn rests<'a, 'm>(layout: &'a RowLayout<'m>, row: &Row) -> Vec<Rest<'a, 'm>> {
+fn rests<'a, 'm>(layout: &'a RowLayout<'m>, row: &Row, legacy: bool) -> Vec<Rest<'a, 'm>> {
     layout
         .cells
         .iter()
         .zip(&row.cells)
-        .map(|(part, cell)| Rest::new(part, row, cell))
+        .map(|(part, cell)| Rest::new(part, row, cell, legacy))
         .collect()
 }
 
@@ -208,7 +220,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if self.set_height_overflows(row, y) {
             return Ok(false);
         }
-        let rests = rests(layout, row);
+        let rests = rests(layout, row, self.model.page_break_keeps_space);
         let available = self.bottom - y - row.border_close;
         let cuts = self.cuts_with_notes(layout, &rests, true, (y, available))?;
         Ok(every_cell_lets_split(&rests, &cuts) && cuts.iter().any(Option::is_some))
@@ -231,7 +243,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if !self.at_top && self.set_height_overflows(row, self.y) {
             return Ok(false);
         }
-        let mut rests = rests(layout, row);
+        let mut rests = rests(layout, row, self.model.page_break_keeps_space);
         self.charge(rests.iter().map(|rest| rest.paras.len() as u64).sum())?;
         let mut first = true;
         loop {

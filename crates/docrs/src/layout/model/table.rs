@@ -530,6 +530,8 @@ impl Builder<'_> {
             self.loose_bookmarks(tree, node);
         }
         let style_indent = reader.format.style.indent;
+        let style = &reader.format.style;
+        let apart_margin = !style.on_default && style.margins[2].is_some();
         let grid = reader.grid;
         let edges = if self.charge_grid(rows.len(), grid.len()) {
             Edges::resolve(&grid_rows, grid.len())
@@ -559,9 +561,14 @@ impl Builder<'_> {
         let first = rows.first().and_then(|row| row.cells.first());
         let shift = first.map_or(0.0, |cell| half_border(&edges, 0, cell.column));
         // Word before 2013 moves a left-aligned table not nested in another
-        // left by its first cell's left margin.
+        // left by half its left border and its first cell's left margin,
+        // except a margin set by a table style apart from the default one.
         if self.legacy && self.depth == 1 && align == TableAlign::Left {
-            indent -= first.map_or(0.0, |cell| cell.margins[2]) + shift;
+            let written = margins(tree, pr("tblCellMar"))[2].is_some();
+            let margin = first
+                .filter(|_| written || !apart_margin)
+                .map_or(0.0, |cell| cell.margins[2]);
+            indent -= margin + shift;
         }
         // Word was measured with a nested table in a cell with no side
         // margins and no cell to its right.

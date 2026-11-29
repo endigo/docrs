@@ -119,24 +119,28 @@ impl Styles {
             default_table_style: None,
         };
         let Some(tree) = tree else {
-            styles.word_defaults(theme);
+            styles.word_paragraph_defaults();
+            styles.word_run_defaults(theme);
             return styles;
         };
         let root = tree.root();
-        let defaults =
-            w_child(tree, root, "docDefaults").filter(|&d| tree.child_elements(d).next().is_some());
-        if defaults.is_none() {
-            styles.word_defaults(theme);
+        let doc_defaults = w_child(tree, root, "docDefaults");
+        let half = |name| doc_defaults.and_then(|d| w_child(tree, d, name));
+        match half("rPrDefault") {
+            Some(run) => {
+                styles.default_rpr = read_rpr(tree, w_child(tree, run, "rPr"), palette);
+            }
+            None => styles.word_run_defaults(theme),
         }
-        if let Some(defaults) = defaults {
-            let rpr = w_child(tree, defaults, "rPrDefault").and_then(|d| w_child(tree, d, "rPr"));
-            let ppr = w_child(tree, defaults, "pPrDefault").and_then(|d| w_child(tree, d, "pPr"));
-            styles.default_rpr = read_rpr(tree, rpr, palette);
-            let mut ppr = read_ppr(tree, ppr, palette);
-            // As Word does (measured): nothing is below to clear, so a
-            // `clear` removes no stop set beside it.
-            ppr.tabs.retain(|tab| tab.kind != TabKind::Clear);
-            styles.default_ppr.merge(&ppr);
+        match half("pPrDefault") {
+            Some(paragraph) => {
+                let mut ppr = read_ppr(tree, w_child(tree, paragraph, "pPr"), palette);
+                // As Word does (measured): nothing is below to clear, so a
+                // `clear` removes no stop set beside it.
+                ppr.tabs.retain(|tab| tab.kind != TabKind::Clear);
+                styles.default_ppr.merge(&ppr);
+            }
+            None => styles.word_paragraph_defaults(),
         }
         for (order, style) in w_children(tree, root, "style").enumerate() {
             let Some(id) = w_attr(tree, style, "styleId") else {
@@ -214,13 +218,15 @@ impl Styles {
         styles
     }
 
-    /// What Word for Mac 16.115 gives a document with no styles part, or
-    /// one whose `docDefaults` is absent or empty, measured: the theme's
-    /// minor font (Aptos without one) 12 pt, kerned, 8 pt after, 278/240
-    /// line spacing.
-    fn word_defaults(&mut self, theme: &Theme) {
+    /// What Word for Mac 16.115 gives a document with no `w:pPrDefault`.
+    fn word_paragraph_defaults(&mut self) {
         self.default_ppr.after = Some(8.0);
         self.default_ppr.line = Some((278.0, LineRule::Auto));
+    }
+
+    /// What Word for Mac 16.115 gives a document with no `w:rPrDefault`:
+    /// the theme's minor font (Aptos without one) 12 pt, kerned.
+    fn word_run_defaults(&mut self, theme: &Theme) {
         let font = FontRef::Name(theme.minor.clone().unwrap_or_else(|| "Aptos".to_string()));
         self.default_rpr.ascii = Some(font.clone());
         self.default_rpr.hansi = Some(font);

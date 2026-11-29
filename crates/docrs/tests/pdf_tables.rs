@@ -882,11 +882,11 @@ fn styled_document(body: &str, styles: &str) -> Document {
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}"><w:body>{body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#
     );
-    // Absent or empty `w:docDefaults` take Word's defaults; these take none.
+    // A `w:docDefaults` half left out takes Word's defaults; these take none.
     let defaults = if styles.contains("<w:docDefaults") {
         ""
     } else {
-        "<w:docDefaults><w:rPrDefault/></w:docDefaults>"
+        "<w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>"
     };
     let styles = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}">{defaults}{styles}</w:styles>"#
