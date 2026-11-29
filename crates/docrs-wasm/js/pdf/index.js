@@ -176,7 +176,14 @@ function converting(name) {
 // `owned` (the package's own).
 function fontSet(files, options, { owned = false, accept } = {}) {
   const kept = options === undefined || options === null ? undefined : { ...options };
-  if (kept?.aliases) kept.aliases = { ...kept.aliases };
+  const aliases = kept?.aliases;
+  if (aliases !== undefined && aliases !== null) {
+    // Spreading a string, an array or a Map would read as other names.
+    if (Object.prototype.toString.call(aliases) !== "[object Object]") {
+      throw invalid("invalid_options", "aliases must be an object of family names");
+    }
+    kept.aliases = { ...aliases };
+  }
   const limits = fontLimits(kept?.limits);
   const sizes = sizesOf(files);
   checkSet(sizes, limits);

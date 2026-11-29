@@ -92,6 +92,9 @@ test("one bad file refuses the whole set and is named", () => {
     () => lib.fromMarkdown("x", { fonts: { faces: [], free() {} } }),
     (err) => err.code === "invalid_argument" && err.reason === "invalid_options",
   );
+  for (const aliases of ["Inter", ["Inter"], new Map([["Brand", "Inter"]])]) {
+    assert.throws(() => lib.loadFonts([SERIF], { aliases }), (err) => err.reason === "invalid_options");
+  }
   const fonts = lib.loadFonts([SERIF]);
   assert.throws(() => lib.inspectReference(INTER_REFERENCE, { fonts }), (err) => /inspectReference takes no fonts/.test(err.message));
   assert.throws(() => lib.markdownStyles(undefined, undefined, { fonts }), (err) => /markdownStyles takes no fonts/.test(err.message));
