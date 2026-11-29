@@ -27,7 +27,8 @@ mod styles;
 mod table;
 mod theme;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use super::fields::{Context, FieldSpan, LayoutWarning, NumberFormat, Properties, Values};
@@ -38,7 +39,7 @@ use crate::package::rels::{Relationship, rt};
 use crate::txn::Txn;
 use crate::wml::{R, W, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
-use crate::{Error, Result};
+use crate::{Error, Limits, Result};
 pub(crate) use build::Measurer;
 #[cfg(feature = "pdf")]
 pub(crate) use build::field_link;
@@ -191,7 +192,7 @@ impl Default for LineSpacing {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TabKind {
     Left,
     Right,
@@ -203,7 +204,7 @@ pub enum TabKind {
 }
 
 /// What fills the space a tab moves over (`w:leader`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Leader {
     #[default]
     None,
@@ -245,6 +246,17 @@ pub struct TabStop {
     pub pos: f64,
     pub kind: TabKind,
     pub leader: Leader,
+}
+
+/// Positions are finite.
+impl Eq for TabStop {}
+
+impl Hash for TabStop {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Adding zero makes -0.0, equal to 0.0, hash alike.
+        (self.pos + 0.0).to_bits().hash(state);
+        (self.kind, self.leader).hash(state);
+    }
 }
 
 /// Font metrics of a text piece, shared by index.
@@ -673,8 +685,8 @@ pub(super) struct Builder<'a> {
     face_index: HashMap<(String, Style, usize), u32>,
     /// A look's measurer and look in a face that draws what its own lacks.
     glyph_pens: HashMap<(u32, usize), (build::Measurer, u32)>,
-    /// The last paragraph's tab stops.
-    tabs: Arc<[TabStop]>,
+    /// Each list of tab stops a paragraph has.
+    tabs: HashSet<Arc<[TabStop]>>,
     links: Vec<Link>,
     link_index: HashMap<Link, u32>,
     /// The story part's hyperlink relationships: id to target.
@@ -693,6 +705,9 @@ pub(super) struct Builder<'a> {
     properties: Properties,
     /// Bytes of property text the fields read so far show.
     property_text: u64,
+    /// Rows times grid columns (and one) of the tables built.
+    grid_slots: u64,
+    max_grid_slots: u64,
     warnings: Vec<LayoutWarning>,
     /// Before Word 2013 (compatibility mode under 15, or none), a left-
     /// aligned table not nested in another moves left by its first cell's
@@ -753,7 +768,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         faces: Vec::new(),
         face_index: HashMap::new(),
         glyph_pens: HashMap::new(),
-        tabs: Arc::default(),
+        tabs: HashSet::new(),
         links: Vec::new(),
         link_index: HashMap::new(),
         hyperlinks: HashMap::new(),
@@ -767,6 +782,8 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         depth: 0,
         properties: super::fields::properties(txn),
         property_text: 0,
+        grid_slots: 0,
+        max_grid_slots: txn.document().package().limits().max_xml_nodes,
         warnings: Vec::new(),
         outdent_tables: settings
             .and_then(crate::wml::compatibility_mode)
@@ -882,6 +899,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             builder.property_text,
         ));
     }
+    Limits::check("max_xml_nodes", builder.max_grid_slots, builder.grid_slots)?;
     let mut warnings = builder.warnings;
     if sections.iter().any(|s| s.number_approximated) {
         let chapters = sections.iter().any(|s| s.chapter_numbers);

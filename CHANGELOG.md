@@ -36,6 +36,12 @@ and the [warning codes](docs/pdf-warnings.md).
   keep their saved results. Past 1,000,000 bytes of property text shown in
   one document, layout and PDF export fail with `resource_limit`
   `max_property_text`, and conversion leaves contents page numbers to Word.
+* The tables of one document keep at most `max_xml_nodes` grid slots, each
+  table's rows times its grid columns and one: 150,000 under the serverless
+  budgets, 2,343 rows of 63 columns or 13,636 of 10. Past it, layout and PDF
+  export fail with `resource_limit` `max_xml_nodes`, and conversion leaves
+  contents page numbers to Word.
+* Paragraphs with the same tab stops share one list.
 * Showing fields and checking note references take time in proportion to the
   document. An anchored picture after a field now moves with its text.
 

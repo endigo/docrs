@@ -437,7 +437,11 @@ impl Builder<'_> {
             self.loose_bookmarks(tree, node);
         }
         let grid = reader.grid;
-        let edges = Edges::resolve(&grid_rows, grid.len());
+        let edges = if self.charge_grid(rows.len(), grid.len()) {
+            Edges::resolve(&grid_rows, grid.len())
+        } else {
+            Edges::default()
+        };
         border_heights(&mut rows, &edges, grid.len());
         let tbl_pr = w_child(tree, tbl, "tblPr");
         let pr = |name: &str| tbl_pr.and_then(|p| w_child(tree, p, name));
@@ -635,7 +639,7 @@ fn places(tree: &XmlTree, tbl: NodeId, deleted: &[bool], grid: &mut Vec<f64>) ->
                 .map(|(span, [left, right])| {
                     let column = if left.0 <= end { index(left) } else { next };
                     let span = if right.0 <= end {
-                        index(right).saturating_sub(column).max(1)
+                        index(right) - column
                     } else {
                         span
                     };

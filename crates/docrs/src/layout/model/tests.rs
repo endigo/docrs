@@ -774,13 +774,13 @@ fn a_paragraph_keeps_64_tab_stops_shared_with_the_next_alike() {
         r#"<w:p><w:pPr><w:pStyle w:val="T"/><w:tabs>{}</w:tabs></w:pPr></w:p>"#,
         stops(1000)
     );
-    let model = model(&format!("{styled}{styled}{direct}"), &style);
-    let [first, second, direct] = paras(&model.blocks)[..] else {
+    let model = model(&format!("{styled}{styled}{direct}{styled}"), &style);
+    let [first, _, direct, last] = paras(&model.blocks)[..] else {
         panic!()
     };
-    let counts = [first, second, direct].map(|para| para.tabs.len());
+    let counts = [first, direct, last].map(|para| para.tabs.len());
     assert_eq!(counts, [64, 64, 64]);
-    assert!(std::ptr::eq(first.tabs.as_ptr(), second.tabs.as_ptr()));
+    assert!(std::ptr::eq(first.tabs.as_ptr(), last.tabs.as_ptr()));
 }
 
 #[test]
@@ -827,15 +827,92 @@ fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
         values: &Values::default(),
         page: Some(page),
     };
+    let length = para.pieces.len();
     let (moved, _) = show_para(para, &context);
+    // Each stored piece once and each shown one once; moving the tail per
+    // field would be some 400,000.
+    assert_eq!(moved, length + 200 * "100".len());
     let shown = 200 * "100".len() - stored;
     assert_eq!(para.pieces.len(), end as usize + shown);
-    assert!(moved <= para.pieces.len(), "{moved} pieces moved");
     let end = end + shown as u32;
     assert_eq!(para.bookmarks[0].piece, end);
     assert_eq!(para.anchors[0].piece, end - 1);
     assert_eq!(para.equations[0].pieces, end as usize - 3..end as usize);
     assert_eq!(para.fields[199].pieces, 597..600);
+}
+
+/// `body` built from a document opened with the serverless budgets.
+fn serverless_model(body: &str) -> crate::Result<Model> {
+    let bytes = Document::new().patch_bytes().unwrap().0;
+    let doc = Document::open_bytes(&bytes, &Limits::serverless()).unwrap();
+    let mut txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    *txn.tree_mut(&main).unwrap() = parse_str(&format!(
+        "<w:document xmlns:w=\"{W}\"><w:body>{body}</w:body></w:document>"
+    ))
+    .unwrap();
+    build(&txn, &main, &mut FontBook::new(Vec::new()))
+}
+
+/// A table of `columns` grid columns and `rows` rows alike.
+fn grid_table(columns: usize, rows: usize, row: &str) -> String {
+    format!(
+        "<w:tbl><w:tblGrid>{}</w:tblGrid>{}</w:tbl>",
+        r#"<w:gridCol w:w="100"/>"#.repeat(columns),
+        row.repeat(rows)
+    )
+}
+
+#[test]
+fn table_rows_times_grid_columns_are_bounded_by_max_xml_nodes() {
+    let empty = |rows| grid_table(63, rows, "<w:tr/>");
+    // 64 slots a row.
+    serverless_model(&empty(2_343)).unwrap();
+    // The tables of a document count together.
+    for body in [empty(2_344), empty(1_172).repeat(2)] {
+        let error = serverless_model(&body).err().unwrap();
+        assert_eq!(error.reason(), "max_xml_nodes");
+        let limit = error.limit_exceeded().unwrap();
+        assert_eq!((limit.allowed, limit.observed), (150_000, 150_016));
+    }
+    // 55,000 slots: an ordinary large table is far inside.
+    let row = format!("<w:tr>{}</w:tr>", "<w:tc><w:p/></w:tc>".repeat(10));
+    let model = serverless_model(&grid_table(10, 5_000, &row)).unwrap();
+    let Block::Table(table) = &model.blocks[0] else {
+        panic!()
+    };
+    assert_eq!((table.rows.len(), table.grid.len()), (5_000, 11));
+}
+
+#[test]
+fn a_zero_width_cell_after_a_deleted_one_takes_no_column() {
+    let grid: String = [1000, 0, 1000]
+        .map(|w| format!(r#"<w:gridCol w:w="{w}"/>"#))
+        .concat();
+    let left = |colour| {
+        format!(
+            r#"<w:tcPr><w:tcBorders><w:left w:val="single" w:sz="8" w:color="{colour}"/></w:tcBorders></w:tcPr>"#
+        )
+    };
+    let cell = |props: &str| format!("<w:tc>{props}<w:p/></w:tc>");
+    let body = format!(
+        "<w:tbl><w:tblGrid>{grid}</w:tblGrid><w:tr>{}{}{}</w:tr><w:tr>{}{}{}</w:tr></w:tbl>",
+        cell("<w:tcPr><w:cellDel/></w:tcPr>"),
+        cell(&left("FF0000")),
+        cell(&left("0000FF")),
+        cell(""),
+        cell(""),
+        cell(""),
+    );
+    let model = model(&body, "");
+    let Block::Table(table) = &model.blocks[0] else {
+        panic!()
+    };
+    let cells = &table.rows[0].cells;
+    let places: Vec<(usize, f64)> = cells.iter().map(|c| (c.column, c.width)).collect();
+    assert_eq!(places, [(0, 0.0), (0, 50.0)]);
+    let border = table.edges.vertical(0, 0).unwrap();
+    assert_eq!(border.colour, Colour::Rgb(rgb("0000FF")), "the neighbour's");
 }
 
 #[test]

@@ -3168,7 +3168,10 @@ impl<'p> Renderer<'_, '_, 'p> {
             Err(error)
                 if matches!(
                     error.reason(),
-                    "max_layout_work" | "max_property_text" | crate::layout::NOT_CONVERGED
+                    "max_layout_work"
+                        | "max_property_text"
+                        | "max_xml_nodes"
+                        | crate::layout::NOT_CONVERGED
                 ) =>
             {
                 set_update_fields_on_open(self.txn)?;
