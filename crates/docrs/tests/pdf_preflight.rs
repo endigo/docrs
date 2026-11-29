@@ -39,7 +39,7 @@ struct Part {
 /// where an absent or empty one would give Word's defaults.
 fn xml_part(name: &'static str, kind: &'static str, root: &str, content: &str) -> Part {
     let defaults = if root == "styles" && !content.contains("<w:docDefaults") {
-        "<w:docDefaults><w:rPrDefault/></w:docDefaults>"
+        "<w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>"
     } else {
         ""
     };
@@ -848,7 +848,7 @@ fn subjects(report: &PdfReport, code: &str) -> Vec<(&'static str, usize)> {
 
 fn styled(body: &str) -> Document {
     let styles = concat!(
-        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>"#,
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>"#,
         r#"<w:style w:type="paragraph" w:styleId="Base"><w:pPr><w:pBdr><w:top w:val="wave" w:sz="4"/></w:pBdr></w:pPr></w:style>"#,
         r#"<w:style w:type="paragraph" w:styleId="Fancy"><w:basedOn w:val="Base"/><w:pPr><w:pageBreakBefore/><w:numPr><w:numId w:val="1"/></w:numPr><w:shd w:val="clear" w:fill="EEEEEE"/><w:framePr w:dropCap="drop" w:lines="3"/><w:bidi/></w:pPr></w:style>"#,
         r#"<w:style w:type="paragraph" w:styleId="Plain"><w:basedOn w:val="Base"/><w:pPr><w:pBdr><w:top w:val="none"/></w:pBdr></w:pPr></w:style>"#,

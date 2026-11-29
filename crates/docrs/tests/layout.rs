@@ -3058,9 +3058,9 @@ fn a_row_splits_only_where_every_cell_with_a_line_places_one() {
     assert_eq!(starts(filler - 1, &wrapped(2)), 1);
 }
 
-/// `r2`, `r3`, `r4` (Word for Mac 16.115): absent or empty `w:docDefaults`
-/// take Word's defaults, as a package with no styles part does, with the
-/// theme's minor font.
+/// `r2`-`r4`, `r7c`-`r7e` and `p1-docdefaults-ppr-only` (Word for Mac
+/// 16.115): each half of `w:docDefaults` left out takes Word's defaults, as
+/// a package with no styles part takes both.
 #[test]
 fn absent_or_empty_document_defaults_take_word_s() {
     let package = |body: &str, styles: Option<&str>| {
@@ -3097,7 +3097,45 @@ fn absent_or_empty_document_defaults_take_word_s() {
     for styles in ["", "<w:docDefaults/>"] {
         assert!((pitch(Some(styles)) - none).abs() < 0.01, "{styles}");
     }
-    assert!(pitch(Some("<w:docDefaults><w:rPrDefault/></w:docDefaults>")) < 13.0);
+    let halves = |inner: &str| pitch(Some(&format!("<w:docDefaults>{inner}</w:docDefaults>")));
+    // Neither: Times New Roman 10, single.
+    let neither = halves("<w:rPrDefault/><w:pPrDefault/>");
+    assert!(neither < 13.0, "{neither}");
+    // No paragraph half: 8 points after and 278/240 lines.
+    let run = halves("<w:rPrDefault/>");
+    assert!((run - neither * 278.0 / 240.0 - 8.0).abs() < 0.1, "{run}");
+    // No run half: 12 points, single, nothing after.
+    let paragraph = halves("<w:pPrDefault/>");
+    assert!(paragraph > 13.0 && paragraph < 18.0, "{paragraph}");
+}
+
+/// `s5-cellafter` (Word for Mac 16.115): a cell's last line also needs room
+/// for its space after. It moves on when that does not fit, under widow
+/// control with a line before it in mode 15, and alone below.
+#[test]
+fn a_cell_s_last_line_needs_room_for_its_space_after() {
+    let pages = |filler: usize, mode: &str| {
+        let lines: String = (1..4)
+            .map(|n| format!("<w:r><w:t>w{n}</w:t><w:br/></w:r>"))
+            .collect();
+        let cell = format!(
+            r#"<w:p><w:pPr><w:spacing w:after="400"/></w:pPr>{lines}<w:r><w:t>w4</w:t></w:r></w:p>"#
+        );
+        let filler: String = (0..filler).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl><w:sectPr>{SECT_PR}</w:sectPr>"#
+        );
+        let settings = format!(
+            r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
+        );
+        let doc = open(&package_with(&body, "", Some(&settings)));
+        let records = records_of(&doc);
+        ["w2", "w3", "w4"].map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
+    };
+    // 51 lines fit the page: the four below the filler, not the 20 points.
+    assert_eq!(pages(47, "15"), [1, 2, 2]);
+    assert_eq!(pages(47, "14"), [1, 1, 2]);
+    assert_eq!(pages(45, "15"), [1, 1, 1]);
 }
 
 /// A continued part keeps the row's set height no further than the page's

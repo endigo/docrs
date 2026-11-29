@@ -194,7 +194,7 @@ fn noted_with(body: &str, section: &str, footnotes: &str, endnotes: &str) -> Doc
         section,
         footnotes,
         endnotes,
-        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>"#,
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>"#,
         "",
     )
 }
@@ -219,11 +219,11 @@ fn package(
     let document = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{body}{section}</w:body></w:document>"#
     );
-    // Absent or empty `w:docDefaults` take Word's defaults; these take none.
+    // A `w:docDefaults` half left out takes Word's defaults; these take none.
     let defaults = if styles.contains("<w:docDefaults") {
         ""
     } else {
-        "<w:docDefaults><w:rPrDefault/></w:docDefaults>"
+        "<w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>"
     };
     let styles = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}">{defaults}{styles}</w:styles>"#

@@ -1829,7 +1829,7 @@ fn probe(body: &str, footer: &str, extra: &str) -> Document {
     };
     let body = sectioned(tabbed("", "Body") + body, refs, extra);
     let footer = format!("<w:p>{footer}</w:p>");
-    let styles = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/></w:rPr></w:rPrDefault></w:docDefaults>"#;
+    let styles = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>"#;
     let mut parts = vec![("styles", "styles", "styles", styles)];
     if !refs.is_empty() {
         parts.push(("footer1", "footer", "ftr", &footer));

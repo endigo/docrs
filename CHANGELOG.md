@@ -51,6 +51,13 @@ and the [warning codes](docs/pdf-warnings.md).
   places a paragraph's first line alone. A styles part whose `w:docDefaults` is
   absent or empty, and a theme without a styles part, take Word's defaults: the
   theme's minor font (Aptos without one), 12 pt, 8 pt after, 278/240 lines.
+  Each half of `w:docDefaults` takes them on its own when left out.
+* As in Word for Mac's Compatibility Mode (below mode 15, which a document
+  with no settings part is in), justified lines no longer shrink their spaces,
+  and a table no longer hangs out a cell margin set only by a table style
+  apart from the default one.
+* A table row at a page's foot also splits where only the space after a cell's
+  last paragraph, or its bottom margin, does not fit: the last line moves on.
 * A `.docx`'s contents page numbers can change where headings fill pages: a
   heading now moves with a following paragraph that moves whole.
 * Not drawn yet, and refused: among others, positional tabs, links on

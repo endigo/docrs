@@ -24,11 +24,11 @@ fn model_with(body: &str, styles: &str, settings: &str, own: Vec<Face>) -> Model
         "<w:document xmlns:w=\"{W}\" xmlns:m=\"{M}\"><w:body>{body}</w:body></w:document>"
     ))
     .unwrap();
-    // Absent or empty `w:docDefaults` take Word's defaults; these take none.
+    // A `w:docDefaults` half left out takes Word's defaults; these take none.
     let defaults = if styles.contains("<w:docDefaults") {
         ""
     } else {
-        "<w:docDefaults><w:rPrDefault/></w:docDefaults>"
+        "<w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>"
     };
     *txn.tree_mut(&styles_part).unwrap() = parse_str(&format!(
         "<w:styles xmlns:w=\"{W}\">{defaults}{styles}</w:styles>"
@@ -579,6 +579,22 @@ fn cells_sit_on_the_grid_and_the_table_on_its_indent() {
         84.0,
         "no outdent when centred"
     );
+}
+
+/// `t0`-`t6` (Word for Mac 16.115): below mode 15, a cell margin from a
+/// table style apart from the default one does not hang out.
+#[test]
+fn only_the_default_table_style_s_family_hangs_its_styled_margin_out() {
+    let body = r#"<w:tbl><w:tblPr><w:tblStyle w:val="T"/></w:tblPr><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p/>"#;
+    let left = |based_on: &str| {
+        let styles = format!(
+            r#"<w:style w:type="table" w:default="1" w:styleId="N"/><w:style w:type="table" w:styleId="T">{based_on}<w:tblPr><w:tblCellMar><w:left w:w="200" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>"#
+        );
+        let model = model_with(body, &styles, "", Vec::new());
+        tables(&model)[0].left(468.0)
+    };
+    assert_eq!(left(""), 0.0);
+    assert_eq!(left(r#"<w:basedOn w:val="N"/>"#), -10.0);
 }
 
 /// Where Word for Mac 16.115 puts a 0.5-point bordered table's left line
