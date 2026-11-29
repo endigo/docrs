@@ -66,6 +66,10 @@ and the [warning codes](docs/pdf-warnings.md).
   margins.
 * A part continuing a table row keeps its first paragraph's space before,
   less the space after above it, as in Word.
+* A row splitting at a page's foot breaks a vertical merge that runs on below
+  it, a nested table's lines and the paragraph before one where Word does.
+* A Compatibility Mode table in a package with no table style is no longer
+  drawn a cell margin left of Word.
 * Below compatibility mode 15, a header or footer ends before a line with a
   picture reaching past half the page, as in Word, which can change a `.docx`'s
   contents page numbers.

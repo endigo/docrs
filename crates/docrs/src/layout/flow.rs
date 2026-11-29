@@ -959,8 +959,9 @@ struct CellLine {
     /// not fit, when widow control would otherwise leave one line of the
     /// paragraph behind or send one ahead: an earlier line's top.
     widow_cut: Option<f64>,
-    /// A paragraph's space after, below its last line where another follows
-    /// in the cell: a split needs room for it too.
+    /// What a split needs below it besides the row's bottom margin: its
+    /// paragraph's space after where something follows in the cell, and a
+    /// nested cell's bottom margin.
     after: f64,
 }
 
@@ -1134,6 +1135,9 @@ fn cell_layout<'m>(
             }
             Block::Table(table) => {
                 if let Some(previous) = previous {
+                    if let Some(line) = out.lines.last_mut() {
+                        line.after = previous.after_spacing();
+                    }
                     y += previous.after_spacing();
                 }
                 let left = table.left(width);
@@ -1166,7 +1170,9 @@ fn cell_layout<'m>(
                             after: 0.0,
                         });
                     } else {
-                        for part in &layout.cells {
+                        // Word for Mac 16.115 needs the nested cell's
+                        // bottom margin too (`leftovers-t1` H and I).
+                        for (part, cell) in layout.cells.iter().zip(&row.cells) {
                             let top = y + part.top + part.shift;
                             let first = part.layout.lines.first().map_or(0.0, |l| l.offset);
                             out.lines
@@ -1176,6 +1182,7 @@ fn cell_layout<'m>(
                                     } else {
                                         line.cut + top
                                     },
+                                    after: line.after + cell.margins[1],
                                     ..line.shifted(top)
                                 }));
                         }

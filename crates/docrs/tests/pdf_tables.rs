@@ -1739,33 +1739,6 @@ fn a_page_break_beside_a_merged_cells_hanging_line_warns() {
     }
 }
 
-/// `row-move/q4-6` and `q7` (Word for Mac 16.115): a merge's line kept
-/// below what the splitting row's other cells keep is warned of where the
-/// merge goes on into later rows, not where it ends in the row.
-#[test]
-fn a_running_merge_s_line_below_the_other_cells_warns() {
-    let lines: String = (0..60).map(|n| para(&format!("m{n}"))).collect();
-    let merged = |rows: usize| {
-        // The other cell's second paragraph is a line too tall for what is
-        // left, so the merged lines run on below its first.
-        let tall = r#"<w:p><w:pPr><w:spacing w:before="14000"/></w:pPr></w:p>"#;
-        let other = para("one") + tall;
-        let start = r#"<w:vMerge w:val="restart"/>"#;
-        let mut table_rows = vec![row("", &[cell(start, &lines), cell("", &other)])];
-        table_rows.extend(
-            (1..rows).map(|_| row("", &[cell("<w:vMerge/>", &para("")), cell("", &para("x"))])),
-        );
-        let body = table(&all_borders("single", 4, "000000"), 2, &table_rows);
-        warnings(&document(&body))
-    };
-    let warned = [(
-        "pdf_layout_feature_ignored",
-        "merged cell line beside a page break",
-    )];
-    assert_eq!(merged(2), warned);
-    assert_eq!(merged(1), []);
-}
-
 /// A split row's set height is warned of only where the bottom margin cuts
 /// it (`v2-set-short` matches Word otherwise); a nested table broken between
 /// rows is drawn as Word draws it (`r5-nested-table-rows`).
