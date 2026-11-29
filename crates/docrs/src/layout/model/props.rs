@@ -267,6 +267,7 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
     let Some(ppr) = ppr else {
         return out;
     };
+    let (mut sets, mut clears) = (0, 0);
     for child in tree.child_elements(ppr) {
         let Some(local) = tree.local_name(child) else {
             continue;
@@ -315,7 +316,6 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
             "contextualSpacing" => out.contextual = Some(on_off(tree, child)),
             "jc" => out.align = Some(Align::read(w_attr(tree, child, "val"))),
             "tabs" => {
-                let (mut sets, mut clears) = (0, 0);
                 for tab in w_children(tree, child, "tab") {
                     let Some(pos) = twips(tree, tab, "pos") else {
                         continue;

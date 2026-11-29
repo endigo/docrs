@@ -32,6 +32,9 @@ and the [warning codes](docs/pdf-warnings.md).
 
 * A paragraph keeps 64 tab stops, the most [MS-DOC] gives one, and a table
   whose deleted cells shift others keeps Word's 63 grid columns.
+* Layout and PDF export read 255 characters of a `w:lvlText` and of each list
+  label it gives (Word allows 31), so a very long one no longer costs time and
+  memory that grow with its length times the list's items.
 * A document property longer than 4,096 bytes is not read, so its fields
   keep their saved results. Past 1,000,000 bytes of property text shown in
   one document, layout and PDF export fail with `resource_limit`

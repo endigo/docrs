@@ -1,4 +1,6 @@
+use super::colour::Palette;
 use super::look::{Border, BorderStyle};
+use super::props::read_ppr;
 use super::*;
 use crate::Document;
 use crate::Limits;
@@ -784,6 +786,24 @@ fn a_paragraph_keeps_64_tab_stops_shared_with_the_next_alike() {
     assert_eq!(counts, [64, 64, 64]);
     assert_ne!(first.tabs[0].pos, direct.tabs[0].pos);
     assert!(std::ptr::eq(first.tabs.as_ptr(), last.tabs.as_ptr()));
+}
+
+#[test]
+fn many_w_tabs_in_one_ppr_share_the_64() {
+    let stops: String = ["left", "clear"]
+        .iter()
+        .flat_map(|kind| {
+            (1..=64).map(move |n| format!(r#"<w:tab w:val="{kind}" w:pos="{}"/>"#, n * 20))
+        })
+        .collect();
+    let ppr = format!(
+        "<w:pPr>{}</w:pPr>",
+        format!("<w:tabs>{stops}</w:tabs>").repeat(10)
+    );
+    let xml = format!(r#"<root xmlns:w="{}">{ppr}</root>"#, crate::wml::W);
+    let tree = crate::xml::parse_str(&xml).unwrap();
+    let ppr = tree.child_elements(tree.root()).next();
+    assert_eq!(read_ppr(&tree, ppr, &Palette::default()).tabs.len(), 128);
 }
 
 #[test]
