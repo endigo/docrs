@@ -44,6 +44,7 @@ it with `DOCRS_UPDATE_SNAPSHOTS=1 cargo test -p docrs --test pdf_warning_docs`.
 | `pdf_font_substituted` | a font or style was drawn and measured with another one, so lines may break differently than in Word |
 | `pdf_glyph_missing` | a character its font lacks was drawn and measured with a fallback font |
 | `pdf_symbol_substituted` | a symbol was drawn as the character it stands for in another font, or as a box |
+| `pdf_line_height_approximated` | an East Asian font's lines may not be as tall as in Word, so lines may fall on other pages |
 | `pdf_font_not_embedded` | a font is referenced by name and not embedded; viewers without it substitute another |
 <!-- end warning codes -->
 

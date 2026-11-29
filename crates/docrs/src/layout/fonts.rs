@@ -27,6 +27,8 @@ pub struct Face {
     pub italic: bool,
     /// A symbol font: characters U+0020-00FF are read from U+F020-F0FF.
     symbol: bool,
+    /// `OS/2` claims a Japanese, Chinese or Korean code page.
+    east_asian: bool,
     /// Its `fsType` allows embedding its outlines.
     embeddable: bool,
     units_per_em: f64,
@@ -92,6 +94,17 @@ impl Stroke {
         })
     }
 }
+
+/// Families whose 1.3 times taller line is within 0.3 pt of Word for Mac's:
+/// MS Gothic by the corpus's task lists, the others by a Word check. SimSun,
+/// PMingLiU and Batang measured otherwise.
+const TALL_LINE_FAMILIES: [&str; 5] = [
+    "MS Gothic",
+    "MS Mincho",
+    "Meiryo",
+    "Microsoft YaHei",
+    "Malgun Gothic",
+];
 
 /// Arial's lines, for faces that give none (Word check pending).
 const UNDERLINE: Stroke = Stroke {
@@ -388,16 +401,27 @@ impl Face {
     }
 
     /// The height and ascent a run's line takes, in ems. Word for Mac adds
-    /// 0.3 of MS Gothic's height, half above and half below (the corpus's
-    /// task-list lines; no other East Asian font is measured).
+    /// 0.3 of the height of a [`TALL_LINE_FAMILIES`] font, half above and
+    /// half below.
     pub(crate) fn line_box(&self) -> (f64, f64) {
         let (height, ascent) = (self.line_height(), self.ascent());
-        let lead = if self.family.eq_ignore_ascii_case("MS Gothic") {
-            0.15 * height
-        } else {
-            0.0
-        };
+        let lead = if self.tall_line() { 0.15 * height } else { 0.0 };
         (height + 2.0 * lead, ascent + lead)
+    }
+
+    fn tall_line(&self) -> bool {
+        TALL_LINE_FAMILIES
+            .iter()
+            .any(|family| self.family.eq_ignore_ascii_case(family))
+    }
+
+    /// An East Asian font whose line height in Word is not known.
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF report reads it")
+    )]
+    pub(crate) fn line_box_unmeasured(&self) -> bool {
+        self.east_asian && !self.tall_line()
     }
 
     /// A face with these metrics in 2048 units: hhea ascender, descender and
@@ -576,6 +600,10 @@ impl Face {
             bold,
             italic,
             symbol: mapping_is_symbol,
+            // Bits 17-21 of `ulCodePageRange1`.
+            east_asian: os2
+                .and_then(|os2| be16(os2, 78))
+                .is_some_and(|high| high & 0x003E != 0),
             embeddable: licence(ttf).0,
             units_per_em,
             ascender,
@@ -1166,6 +1194,7 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
             bold: flags & 1 != 0,
             italic: flags & 2 != 0,
             symbol: flags & 4 != 0,
+            east_asian: false,
             embeddable: false,
             units_per_em,
             ascender,
@@ -2021,6 +2050,33 @@ mod coverage {
         let symbol = book.face("Symbol", false, false, FontKind::Serif);
         assert!(symbol.advance('\u{F0B7}') > 0.2);
         assert!((symbol.advance('\u{B7}') - symbol.advance('\u{F0B7}')).abs() < 1e-9);
+    }
+
+    #[test]
+    fn only_measured_families_take_the_taller_line() {
+        let face = Face::with_script_metrics([1800, 400, 0, 1300, 900, 300]);
+        let height = face.line_height();
+        for (family, tall) in [
+            ("MS Gothic", true),
+            ("MS Mincho", true),
+            ("meiryo", true),
+            ("Microsoft YaHei", true),
+            ("Malgun Gothic", true),
+            ("MS PGothic", false),
+            ("SimSun", false),
+            ("Yu Gothic", false),
+        ] {
+            let face = Face {
+                east_asian: true,
+                ..face.restyled(family, false, false)
+            };
+            let factor = if tall { 1.3 } else { 1.0 };
+            assert!(
+                (face.line_box().0 - factor * height).abs() < 1e-9,
+                "{family}"
+            );
+            assert_eq!(face.line_box_unmeasured(), !tall, "{family}");
+        }
     }
 
     /// Word's own symbol font files map Unicode too, so they are not marked
