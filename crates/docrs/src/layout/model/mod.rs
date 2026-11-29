@@ -16,6 +16,7 @@ mod table;
 mod theme;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::fonts::{FontBook, FontKind};
 use crate::Result;
@@ -186,7 +187,7 @@ pub struct Para {
     pub widow_control: bool,
     pub contextual: bool,
     pub align: Align,
-    pub style: String,
+    pub style: Rc<str>,
     pub tabs: Vec<(f64, TabKind)>,
     pub label: Option<Label>,
     /// The paragraph mark's metric (empty paragraphs, the last line).
@@ -421,5 +422,41 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>) -> Page {
         right,
         gutter,
         text_width: (width - left - right - gutter).max(36.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paragraphs_share_the_default_style_id() {
+        let xml = format!(
+            r#"<w:styles xmlns:w="{W}"><w:style w:type="paragraph" w:default="1" w:styleId="{}"/></w:styles>"#,
+            "x".repeat(1000)
+        );
+        let styles = crate::xml::parse_str(&xml).unwrap();
+        let body = format!(r#"<w:body xmlns:w="{W}"><w:p/><w:p/></w:body>"#);
+        let body = crate::xml::parse_str(&body).unwrap();
+        let mut fonts = FontBook::new(Vec::new());
+        let mut builder = Builder {
+            styles: Styles::read(Some(&styles)),
+            numbering: Numbering::read(None),
+            theme: read_theme(None),
+            kinds: read_font_kinds(None),
+            fonts: &mut fonts,
+            metrics: Vec::new(),
+            metric_index: HashMap::new(),
+            sections_seen: 0,
+            story: StoryId::Body,
+            depth: 0,
+        };
+        let mut blocks = Vec::new();
+        builder.blocks(&body, body.root(), None, &mut blocks);
+        let [Block::Para(first), Block::Para(second)] = blocks.as_slice() else {
+            panic!("two paragraphs");
+        };
+        assert_eq!(first.style.len(), 1000);
+        assert_eq!(first.style.as_ptr(), second.style.as_ptr());
     }
 }

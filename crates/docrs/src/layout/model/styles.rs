@@ -23,7 +23,7 @@ pub(super) struct StyleDef {
 
 pub(super) struct Styles {
     pub(super) defs: HashMap<String, StyleDef>,
-    pub(super) default_para: Option<String>,
+    pub(super) default_para: Option<Rc<str>>,
     pub(super) default_table: Option<String>,
     pub(super) default_ppr: PPr,
     pub(super) default_rpr: RPr,
@@ -57,7 +57,7 @@ impl Styles {
             let kind = w_attr(tree, style, "type").unwrap_or("paragraph");
             let default = matches!(w_attr(tree, style, "default"), Some("1" | "true" | "on"));
             if default && kind == "paragraph" && styles.default_para.is_none() {
-                styles.default_para = Some(id.to_string());
+                styles.default_para = Some(id.into());
             }
             if default && kind == "table" && styles.default_table.is_none() {
                 styles.default_table = Some(id.to_string());

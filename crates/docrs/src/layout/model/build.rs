@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use super::props::{FontRef, PPr, RPr, length, number, read_ppr, read_rpr};
 use super::table::TableCtx;
 use super::{Block, Builder, Label, LineRule, LineSpacing, Metric, Para, Piece};
@@ -183,7 +185,7 @@ impl Builder<'_> {
         let style = ppr_node
             .and_then(|pp| w_child(tree, pp, "pStyle"))
             .and_then(|s| w_attr(tree, s, "val"))
-            .map(str::to_string)
+            .map(Rc::from)
             .or_else(|| self.styles.default_para.clone())
             .unwrap_or_default();
         let (ppr, para_rpr) = self.para_props(&style, &direct, table);
