@@ -11,6 +11,8 @@ const MAX_LENGTH: f64 = 22.0 * 72.0;
 const FONT_SIZES: (f64, f64) = (1.0, 1638.0);
 /// Line spacing in 240ths of a line or twips: 132 lines, or 22 inches.
 const MAX_LINE: f64 = 31680.0;
+/// Tab stops one paragraph sets, and clears: `cTabs` in [MS-DOC] 2.9.179.
+const MAX_TABS: usize = 64;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct PPr {
@@ -58,7 +60,7 @@ impl PPr {
         );
         for (pos, kind) in &other.tabs {
             self.tabs.retain(|(p, _)| (p - pos).abs() > 0.01);
-            if *kind != TabKind::Clear {
+            if *kind != TabKind::Clear && self.tabs.len() < MAX_TABS {
                 self.tabs.push((*pos, *kind));
             }
         }
@@ -193,6 +195,7 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>) -> PPr {
             "contextualSpacing" => out.contextual = Some(on_off(tree, child)),
             "jc" => out.align = Some(Align::read(w_attr(tree, child, "val"))),
             "tabs" => {
+                let (mut sets, mut clears) = (0, 0);
                 for tab in w_children(tree, child, "tab") {
                     let Some(pos) = twips(tree, tab, "pos") else {
                         continue;
@@ -204,6 +207,15 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>) -> PPr {
                         Some("clear") => TabKind::Clear,
                         _ => TabKind::Left,
                     };
+                    let count = if kind == TabKind::Clear {
+                        &mut clears
+                    } else {
+                        &mut sets
+                    };
+                    if *count == MAX_TABS {
+                        continue;
+                    }
+                    *count += 1;
                     out.tabs.push((pos, kind));
                 }
             }
@@ -265,4 +277,35 @@ pub(super) fn read_rpr(tree: &XmlTree, rpr: Option<NodeId>) -> RPr {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ppr(tabs: &str) -> PPr {
+        let xml = format!(r#"<w:pPr xmlns:w="{W}"><w:tabs>{tabs}</w:tabs></w:pPr>"#);
+        let tree = crate::xml::parse_str(&xml).unwrap();
+        read_ppr(&tree, Some(tree.root()))
+    }
+
+    fn stops(kind: &str, from: usize, count: usize) -> String {
+        (from..from + count)
+            .map(|n| format!(r#"<w:tab w:val="{kind}" w:pos="{}"/>"#, n * 5))
+            .collect()
+    }
+
+    #[test]
+    fn a_paragraph_keeps_64_tab_stops() {
+        let read = ppr(&(stops("left", 1, 1000) + &stops("clear", 2000, 1000)));
+        assert_eq!(read.tabs.len(), 2 * MAX_TABS);
+        let mut merged = PPr::default();
+        merged.merge(&read);
+        merged.merge(&ppr(&stops("left", 3000, 1000)));
+        assert_eq!(merged.tabs.len(), MAX_TABS);
+        // A full list still takes clears, and stops in the room they make.
+        merged.merge(&ppr(&(stops("clear", 1, 1) + &stops("right", 3000, 1))));
+        assert_eq!(merged.tabs.len(), MAX_TABS);
+        assert_eq!(merged.tabs.last(), Some(&(750.0, TabKind::Right)));
+    }
 }

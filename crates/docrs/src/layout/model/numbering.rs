@@ -4,6 +4,11 @@ use super::props::{PPr, RPr, read_ppr, read_rpr};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
+/// Word for Mac starts letters over past this many repeats and roman
+/// numerals past [`MAX_ROMAN`] (measured).
+const MAX_REPEATS: i64 = 30;
+const MAX_ROMAN: i64 = i16::MAX as i64;
+
 pub(super) struct Level {
     format: String,
     text: String,
@@ -149,7 +154,7 @@ fn level_in<'a>(
 fn format_number(value: i64, format: &str) -> String {
     match format {
         "lowerLetter" | "upperLetter" => {
-            let n = value.max(1) - 1;
+            let n = (value.max(1) - 1) % (26 * MAX_REPEATS);
             let letter = (b'a' + (n % 26) as u8) as char;
             let s: String = std::iter::repeat_n(letter, (n / 26 + 1) as usize).collect();
             if format == "upperLetter" {
@@ -159,7 +164,11 @@ fn format_number(value: i64, format: &str) -> String {
             }
         }
         "lowerRoman" | "upperRoman" => {
-            let s = roman(value);
+            let s = roman(if value > MAX_ROMAN {
+                (value - 1) % MAX_ROMAN + 1
+            } else {
+                value
+            });
             if format == "upperRoman" {
                 s.to_uppercase()
             } else {
@@ -196,4 +205,38 @@ fn roman(mut value: i64) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_number;
+
+    #[test]
+    fn letters_and_roman_numerals_start_over_past_their_limits() {
+        let z = "z".repeat(30);
+        let longest = "m".repeat(32) + "dcclxvii";
+        for (value, format, written) in [
+            (-1, "lowerLetter", "a"),
+            (0, "lowerLetter", "a"),
+            (28, "upperLetter", "BB"),
+            (780, "lowerLetter", z.as_str()),
+            (781, "lowerLetter", "a"),
+            (0, "lowerRoman", ""),
+            (4000, "upperRoman", "MMMM"),
+            (32767, "lowerRoman", longest.as_str()),
+            (32768, "lowerRoman", "i"),
+        ] {
+            assert_eq!(format_number(value, format), written, "{value} {format}");
+        }
+    }
+
+    #[test]
+    fn a_huge_list_number_is_written_short() {
+        for format in ["lowerLetter", "upperLetter", "lowerRoman", "upperRoman"] {
+            for value in [i64::from(i32::MAX), i64::MAX] {
+                let written = format_number(value, format);
+                assert!(written.len() <= 64, "{format} {value}: {}", written.len());
+            }
+        }
+    }
 }
