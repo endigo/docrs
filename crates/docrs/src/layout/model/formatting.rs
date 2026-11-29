@@ -5,8 +5,6 @@ use std::sync::Arc;
 
 use super::Align;
 use super::cascade::TableLook;
-#[cfg(feature = "pdf")]
-use super::marks::TableMarks;
 use super::numbering::Numbering;
 use super::props::{PPr, RPr, read_ppr, read_rpr};
 use super::styles::Styles;
@@ -161,22 +159,16 @@ impl Formatting {
     /// A table's style (its own, else the default) and its `w:tblLook`.
     pub(crate) fn table(&mut self, tree: &XmlTree, tbl: NodeId) -> TableFormat {
         let tbl_pr = w_child(tree, tbl, "tblPr");
-        let id = tbl_pr
+        let named = tbl_pr
             .and_then(|p| w_child(tree, p, "tblStyle"))
-            .and_then(|s| w_attr(tree, s, "val"))
-            .map(str::to_string)
-            .or_else(|| self.styles.default_table.clone());
+            .and_then(|s| w_attr(tree, s, "val"));
+        let style = match named {
+            Some(id) => self.styles.table_style(Some(id)),
+            None => self.styles.default_table_style(),
+        };
         TableFormat {
-            style: self.styles.table_style(id.as_deref()),
-            #[cfg(feature = "pdf")]
-            id,
+            style,
             look: TableLook::read(tree, tbl_pr.and_then(|p| w_child(tree, p, "tblLook"))),
         }
-    }
-
-    /// What a table style and its `basedOn` chain draw around the cells.
-    #[cfg(feature = "pdf")]
-    pub(crate) fn table_marks(&self, style: Option<&str>) -> TableMarks {
-        self.styles.table_marks(style)
     }
 }

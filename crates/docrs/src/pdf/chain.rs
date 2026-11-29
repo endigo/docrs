@@ -12,8 +12,8 @@ use super::symbols::meaning;
 use super::{PdfFontUse, PdfWarning};
 use crate::layout::NumberFormat;
 use crate::layout::fonts::{
-    Face, FaceSource, FontBook, FontKind, metric_alias_differs, symbol_encoded, symbol_font,
-    unicode_symbol_font,
+    Face, FaceSource, FontBook, FontKind, blank_in_symbol_font, metric_alias_differs,
+    symbol_encoded, symbol_font, unicode_symbol_font,
 };
 use crate::layout::model::{
     Appearance, Block, Model, NoteId, NoteKind, NoteNumbering, Para, Piece, Restart, RunFace,
@@ -530,7 +530,7 @@ pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape
     if !ring && !symbol_font(&run.family) {
         return None;
     }
-    if unicode_symbol_font(&run.family) && drawn.is_whitespace() {
+    if unicode_symbol_font(&run.family) && blank_in_symbol_font(drawn) {
         return Some(Shape::Blank);
     }
     meaning(&run.family, drawn)

@@ -78,7 +78,7 @@ function checkSet(sizes, limits) {
 
 const sizesOf = (files) => ({
   faces: files.length,
-  largest: Math.max(0, ...files.map((file) => file.byteLength)),
+  largest: files.reduce((most, file) => Math.max(most, file.byteLength), 0),
   bytes: files.reduce((sum, file) => sum + file.byteLength, 0),
 });
 
@@ -91,6 +91,10 @@ function release(tally) {
   tally.released = true;
   alive.sets -= 1;
   alive.bytes -= tally.bytes;
+}
+
+function checkHandles(limits) {
+  if (alive.sets >= limits.sets) throw tooLarge("max_font_sets", limits.sets, alive.sets + 1);
 }
 
 const handles = new WeakMap();
@@ -172,11 +176,18 @@ function converting(name) {
 // `owned` (the package's own).
 function fontSet(files, options, { owned = false, accept } = {}) {
   const kept = options === undefined || options === null ? undefined : { ...options };
-  if (kept?.aliases) kept.aliases = { ...kept.aliases };
+  const aliases = kept?.aliases;
+  if (aliases !== undefined && aliases !== null) {
+    // Spreading a string, an array or a Map would read as other names.
+    if (Object.prototype.toString.call(aliases) !== "[object Object]") {
+      throw invalid("invalid_options", "aliases must be an object of family names");
+    }
+    kept.aliases = { ...aliases };
+  }
   const limits = fontLimits(kept?.limits);
   const sizes = sizesOf(files);
   checkSet(sizes, limits);
-  if (alive.sets >= limits.sets) throw tooLarge("max_font_sets", limits.sets, alive.sets + 1);
+  checkHandles(limits);
   const room = limits.sets * limits.setBytes;
   if (alive.bytes + sizes.bytes > room) throw tooLarge("max_font_live_bytes", room, alive.bytes + sizes.bytes);
   const copies = owned ? files : files.map((file) => new Uint8Array(file));
@@ -320,22 +331,25 @@ function abortable(promise, signal) {
   });
 }
 
+const fetchFailed = (message, cause) => docrsError(message, { code: "io", reason: "font_fetch_failed", cause });
+
 async function fetchFont(entry, fetching, signal, cap, spent) {
   let response;
   try {
     response = await abortable(Promise.resolve().then(() => fetching(entry.url, { signal, redirect: "error" })), signal);
+    // A fetch that followed a redirect anyway.
+    if (response.redirected || (response.url && response.url !== entry.url)) {
+      throw invalid("font_url_redirected", "fonts are not fetched through redirects");
+    }
+    if (!response.ok) throw fetchFailed(`fetch failed with HTTP ${response.status}`);
+    return await abortable(readCapped(response, cap, spent), signal);
   } catch (error) {
+    // An unread body holds its connection.
+    response?.body?.cancel?.()?.catch(() => {});
     if (signal.aborted) throw signal.reason;
-    throw docrsError(`fetch failed: ${error?.message ?? error}`, { code: "io", reason: "font_fetch_failed", cause: error });
+    // The package's own errors carry `refusal`.
+    throw error?.refusal === undefined ? fetchFailed(`fetch failed: ${error?.message ?? error}`, error) : error;
   }
-  // A fetch that followed a redirect anyway.
-  if (response.redirected || (response.url && response.url !== entry.url)) {
-    throw invalid("font_url_redirected", "fonts are not fetched through redirects");
-  }
-  if (!response.ok) {
-    throw docrsError(`fetch failed with HTTP ${response.status}`, { code: "io", reason: "font_fetch_failed" });
-  }
-  return abortable(readCapped(response, cap, spent), signal);
 }
 
 const timedOut = (timeoutMs) =>
@@ -422,6 +436,9 @@ async function loadFontManifest(entries, options = {}) {
     if (!ids.has(entry.id)) wanted.push(entry);
     ids.add(entry.id);
   }
+  // Refused before anything is fetched.
+  checkSet({ faces: wanted.length, largest: 0, bytes: 0 }, budget);
+  checkHandles(budget);
   const files = await filesOf(wanted, { fetching, signal, timeoutMs, cap, cache: store });
   let fonts;
   try {

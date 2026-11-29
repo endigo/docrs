@@ -865,14 +865,18 @@ fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
 }
 
 #[test]
-fn a_clear_tab_in_the_document_defaults_is_no_stop() {
+fn a_clear_tab_in_the_document_defaults_is_no_stop_and_removes_none() {
     let tab = |kind: &str| format!(r#"<w:tab w:val="{kind}" w:pos="5000"/>"#);
-    for tabs in [tab("clear"), tab("left") + &tab("clear")] {
+    for (tabs, stops) in [
+        (tab("clear"), vec![]),
+        (tab("left") + &tab("clear"), vec![250.0]),
+    ] {
         let defaults = format!(
             "<w:docDefaults><w:pPrDefault><w:pPr><w:tabs>{tabs}</w:tabs></w:pPr></w:pPrDefault></w:docDefaults>"
         );
         let model = model("<w:p/>", &defaults);
-        assert_eq!(paras(&model.blocks)[0].tabs.len(), 0, "{tabs}");
+        let found: Vec<f64> = paras(&model.blocks)[0].tabs.iter().map(|t| t.pos).collect();
+        assert_eq!(found, stops, "{tabs}");
     }
 }
 
@@ -904,6 +908,8 @@ fn list_label_characters_are_bounded_over_the_document() {
         let error = list(items).err().unwrap();
         assert_eq!(error.reason(), "max_label_text");
         assert!(crate::layout::leaves_toc_to_word(&error));
+        let trusted = limited_list(&Limits::trusted(), &item.repeat(items), &numbering);
+        assert!(trusted.is_ok());
         let limit = error.limit_exceeded().unwrap();
         // Nothing is counted, or kept, past the label that passes it.
         assert_eq!((limit.allowed, limit.observed), (1_000_000, 1_000_200));
@@ -917,8 +923,12 @@ fn serverless_model(body: &str) -> crate::Result<Model> {
 
 /// [`serverless_model`] with these lists, unless empty.
 fn serverless_list(body: &str, numbering: &str) -> crate::Result<Model> {
+    limited_list(&Limits::serverless(), body, numbering)
+}
+
+fn limited_list(limits: &Limits, body: &str, numbering: &str) -> crate::Result<Model> {
     let bytes = Document::new().patch_bytes().unwrap().0;
-    let doc = Document::open_bytes(&bytes, &Limits::serverless()).unwrap();
+    let doc = Document::open_bytes(&bytes, limits).unwrap();
     let mut txn = Txn::new(&doc);
     let main = doc.package().main_part_name().to_string();
     *txn.tree_mut(&main).unwrap() = parse_str(&format!(

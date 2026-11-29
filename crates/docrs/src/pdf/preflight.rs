@@ -14,8 +14,9 @@ use crate::layout::model::{
     horizontal, linear_text, linearize, on_off, patterned, section_properties, story_references,
 };
 use crate::layout::{
-    DECORATION_APPROXIMATED, FIELD_FORMAT_APPROXIMATED, FieldShown, Properties, Unmeasured,
-    field_lock_holds, field_locked, field_properties, field_saved_in_body, field_shown,
+    DECORATION_APPROXIMATED, FIELD_FORMAT_APPROXIMATED, FieldShown, Properties,
+    UNMEASURED_PROPERTY, Unmeasured, field_lock_holds, field_locked, field_properties,
+    field_saved_in_body, field_shown,
 };
 use crate::package::rels::{Relationship, base_uri, rt, source_part_name};
 use crate::txn::Txn;
@@ -559,8 +560,14 @@ impl<'s, 'd> Scan<'s, 'd> {
             "endnoteReference" => self.note_reference(tree, node, 1),
             "fldSimple" => {
                 let instruction = w_attr(tree, node, "instr").unwrap_or("");
-                let saved = !self.unmeasured.holds(tree, node);
-                self.field(instruction, field_locked(tree, node), saved, true)
+                let unmeasured = self.unmeasured.holds(tree, node);
+                self.field(
+                    instruction,
+                    field_locked(tree, node),
+                    true,
+                    unmeasured,
+                    true,
+                )
             }
             "fldChar" => {
                 let unmeasured = self.unmeasured.holds(tree, node);
@@ -669,7 +676,7 @@ impl<'s, 'd> Scan<'s, 'd> {
     /// properties are noted as the walk reaches them.
     fn table(&mut self, tree: &XmlTree, tbl: NodeId) {
         let format = self.formatting.table(tree, tbl);
-        let marks = self.formatting.table_marks(format.id.as_deref());
+        let marks = format.style.marks;
         if marks.approximated {
             self.note(DECORATION_APPROXIMATED, TABLE_BORDER);
         }
@@ -810,9 +817,9 @@ impl<'s, 'd> Scan<'s, 'd> {
         if let Some(field) = self.fields.last_mut().filter(|f| f.open) {
             field.open = false;
             let locked = field.locked;
-            let saved = separated && !field.unmeasured;
+            let unmeasured = field.unmeasured;
             let instruction = std::mem::take(&mut field.instruction);
-            self.field(&instruction, locked, saved, false);
+            self.field(&instruction, locked, separated, unmeasured, false);
         }
     }
 
@@ -826,12 +833,23 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
     }
 
-    /// `has_saved`: it has a saved result a body property field shows.
+    /// `has_saved`: it has a saved result. `unmeasured`: [`Unmeasured`].
     /// `simple`: a `w:fldSimple`, whose result holds no field.
-    fn field(&mut self, instruction: &str, locked: bool, has_saved: bool, simple: bool) {
+    fn field(
+        &mut self,
+        instruction: &str,
+        locked: bool,
+        has_saved: bool,
+        unmeasured: bool,
+        simple: bool,
+    ) {
         let locked = locked && field_lock_holds(instruction, self.kind);
-        let saved =
-            locked || has_saved && field_saved_in_body(instruction, self.kind, &self.properties);
+        let property = field_saved_in_body(instruction, self.kind, &self.properties);
+        // As layout warns: not of a field inside another's instruction.
+        if property && unmeasured && !locked && !self.fields.iter().any(|f| f.open) {
+            self.note(FIELD, UNMEASURED_PROPERTY);
+        }
+        let saved = locked || has_saved && property && !unmeasured;
         let command = instruction
             .split(|c: char| c.is_whitespace() || c == '\\')
             .find(|token| !token.is_empty())

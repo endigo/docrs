@@ -92,6 +92,9 @@ test("one bad file refuses the whole set and is named", () => {
     () => lib.fromMarkdown("x", { fonts: { faces: [], free() {} } }),
     (err) => err.code === "invalid_argument" && err.reason === "invalid_options",
   );
+  for (const aliases of ["Inter", ["Inter"], new Map([["Brand", "Inter"]])]) {
+    assert.throws(() => lib.loadFonts([SERIF], { aliases }), (err) => err.reason === "invalid_options");
+  }
   const fonts = lib.loadFonts([SERIF]);
   assert.throws(() => lib.inspectReference(INTER_REFERENCE, { fonts }), (err) => /inspectReference takes no fonts/.test(err.message));
   assert.throws(() => lib.markdownStyles(undefined, undefined, { fonts }), (err) => /markdownStyles takes no fonts/.test(err.message));
@@ -351,6 +354,34 @@ test("a font manifest caps each file and the set in bytes", async () => {
       maxBytes: INTER.length + 1000,
     }),
     limited("max_font_set_bytes"),
+  );
+});
+
+test("a font manifest refuses too many fonts or font sets before fetching", async () => {
+  const { fetch, asked } = server({});
+  const many = Array.from({ length: 25 }, (_, i) => entry(`m6-${i}`, `https://fonts.example/${i}.ttf`));
+  await assert.rejects(lib.loadFontManifest(many, { fetch, limits: "serverless" }), limited("max_font_faces"));
+  const held = Array.from({ length: 8 }, () => lib.loadFonts([SERIF]));
+  await assert.rejects(lib.loadFontManifest(many.slice(0, 1), { fetch, limits: "serverless" }), limited("max_font_sets"));
+  held.forEach((fonts) => fonts.free());
+  assert.deepEqual(asked, []);
+});
+
+test("a font manifest cancels a body it does not read, and types a failed read", async () => {
+  let cancelled = 0;
+  const body = (start) => new ReadableStream({ start, cancel: () => void cancelled++ });
+  const answers = [
+    () => new Response(body(), { status: 404 }),
+    () => Object.defineProperty(new Response(body()), "redirected", { value: true }),
+  ];
+  for (const answer of answers) {
+    await assert.rejects(lib.loadFontManifest([entry("m7", "https://fonts.example/a.ttf")], { fetch: async () => answer() }), (err) => err.id === "m7");
+  }
+  assert.equal(cancelled, answers.length);
+  const reset = async () => new Response(body((stream) => stream.error(new TypeError("terminated"))));
+  await assert.rejects(
+    lib.loadFontManifest([entry("m7-reset", "https://fonts.example/a.ttf")], { fetch: reset }),
+    (err) => err.code === "io" && err.reason === "font_fetch_failed" && err.refusal === false && err.cause.message === "terminated",
   );
 });
 

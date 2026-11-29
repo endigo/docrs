@@ -6,8 +6,8 @@ LibreOffice, no Word.
 
 **Experimental**, a beta: the options, the report and the output may change
 in any release. For Word output alone, use
-[`docrs-wasm`](https://www.npmjs.com/package/docrs-wasm), which is smaller,
-faster and stable.
+[`docrs-wasm`](https://www.npmjs.com/package/docrs-wasm), which is a smaller
+download, faster and stable.
 
 ```js
 const { fromHtml, loadFonts } = require("pdfrs-wasm");

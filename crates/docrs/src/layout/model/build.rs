@@ -8,15 +8,17 @@ use super::props::{BODY_TEXT, FontRef, RPr, length, number, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
-    MAX_LABEL_TEXT, MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace,
-    SOFT_HYPHEN, StoryId, TabStop,
+    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN, StoryId,
+    TabStop,
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
     Case, FIELD_CACHED, FieldKind, FieldSpan, LayoutWarning, UNMEASURED_PROPERTY, instruction,
     lock_holds, locked, saved_in_body,
 };
-use crate::layout::fonts::{Face, FaceSource, FontKind, Resolved, unicode_symbol_font};
+use crate::layout::fonts::{
+    Face, FaceSource, FontKind, Resolved, blank_in_symbol_font, unicode_symbol_font,
+};
 use crate::layout::variation::Style;
 use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH, TWIPS_PER_PT};
 use crate::wml::{M, R, W, first_choice_children, w_attr, w_child};
@@ -237,15 +239,18 @@ impl Builder<'_> {
 
     /// Whether a field with a saved result shows it, not its value.
     fn keeps_result(&mut self, code: &str, locked: bool, unmeasured: bool) -> bool {
-        if self.lock_keeps_result(code, locked) {
-            return true;
-        }
+        self.lock_keeps_result(code, locked) || self.saved_property(code, unmeasured) && !unmeasured
+    }
+
+    /// Whether `code` is a property field whose saved result Word for Mac
+    /// keeps in a PDF, warning of one it was not measured on.
+    fn saved_property(&mut self, code: &str, unmeasured: bool) -> bool {
         let saved =
             self.fonts.draws_pdf() && saved_in_body(code, self.story.kind(), &self.properties);
         if saved && unmeasured {
             self.warn(FIELD_CACHED, UNMEASURED_PROPERTY);
         }
-        saved && !unmeasured
+        saved
     }
 
     fn warn(&mut self, code: &'static str, subject: &'static str) {
@@ -295,10 +300,10 @@ impl Builder<'_> {
     /// Counts a list label's characters before its pieces are made; past
     /// the bound they are not and the build fails.
     fn charge_label(&mut self, text: &str) -> bool {
-        if self.label_text <= MAX_LABEL_TEXT {
+        if self.label_text <= self.max_label_text {
             self.label_text += text.chars().count() as u64;
         }
-        self.label_text <= MAX_LABEL_TEXT
+        self.label_text <= self.max_label_text
     }
 
     /// `w:hyperlink`'s target: its relationship's, with its bookmark as the
@@ -567,9 +572,10 @@ impl Builder<'_> {
         let drawn = m.caps.apply(ch, m.size).0;
         let face = m.face(ch);
         let asked = &self.faces[m.faces[usize::from(!is_ascii_slot(ch))] as usize].family;
-        let unsupplied_text = face.file().is_none()
+        // No program a PDF may embed draws it.
+        let unsupplied_text = !face.embeddable()
             && unicode_symbol_font(asked)
-            && !drawn.is_whitespace()
+            && !blank_in_symbol_font(drawn)
             && !matches!(drawn, '\u{2610}'..='\u{2612}');
         if !unsupplied_text && (face.file().is_none() || face.glyph(face.shown_as(drawn)).is_some())
         {
@@ -578,7 +584,10 @@ impl Builder<'_> {
         let requested = asked.clone();
         let kind = self.kind(&requested);
         let (face, source) = if unsupplied_text {
-            let face = self.fonts.declared_drawing(m.style, kind, drawn)?;
+            // MS Gothic is a sans face; the painter asks the same.
+            let face = self
+                .fonts
+                .declared_drawing(m.style, FontKind::Sans, drawn)?;
             (face, FaceSource::Fallback)
         } else {
             let face = self
@@ -868,6 +877,7 @@ impl Builder<'_> {
                                 if !outer_code
                                     && !self.lock_keeps_result(&field.code, field.locked) =>
                             {
+                                self.saved_property(&field.code, field.unmeasured);
                                 self.field_kind(&field.code).map(|kind| {
                                     let pen = self.field_pen(&kind, &rpr, link);
                                     LiveField::new(kind, para, pen)
@@ -941,12 +951,18 @@ impl Builder<'_> {
                         continue;
                     };
                     let pen = self.pen(&mut pen, &rpr, link);
-                    let m = &pen.measurer;
+                    // A mark is drawn in one face: the one its first
+                    // character takes.
+                    let (m, look) = mark
+                        .chars()
+                        .next()
+                        .and_then(|first| self.glyph_pen(&rpr, pen, first))
+                        .unwrap_or_else(|| (pen.measurer.clone(), pen.look));
                     para.pieces.push(Piece::NoteRef {
                         note,
                         width: mark.chars().map(|c| m.width(c)).sum(),
                         metric: m.metric,
-                        look: pen.look,
+                        look,
                     });
                 }
                 name @ ("separator" | "continuationSeparator") => {

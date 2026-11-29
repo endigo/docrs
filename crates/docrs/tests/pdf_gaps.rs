@@ -434,6 +434,16 @@ fn header_and_note_property_fields_show_the_current_properties() {
     assert!(drawn.ends_with("Acme"), "{drawn}");
 }
 
+#[test]
+fn a_custom_property_name_matches_in_any_case_past_ascii() {
+    let parts = Parts {
+        custom: vec![("Übersicht", "Acme")],
+        ..Parts::default()
+    };
+    let header = in_header(&field("DOCPROPERTY ÜBERSICHT"), parts);
+    assert_eq!(pages(&header), ["Acme"]);
+}
+
 /// A field with a fldChar run each side of its saved result, if it has one.
 fn complex_field(instruction: &str, result: Option<&str>) -> String {
     let mark = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
@@ -468,6 +478,21 @@ fn body_property_fields_keep_their_saved_results() {
     assert_eq!(pages(&document(&body, &named_properties())), ["a, bPlan"]);
 }
 
+/// Each preflight warning's count, and whether it is of an unmeasured field.
+fn preflighted(document: &Document) -> Vec<(usize, bool)> {
+    let report = preflight(document).unwrap();
+    report
+        .warnings
+        .iter()
+        .map(|w| {
+            (
+                w.count,
+                w.code == "pdf_field_cached" && w.subject == "unmeasured document property",
+            )
+        })
+        .collect()
+}
+
 /// Word was not measured on these: the PDF shows the current property, as
 /// before, and `strict` refuses.
 #[test]
@@ -498,6 +523,27 @@ fn an_unmeasured_body_property_field_shows_the_current_property_and_warns() {
         (simple("", &run("")), named_properties()),
         (begin("", ""), named_properties()),
         (begin("", "<w:r/>"), named_properties()),
+        (
+            begin("", &run("saved")).replace(
+                r#"w:fldCharType="separate""#,
+                r#"w:fldCharType="separate" w:dirty="1""#,
+            ),
+            named_properties(),
+        ),
+        (
+            begin("", &run("saved")).replace(
+                r#"w:fldCharType="end""#,
+                r#"w:fldCharType="end" w:dirty="1""#,
+            ),
+            named_properties(),
+        ),
+        (
+            complex_field("TITLE", None).replace(
+                r#"w:fldCharType="begin""#,
+                r#"w:fldCharType="begin" w:dirty="1""#,
+            ),
+            named_properties(),
+        ),
     ];
     for (content, parts) in cases {
         let body = paragraph(&content) + &section(12000, 8000, "");
@@ -508,7 +554,17 @@ fn an_unmeasured_body_property_field_shows_the_current_property_and_warns() {
             "{content}"
         );
         assert!(refused_under_strict(&unmeasured), "{content}");
+        assert_eq!(preflighted(&unmeasured), [(1, true)], "{content}");
     }
+    // Each field counts.
+    let two = paragraph(&(simple("", "") + &simple("", ""))) + &section(12000, 8000, "");
+    let two = document(&two, &named_properties());
+    assert_eq!(preflighted(&two), [(2, true)]);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let report = render(&two, &options).unwrap().1;
+    let counts: Vec<usize> = report.warnings.iter().map(|w| w.count).collect();
+    assert_eq!(counts, [2]);
     // Measured: neither mark is set, and a nested field is a result.
     let page = complex_field("PAGE", None);
     for (content, parts, shown) in [

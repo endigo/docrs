@@ -1688,6 +1688,20 @@ mod tests {
         }
     }
 
+    /// `is_padding_cell` rests on offsets pulldown-cmark does not document.
+    #[test]
+    fn pulldown_cmark_puts_a_padding_cell_after_its_row_s_line_end() {
+        let source = "|a|b|c|\n|-|-|-|\n||x\n";
+        let cells: Vec<_> = Parser::new_ext(source, options(false))
+            .into_offset_iter()
+            .filter(|(event, _)| matches!(event, Event::Start(Tag::TableCell)))
+            .skip(3)
+            .map(|(_, range)| range)
+            .collect();
+        let row_end = source.len();
+        assert_eq!(cells, [17..17, 18..19, row_end..row_end]);
+    }
+
     fn row_lengths(table: &Block) -> Vec<usize> {
         let Block::Table { rows, .. } = table else {
             panic!("table")

@@ -4921,3 +4921,28 @@ fn padding_a_short_row_writes_the_same_cells_as_writing_them_empty() {
     };
     assert!(xml("|x\n") == xml("|x|||\n"));
 }
+
+#[test]
+fn a_blank_document_held_to_max_entries_refuses_more_pictures_than_fit() {
+    let limits = Limits {
+        max_entries: 30,
+        ..Limits::default()
+    };
+    let save = |pictures: usize| {
+        let options = MarkdownOptions {
+            images: (0..pictures)
+                .map(|n| (format!("{n}.png"), padded_png(n + 1)))
+                .collect(),
+            ..MarkdownOptions::default()
+        };
+        let markdown: String = (0..pictures)
+            .map(|n| format!("![p]({n}.png)\n\n"))
+            .collect();
+        let mut doc = Document::new_with(&limits).unwrap();
+        docrs::markdown::insert_markdown(&mut doc, &markdown, &options)
+            .and_then(|_| doc.patch_bytes())
+    };
+    save(1).unwrap();
+    let error = save(30).unwrap_err();
+    assert_eq!(error.limit_exceeded().unwrap().limit, "max_entries");
+}

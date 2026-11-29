@@ -444,6 +444,26 @@ pub fn insert_source(
     insert_source_with(document, source, format, options, &FontSet::default())
 }
 
+/// The error a strict conversion with `warnings` gives.
+#[doc(hidden)]
+pub fn strict_refusal(warnings: &[MarkdownWarning]) -> Error {
+    let summary: Vec<String> = warnings
+        .iter()
+        .map(|w| match w.line {
+            Some(line) => format!("line {line}: {}", w.message),
+            None => w.message.clone(),
+        })
+        .collect();
+    Error::refusal(
+        RefusalKind::UnsupportedStructure,
+        "markdown_not_faithful",
+        format!(
+            "strict conversion refused; nothing was changed: {}",
+            summary.join("; ")
+        ),
+    )
+}
+
 /// [`insert_source`], estimating the contents page numbers with `fonts`
 /// in the families and styles the document embeds no font for.
 pub fn insert_source_with(
@@ -528,22 +548,7 @@ fn insert_with(
             &mut resolver,
         )?;
         if options.strict && !report.warnings.is_empty() {
-            let summary: Vec<String> = report
-                .warnings
-                .iter()
-                .map(|w| match w.line {
-                    Some(line) => format!("line {line}: {}", w.message),
-                    None => w.message.clone(),
-                })
-                .collect();
-            return Err(Error::refusal(
-                RefusalKind::UnsupportedStructure,
-                "markdown_not_faithful",
-                format!(
-                    "strict conversion refused; nothing was changed: {}",
-                    summary.join("; ")
-                ),
-            ));
+            return Err(strict_refusal(&report.warnings));
         }
         (txn.finish()?, toc_numbers)
     };

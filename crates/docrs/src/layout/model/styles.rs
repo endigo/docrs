@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::LineRule;
 use super::cascade::{Bands, Part, PartLook, Parts};
 use super::colour::{Palette, Rgb};
 use super::look::Edge;
@@ -10,6 +9,7 @@ use super::look::Edge;
 use super::marks::TableMarks;
 use super::props::{FontRef, PPr, RPr, read_ppr, read_rpr};
 use super::table::{CellProps, margins, read_cell_props, read_edges};
+use super::{LineRule, TabKind};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
@@ -44,6 +44,8 @@ pub(super) struct Styles {
     pub(super) default_rpr: RPr,
     chains: HashMap<String, Rc<(PPr, RPr)>>,
     tables: HashMap<Option<String>, Rc<TableStyle>>,
+    /// Resolved once: its id may be long, and every unstyled table asks.
+    default_table_style: Option<Rc<TableStyle>>,
 }
 
 /// A table style resolved through its `basedOn` chain.
@@ -60,6 +62,10 @@ pub(crate) struct TableStyle {
     pub(super) borders: [Option<Edge>; 6],
     pub(super) fill: Option<Option<Rgb>>,
     pub(super) bands: Bands,
+    /// Whether it is the default table style or based on it.
+    pub(super) on_default: bool,
+    #[cfg(feature = "pdf")]
+    pub(crate) marks: TableMarks,
 }
 
 impl TableStyle {
@@ -99,6 +105,7 @@ impl Styles {
             default_rpr: RPr::default(),
             chains: HashMap::new(),
             tables: HashMap::new(),
+            default_table_style: None,
         };
         let Some(tree) = tree else {
             styles.word_defaults();
@@ -109,8 +116,11 @@ impl Styles {
             let rpr = w_child(tree, defaults, "rPrDefault").and_then(|d| w_child(tree, d, "rPr"));
             let ppr = w_child(tree, defaults, "pPrDefault").and_then(|d| w_child(tree, d, "pPr"));
             styles.default_rpr = read_rpr(tree, rpr, palette);
-            // Merged, so a `clear` tab is dropped: nothing is below to clear.
-            styles.default_ppr.merge(&read_ppr(tree, ppr, palette));
+            let mut ppr = read_ppr(tree, ppr, palette);
+            // As Word does (measured): nothing is below to clear, so a
+            // `clear` removes no stop set beside it.
+            ppr.tabs.retain(|tab| tab.kind != TabKind::Clear);
+            styles.default_ppr.merge(&ppr);
         }
         for (order, style) in w_children(tree, root, "style").enumerate() {
             let Some(id) = w_attr(tree, style, "styleId") else {
@@ -218,6 +228,17 @@ impl Styles {
         out
     }
 
+    /// The style of a table that names none.
+    pub(super) fn default_table_style(&mut self) -> Rc<TableStyle> {
+        if let Some(style) = &self.default_table_style {
+            return style.clone();
+        }
+        let id = self.default_table.clone();
+        let style = self.table_style(id.as_deref());
+        self.default_table_style = Some(style.clone());
+        style
+    }
+
     /// A table style with its `basedOn` chain; an empty one for `None`.
     pub(super) fn table_style(&mut self, id: Option<&str>) -> Rc<TableStyle> {
         let key = id.map(str::to_string);
@@ -247,6 +268,14 @@ impl Styles {
             };
             style.bands = (size(|def| def.bands.0), size(|def| def.bands.1));
             (style.margins, style.borders) = self.table_look(id);
+            style.on_default = self
+                .default_table
+                .as_deref()
+                .is_some_and(|default| self.inherits(id, default));
+            #[cfg(feature = "pdf")]
+            {
+                style.marks = self.table_marks(id);
+            }
         }
         let style = Rc::new(style);
         self.tables.insert(key, style.clone());
@@ -255,12 +284,10 @@ impl Styles {
 
     /// The marks of a table style and its `basedOn` chain.
     #[cfg(feature = "pdf")]
-    pub(super) fn table_marks(&self, id: Option<&str>) -> TableMarks {
-        id.map_or_else(TableMarks::default, |id| {
-            self.lineage(id)
-                .into_iter()
-                .fold(TableMarks::default(), |marks, def| marks.or(def.marks))
-        })
+    fn table_marks(&self, id: &str) -> TableMarks {
+        self.lineage(id)
+            .into_iter()
+            .fold(TableMarks::default(), |marks, def| marks.or(def.marks))
     }
 
     /// The nearest style of `id`'s chain whose own properties `pick`.

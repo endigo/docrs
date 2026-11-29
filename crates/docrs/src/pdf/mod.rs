@@ -221,7 +221,7 @@ fn message(code: &str, subject: &str) -> &'static str {
             "a switch of a document property field is ignored"
         }
         (FIELD_CACHED, UNMEASURED_PROPERTY) => {
-            "a body document property field that is marked dirty, is in a document that updates its fields on open, or has an empty saved result shows the current property; what Word for Mac shows is unmeasured"
+            "a body document property field that is marked dirty, is in a document that updates its fields on open, or has an empty saved result shows the current property (one whose result spans paragraphs keeps what is saved); what Word for Mac shows is unmeasured"
         }
         (FIELD_CACHED, "page field in a note") => {
             "a page field in a note or separator is not computed: the PDF shows the number saved in the document"

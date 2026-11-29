@@ -441,7 +441,7 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
                 None => return Instruction::default(),
             }
         }
-        ("DOCPROPERTY", [name, ..]) => match properties.get(&name.to_ascii_lowercase()) {
+        ("DOCPROPERTY", [name, ..]) => match properties.get(&name.to_lowercase()) {
             Some(value) => FieldKind::Text(value.clone()),
             None => return Instruction::default(),
         },
@@ -521,13 +521,15 @@ pub(crate) fn saved_in_body(code: &str, story: &str, properties: &Properties) ->
 /// because Word's result for it was not measured.
 pub(crate) const UNMEASURED_PROPERTY: &str = "unmeasured document property";
 
-/// Which of the body's fields with a saved result Word was not measured on:
-/// one marked `w:dirty`, any in a document with `w:updateFields`, and one
-/// whose saved result is empty.
+/// Which of the body's fields Word was not measured on: one marked
+/// `w:dirty`, any in a document with `w:updateFields`, and one whose saved
+/// result is empty.
 #[derive(Debug, Default)]
 pub(crate) struct Unmeasured {
     update_all: bool,
-    empty: HashSet<NodeId>,
+    /// Found reading on from the field's beginning: an empty result, or
+    /// `w:dirty` on a later mark.
+    marked: HashSet<NodeId>,
 }
 
 impl Unmeasured {
@@ -536,21 +538,23 @@ impl Unmeasured {
             w_child(s, s.root(), "updateFields")
                 .is_some_and(|n| w_attr(s, n, "val").is_none_or(crate::styles::on_off))
         });
-        let mut empty = HashSet::new();
-        empty_results(body, body.root(), &mut Vec::new(), &mut empty);
-        Unmeasured { update_all, empty }
+        let mut marked = HashSet::new();
+        mark_fields(body, body.root(), &mut Vec::new(), &mut marked);
+        Unmeasured { update_all, marked }
     }
 
     /// Of the field begun by `node` (`w:fldChar` or `w:fldSimple`) in the
     /// tree read.
     pub(crate) fn holds(&self, tree: &XmlTree, node: NodeId) -> bool {
-        self.update_all
-            || self.empty.contains(&node)
-            || w_attr(tree, node, "dirty").is_some_and(crate::styles::on_off)
+        self.update_all || self.marked.contains(&node) || dirty(tree, node)
     }
 }
 
-/// A complex field open in [`empty_results`].
+fn dirty(tree: &XmlTree, mark: NodeId) -> bool {
+    w_attr(tree, mark, "dirty").is_some_and(crate::styles::on_off)
+}
+
+/// A complex field open in [`mark_fields`].
 struct Open {
     begin: NodeId,
     separated: bool,
@@ -564,15 +568,15 @@ fn shows_something(open: &mut [Open]) {
     }
 }
 
-/// Adds to `empty` the fields under `node` whose saved result shows nothing.
-/// A field without a `separate` has no saved result and is not one.
-fn empty_results(tree: &XmlTree, node: NodeId, open: &mut Vec<Open>, empty: &mut HashSet<NodeId>) {
+/// Adds to `marked` the fields under `node` whose saved result shows nothing
+/// (a field without a `separate` has none), and those dirty on a later mark.
+fn mark_fields(tree: &XmlTree, node: NodeId, open: &mut Vec<Open>, marked: &mut HashSet<NodeId>) {
     for child in first_choice_children(tree, node) {
         if tree.is(child, M, "t") {
             shows_something(open);
         }
         if tree.ns_uri(child) != Some(W) {
-            empty_results(tree, child, open, empty);
+            mark_fields(tree, child, open, marked);
             continue;
         }
         match tree.local_name(child).unwrap_or("") {
@@ -584,9 +588,9 @@ fn empty_results(tree: &XmlTree, node: NodeId, open: &mut Vec<Open>, empty: &mut
                     separated: true,
                     shown: false,
                 });
-                empty_results(tree, child, open, empty);
+                mark_fields(tree, child, open, marked);
                 if open.pop().is_some_and(|f| !f.shown) {
-                    empty.insert(child);
+                    marked.insert(child);
                 }
             }
             "fldChar" => match w_attr(tree, child, "fldCharType") {
@@ -601,11 +605,16 @@ fn empty_results(tree: &XmlTree, node: NodeId, open: &mut Vec<Open>, empty: &mut
                 Some("separate") => {
                     if let Some(field) = open.last_mut() {
                         field.separated = true;
+                        if dirty(tree, child) {
+                            marked.insert(field.begin);
+                        }
                     }
                 }
                 Some("end") => {
-                    if let Some(field) = open.pop().filter(|f| f.separated && !f.shown) {
-                        empty.insert(field.begin);
+                    if let Some(field) = open.pop()
+                        && (field.separated && !field.shown || dirty(tree, child))
+                    {
+                        marked.insert(field.begin);
                     }
                 }
                 _ => {}
@@ -619,7 +628,7 @@ fn empty_results(tree: &XmlTree, node: NodeId, open: &mut Vec<Open>, empty: &mut
             | "drawing" | "pict" | "object" | "footnoteReference" | "endnoteReference" => {
                 shows_something(open)
             }
-            _ => empty_results(tree, child, open, empty),
+            _ => mark_fields(tree, child, open, marked),
         }
     }
 }

@@ -37,7 +37,7 @@ After the first release, set up trusted publishing and delete both secrets.
 
 1. Set the version in `Cargo.toml`, in `[workspace.package]` and in the `docrs` workspace dependency next to it. `tools/release/version.sh` checks that the two agree. Both npm packages take the same version when `build.sh` builds them.
 2. Date the version's section in `CHANGELOG.md`.
-3. Run `tools/release/check.sh` (it needs the minimum Rust toolchain installed, wasm-bindgen-cli at the Cargo.lock version and Node.js) and expect, in order:
+3. Run `tools/release/check.sh` (it needs the minimum Rust toolchain installed, wasm-bindgen-cli at the Cargo.lock version, Node.js, and network access: `crates/docrs-wasm/test.sh` installs each tarball and TypeScript with npm) and expect, in order:
    - the version, with a matching `CHANGELOG.md` section;
    - format, clippy and all tests passing;
    - "checks with" the minimum Rust version;

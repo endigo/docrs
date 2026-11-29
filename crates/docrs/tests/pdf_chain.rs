@@ -223,6 +223,27 @@ fn a_tested_pair_declared_as_an_alias_is_silent_but_where_it_differs_from_words_
 }
 
 #[test]
+fn the_aptos_of_a_package_with_no_styles_part_is_refused_or_falls_back_as_sans() {
+    use support::{ROOT_RELS, RawMember, build_zip};
+    let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let body = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>plain</w:t></w:r></w:p></w:body></w:document>"#;
+    let members = [
+        RawMember::new("[Content_Types].xml", types.as_bytes()),
+        RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
+        RawMember::new("word/document.xml", body.as_bytes()),
+    ];
+    let document = Document::open_bytes(&build_zip(&members), &Limits::default()).unwrap();
+    let refused = render(&document, &options(&fonts(&[INTER]))).unwrap_err();
+    assert_eq!(refused.reason(), "pdf_font_program_missing");
+    assert!(refused.to_string().contains("Aptos Regular"), "{refused}");
+    let sans = set(vec![font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+    });
+    let (_, report, _) = pdf(&document, &options(&sans));
+    assert!(sources(&report).contains(&("Aptos".into(), Some("Inter".into()), "fallback")));
+}
+
+#[test]
 fn a_declared_fallback_draws_a_missing_family_and_says_so() {
     let document = html(&para("Calibri", "Calibri was never uploaded"));
     let refused = render(&document, &options(&fonts(&[INTER]))).unwrap_err();
@@ -726,6 +747,15 @@ fn ms_gothic_text_without_its_font_is_never_drawn_as_boxes() {
 }
 
 #[test]
+fn u_1680_in_ms_gothic_is_white_space_with_ink() {
+    let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:rPr><w:rFonts w:ascii=\"MS Gothic\" w:hAnsi=\"MS Gothic\"/></w:rPr><w:t>\u{1680}</w:t></w:r></w:p></w:body></w:document>";
+    let package = support::minimal_package_with(xml);
+    let document = Document::open_bytes(&package, &Limits::default()).unwrap();
+    let error = render(&document, &options(&FontSet::default())).unwrap_err();
+    assert_eq!(error.reason(), "pdf_font_program_missing");
+}
+
+#[test]
 fn ms_gothic_text_takes_a_declared_fallback_which_measures_it() {
     let fallback = set(vec![font(INTER)], |b| {
         b.fallback(FontKind::Sans, "Inter");
@@ -756,6 +786,43 @@ fn ms_gothic_text_takes_a_declared_fallback_which_measures_it() {
     for (got, want) in advances(&drawn[2..]).iter().zip(advances(&set_in_inter)) {
         assert!((got - want).abs() < 0.01, "{got} {want}");
     }
+}
+
+#[test]
+fn a_note_mark_in_ms_gothic_is_measured_by_the_fallback_that_draws_it() {
+    let fallback = set(vec![font(SERIF), font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+    });
+    // How far the letter after the mark stands from it.
+    let after_mark = |family: &str| {
+        let body = format!(
+            r#"<w:p>{}{}</w:p><w:sectPr>{LETTER}</w:sectPr>"#,
+            run(family, SUPERSCRIPT, r#"<w:footnoteReference w:id="1"/>"#),
+            run("", "", "<w:t>x</w:t>"),
+        );
+        let note = r#"<w:footnote w:id="1"><w:p/></w:footnote>"#;
+        let document = with_footnotes(&body, note);
+        let (bytes, _) = render_unchecked_for_tests(&document, &options(&fallback)).unwrap();
+        let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+        let at = |text: &str| drawn.iter().find(|g| g.text == text).unwrap().x;
+        at("x") - at("1")
+    };
+    assert!((after_mark("MS Gothic") - after_mark("Inter")).abs() < 0.01);
+}
+
+#[test]
+fn a_supplied_ms_gothic_that_forbids_embedding_is_measured_by_the_fallback() {
+    let gothic = with_fs_type(&renamed(font(SERIF), "MS Gothic"), 0x0002);
+    let fallback = set(vec![gothic, font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+    });
+    let mut options = options(&fallback);
+    options.allow_unembedded = true;
+    let advance = |family: &str| {
+        let (_, _, drawn) = pdf(&html(&para(family, "Now")), &options);
+        drawn[1].x - drawn[0].x
+    };
+    assert!((advance("MS Gothic") - advance("Inter")).abs() < 0.01);
 }
 
 #[test]
