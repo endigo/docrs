@@ -4,91 +4,67 @@
 
 **PDF export (beta, experimental).** docrs draws a `.docx`, or the document a
 conversion produces, as a PDF with its own engine, in the Rust library
-(feature `pdf`), the command line and a new npm package, `pdfrs-wasm`;
-`docrs-wasm` stays Word only. Lines and pages come
-from the same layout that numbers the contents, in font files the caller
-supplies. What a PDF would leave out or change is reported with a stable code
-or refused. See the [README](README.md#pdf-export-beta-experimental),
-[fidelity and known gaps](docs/compatibility.md#pdf-export-against-word-for-mac)
-and the [warning codes](docs/pdf-warnings.md).
+(feature `pdf`), the command line and a new npm package, `pdfrs-wasm`. Lines
+and pages come from the same layout that numbers the contents, in font files
+the caller supplies. What a PDF would leave out or change is reported with a
+stable code, and `strict` refuses it. The API, options and output are exempt
+from semantic versioning until the beta ends. See the
+[README](README.md#pdf-export-beta-experimental),
+[what is drawn as Word draws it, what `strict` refuses and what is
+deferred](docs/compatibility.md#pdf-export-against-word-for-mac) and the
+[warning codes](docs/pdf-warnings.md).
 
-* Drawn: text and its formatting, lists, tabs, borders and shading, tables,
-  pictures, headers, footers and page fields, footnotes and endnotes,
-  equations (as a line of text), links and an outline.
-* Against Word for Mac 16.115.2 on 93 documents (measured 2026-11-29 at
-  `pdf/engine` `9257e92`): all 93 render and have Word's page count, 5,065
-  of Word's 5,251 lines are on Word's page, 4,848 with the same break, and 83
-  documents have no matched baseline over 0.5 pt off, with Word's Symbol and
-  Wingdings fonts supplied. `strict` passes 69 and refuses 24, by design, for
-  equations and right-to-left text.
-* `strict` also refuses a list or page number start out of range, which is
-  drawn as the nearest number read: a list below 0, pages from past 780.
-  An empty paragraph measured by a declared fallback is reported too.
-* A heading kept with the next paragraph moves with it where that paragraph
-  moves whole (keep-lines, or three lines under widow control) or where its
-  footnote moves it, as in Word for Mac.
-* A manual page break ends what a heading kept with the next paragraph has
-  to fit, as in Word for Mac.
-* Also from the Word checks: a table style's indent and the cell margins of
-  its conditional formats apply; a picture anchored in a table cell is placed
-  from the cell; a picture on a line of exact height is clipped to it; a
-  merged cell's first line taller than its neighbours' holds none of the
-  first row; a row whose set height does not fit moves to the next page, and
-  a split row's continuation keeps it; under contextual spacing a cell drops
-  its space after only before its style in the cell to its right (a lone or
-  last cell keeps it, so such rows are taller); a `w:hAnsi` font sets its
-  characters' line height; a continuous section's page numbering restart
-  applies from the next page; `KEYWORDS` and footnote property fields keep
-  their saved results, and one with none shows nothing.
-* `strict` now also refuses a `\* CHARFORMAT` field, a picture beside text
-  under `w:balanceSingleByteDoubleByteWidth`, a picture in a table cell placed
-  in an unmeasured way, a font with East Asian glyphs, an `OS/2` table and no
-  code page claim, PingFang and CFF fonts with East Asian glyphs, a split
-  row's set height cut by the bottom margin, a title page or vertical alignment
-  of a section starting mid-page, and an endnote's or a nested property field.
-* As in Word for Mac, a table row at a page's foot now splits only where every
-  cell with a line left places one, and else moves whole; a cell no longer
-  places a paragraph's first line alone. A styles part whose `w:docDefaults` is
-  absent or empty, and a theme without a styles part, take Word's defaults: the
-  theme's minor font (Aptos without one), 12 pt, 8 pt after, 278/240 lines.
-  Each half of `w:docDefaults` takes them on its own when left out.
-* As in Word for Mac's Compatibility Mode (below mode 15, which a document
-  with no settings part is in), justified lines no longer shrink their spaces,
-  and a table no longer hangs out a cell margin set only by a table style
-  apart from the default one.
-* A table row at a page's foot also splits where only the space after a cell's
-  last paragraph, or its bottom margin, does not fit: the last line moves on.
-  Each line it keeps there needs the bottom margin below it, and a
-  paragraph's last line its space after too, as in Word; in Compatibility
-  Mode no widow control applies. Contents page numbers can change where such
-  rows fill pages.
-* As in Word, every cell of a table row takes the row's widest top and bottom
-  margins.
-* A part continuing a table row keeps its first paragraph's space before,
-  less the space after above it, as in Word.
-* A row splitting at a page's foot breaks a vertical merge that runs on below
-  it, a nested table's lines and the paragraph before one where Word does.
-* A Compatibility Mode table in a package with no table style is no longer
-  drawn a cell margin left of Word.
-* Below compatibility mode 15, a header or footer ends before a line with a
-  picture reaching past half the page, as in Word, which can change a `.docx`'s
-  contents page numbers. Word's layout needs no warning there; a picture that
-  far down in a header or footer table is reported.
-* Below compatibility mode 15, a space after a picture wider than its line
-  starts the next line, as in Word, which can add a line and change a `.docx`'s
-  contents page numbers. A picture or a tab that does not fit after a line's
-  leading spaces starts the next line too, as in Word, leaving the spaces a
-  line of their own. #125 said a tab, a line break or another picture after
-  such a picture kept the earlier layout; that held only directly after the
-  picture, not after a space.
-* A `.docx`'s contents page numbers can change where headings fill pages: a
-  heading now moves with a following paragraph that moves whole.
-* Not drawn yet, and refused: among others, positional tabs, links on
-  pictures and fields such as `REF` and `SEQ`.
-* Page estimates changed in many places to match Word, so contents page
-  numbers can differ from the last release.
+* **Drawn:** text and its formatting, lists, tabs and leaders, paragraph
+  borders and shading, tables, pictures, headers, footers and page fields,
+  document property fields, sections, footnotes and endnotes, equations (as
+  a line of text), links and an outline. English (Latin) text only in v1.
+* **Against Word for Mac 16.115.2** on 93 documents (measured 2026-11-30 at
+  `pdf/engine` `c028a35`, with Word's Symbol and Wingdings fonts supplied):
+  all 93 render and have Word's page count, 5,065 of Word's 5,251 lines are
+  on Word's page, 4,892 with the same break, and 83 documents have no
+  matched baseline over 0.5 pt off. `strict` passes 69 and refuses 24, by
+  design, for equations and right-to-left text.
+* **Always refused** (`pdf_not_yet_drawn`, `pdf_footnote_layout_unsupported`):
+  among others, positional tabs, links on pictures, VML, fields such as `REF`
+  and `SEQ`, and footnotes beneath the text or in columns.
+* **Two npm packages** at one version, built from one crate: `docrs-wasm`
+  stays Word only, with 1.0's API; `pdfrs-wasm` (new, experimental) adds PDF
+  output and font sets. Its first publish needs a token or a hand publish
+  ([RELEASING.md](RELEASING.md)).
+* **Limits:** PDF budgets (`pdf::PdfLimits`: pages, output bytes, decoded
+  pixels per picture and per document), and bounds on what a
+  small document can make layout do (tab stops, list labels, document
+  properties, table grid slots, cells a conversion builds), which also hold
+  for conversions, the contents page numbers and `docrs-wasm`. Below.
+* **What 1.0 users of `docrs-wasm` see:** the same exports, options and
+  typings. Contents page numbers can differ, as page estimates now follow
+  Word for Mac in many more places (footnotes, sections, headers and
+  footers, tables, fonts), and they are worked out again after `fields` are
+  filled. With no reference document, `serverless` budgets now hold too
+  (12 MiB for one part of the output among them), and a conversion whose
+  tables would need more than `max_xml_nodes / 4` unwritten cells is refused
+  (`resource_limit` `max_xml_nodes`). Where the new bounds or the layout
+  work bound are passed, the contents page numbers are left to Word
+  (`toc_page_numbers_skipped`), and `strict` refuses that
+  (`markdown_not_faithful`). The wasm grows from 3.26 to 3.72 MB, and
+  `index.js` loads it through a shared `runtime.js`.
 
 ### Library
+
+#### Layout from the Word checks (page estimates and PDFs)
+
+- A heading kept with the next paragraph moves with it where that paragraph moves whole (keep-lines, or three lines under widow control) or where its footnote moves it, as in Word for Mac, so a `.docx`'s contents page numbers can change where headings fill pages.
+- A manual page break ends what a heading kept with the next paragraph has to fit, as in Word for Mac.
+- A table style's indent and the cell margins of its conditional formats apply; a picture anchored in a table cell is placed from the cell; a picture on a line of exact height is clipped to it; a merged cell's first line taller than its neighbours' holds none of the first row; a row whose set height does not fit moves to the next page, and a split row's continuation keeps it; under contextual spacing a cell drops its space after only before its style in the cell to its right (a lone or last cell keeps it, so such rows are taller); a `w:hAnsi` font sets its characters' line height; a continuous section's page numbering restart applies from the next page; `KEYWORDS` and footnote property fields keep their saved results, and one with none shows nothing.
+- As in Word for Mac, a table row at a page's foot now splits only where every cell with a line left places one, and else moves whole; a cell no longer places a paragraph's first line alone. A styles part whose `w:docDefaults` is absent or empty, and a theme without a styles part, take Word's defaults: the theme's minor font (Aptos without one), 12 pt, 8 pt after, 278/240 lines. Each half of `w:docDefaults` takes them on its own when left out.
+- As in Word for Mac's Compatibility Mode (below mode 15, which a document with no settings part is in), justified lines no longer shrink their spaces, and a table no longer hangs out a cell margin set only by a table style apart from the default one.
+- A table row at a page's foot also splits where only the space after a cell's last paragraph, or its bottom margin, does not fit: the last line moves on. Each line it keeps there needs the bottom margin below it, and a paragraph's last line its space after too, as in Word; in Compatibility Mode no widow control applies. Contents page numbers can change where such rows fill pages.
+- As in Word, every cell of a table row takes the row's widest top and bottom margins.
+- A part continuing a table row keeps its first paragraph's space before, less the space after above it, as in Word.
+- A row splitting at a page's foot breaks a vertical merge that runs on below it, a nested table's lines and the paragraph before one where Word does.
+- A Compatibility Mode table in a package with no table style is no longer drawn a cell margin left of Word.
+- Below compatibility mode 15, a header or footer ends before a line with a picture reaching past half the page, as in Word, which can change a `.docx`'s contents page numbers. Word's layout needs no warning there; a picture that far down in a header or footer table is reported.
+- Below compatibility mode 15, a space after a picture wider than its line starts the next line, as in Word, which can add a line and change a `.docx`'s contents page numbers. A picture or a tab that does not fit after a line's leading spaces starts the next line too, leaving the spaces a line of their own.
 
 #### Bounds on what a small document can make layout do
 
@@ -140,7 +116,7 @@ and the [warning codes](docs/pdf-warnings.md).
 
 - Note separators follow Word for Mac's PDFs. A rule sits at its run's strikeout height on the separator's line, whatever its line spacing. Where the settings list the separators (`w:footnotePr`), as Word's own files do, a separator is drawn and counted as its paragraph, space after and multiple spacing below the rule, whether that spacing is its own or a style's; where they do not, as in docrs's conversions with the bundled references, its line ends on the notes, and in compatibility mode 15 only its line's single height takes room. The endnote separator's space before is ignored. With listed separators, a note split over pages keeps the space after of its last line on the page. In compatibility mode 15 every body line on a page with footnotes, cited or not, stays above them with its full height and its paragraph's space after: multiple spacing's extra no longer runs into them, and keep-lines and keep-with-next count that space after, so such a paragraph moves whole and takes its heading with it. Endnotes going on to another page with listed separators are drawn under their continuation separator, across the column, the page's lines moved down by it. In compatibility mode 15 the continuation separator is the same 2 inches as the separator; below 15 it spans the column, after a tab too. A page whose note goes on keeps room for an empty continuation notice. A note going on at a section's end that needs two or more further pages is finished on pages of its own before a section starting a new page. Contents page numbers and page breaks change with these. Cases Word was not measured on are reported as `pdf_layout_feature_ignored`, so `strict` refuses them.
 - `pdf::render` draws documents of several sections, each page with its own section's paper, headers and footers, the blank page before an odd or even start included; `preflight` no longer reports a section break as not yet drawn.
-- `pdf::render` draws `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS` and `DOCPROPERTY` fields as Word for Mac's PDF export does. In the body and footnotes (endnotes too, unmeasured) they keep their saved results, and a field with no `separate` shows nothing; headers and footers show the document's current properties. A field there marked `w:dirty` (on any of its marks), in a document with `w:updateFields`, or with an empty saved result also shows the current property, with `pdf_field_cached` from `preflight` and `render`, so `strict` refuses it (not measured either); one whose result spans paragraphs keeps what is saved. A field inside another field's result follows the same rule, unmeasured and without a warning. Contents page numbers in a `.docx` are estimated as before, with the current properties in the body. One naming a property the document does not have as text, or setting a property, shows its saved result (`pdf_field_cached`). A line break or other control character in a property is shown as a space. `\* Upper`, `Lower`, `FirstCap` (the first letter only) and `Caps` apply to a property; `Caps` title-cases a value that is all capitals, and in any other only the words starting in lower case (`mcDONALD` gives `Mcdonald`, `ACME` stays). A number or date format (`\#`, `\@`, `\* Roman`, `CardText` …), a second case switch, or a case Word was not measured on (`well-known` or an all-capitals `O'NEIL` under `Caps`, a word starting with punctuation or a digit, `ß`) is reported as `pdf_field_format_approximated`, and another switch as `pdf_field_switch_ignored`, so `strict` refuses them. `DOCPROPERTY` naming a built-in property never reads a custom one of that name.
+- `pdf::render` draws `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS` and `DOCPROPERTY` fields as Word for Mac's PDF export does. In the body and footnotes (endnotes too, unmeasured) they keep their saved results, and a field with no `separate` shows nothing; headers and footers show the document's current properties. A field there marked `w:dirty` (on any of its marks), in a document with `w:updateFields`, or with an empty saved result also shows the current property, with `pdf_field_cached` from `preflight` and `render`, so `strict` refuses it (not measured either); one whose result spans paragraphs keeps what is saved. An endnote's field, and one inside another field's result, keep their saved results too, unmeasured, with `pdf_field_cached`, so `strict` refuses them. Contents page numbers in a `.docx` are estimated as before, with the current properties in the body. One naming a property the document does not have as text, or setting a property, shows its saved result (`pdf_field_cached`). A line break or other control character in a property is shown as a space. `\* Upper`, `Lower`, `FirstCap` (the first letter only) and `Caps` apply to a property; `Caps` title-cases a value that is all capitals, and in any other only the words starting in lower case (`mcDONALD` gives `Mcdonald`, `ACME` stays). A number or date format (`\#`, `\@`, `\* Roman`, `CardText` …), a second case switch, or a case Word was not measured on (`well-known` or an all-capitals `O'NEIL` under `Caps`, a word starting with punctuation or a digit, `ß`) is reported as `pdf_field_format_approximated`, and another switch as `pdf_field_switch_ignored`, so `strict` refuses them. `DOCPROPERTY` naming a built-in property never reads a custom one of that name.
 - A soft hyphen (`w:softHyphen`, or U+00AD in a property value) is a break point in page estimates and PDFs: a line breaks there when its hyphen fits, and only then is a hyphen drawn. Before, `w:softHyphen` was ignored. A literal U+00AD in a `w:t` is no soft hyphen: as Word for Mac does (measured), it is drawn as a hyphen wherever it is, measured as one, extracts as U+002D, and no line breaks after it; in a symbol font (Symbol, Wingdings, Webdings) it stays the font's own code 0xAD. A no-break hyphen is drawn as the font's hyphen where the font has no U+2011, and is measured as what is drawn. `preflight` no longer reports either as not yet drawn. A U+00AD in a list label draws nothing. No layout snapshot moved.
 - `pdf::render(&Document, &PdfOptions)` (experimental) writes a PDF of the document: each line where page estimates place it, each glyph at the x they measured (tabs to their stops, justified lines spread over their spaces, list labels at the indent), in the face that measured it, with its size, colour, raise or lowering, horizontal scale and caps. A face is the document's embedded font or one from `PdfOptions::fonts`. A bold or italic the family lacks is synthesized as Word for Mac does it (measured): bold stroked size/32.3 wide and scaled to 0.98 of its height, italic sheared 87/256 (18.8°) about its own baseline when raised or lowered. A page outside 3–14,400 pt is refused as `unsupported` (`pdf_page_size`). Text extracts as written. It runs `preflight` and `PdfReport::check` first and reads the document only. A family and style with no font program is refused with `pdf_font_program_missing`, every one listed in the error's new `details.missing_fonts` (`MissingFont`); a character its face has no glyph for, with `pdf_glyph_missing`. `PdfOptions::limits` caps the pages (`resource_limit` `max_pdf_pages`) and the file size, checked while writing. The output is deterministic and reads no clock; `/Info` comes from the core properties. `PdfReport::pages` gives the page count.
 - `pdf::render` draws tab leaders (dot, hyphen, underscore, heavy as the plain underscore, middle dot) in the tab's font, each character at a whole multiple of its advance from the page's left edge and every one that fits between the tab's ends, as Word for Mac sets them (measured: 309 of 310 leaders in 62 of its PDFs have the same first dot and count). Bar tabs are stroked 0.24 pt wide at their position, from each line's top to its bottom and on the paragraph's last line through its space after, as Word for Mac draws them, and are no longer tab stops. A list label and its suffix space, measured at the label's size, are aligned on the first-line indent by `w:lvlJc` (left, centre or right). A justified line that ends in a line break is spread, as in Word, unless the document sets `w:doNotExpandShiftReturn`. `layout --lines` lists each tab's leader. A leader's font needs a program like the text's. The pages' content before compression is capped at 16 times `max_output_bytes` (`max_pdf_content_bytes`).
@@ -160,6 +136,8 @@ and the [warning codes](docs/pdf-warnings.md).
 
 #### PDF report, preflight and limits
 
+- `strict` also refuses a list or page number start out of range, which is drawn as the nearest number read: a list below 0, pages from past 780. An empty paragraph measured by a declared fallback is reported too.
+- `strict` now also refuses a `\* CHARFORMAT` field, a picture beside text under `w:balanceSingleByteDoubleByteWidth`, a picture in a table cell placed in an unmeasured way, a font with East Asian glyphs, an `OS/2` table and no code page claim, PingFang and CFF fonts with East Asian glyphs, a split row's set height cut by the bottom margin, a title page or vertical alignment of a section starting mid-page, and an endnote's or a nested property field.
 - `preflight` takes a contents entry with no number, such as the converter's "No headings to list.", as drawn, so `strict` does not refuse a converted document without headings.
 - `pdf::preflight` (experimental) reports what a PDF of a document would leave out or change, before anything is drawn: the body, the headers and footers some page shows, footnotes and endnotes. Paragraph, run and table formatting is resolved as page estimates resolve it (document defaults, table, paragraph and character styles with their `basedOn` chains, the numbering level, direct formatting), so a border, shading, list, page break, frame or right-to-left setting that comes from a style is reported. Each `PdfWarning` has a stable code (`pdf::WARNING_CODES`), a subject, a count and its first ten locations. Constructs the engine does not draw yet are `pdf_not_yet_drawn`, which `PdfReport::check` always refuses (`unsupported_structure`); with `strict`, any warning is refused as `pdf_not_faithful`. `PdfReport::redact` leaves only codes, subjects, counts and locations whose story is a kind (`body`, `header`, `footer`, `footnotes`, `endnotes`), not a part name.
 - `preflight` reports positional tabs as `pdf_not_yet_drawn`, and distributed, kashida and Thai justification as `pdf_justification_unsupported` (drawn as `both`).
@@ -206,7 +184,6 @@ and the [warning codes](docs/pdf-warnings.md).
 - A nested table of automatic width wider than its cell's content shrinks to it, all columns in proportion, as in Word for Mac. In a cell with no side margins and none to its right, as Word was measured, borders narrow no nested table; in any other, unmeasured, a nested table no wider than its cell still gives up what borders would push past the cell's right edge.
 - A vertically merged cell's content runs on through the rows it covers, as in Word for Mac, instead of making its first row hold all of it: that row holds at least the space above the content's first line and a line no taller than its other cells, and only the merge's last row grows to hold the rest, across page breaks too. The empty paragraph that closes a cell after a nested table has no height.
 - A centred or bottom-aligned merged cell aligns its content in the whole merged box, where it started at the top, and across pages in the box's part on its first page, as Word for Mac does. Alignment moves no row or page break: they are those of the same merge aligned to the top. Word was measured where the first page's part ends between rows and holds all the content; a merge a page break cuts otherwise (inside one of its rows, with content going on to the next page, nested in a cut row, or in a footnote or endnote) is drawn at the top, and a PDF reports it (`pdf_layout_feature_ignored`, `merged cell alignment across pages`), which `strict` refuses. Only layout finds this: the preflight does not report it. A merge from header rows into body rows shows its content in the repeated header as when aligned to the top.
-- A table cell paragraph's last line is as tall as its paragraph mark beside smaller text, as in Word for Mac: a cell of inline code alone was 1.7 pt short of Word's row.
 - Page estimates lay out footnotes and endnotes. A line referring to footnotes needs them at the foot of its page, under the separator note (laid out as its paragraph, spacing included; below compatibility mode 15 its spacing counts only above a note going on), on the body's bottom edge, the citing line keeping its paragraph's space after above them; when they don't fit, the line moves to the next page with them, as in Word. A line's last note may instead start on its page and go on under the continuation separator when one of its lines fits, and goes on under the continuation separator's line alone, with no spacing; a note longer than a page runs over as many pages as it needs, each line once. Word for Mac's PDF of a 69-paragraph note puts its lines where the estimate does (53 on page 1 from 178.08, the rest of page 2 from 98.40). Below compatibility mode 15, the extra height of multiple line spacing may run into the notes, except under a line that cites a footnote. A reference in a table cell reserves on the page its row, or the part of a split row holding it, lands: a row splitting over pages gives up its deepest lines on a page until the notes of the lines it keeps fit, and ends at the line citing a note that goes on, as Word does. Endnotes follow the last block under their separator. Marks are numbered by `w:footnotePr` and `w:endnotePr` (format, start, restart per section or page) in the settings and each section, or are the text after `w:customMarkFollows`, and are measured in the Footnote Reference style. A reference used to be measured as a hyphen and its note took no room, so pages held more text than Word's. On the 93 Word oracle documents (`pr-proof/corpus`), 2,964 of 2,967 paragraphs start on Word's page instead of 2,840, and all 93 have Word's page count instead of 85; the 21 conversions of `showcase.md` and `examples/markdown/reference.docx` are the layout snapshots that moved.
 - Page estimates lay out each section as Word does. A next-page break starts a new page. An odd- or even-page break first adds a blank page when the number the next page would show has the wrong parity; Word goes by the shown number, not the physical page. The blank page has the next section's paper, shows no header or footer, counts in `PAGE` and `NUMPAGES` but in no section's `SECTIONPAGES`, as in Word. A continuous break stays on the page when both sections use the same paper size, taking the new left and right margins at once and the top and bottom ones from the next page; between different paper sizes it starts a new page, as Word does. A column break starts a page, since one column is laid out. A section's `w:vAlign` `center` or `bottom` moves each of its pages' body down by half or all of the room left below it, above the page's footnotes, which stay at the foot; an empty section-break paragraph ending the page takes no room, so the cover of `cover-page-sections` has its title's baseline at 504.2 points, where Word has 504.7 (it was 300.4). `both` is laid out at the top, and preflight reports it as `pdf_layout_feature_ignored` (`vertical page justification`); `center` and `bottom` are no longer reported. The `cover-page-sections` template's cover moves down by 203.8 points; the corpus does not change. `Layout::page_label` gives the number a page shows with its section's restarts and format (`iii`, `1`); `Layout::page_number` stays as it was.
 - Page estimates lay out each page's header and footer instead of reserving the tallest one's height: the first page's with `w:titlePg`, an even page's with `w:evenAndOddHeaders`, else the default, each inherited from the section before when a section names none. A header or footer taller than its margin pushes the body down or up as before. As in Word for Mac, a header draws only the lines whose top is less than half the page less 10 points below the header distance, whatever the margins, and the body starts below the last one's space after; a footer is cut the same way from its top, and also where it would leave the body less than 36 points below the header. A cut story gives a `pdf_story_overflow` warning for the PDF report. No layout snapshot changed.
@@ -242,7 +219,7 @@ and the [warning codes](docs/pdf-warnings.md).
 - `markdown::inspect` (`markdown-inspect`) reports a template whose settings name no compatibility mode as Word 2007 mode (`old_compatibility_mode`), as Word lays it out; it reported Word 2013 mode. Its message says that a conversion replacing the body writes Word 2013 mode.
 - The layout model carries each run's look for the PDF painter: size and rise, colour (theme colours resolved with their tint and shade), bold, italic, underline style and colour, strike, highlight, shading, caps, spacing, scale and hyperlink target, with paragraph shading and borders and cell fill, vertical alignment and borders as read. Lines and pages are unchanged.
 - Page estimates treat strike and hidden as toggle properties, like bold, italic, caps and small caps: they XOR across the table, paragraph and character styles. Within one style's `basedOn` chain the nearest value wins, as Word does: a style based on a bold style with bold off is regular. No layout snapshot changed.
-- A package with no styles part (`word/styles.xml`) is laid out with Word for Mac's built-in Normal: Aptos 12 pt where no font or size is set, kerned, 8 pt after each paragraph and 278/240 (1.16) line spacing. It was single-spaced with no space after, so page breaks and contents page numbers fell short. Its PDF now needs Aptos, or a fallback, for text that names no font. A styles part without `w:docDefaults` is unchanged (not measured), as are documents a conversion writes, which carry a styles part; of the layout snapshots only `existing-template` moved.
+- A package with no styles part (`word/styles.xml`) is laid out with Word for Mac's built-in Normal: Aptos 12 pt where no font or size is set, kerned, 8 pt after each paragraph and 278/240 (1.16) line spacing. It was single-spaced with no space after, so page breaks and contents page numbers fell short. Its PDF now needs Aptos, or a fallback, for text that names no font. Documents a conversion writes carry a styles part and are unchanged; of the layout snapshots only `existing-template` moved.
 
 #### Bounds, robustness and other
 
