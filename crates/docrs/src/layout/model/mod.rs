@@ -437,6 +437,9 @@ pub struct Cell {
     /// A merge's continuation takes the fill and alignment of its first cell.
     pub fill: Option<Rgb>,
     pub valign: VAlign,
+    /// How far down a merge's content is drawn, where a page break falls
+    /// inside it; else its whole box says.
+    pub merge_shift: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default)]

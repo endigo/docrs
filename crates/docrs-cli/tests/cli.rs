@@ -1449,10 +1449,12 @@ fn pdf_warns_of_an_aligned_merge_across_pages_and_strict_exits_3() {
     let rows: String = (1..80)
         .map(|n| format!("<tr><td>row {n}</td></tr>"))
         .collect();
+    // More lines than the first page holds: Word was not measured there.
+    let merged = "merged<br>".repeat(60);
     std::fs::write(
         &html,
         format!(
-            r#"<table><tbody><tr><td rowspan="80" style="vertical-align: middle">merged</td><td>row 0</td></tr>{rows}</tbody></table>"#
+            r#"<table><tbody><tr><td rowspan="80" style="vertical-align: middle">{merged}</td><td>row 0</td></tr>{rows}</tbody></table>"#
         ),
     )
     .unwrap();

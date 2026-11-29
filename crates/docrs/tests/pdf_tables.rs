@@ -472,20 +472,36 @@ fn renders_aligned_merges(document: &Document) -> (u32, bool) {
 }
 
 #[test]
-fn an_aligned_merge_across_a_page_is_drawn_at_the_top_with_a_warning() {
-    // The page break moves down the merged rows as rows are added before it.
+fn an_aligned_merge_across_a_page_warns_only_when_word_was_not_measured() {
+    // The page break moves up the merged rows as rows are added before it.
+    let page_of = |before: usize, row: usize| {
+        row_records(&aligned_merge(before, "top", 1))[before + row].page
+    };
     let crossing = (30..60)
-        .find(|&before| {
-            let records = row_records(&aligned_merge(before, "top", 1));
-            records[before].page == 1 && records[before + 4].page == 2
-        })
+        .find(|&before| page_of(before, 0) == 1 && page_of(before, 4) == 2)
+        .unwrap();
+    // One row of the merge is left on the first page.
+    let early = (crossing..60)
+        .find(|&before| page_of(before, 0) == 1 && page_of(before, 1) == 2)
         .unwrap();
     for valign in ["center", "bottom"] {
+        // The content fits between rows on the first page: aligned there.
         let document = aligned_merge(crossing, valign, 1);
+        assert_eq!(renders_aligned_merges(&document), (2, false), "{valign}");
+        let bytes = |document: &Document| {
+            let mut options = PdfOptions::default();
+            options.fonts = fonts();
+            render(document, &options).unwrap().0
+        };
+        let top = aligned_merge(crossing, "top", 1);
+        assert_eq!(pdf_pages(&document), pdf_pages(&top));
+        assert_ne!(bytes(&document), bytes(&top));
+        // Content going on to the next page is drawn at the top.
+        let document = aligned_merge(early, valign, 3);
         assert_eq!(renders_aligned_merges(&document), (2, true), "{valign}");
         assert_eq!(
             pdf_pages(&document),
-            pdf_pages(&aligned_merge(crossing, "top", 1))
+            pdf_pages(&aligned_merge(early, "top", 3))
         );
         assert_eq!(
             renders_aligned_merges(&aligned_merge(0, valign, 1)),
@@ -498,13 +514,102 @@ fn an_aligned_merge_across_a_page_is_drawn_at_the_top_with_a_warning() {
         );
     }
     // A merge that moves to the next page whole is aligned there.
-    let moved = (30..60)
-        .find(|&before| row_records(&aligned_merge(before, "top", 1))[before].page == 2)
-        .unwrap();
+    let moved = (30..60).find(|&before| page_of(before, 0) == 2).unwrap();
     assert_eq!(
         renders_aligned_merges(&aligned_merge(moved, "bottom", 1)),
         (2, false)
     );
+}
+
+/// 200 merges of three to six rows in one table, holding one to three
+/// lines beside rows of one to three; and each merge's rows.
+fn many_merges(valign: &str) -> (Document, Vec<(usize, usize, usize)>) {
+    let restart = format!(r#"<w:vMerge w:val="restart"/><w:vAlign w:val="{valign}"/>"#);
+    let (mut rows, mut merges) = (Vec::new(), Vec::new());
+    for merge in 0..200 {
+        let (first, count, lines) = (rows.len(), 3 + merge % 4, 1 + merge % 3);
+        merges.push((first, count, lines));
+        let content: String = (0..lines)
+            .map(|line| para(&format!("m{merge} {line}")))
+            .collect();
+        for n in 0..count {
+            let merged = match n {
+                0 => cell(&restart, &content),
+                _ => cell("<w:vMerge/>", &para("")),
+            };
+            let beside = para("row").repeat(1 + (merge + n) % 7 / 3);
+            rows.push(row("", &[merged, cell("", &beside)]));
+        }
+    }
+    (document(&table("", 2, &rows)), merges)
+}
+
+#[test]
+fn two_hundred_aligned_merges_break_as_at_the_top_and_warn_where_unmeasured() {
+    let breaks = |records: &[RowRecord]| -> Vec<(usize, u32, String, bool, bool)> {
+        records
+            .iter()
+            .map(|r| {
+                let place = format!("{} {}", r.y, r.height);
+                (r.row, r.page, place, r.first, r.last)
+            })
+            .collect()
+    };
+    let (top, merges) = many_merges("top");
+    let records = row_records(&top);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (_, report) = render(&top, &options).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let pages = report.pages.unwrap();
+    let text = page_texts(&render(&top, &options).unwrap().0);
+    // Word was measured where the first page's part ends between rows and
+    // holds the content; content filling its box needs no alignment.
+    let (mut crossing, mut unmeasured) = (0, Vec::new());
+    for (merge, &(first, count, lines)) in merges.iter().enumerate() {
+        let parts: Vec<&RowRecord> = records
+            .iter()
+            .filter(|r| (first..first + count).contains(&r.row))
+            .collect();
+        let page = parts[0].page;
+        if parts.iter().all(|r| r.page == page) {
+            continue;
+        }
+        crossing += 1;
+        let ends_row = parts.iter().rfind(|r| r.page == page).unwrap().last;
+        let shown = &text[page as usize - 1];
+        let holds = (0..lines).all(|line| shown.contains(&format!("m{merge} {line}")));
+        if !(ends_row && holds) {
+            unmeasured.push(page);
+        }
+    }
+    assert!(pages > 10 && crossing > 8, "{pages} {crossing}");
+    assert!(
+        !unmeasured.is_empty() && unmeasured.len() < crossing,
+        "{unmeasured:?} of {crossing}"
+    );
+    for valign in ["center", "bottom"] {
+        let (document, _) = many_merges(valign);
+        assert_eq!(
+            breaks(&row_records(&document)),
+            breaks(&records),
+            "{valign}"
+        );
+        let (_, report) = render(&document, &options).unwrap();
+        assert_eq!(report.pages, Some(pages), "{valign}");
+        // One warning, counting the merges and giving the first pages.
+        let [warning] = report.warnings.as_slice() else {
+            panic!("{report:?}");
+        };
+        assert_eq!(warning.subject, "merged cell alignment across pages");
+        assert_eq!(warning.count, unmeasured.len(), "{valign}");
+        let warned: Vec<u32> = warning.locations.iter().filter_map(|l| l.page).collect();
+        let first = &unmeasured[..unmeasured.len().min(warned.len())];
+        assert!(
+            !warned.is_empty() && warned == first,
+            "{warned:?} {unmeasured:?}"
+        );
+    }
 }
 
 #[test]

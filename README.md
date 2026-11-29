@@ -254,8 +254,8 @@ report.
   value; equations are linearized; right-to-left, complex-script, CJK and
   combining-mark text may be drawn wrongly; page borders, line numbers,
   frames, drop caps, floating tables and other layout features are ignored; a
-  centred or bottom-aligned merged cell a page break falls inside is aligned
-  to the top.
+  centred or bottom-aligned merged cell a page break cuts in a way Word was
+  not measured with is aligned to the top.
 * **Strict** (`--strict`, `PdfOptions::strict`, `strict: true`): any warning
   refuses with `pdf_not_faithful`, so a document with equations or
   right-to-left or complex-script text is refused. Without it the PDF is

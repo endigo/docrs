@@ -568,7 +568,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             if let Item::Line(para, line) = &drawn.item {
                 let at = Point {
                     x: left + drawn.x,
-                    y: y + drawn.offset,
+                    y: y + drawn.offset + drawn.down,
                 };
                 self.line(at, para, line)?;
             }
@@ -587,7 +587,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             }
             let at = Point {
                 x: left + drawn.x,
-                y: y + drawn.offset - start,
+                y: y + drawn.offset + drawn.down - start,
             };
             match &drawn.item {
                 Item::Line(para, line) => self.line(at, para, line)?,

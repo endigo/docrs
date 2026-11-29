@@ -1493,23 +1493,130 @@ fn an_aligned_merge_taller_than_its_rows_starts_at_their_top() {
     }
 }
 
+/// Where every row part and line breaks.
+fn breaks(records: &[Record]) -> (Vec<String>, Vec<(String, u32)>) {
+    let rows = row_parts(records)
+        .map(|r| {
+            format!(
+                "{} {} {} {} {} {}",
+                r.row, r.page, r.y, r.height, r.first, r.last
+            )
+        })
+        .collect();
+    let mut lines: Vec<(String, u32)> = text_lines(records)
+        .map(|l| (l.text.clone(), l.page))
+        .collect();
+    lines.sort();
+    (rows, lines)
+}
+
 #[test]
-fn an_aligned_merge_across_a_page_is_laid_out_aligned_to_the_top() {
-    let places = |records: &[Record]| -> Vec<(u32, f64)> {
-        text_lines(records).map(|l| (l.page, l.y)).collect()
-    };
-    for valign in ["center", "bottom"] {
+fn an_aligned_merge_across_a_page_is_aligned_in_its_first_page_s_part() {
+    let spaced = "<w:spacing w:after=\"100\"/>";
+    let (mut aligned, mut at_top) = (0, 0);
+    // A merge of 9 rows beside one-line or spaced cells, its rows met by
+    // the page break at every place.
+    for (lines, ppr) in [(1, ""), (3, ""), (3, spaced), (12, spaced)] {
         for filler in 36..57 {
-            let records = aligned_merge(filler, valign, &merged_lines(3), 8, "");
-            assert_pages_hold(&records, filler);
-            let rows: Vec<u32> = row_parts(&records)
-                .filter(|r| r.row < 9)
-                .map(|r| r.page)
+            let make = |valign: &str| aligned_merge(filler, valign, &merged_lines(lines), 8, ppr);
+            let top = make("top");
+            let first = row_parts(&top).find(|r| r.row == 0).unwrap().page;
+            let crosses = row_parts(&top).any(|r| r.row < 9 && r.page != first);
+            // The last part of the merge on its first page, and the content.
+            let part = row_parts(&top)
+                .filter(|r| r.row < 9 && r.page == first)
+                .last()
+                .unwrap();
+            let content: Vec<&LineRecord> = text_lines(&top)
+                .filter(|l| l.text.starts_with('M'))
                 .collect();
-            if rows.first() != rows.last() {
-                let top = merge_at_page_bottom(filler, &merged_lines(3), 8, "");
-                assert_eq!(places(&records), places(&top), "{valign} {filler}");
+            let end = content.iter().map(|l| l.y + l.height).fold(0.0, f64::max);
+            let fits = part.last && content.iter().all(|l| l.page == first);
+            let room = (part.y + part.height - end).max(0.0);
+            for (valign, share) in [("center", 0.5), ("bottom", 1.0)] {
+                let records = make(valign);
+                assert_pages_hold(&records, filler);
+                assert_eq!(breaks(&records), breaks(&top), "{valign} {filler} {lines}");
+                if !crosses {
+                    continue;
+                }
+                for line in &content {
+                    let down = line_at(&records, &line.text).y - line.y;
+                    let expected = if fits { share * room } else { 0.0 };
+                    assert!(
+                        (down - expected).abs() < 0.01,
+                        "{valign} {filler} {lines} {}: {down}, not {expected}",
+                        line.text
+                    );
+                }
+                if fits && room > 1.0 {
+                    aligned += 1;
+                } else if !fits {
+                    at_top += 1;
+                }
             }
+        }
+    }
+    assert!(aligned > 20 && at_top > 20, "{aligned} {at_top}");
+}
+
+#[test]
+fn a_merge_from_a_header_row_into_the_body_keeps_its_content_in_repeats() {
+    let make = |valign: &str| {
+        let restart = format!("<w:vMerge w:val=\"restart\"/><w:vAlign w:val=\"{valign}\"/>");
+        let cell = |pr: &str, text: &str| {
+            format!(
+                "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/>{pr}</w:tcPr>{}</w:tc>",
+                para(text, "")
+            )
+        };
+        let header = "<w:trPr><w:tblHeader/></w:trPr>";
+        // `H` stays in the header rows; `HM` goes on into the body.
+        let mut rows = format!(
+            "<w:tr>{header}{}{}{}</w:tr><w:tr>{header}{}{}{}</w:tr>",
+            cell(&restart, "H"),
+            cell("", "Head"),
+            cell("", "Head"),
+            cell("<w:vMerge/>", ""),
+            cell(&restart, "HM"),
+            cell("", "Head"),
+        );
+        for i in 0..80 {
+            let merged = if i < 3 { "<w:vMerge/>" } else { "" };
+            rows += &format!(
+                "<w:tr>{}{}{}</w:tr>",
+                cell("", "a"),
+                cell(merged, ""),
+                cell("", &format!("B{i}"))
+            );
+        }
+        let body = format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>{rows}</w:tbl>{}",
+            para("End", "")
+        );
+        let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+        records_of(&doc)
+    };
+    let top = make("top");
+    let places = |records: &[Record], text: &str| -> Vec<(u32, f64)> {
+        text_lines(records)
+            .filter(|l| l.text == text)
+            .map(|l| (l.page, l.y))
+            .collect()
+    };
+    let pages = places(&top, "HM").len();
+    assert!(pages > 1, "{pages}");
+    for valign in ["center", "bottom"] {
+        let records = make(valign);
+        assert_eq!(breaks(&records), breaks(&top), "{valign}");
+        let (repeated, drawn) = (places(&records, "HM"), places(&top, "HM"));
+        assert!(repeated[0].1 > drawn[0].1 + 5.0, "{valign}: {repeated:?}");
+        assert_eq!(repeated[1..], drawn[1..], "{valign}");
+        // A merge within the header rows is aligned on every page.
+        let (within, at_top) = (places(&records, "H"), places(&top, "H"));
+        assert_eq!(within.len(), pages);
+        for (aligned, top) in within.iter().zip(&at_top) {
+            assert!(aligned.1 > top.1 + 2.0, "{valign}: {within:?}");
         }
     }
 }

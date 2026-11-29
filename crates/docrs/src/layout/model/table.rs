@@ -313,6 +313,7 @@ impl TableReader {
             column,
             fill,
             valign,
+            merge_shift: None,
         };
         (cell, grid_cell)
     }
