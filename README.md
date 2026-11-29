@@ -241,7 +241,8 @@ report.
   pictures and shapes, VML pictures and horizontal rules, the `w:pgNum` page
   number, and fields other than the page and property fields above, `TOC`,
   `HYPERLINK`, `DATE`, `TIME` and `PRINTDATE` (`REF`, `SEQ`, `MERGEFIELD`
-  and the rest).
+  and the rest). Found only while drawing: a centred or bottom-aligned
+  vertically merged cell across a page break, with room to align in.
 * **Always refused** (`pdf_footnote_layout_unsupported`): footnotes beneath
   the text, footnote columns, endnotes at the end of each of several
   sections, a note table that would continue on the next page, a
