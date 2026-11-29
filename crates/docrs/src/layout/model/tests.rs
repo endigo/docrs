@@ -1,6 +1,7 @@
 use super::look::{Border, BorderStyle};
 use super::*;
 use crate::Document;
+use crate::Limits;
 use crate::layout::fonts::Face;
 use crate::wml::M;
 use crate::xml::parse_str;
@@ -770,8 +771,9 @@ fn a_paragraph_keeps_64_tab_stops_shared_with_the_next_alike() {
         stops(1)
     );
     let styled = r#"<w:p><w:pPr><w:pStyle w:val="T"/></w:pPr></w:p>"#;
+    // Its own list, not the style's, between paragraphs that share one.
     let direct = format!(
-        r#"<w:p><w:pPr><w:pStyle w:val="T"/><w:tabs>{}</w:tabs></w:pPr></w:p>"#,
+        r#"<w:p><w:pPr><w:tabs>{}</w:tabs></w:pPr></w:p>"#,
         stops(1000)
     );
     let model = model(&format!("{styled}{styled}{direct}{styled}"), &style);
@@ -780,6 +782,7 @@ fn a_paragraph_keeps_64_tab_stops_shared_with_the_next_alike() {
     };
     let counts = [first, direct, last].map(|para| para.tabs.len());
     assert_eq!(counts, [64, 64, 64]);
+    assert_ne!(first.tabs[0].pos, direct.tabs[0].pos);
     assert!(std::ptr::eq(first.tabs.as_ptr(), last.tabs.as_ptr()));
 }
 
@@ -874,6 +877,11 @@ fn table_rows_times_grid_columns_are_bounded_by_max_xml_nodes() {
         assert_eq!(error.reason(), "max_xml_nodes");
         let limit = error.limit_exceeded().unwrap();
         assert_eq!((limit.allowed, limit.observed), (150_000, 150_016));
+        assert!(
+            error.message().contains("table grid slots"),
+            "{}",
+            error.message()
+        );
     }
     // 55,000 slots: an ordinary large table is far inside.
     let row = format!("<w:tr>{}</w:tr>", "<w:tc><w:p/></w:tc>".repeat(10));
@@ -913,6 +921,24 @@ fn a_zero_width_cell_after_a_deleted_one_takes_no_column() {
     assert_eq!(places, [(0, 0.0), (0, 50.0)]);
     let border = table.edges.vertical(0, 0).unwrap();
     assert_eq!(border.colour, Colour::Rgb(rgb("0000FF")), "the neighbour's");
+}
+
+#[test]
+fn a_cell_ending_left_of_its_start_takes_no_column() {
+    let grid: String = [2000, 2000, -3000]
+        .map(|w| format!(r#"<w:gridCol w:w="{w}"/>"#))
+        .concat();
+    let cell = "<w:tc><w:p/></w:tc>";
+    let deleted = "<w:tc><w:tcPr><w:cellDel/></w:tcPr><w:p/></w:tc>";
+    let body = format!(
+        "<w:tbl><w:tblGrid>{grid}</w:tblGrid><w:tr>{deleted}{cell}{cell}</w:tr>\
+         <w:tr>{cell}{cell}{cell}</w:tr></w:tbl>"
+    );
+    let model = model(&body, "");
+    let [table] = tables(&model)[..] else {
+        panic!()
+    };
+    assert_eq!(table.rows[0].cells.len(), 2);
 }
 
 #[test]

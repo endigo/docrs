@@ -41,6 +41,12 @@ and the [warning codes](docs/pdf-warnings.md).
   budgets, 2,343 rows of 63 columns or 13,636 of 10. Past it, layout and PDF
   export fail with `resource_limit` `max_xml_nodes`, and conversion leaves
   contents page numbers to Word.
+* The Node packages' renumbering after `fields` are filled leaves the numbers
+  to Word past these bounds too, and past the layout work bound, where it
+  failed the conversion.
+* A conversion pads each table row to the table's columns. Empty cells past
+  `max_xml_nodes` at four nodes each (37,500 under the serverless budgets)
+  are refused with `resource_limit` `max_xml_nodes`.
 * Paragraphs with the same tab stops share one list.
 * Showing fields and checking note references take time in proportion to the
   document. An anchored picture after a field now moves with its text.

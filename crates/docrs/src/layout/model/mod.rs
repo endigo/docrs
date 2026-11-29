@@ -39,7 +39,7 @@ use crate::package::rels::{Relationship, rt};
 use crate::txn::Txn;
 use crate::wml::{R, W, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
-use crate::{Error, Limits, Result};
+use crate::{Error, Result};
 pub(crate) use build::Measurer;
 #[cfg(feature = "pdf")]
 pub(crate) use build::field_link;
@@ -899,7 +899,12 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             builder.property_text,
         ));
     }
-    Limits::check("max_xml_nodes", builder.max_grid_slots, builder.grid_slots)?;
+    if builder.grid_slots > builder.max_grid_slots {
+        return Err(Error::grid_slots(
+            builder.max_grid_slots,
+            builder.grid_slots,
+        ));
+    }
     let mut warnings = builder.warnings;
     if sections.iter().any(|s| s.number_approximated) {
         let chapters = sections.iter().any(|s| s.chapter_numbers);

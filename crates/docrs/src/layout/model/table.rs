@@ -639,7 +639,7 @@ fn places(tree: &XmlTree, tbl: NodeId, deleted: &[bool], grid: &mut Vec<f64>) ->
                 .map(|(span, [left, right])| {
                     let column = if left.0 <= end { index(left) } else { next };
                     let span = if right.0 <= end {
-                        index(right) - column
+                        index(right).saturating_sub(column)
                     } else {
                         span
                     };

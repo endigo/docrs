@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use docrs::markdown::{
-    MarkdownOptions, MarkdownReport, Placement, Role, StylePolicy, convert, reference_document,
-    role_styles,
+    InputFormat, MarkdownOptions, MarkdownReport, Placement, Role, StylePolicy, convert,
+    insert_source, reference_document, role_styles,
 };
 use docrs::{Document, ErrorKind, Limits, RefusalKind};
 use support::{part_xml, png_150dpi, repo_root};
@@ -4837,4 +4837,38 @@ fn refreshing_right_page_numbers_leaves_the_package_as_it_was() {
     assert_eq!(refresh(&mut doc), 0);
     let (after, _) = doc.patch_bytes().unwrap();
     assert!(before == after);
+}
+
+#[test]
+fn empty_table_cells_past_max_xml_nodes_are_refused_before_they_are_written() {
+    let bytes = reference().patch_bytes().unwrap().0;
+    // Short rows of 63 columns: 2 bytes of Markdown, 9 of HTML, each.
+    let pipes = |rows: usize| {
+        let head = "|".to_string() + &"h|".repeat(63);
+        let rule = "|".to_string() + &"-|".repeat(63);
+        format!("{head}\n{rule}\n{}", "x\n".repeat(rows))
+    };
+    let html = |rows: usize| {
+        let head = "<tr><td colspan=\"63\">a</td></tr>";
+        format!("<table>{head}{}</table>", "<tr></tr>".repeat(rows))
+    };
+    let insert = |source: &str, format| {
+        let mut document = Document::open_bytes(&bytes, &Limits::serverless()).unwrap();
+        let options = MarkdownOptions::default();
+        insert_source(&mut document, source, format, &options)
+    };
+    for (source, format) in [
+        (pipes(700), InputFormat::Markdown),
+        (html(700), InputFormat::Html),
+    ] {
+        let error = insert(&source, format).err().unwrap();
+        assert_eq!(error.reason(), "max_xml_nodes");
+        assert!(
+            error.message().contains("empty table cells"),
+            "{}",
+            error.message()
+        );
+    }
+    insert(&pipes(100), InputFormat::Markdown).unwrap();
+    insert(&html(100), InputFormat::Html).unwrap();
 }
