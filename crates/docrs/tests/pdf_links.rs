@@ -1558,7 +1558,7 @@ fn a_link_in_a_box_or_with_decorations_covers_its_text() {
 /// outline, nor a heading's note reference in its title.
 #[test]
 fn footnotes_hold_destinations_and_links_but_no_headings() {
-    let reference = r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#;
+    let reference = r#"<w:r><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#;
     let body = [
         para(
             r#"<w:outlineLvl w:val="0"/>"#,

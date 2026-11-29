@@ -87,11 +87,9 @@ fn all_borders(style: &str, size: u32, colour: &str) -> String {
     borders(&edges)
 }
 
+/// With an empty styles part: without one, layout adds Word's spacing.
 fn document(body: &str) -> Document {
-    let xml = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#
-    );
-    open_bytes(&minimal_package_with(&xml))
+    styled_document(body, "")
 }
 
 /// The PDF, through the preflight.

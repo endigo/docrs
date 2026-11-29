@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use super::LineRule;
 use super::cascade::{Bands, Part, PartLook, Parts};
 use super::colour::{Palette, Rgb};
 use super::look::Edge;
 #[cfg(feature = "pdf")]
 use super::marks::TableMarks;
-use super::props::{PPr, RPr, read_ppr, read_rpr};
+use super::props::{FontRef, PPr, RPr, read_ppr, read_rpr};
 use super::table::{CellProps, margins, read_cell_props, read_edges};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
@@ -98,6 +99,7 @@ impl Styles {
             tables: HashMap::new(),
         };
         let Some(tree) = tree else {
+            styles.word_defaults();
             return styles;
         };
         let root = tree.root();
@@ -180,6 +182,19 @@ impl Styles {
             );
         }
         styles
+    }
+
+    /// What Word for Mac 16.115.2 gives a package with no styles part,
+    /// measured: Aptos 12 pt, kerned, 8 pt after, 278/240 line spacing. A part
+    /// without `docDefaults` is not measured and gets none of it.
+    fn word_defaults(&mut self) {
+        self.default_ppr.after = Some(8.0);
+        self.default_ppr.line = Some((278.0, LineRule::Auto));
+        let aptos = FontRef::Name("Aptos".to_string());
+        self.default_rpr.ascii = Some(aptos.clone());
+        self.default_rpr.hansi = Some(aptos);
+        self.default_rpr.size = Some(12.0);
+        self.default_rpr.kern = Some(1.0);
     }
 
     /// A style's properties with its `basedOn` chain, nearest first: Word

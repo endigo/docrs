@@ -63,12 +63,15 @@ fn tiny_font(ascender: i16, descender: i16) -> Vec<u8> {
 const KEY: &str = "{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}";
 
 /// Two Arial 10-point paragraphs, with `font` embedded as Arial.
+/// Single spacing for packages with no styles part, which Word spaces out.
+const SINGLE: &str = "<w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr>";
+
 fn package(font: &[u8]) -> Vec<u8> {
     let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let run = "<w:r><w:rPr><w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\"/><w:sz w:val=\"20\"/></w:rPr><w:t>Text</w:t></w:r>";
     let document = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{w}\"><w:body><w:p>{run}</w:p><w:p>{run}</w:p></w:body></w:document>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{w}\"><w:body><w:p>{SINGLE}{run}</w:p><w:p>{SINGLE}{run}</w:p></w:body></w:document>"
     );
     let font_table = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:fonts xmlns:w=\"{w}\" xmlns:r=\"{r}\"><w:font w:name=\"Arial\"><w:family w:val=\"swiss\"/><w:embedRegular r:id=\"rId1\" w:fontKey=\"{KEY}\"/></w:font></w:fonts>"
@@ -871,7 +874,10 @@ fn out_of_range_numbers_are_clamped_to_word_s_bounds() {
 fn a_page_past_22_inches_keeps_its_size() {
     // A 30-inch page is laid out as Word's largest, 22 inches: 80 lines
     // fit on one page, as on a 30-inch one.
-    let body: String = (0..80).map(|i| para(&format!("line {i}"), "")).collect();
+    let single = r#"<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    let body: String = (0..80)
+        .map(|i| para(&format!("line {i}"), single))
+        .collect();
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"43200\" w:h=\"43200\"/></w:sectPr></w:body></w:document>"
     );
@@ -2796,4 +2802,61 @@ fn header_rows_share_the_first_row_s_edges_only_when_grouped() {
             "each its own: {own:?}"
         );
     }
+}
+
+/// The first page's paragraph pitches of a package of `members`.
+fn pitches(members: &[RawMember]) -> Vec<f64> {
+    let doc = Document::open_bytes(&build_zip(members), &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let placed = layout(&txn, &main, Vec::new()).unwrap().placed;
+    placed.windows(2).map(|two| two[1].y - two[0].y).collect()
+}
+
+#[test]
+fn a_package_with_no_styles_part_gets_words_built_in_spacing() {
+    // Measured in Word for Mac: 12 pt Arial lines 16 pt apart and
+    // paragraphs 24 pt apart; a run with no font or size is Aptos 12 pt.
+    let arial = r#"<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="24"/></w:rPr>"#;
+    let body = format!(
+        "<w:p><w:r>{arial}<w:t>one</w:t></w:r></w:p><w:p><w:r>{arial}<w:t>two</w:t><w:br/><w:t>lines</w:t></w:r></w:p><w:p><w:r><w:t>plain</w:t></w:r></w:p><w:p/>"
+    );
+    let document = format!("<w:document xmlns:w=\"{W}\"><w:body>{body}</w:body></w:document>");
+    let found = pitches(&[
+        RawMember::new("[Content_Types].xml", CT_XML.as_bytes()),
+        RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
+        RawMember::new("word/document.xml", document.as_bytes()),
+    ]);
+    let line = |single: f64| single * 278.0 / 240.0;
+    let expected = [
+        line(13.799) + 8.0,
+        2.0 * line(13.799) + 8.0,
+        line(14.65) + 8.0,
+    ];
+    assert_eq!(found.len(), expected.len());
+    for (found, expected) in found.iter().zip(expected) {
+        assert!((found - expected).abs() < 0.05, "{found} {expected}");
+    }
+}
+
+#[test]
+fn a_styles_part_without_defaults_keeps_single_spacing() {
+    let run = r#"<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="24"/></w:rPr><w:t>one</w:t></w:r>"#;
+    let document = format!(
+        "<w:document xmlns:w=\"{W}\"><w:body><w:p>{run}</w:p><w:p>{run}</w:p></w:body></w:document>"
+    );
+    let types = CT_XML.replace(
+        "</Types>",
+        "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>",
+    );
+    let rels = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>";
+    let styles = format!("<w:styles xmlns:w=\"{W}\"/>");
+    let found = pitches(&[
+        RawMember::new("[Content_Types].xml", types.as_bytes()),
+        RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
+        RawMember::new("word/document.xml", document.as_bytes()),
+        RawMember::new("word/_rels/document.xml.rels", rels.as_bytes()),
+        RawMember::new("word/styles.xml", styles.as_bytes()),
+    ]);
+    assert!((found[0] - 13.799).abs() < 0.01, "{found:?}");
 }
