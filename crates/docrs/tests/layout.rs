@@ -412,23 +412,24 @@ fn a_cell_paragraph_s_mark_takes_no_room_and_a_lone_one_keeps_its_spacing() {
     }
 }
 
-/// The corpus's row of inline code beside text: the code cell drops its
-/// space after before the same style to its right, and the text cell, the
-/// row's last, keeps its own and holds the row.
+/// `q1-cell-contextual-columns` (Word for Mac 16.115) and the corpus's row
+/// of inline code beside text: a cell drops its space after before its
+/// style to its right, whatever that paragraph's contextual spacing, and a
+/// row's last cell keeps its own, so the neighbour holds the code row.
 #[test]
 fn a_cell_drops_its_contextual_space_after_only_before_its_style_to_its_right() {
     let arial = 2355.0 / 2048.0 * 11.0;
-    let pitch = |styles: [&str; 2], right_lines: usize| {
-        let cell = |style: &str, lines: usize| {
+    let pitch_of = |styles: [&str; 2], lines: [usize; 2], right: &str| {
+        let cell = |style: &str, lines: usize, ppr: &str| {
             let text = vec!["<w:t>x</w:t>"; lines].join("<w:br/>");
             format!(
-                "<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr><w:r>{text}</w:r></w:p></w:tc>"
+                "<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"{style}\"/>{ppr}</w:pPr><w:r>{text}</w:r></w:p></w:tc>"
             )
         };
         let row = format!(
             "<w:tr>{}{}</w:tr>",
-            cell(styles[0], 1),
-            cell(styles[1], right_lines)
+            cell(styles[0], lines[0], ""),
+            cell(styles[1], lines[1], right)
         );
         let body = format!(
             "<w:tbl><w:tblPr><w:tblW w:w=\"8000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/><w:gridCol w:w=\"4000\"/></w:tblGrid>{row}{row}</w:tbl>"
@@ -436,6 +437,12 @@ fn a_cell_drops_its_contextual_space_after_only_before_its_style_to_its_right() 
         let placed = estimate(&body, SPACING_STYLES).placed;
         placed[3].y - placed[0].y
     };
+    let pitch = |styles, right_lines| pitch_of(styles, [1, right_lines], "");
+    // The right cell's contextual spacing off: the left still drops its
+    // after, and the right keeps both.
+    let off = "<w:contextualSpacing w:val=\"0\"/>";
+    assert!((pitch_of(["Context"; 2], [3, 1], off) - 3.0 * arial - 2.0).abs() < 0.01);
+    assert!((pitch_of(["Context"; 2], [1, 1], off) - arial - 4.0).abs() < 0.01);
     // Same style: the right cell drops the before and keeps the after.
     assert!((pitch(["Context"; 2], 1) - arial - 2.0).abs() < 0.01);
     assert!((pitch(["Context"; 2], 3) - 3.0 * arial - 2.0).abs() < 0.01);
