@@ -7,6 +7,7 @@
 - A document with very many tab stops no longer costs contents page estimates time and memory that grow with the stops times the paragraphs. A paragraph keeps 64 tab stops, the most Word's own format holds, however many `w:tabs` elements its properties write them in.
 - A list numbered in letters or roman numerals from a huge `w:start` no longer builds a label of millions of characters for each item. As in Word for Mac, letters start over at "a" after 30 repeats (the 781st item is "a" again) and roman numerals after 32767.
 - A list with a very long `w:lvlText` no longer costs contents page estimates time that grows with its length times the list's items. Estimates read 255 characters of it and of each label it gives; Word allows 31.
+- Contents page estimates no longer give every paragraph its own copy of the default paragraph style's id, so a very long `w:styleId` no longer costs memory that grows with its length times the paragraphs.
 
 ## 1.0.1 (2026-11-23)
 

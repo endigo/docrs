@@ -134,7 +134,7 @@ pub struct Para {
     pub contextual: bool,
     /// Justified: Word lets the spaces of a line shrink to fit it.
     pub justified: bool,
-    pub style: String,
+    pub style: Rc<str>,
     pub tabs: Vec<(f64, TabKind)>,
     pub label: Option<Label>,
     /// The paragraph mark's metric (empty paragraphs, the last line).
@@ -488,7 +488,7 @@ struct StyleDef {
 
 struct Styles {
     defs: HashMap<String, StyleDef>,
-    default_para: Option<String>,
+    default_para: Option<Rc<str>>,
     default_table: Option<String>,
     default_ppr: PPr,
     default_rpr: RPr,
@@ -561,7 +561,7 @@ impl Styles {
             let kind = w_attr(tree, style, "type").unwrap_or("paragraph");
             let default = matches!(w_attr(tree, style, "default"), Some("1" | "true" | "on"));
             if default && kind == "paragraph" && styles.default_para.is_none() {
-                styles.default_para = Some(id.to_string());
+                styles.default_para = Some(id.into());
             }
             if default && kind == "table" && styles.default_table.is_none() {
                 styles.default_table = Some(id.to_string());
@@ -1337,7 +1337,7 @@ impl Builder<'_> {
         let style = ppr_node
             .and_then(|pp| w_child(tree, pp, "pStyle"))
             .and_then(|s| w_attr(tree, s, "val"))
-            .map(str::to_string)
+            .map(Rc::from)
             .or_else(|| self.styles.default_para.clone())
             .unwrap_or_default();
         let (ppr, para_rpr) = self.para_props(&style, &direct, table);
@@ -1733,6 +1733,35 @@ mod tests {
         merged.merge(&ppr(&(stops("clear", 1, 1) + &stops("right", 3000, 1))));
         assert_eq!(merged.tabs.len(), MAX_TABS);
         assert_eq!(merged.tabs.last(), Some(&(3000.0, TabKind::Right)));
+    }
+
+    #[test]
+    fn paragraphs_share_the_default_style_id() {
+        let xml = format!(
+            r#"<w:styles xmlns:w="{W}"><w:style w:type="paragraph" w:default="1" w:styleId="{}"/></w:styles>"#,
+            "x".repeat(1000)
+        );
+        let styles = crate::xml::parse_str(&xml).unwrap();
+        let body = format!(r#"<w:body xmlns:w="{W}"><w:p/><w:p/></w:body>"#);
+        let body = crate::xml::parse_str(&body).unwrap();
+        let mut fonts = FontBook::new(Vec::new());
+        let mut builder = Builder {
+            styles: Styles::read(Some(&styles)),
+            numbering: Numbering::read(None),
+            theme: read_theme(None),
+            kinds: read_font_kinds(None),
+            fonts: &mut fonts,
+            metrics: Vec::new(),
+            metric_index: HashMap::new(),
+            sections_seen: 0,
+        };
+        let mut blocks = Vec::new();
+        builder.blocks(&body, body.root(), None, &mut blocks);
+        let [Block::Para(first), Block::Para(second)] = blocks.as_slice() else {
+            panic!("two paragraphs");
+        };
+        assert_eq!(first.style.len(), 1000);
+        assert_eq!(first.style.as_ptr(), second.style.as_ptr());
     }
 
     fn numbering(format: &str, text: &str) -> Numbering {
