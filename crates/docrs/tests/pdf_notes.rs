@@ -433,6 +433,7 @@ fn notes_drawn_otherwise_are_reported() {
                 + r#"<w:fldSimple w:instr=" PAGE "><w:r><w:t>9</w:t></w:r></w:fldSimple>"#)
         )
     );
+    let locked_field = field.replace("<w:fldSimple ", r#"<w:fldSimple w:fldLock="1" "#);
     let notice = format!(
         r#"<w:footnote w:type="continuationNotice" w:id="2">{}</w:footnote>"#,
         para(&text("Continued"))
@@ -443,6 +444,8 @@ fn notes_drawn_otherwise_are_reported() {
     let roman = r#"<w:footnotePr><w:numFmt w:val="upperRoman"/></w:footnotePr>"#;
     let cases = [
         ("", cites("1"), field, Some("pdf_field_cached")),
+        // Word keeps a locked page field's saved result in a note.
+        ("", cites("1"), locked_field, None),
         (
             "",
             cites("7"),

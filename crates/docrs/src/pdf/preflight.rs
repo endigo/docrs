@@ -13,7 +13,8 @@ use crate::layout::model::{
     horizontal, linear_text, linearize, on_off, patterned, section_properties, story_references,
 };
 use crate::layout::{
-    FIELD_FORMAT_APPROXIMATED, FieldShown, Properties, field_locked, field_properties, field_shown,
+    FIELD_FORMAT_APPROXIMATED, FieldShown, Properties, field_lock_holds, field_locked,
+    field_properties, field_shown,
 };
 use crate::package::rels::{Relationship, base_uri, rt, source_part_name};
 use crate::txn::Txn;
@@ -812,6 +813,7 @@ impl<'s, 'd> Scan<'s, 'd> {
 
     /// `simple`: a `w:fldSimple`, whose result holds no field.
     fn field(&mut self, instruction: &str, locked: bool, simple: bool) {
+        let locked = locked && field_lock_holds(instruction, self.kind);
         let command = instruction
             .split(|c: char| c.is_whitespace() || c == '\\')
             .find(|token| !token.is_empty())

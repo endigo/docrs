@@ -421,9 +421,20 @@ fn cached(command: &str) -> Option<&'static str> {
 }
 
 /// Whether the field begun by `node` (`w:fldChar` or `w:fldSimple`) is
-/// locked: Word keeps its result and does not update it.
+/// locked; [`lock_holds`] says whether that keeps its result.
 pub(crate) fn locked(tree: &crate::xml::XmlTree, node: NodeId) -> bool {
     crate::wml::w_attr(tree, node, "fldLock").is_some_and(crate::styles::on_off)
+}
+
+/// Whether a locked field of `code` in a `story` ([`StoryId::kind`]) keeps
+/// its result. Word for Mac updates only PAGE and NUMPAGES in headers and
+/// footers though locked.
+pub(crate) fn lock_holds(code: &str, story: &str) -> bool {
+    let updated = matches!(
+        instruction(code, &Properties::new()).kind,
+        Some(FieldKind::Page(_) | FieldKind::NumPages(_))
+    );
+    !(updated && matches!(story, "header" | "footer"))
 }
 
 /// How a PDF shows a field.
@@ -1046,6 +1057,21 @@ mod tests {
             shown(" TITLE ", &properties),
             Shown::Property("Plan".to_string())
         );
+    }
+
+    #[test]
+    fn a_lock_holds_except_on_page_numbers_and_counts_in_headers_and_footers() {
+        for story in ["header", "footer"] {
+            assert!(!lock_holds(" PAGE \\* roman ", story));
+            assert!(!lock_holds("numpages", story));
+            for code in ["SECTIONPAGES", "PAGEREF far", "DATE", "TITLE", "PAGE extra"] {
+                assert!(lock_holds(code, story), "{code}");
+            }
+        }
+        for story in ["body", "footnotes", "endnotes"] {
+            assert!(lock_holds("PAGE", story), "{story}");
+            assert!(lock_holds("NUMPAGES", story), "{story}");
+        }
     }
 
     #[test]
