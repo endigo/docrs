@@ -260,7 +260,9 @@ report.
   combining-mark text may be drawn wrongly; page borders, line numbers,
   frames, drop caps, floating tables and other layout features are ignored; a
   centred or bottom-aligned merged cell a page break cuts in a way Word was
-  not measured with is aligned to the top.
+  not measured with is aligned to the top; a double or triple table border
+  meeting an unlike one, and a header row's merged cell running into the rows
+  below a repeated header, are not drawn as Word draws them.
 * **Strict** (`--strict`, `PdfOptions::strict`, `strict: true`): any warning
   refuses with `pdf_not_faithful`, so a document with equations or
   right-to-left or complex-script text is refused. Without it the PDF is
