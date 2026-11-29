@@ -44,6 +44,8 @@ pub(super) struct Styles {
     pub(super) default_rpr: RPr,
     chains: HashMap<String, Rc<(PPr, RPr)>>,
     tables: HashMap<Option<String>, Rc<TableStyle>>,
+    /// Resolved once: its id may be long, and every unstyled table asks.
+    default_table_style: Option<Rc<TableStyle>>,
 }
 
 /// A table style resolved through its `basedOn` chain.
@@ -60,6 +62,10 @@ pub(crate) struct TableStyle {
     pub(super) borders: [Option<Edge>; 6],
     pub(super) fill: Option<Option<Rgb>>,
     pub(super) bands: Bands,
+    /// Whether it is the default table style or based on it.
+    pub(super) on_default: bool,
+    #[cfg(feature = "pdf")]
+    pub(crate) marks: TableMarks,
 }
 
 impl TableStyle {
@@ -99,6 +105,7 @@ impl Styles {
             default_rpr: RPr::default(),
             chains: HashMap::new(),
             tables: HashMap::new(),
+            default_table_style: None,
         };
         let Some(tree) = tree else {
             styles.word_defaults();
@@ -218,6 +225,17 @@ impl Styles {
         out
     }
 
+    /// The style of a table that names none.
+    pub(super) fn default_table_style(&mut self) -> Rc<TableStyle> {
+        if let Some(style) = &self.default_table_style {
+            return style.clone();
+        }
+        let id = self.default_table.clone();
+        let style = self.table_style(id.as_deref());
+        self.default_table_style = Some(style.clone());
+        style
+    }
+
     /// A table style with its `basedOn` chain; an empty one for `None`.
     pub(super) fn table_style(&mut self, id: Option<&str>) -> Rc<TableStyle> {
         let key = id.map(str::to_string);
@@ -247,6 +265,14 @@ impl Styles {
             };
             style.bands = (size(|def| def.bands.0), size(|def| def.bands.1));
             (style.margins, style.borders) = self.table_look(id);
+            style.on_default = self
+                .default_table
+                .as_deref()
+                .is_some_and(|default| self.inherits(id, default));
+            #[cfg(feature = "pdf")]
+            {
+                style.marks = self.table_marks(id);
+            }
         }
         let style = Rc::new(style);
         self.tables.insert(key, style.clone());
@@ -255,12 +281,10 @@ impl Styles {
 
     /// The marks of a table style and its `basedOn` chain.
     #[cfg(feature = "pdf")]
-    pub(super) fn table_marks(&self, id: Option<&str>) -> TableMarks {
-        id.map_or_else(TableMarks::default, |id| {
-            self.lineage(id)
-                .into_iter()
-                .fold(TableMarks::default(), |marks, def| marks.or(def.marks))
-        })
+    fn table_marks(&self, id: &str) -> TableMarks {
+        self.lineage(id)
+            .into_iter()
+            .fold(TableMarks::default(), |marks, def| marks.or(def.marks))
     }
 
     /// The nearest style of `id`'s chain whose own properties `pick`.

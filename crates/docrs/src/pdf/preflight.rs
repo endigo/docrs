@@ -669,7 +669,7 @@ impl<'s, 'd> Scan<'s, 'd> {
     /// properties are noted as the walk reaches them.
     fn table(&mut self, tree: &XmlTree, tbl: NodeId) {
         let format = self.formatting.table(tree, tbl);
-        let marks = self.formatting.table_marks(format.id.as_deref());
+        let marks = format.style.marks;
         if marks.approximated {
             self.note(DECORATION_APPROXIMATED, TABLE_BORDER);
         }

@@ -95,11 +95,9 @@ impl TableCtx {
     }
 }
 
-/// A table's style, by name and resolved, and its `w:tblLook`.
+/// A table's style, resolved, and its `w:tblLook`.
 pub(crate) struct TableFormat {
-    #[cfg(feature = "pdf")]
-    pub(crate) id: Option<String>,
-    pub(super) style: Rc<TableStyle>,
+    pub(crate) style: Rc<TableStyle>,
     pub(crate) look: TableLook,
 }
 
@@ -183,13 +181,7 @@ impl TableReader {
         // Word for Mac 16.115: a table on the default table style, or on one
         // based on it, has 5.4 points each side where no style sets them;
         // any other, or one in a document with no default, has none.
-        let styles = &fmt.styles;
-        let id = pr("tblStyle").and_then(|s| w_attr(tree, s, "val"));
-        let on_default = styles
-            .default_table
-            .as_deref()
-            .is_some_and(|default| id.is_none_or(|id| styles.inherits(id, default)));
-        if on_default {
+        if style.on_default {
             for slot in &mut table_margins[2..] {
                 slot.get_or_insert(5.4);
             }
