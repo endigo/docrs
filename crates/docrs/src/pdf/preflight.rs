@@ -87,6 +87,7 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
         related(&txn, main, rt::SETTINGS)?,
     );
     let mut scan = Scan::new(&txn, formatting);
+    scan.far_east_layout = related(&txn, main, rt::SETTINGS)?.is_some_and(far_east_layout);
     scan.unmeasured = Unmeasured::read(tree, related(&txn, main, rt::SETTINGS)?);
     for (slot, rel) in [rt::FOOTNOTES, rt::ENDNOTES].into_iter().enumerate() {
         if let Some(notes) = related(&txn, main, rel)? {
@@ -234,6 +235,8 @@ struct Scan<'s, 'd> {
     properties: Properties,
     /// Of the body's fields.
     unmeasured: Unmeasured,
+    /// Compatibility settings lay text out as East Asian versions do.
+    far_east_layout: bool,
     part: String,
     kind: &'static str,
     /// The current part's relationships by id.
@@ -269,6 +272,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             formatting,
             properties: field_properties(txn),
             unmeasured: Unmeasured::default(),
+            far_east_layout: false,
             part: String::new(),
             kind: "body",
             rels: HashMap::new(),
@@ -838,6 +842,9 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
         // With no saved result such a field shows nothing.
         let saved = locked || property && !unmeasured;
+        if !saved && char_formatted(instruction) {
+            self.note(NUMBER_FORMAT, "field CHARFORMAT");
+        }
         let command = instruction
             .split(|c: char| c.is_whitespace() || c == '\\')
             .find(|token| !token.is_empty())
@@ -912,6 +919,9 @@ impl<'s, 'd> Scan<'s, 'd> {
             self.link(&target, OBJECT_LINK);
         }
         let wraps = ["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"];
+        if self.far_east_layout && tree.is(node, WP, "inline") && beside_text(tree, node) {
+            self.note(LAYOUT, "spacing beside a picture under East Asian layout");
+        }
         if !self.tables.is_empty() && placed_by_the_cell(tree, node) {
             self.note(LAYOUT, "picture position in a table cell");
         }
@@ -1124,6 +1134,33 @@ fn columns(tree: &XmlTree, cols: NodeId) -> usize {
         .filter(|&c| tree.is(c, W, "col"))
         .count();
     declared.max(listed)
+}
+
+/// A computed field Word writes in its instruction's formatting.
+fn char_formatted(instruction: &str) -> bool {
+    instruction
+        .split(|c: char| c.is_whitespace() || c == '\\')
+        .any(|word| word.eq_ignore_ascii_case("charformat"))
+}
+
+/// Word for Mac was measured to widen the space after an inline picture by
+/// 0.15 em under these.
+fn far_east_layout(settings: &XmlTree) -> bool {
+    w_child(settings, settings.root(), "compat").is_some_and(|compat| {
+        ["useFELayout", "balanceSingleByteDoubleByteWidth"]
+            .iter()
+            .any(|name| w_child(settings, compat, name).is_some_and(|n| on_off(settings, n)))
+    })
+}
+
+/// Whether the paragraph holding `node` has text of its own.
+fn beside_text(tree: &XmlTree, node: NodeId) -> bool {
+    std::iter::successors(tree.parent(node), |&node| tree.parent(node))
+        .find(|&node| tree.is(node, W, "p"))
+        .is_some_and(|paragraph| {
+            tree.descendants(paragraph)
+                .any(|n| tree.is(n, W, "t") && !tree.text_content(n).is_empty())
+        })
 }
 
 /// Whether an anchored object in a table cell is placed otherwise than
