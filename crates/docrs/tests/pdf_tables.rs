@@ -505,7 +505,8 @@ fn aligned_merge(before: usize, valign: &str, lines: usize) -> Document {
 }
 
 /// The pages of a permissive render, whether it warns of a merge's
-/// alignment, and that `strict` refuses exactly then.
+/// alignment, and that `strict` refuses exactly when it does or a nested
+/// table is split.
 fn renders_aligned_merges(document: &Document) -> (u32, bool) {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -517,10 +518,21 @@ fn renders_aligned_merges(document: &Document) -> (u32, bool) {
                 "merged cell alignment across pages",
             )
     });
-    assert_eq!(report.warnings.len(), usize::from(warned), "{report:?}");
+    let split = report
+        .warnings
+        .iter()
+        .any(|w| w.subject == "a nested table split across pages");
+    assert_eq!(
+        report.warnings.len(),
+        usize::from(warned) + usize::from(split),
+        "{report:?}"
+    );
     options.strict = true;
     let strict = render(document, &options).map_err(|err| err.reason().to_string());
-    assert_eq!(strict.err(), warned.then(|| "pdf_not_faithful".to_string()));
+    assert_eq!(
+        strict.err(),
+        (warned || split).then(|| "pdf_not_faithful".to_string())
+    );
     (report.pages.unwrap(), warned)
 }
 
@@ -882,8 +894,15 @@ fn styled_document(body: &str, styles: &str) -> Document {
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}"><w:body>{body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#
     );
+    // Without `w:docDefaults` `strict` refuses; an empty one lays out the
+    // same.
+    let defaults = if styles.contains("<w:docDefaults") {
+        ""
+    } else {
+        "<w:docDefaults/>"
+    };
     let styles = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}">{styles}</w:styles>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}">{defaults}{styles}</w:styles>"#
     );
     let types = CT_XML.replace(
         "</Types>",
@@ -1731,4 +1750,43 @@ fn a_page_break_beside_a_merged_cells_hanging_line_warns() {
             assert!(outcomes.contains(&true), "{row_pr}: {outcomes:?}");
         }
     }
+}
+
+/// Word was not measured on a split row with a set height, nor on a nested
+/// table split between rows or below header rows of its own.
+#[test]
+fn split_set_height_rows_and_nested_tables_are_warned_of() {
+    let subjects = |body: String| {
+        let mut options = PdfOptions::default();
+        options.fonts = fonts();
+        let (_, report) = render(&document(&body), &options).unwrap();
+        report
+            .warnings
+            .iter()
+            .map(|w| w.subject)
+            .collect::<Vec<_>>()
+    };
+    let lines = |count| para("line").repeat(count);
+    let set = r#"<w:trHeight w:val="400"/>"#;
+    let one = |tr_pr: &str, content: &str| table("", 1, &[row(tr_pr, &[cell("", content)])]);
+    assert_eq!(
+        subjects(one(set, &lines(80))),
+        ["a row with a set height split across pages"]
+    );
+    assert_eq!(subjects(one("", &lines(80))), [""; 0]);
+    // 40 lines fit the page with the nested table, which 30 lines follow.
+    let nested = |tr_pr: &str, rows: usize, height: usize| {
+        let rows: Vec<String> = (0..rows)
+            .map(|n| {
+                let header = if n == 0 { tr_pr } else { "" };
+                row(header, &[cell("", &lines(height))])
+            })
+            .collect();
+        one("", &(lines(40) + &table("", 1, &rows) + &para("")))
+    };
+    let split = ["a nested table split across pages"];
+    assert_eq!(subjects(nested("", 30, 1)), split);
+    assert_eq!(subjects(nested("<w:tblHeader/>", 2, 30)), split);
+    // One row split inside, with no header to repeat.
+    assert_eq!(subjects(nested("", 1, 30)), [""; 0]);
 }

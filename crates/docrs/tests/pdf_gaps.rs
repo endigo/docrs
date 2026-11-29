@@ -46,6 +46,7 @@ struct Parts {
     /// `(relationship id, kind, content)` of each header and footer.
     stories: Vec<(&'static str, &'static str, String)>,
     footnote: Option<String>,
+    endnote: Option<String>,
     /// `dc:` and `cp:` elements of the core properties.
     core: String,
     /// `(name, value)` custom text properties.
@@ -85,6 +86,12 @@ fn document(body: &str, parts: &Parts) -> Document {
             r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:id="1">{note}</w:footnote>"#
         );
         part("footnotes", "footnotes", "w:footnotes", &content);
+    }
+    if let Some(note) = &parts.endnote {
+        let content = format!(
+            r#"<w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote><w:endnote w:id="1">{note}</w:endnote>"#
+        );
+        part("endnotes", "endnotes", "w:endnotes", &content);
     }
     if let Some(numbering) = &parts.numbering {
         part("numbering", "numbering", "w:numbering", numbering);
@@ -1217,4 +1224,59 @@ fn a_property_longer_than_4096_bytes_keeps_its_saved_result() {
     assert!(text.ends_with("saved"), "{text}");
     let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, ["pdf_field_cached"]);
+}
+
+/// Word was not measured on an endnote's property field, nor on one inside
+/// another field's result.
+#[test]
+fn an_endnote_s_or_a_nested_property_field_is_warned_of() {
+    let note =
+        paragraph(r#"<w:r><w:endnoteReference w:id="1"/></w:r>"#) + &section(12000, 8000, "");
+    let parts = Parts {
+        endnote: Some(paragraph(&field("DOCPROPERTY Client"))),
+        ..named_properties()
+    };
+    assert_eq!(preflighted(&document(&note, &parts)), [(1, true)]);
+    let inner = field("DOCPROPERTY Client");
+    let mark = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+    let outer = format!(
+        r#"{}<w:r><w:instrText> HYPERLINK "https://example.com" </w:instrText></w:r>{}{inner}{}"#,
+        mark("begin"),
+        mark("separate"),
+        mark("end")
+    );
+    let body = paragraph(&outer) + &section(12000, 8000, "");
+    assert_eq!(
+        preflighted(&document(&body, &named_properties())),
+        [(1, true)]
+    );
+}
+
+/// Word was not measured on a title page or a vertical alignment of a
+/// section starting on a page another opened.
+#[test]
+fn a_title_page_or_alignment_starting_mid_page_is_warned_of() {
+    let warned = |extra: &str| {
+        let body = paragraph(&run("one"))
+            + &ending(&section(6000, 8000, ""))
+            + &paragraph(&run("two"))
+            + &section(
+                6000,
+                8000,
+                &format!(r#"<w:type w:val="continuous"/>{extra}"#),
+            );
+        let parts = Parts {
+            stories: vec![("first", "header", paragraph(&run("title")))],
+            ..Parts::default()
+        };
+        let (_, warnings) = rendered(&document(&body, &parts));
+        warnings
+            .iter()
+            .any(|w| w.1 == "title page or vertical alignment of a section starting mid-page")
+    };
+    let first = r#"<w:headerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" w:type="first" r:id="first"/>"#;
+    assert!(warned(r#"<w:vAlign w:val="center"/>"#));
+    assert!(warned(&format!("{first}<w:titlePg/>")));
+    assert!(!warned(first));
+    assert!(!warned("<w:titlePg/>"));
 }

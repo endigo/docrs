@@ -377,43 +377,70 @@ fn table_rows_add_their_borders_and_cells_drop_contextual_space_after() {
     let arial = 2355.0 / 2048.0 * 11.0;
     // A 1.5-point inside border adds 1.5 points to every row.
     assert!((row_pitch(&styles, "Lined", "Normal") - (arial + 1.5)).abs() < 0.01);
-    // 2 points before and after; contextual spacing drops the after.
+    // 2 points before and after; between cells of one style contextual
+    // spacing leaves one of them.
     assert!((row_pitch(&styles, "TableNormal", "Spaced") - (arial + 4.0)).abs() < 0.01);
     assert!((row_pitch(&styles, "TableNormal", "Context") - (arial + 2.0)).abs() < 0.01);
 }
 
+/// `p1-cell-mark-contextual` and `p5-corpus-code-cell` (Word for Mac
+/// 16.115): rows of small text under 11 pt marks are as tall as the text,
+/// and a lone contextual paragraph in a cell keeps both its spacings.
 #[test]
-fn a_contextual_cell_s_last_line_is_as_tall_as_its_paragraph_mark() {
-    let small = "<w:p><w:pPr><w:contextualSpacing/></w:pPr><w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:t>code</w:t></w:r></w:p>";
-    let cell = format!("<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>{small}</w:tc>");
-    let body = format!(
-        "<w:tbl><w:tblPr><w:tblW w:w=\"4000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr>{cell}</w:tr></w:tbl>{small}{}",
-        para("after", "")
-    );
-    let placed = estimate(&body, "").placed;
-    let arial = |size: f64| 2355.0 / 2048.0 * size;
-    let y = |index: usize| placed[index].y;
-    // The cell's paragraph, its row end, then two body paragraphs.
-    assert!((y(2) - y(0) - arial(11.0)).abs() < 0.01, "{placed:?}");
-    assert!((y(3) - y(2) - arial(8.0)).abs() < 0.01, "{placed:?}");
+fn a_cell_paragraph_s_mark_takes_no_room_and_a_lone_one_keeps_its_spacing() {
+    let arial = 2355.0 / 2048.0 * 8.0;
+    for (ppr, spacing) in [
+        ("", 0.0),
+        ("<w:contextualSpacing/>", 0.0),
+        (
+            "<w:spacing w:before=\"40\" w:after=\"40\"/><w:contextualSpacing/>",
+            4.0,
+        ),
+    ] {
+        let small = format!(
+            "<w:p><w:pPr>{ppr}</w:pPr><w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:t>code</w:t></w:r></w:p>"
+        );
+        let cell =
+            format!("<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>{small}</w:tc>");
+        let row = format!("<w:tr>{cell}</w:tr>");
+        let body = format!(
+            "<w:tbl><w:tblPr><w:tblW w:w=\"4000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid>{row}{row}</w:tbl>"
+        );
+        let placed = estimate(&body, "").placed;
+        let pitch = placed[2].y - placed[0].y;
+        assert!((pitch - arial - spacing).abs() < 0.01, "{ppr}: {pitch}");
+    }
 }
 
-/// `v1-cell-mark` (Word for Mac 16.115): rows of 6 pt text under 11 pt
-/// marks are as tall as the text.
+/// The corpus's row of inline code beside text: the code cell drops its
+/// space after before the same style to its right, and the text cell, the
+/// row's last, keeps its own and holds the row.
 #[test]
-fn a_cell_without_contextual_spacing_takes_no_room_for_its_mark() {
-    let small = "<w:p><w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:t>code</w:t></w:r></w:p>";
-    let cell = format!("<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>{small}</w:tc>");
-    let row = format!("<w:tr>{cell}</w:tr>");
-    let body = format!(
-        "<w:tbl><w:tblPr><w:tblW w:w=\"4000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid>{row}{row}</w:tbl>"
-    );
-    let placed = estimate(&body, "").placed;
-    let arial = 2355.0 / 2048.0 * 8.0;
-    assert!(
-        (placed[2].y - placed[0].y - arial).abs() < 0.01,
-        "{placed:?}"
-    );
+fn a_cell_drops_its_contextual_space_after_only_before_its_style_to_its_right() {
+    let arial = 2355.0 / 2048.0 * 11.0;
+    let pitch = |styles: [&str; 2], right_lines: usize| {
+        let cell = |style: &str, lines: usize| {
+            let text = vec!["<w:t>x</w:t>"; lines].join("<w:br/>");
+            format!(
+                "<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr><w:r>{text}</w:r></w:p></w:tc>"
+            )
+        };
+        let row = format!(
+            "<w:tr>{}{}</w:tr>",
+            cell(styles[0], 1),
+            cell(styles[1], right_lines)
+        );
+        let body = format!(
+            "<w:tbl><w:tblPr><w:tblW w:w=\"8000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/><w:gridCol w:w=\"4000\"/></w:tblGrid>{row}{row}</w:tbl>"
+        );
+        let placed = estimate(&body, SPACING_STYLES).placed;
+        placed[3].y - placed[0].y
+    };
+    // Same style: the right cell drops the before and keeps the after.
+    assert!((pitch(["Context"; 2], 1) - arial - 2.0).abs() < 0.01);
+    assert!((pitch(["Context"; 2], 3) - 3.0 * arial - 2.0).abs() < 0.01);
+    // Another style to the right: neither drops.
+    assert!((pitch(["Context", "Spaced"], 1) - arial - 4.0).abs() < 0.01);
 }
 
 /// The lines of `word` in bold, in a cell `twips` wide with `margin` twips
@@ -2968,4 +2995,60 @@ fn an_east_asian_h_ansi_font_heightens_its_characters_lines() {
     };
     assert!((pitch("plain") - 2355.0 / 2048.0 * 11.0).abs() < 0.01);
     assert!(pitch("caf\u{e9}") > 1.25 * 11.0);
+}
+
+/// `p4-hansi-line-height` (Word for Mac 16.115): any other font of the
+/// `w:hAnsi` slot gives its characters its line too.
+#[test]
+fn an_h_ansi_font_gives_its_characters_its_line() {
+    let pitch = |text: &str| {
+        let run = format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Verdana"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+        );
+        let placed = estimate(&format!("{run}{run}"), "").placed;
+        placed[1].y - placed[0].y
+    };
+    assert!((pitch("plain") - 2355.0 / 2048.0 * 11.0).abs() < 0.01);
+    // Verdana's line is 1.215 em, Arial's 1.150.
+    assert!(pitch("caf\u{e9}") > 1.2 * 11.0);
+}
+
+/// `p2-keep-next-page-break` (Word for Mac 16.115): a manual page break
+/// ends what keep-with-next has to fit.
+#[test]
+fn keep_with_next_needs_no_more_than_the_lines_up_to_a_page_break() {
+    let broken = r#"<w:r><w:t>before</w:t><w:br w:type="page"/><w:t>after</w:t></w:r>"#;
+    let heading_page = |head: &str, next: &str| {
+        // 51 lines fit the page; the heading is the 50th.
+        let filler: String = (0..49).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!("{filler}{head}{next}");
+        let placed = estimate(&body, "").placed;
+        placed[49].page
+    };
+    let head = para("HEAD", "<w:keepNext/>");
+    for ppr in ["", "<w:keepLines/>", "<w:widowControl w:val=\"0\"/>"] {
+        let next = format!("<w:p><w:pPr>{ppr}</w:pPr>{broken}</w:p>");
+        assert_eq!(heading_page(&head, &next), 1, "{ppr}");
+    }
+    let head = format!("<w:p><w:pPr><w:keepNext/></w:pPr>{broken}</w:p>");
+    assert_eq!(heading_page(&head, &para("end", "")), 1);
+}
+
+/// A continued part keeps the row's set height no further than the page's
+/// bottom.
+#[test]
+fn a_continued_part_of_a_set_height_row_stays_above_the_bottom_margin() {
+    let lines: String = (0..60).map(|n| para(&format!("c{n}"), "")).collect();
+    let body = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc>{}</w:tc></w:tr><w:tr><w:trPr><w:trHeight w:val="14000"/></w:trPr><w:tc>{lines}</w:tc></w:tr></w:tbl>{}"#,
+        para("header", ""),
+        para("after", "")
+    );
+    let records =
+        records_of(&Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap());
+    let parts: Vec<_> = row_parts(&records).collect();
+    assert!(parts.iter().any(|part| part.row == 1 && !part.first));
+    for part in parts {
+        assert!(part.y + part.height <= 720.0 + 0.01, "{part:?}");
+    }
 }

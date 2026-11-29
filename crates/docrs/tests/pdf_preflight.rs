@@ -35,7 +35,14 @@ struct Part {
     rel: (&'static str, &'static str),
 }
 
+/// A styles part without `w:docDefaults` gets an empty one, which lays out
+/// the same and is not the unmeasured case `strict` refuses.
 fn xml_part(name: &'static str, kind: &'static str, root: &str, content: &str) -> Part {
+    let defaults = if root == "styles" && !content.contains("<w:docDefaults") {
+        "<w:docDefaults/>"
+    } else {
+        ""
+    };
     Part {
         name,
         content_type: match kind {
@@ -52,7 +59,7 @@ fn xml_part(name: &'static str, kind: &'static str, root: &str, content: &str) -
             }
             _ => "application/xml",
         },
-        data: format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{root} {NAMESPACES}>{content}</w:{root}>"#)
+        data: format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{root} {NAMESPACES}>{defaults}{content}</w:{root}>"#)
             .into_bytes(),
         rel: (kind, name.trim_start_matches("word/")),
     }
@@ -1655,4 +1662,40 @@ fn paragraph_boxes_in_bands_and_the_last_row_are_reported() {
             "{style}"
         );
     }
+}
+
+/// Word was not measured on these, unlike a package with no styles part.
+#[test]
+fn styles_without_document_defaults_or_a_theme_without_styles_are_reported() {
+    let part = |name: &'static str, kind: &'static str, root: &str, content_type| Part {
+        name,
+        content_type,
+        data: format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><{root} {NAMESPACES}/>"#
+        )
+        .into_bytes(),
+        rel: (kind, name.trim_start_matches("word/")),
+    };
+    let body = para(&run("<w:t>text</w:t>"));
+    let found = |parts: &[Part]| {
+        subjects(
+            &report(&docx(&body, parts, &[])),
+            "pdf_layout_feature_ignored",
+        )
+    };
+    let styles = part(
+        "word/styles.xml",
+        "styles",
+        "w:styles",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml",
+    );
+    assert_eq!(found(&[styles]), [("styles without document defaults", 1)]);
+    let theme = part(
+        "word/theme1.xml",
+        "theme",
+        "w:theme",
+        "application/vnd.openxmlformats-officedocument.theme+xml",
+    );
+    assert_eq!(found(&[theme]), [("a theme without a styles part", 1)]);
+    assert_eq!(found(&[]), []);
 }
