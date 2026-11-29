@@ -637,7 +637,7 @@ impl Builder<'_> {
             ppr_node.and_then(|pp| w_child(tree, pp, "rPr")),
             &self.fmt.theme.palette,
         ));
-        let mark = self.measurer(&mark_rpr).metric;
+        let mark = self.measurer(&mark_rpr);
         let mut para = Para {
             story: self.story,
             node: Some(p),
@@ -664,7 +664,8 @@ impl Builder<'_> {
             spread_breaks: self.spread_breaks,
             style,
             tabs: self.shared_tabs(&ppr.tabs),
-            mark,
+            mark: mark.metric,
+            mark_face: mark.faces[0],
             section_break: None,
             shade: ppr.shd.flatten(),
             outline: ppr.outline.filter(|level| *level < BODY_TEXT),
@@ -1343,7 +1344,11 @@ mod tests {
         for size in [7.5, 10.25, 26.5] {
             for vert in [VertAlign::Superscript, VertAlign::Subscript] {
                 let by_metrics = script(size, Some(vert), "Other", &face);
-                assert_eq!(script(size, Some(vert), "Arial", &face), by_metrics, "{size}");
+                assert_eq!(
+                    script(size, Some(vert), "Arial", &face),
+                    by_metrics,
+                    "{size}"
+                );
             }
         }
     }

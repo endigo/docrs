@@ -268,8 +268,8 @@ fn repeated(value: i64, cycle: i64, symbol: impl Fn(usize) -> char) -> String {
 #[cfg(test)]
 mod tests {
     use super::{MAX_ID, MAX_LABEL, Numbering, format_number, read_ppr};
-    use crate::wml::W;
     use crate::layout::model::colour::Palette;
+    use crate::wml::W;
 
     fn numbering(format: &str, text: &str) -> Numbering {
         let xml = format!(

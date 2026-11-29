@@ -23,6 +23,7 @@ and the [warning codes](docs/pdf-warnings.md).
   equations and right-to-left text.
 * `strict` also refuses a list or page number start out of range, which is
   drawn as the nearest number read: a list below 0, pages from past 780.
+  An empty paragraph measured by a declared fallback is reported too.
 * Not drawn yet, and refused: among others, positional tabs, links on
   pictures and fields such as `REF` and `SEQ`.
 * Page estimates changed in many places to match Word, so contents page

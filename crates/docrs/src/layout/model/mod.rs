@@ -420,6 +420,12 @@ pub struct Para {
     pub label: Option<Label>,
     /// The paragraph mark's metric (empty paragraphs, the last line).
     pub mark: u32,
+    /// Its face, into `Model.faces`.
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF painter reads it")
+    )]
+    pub mark_face: u32,
     pub bookmarks: Vec<Bookmark>,
     /// `w:outlineLvl` through the style chain, 0 the top; body text is
     /// `None`.

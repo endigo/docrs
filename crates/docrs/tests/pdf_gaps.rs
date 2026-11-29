@@ -11,7 +11,7 @@ mod text;
 
 use std::path::PathBuf;
 
-use docrs::layout::{FontSet, FontSetBuilder};
+use docrs::layout::{FontKind, FontSet, FontSetBuilder};
 use docrs::pdf::{PdfOptions, PdfReport, preflight, render, used_fonts};
 use docrs::{Document, Limits};
 use reader::{Pdf, Value};
@@ -333,6 +333,27 @@ fn a_start_out_of_range_is_refused_under_strict() {
     assert!(refused_under_strict(&numbered("781")));
     assert_eq!(warned(&listed("2147483647")), []);
     assert_eq!(warned(&numbered("780")), []);
+}
+
+#[test]
+fn an_empty_paragraph_measured_by_a_fallback_is_reported() {
+    let mark = r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/></w:rPr></w:pPr></w:p>"#;
+    let body = paragraph(&run("text")) + mark + &section(6000, 8000, "");
+    let document = document(&body, &Parts::default());
+    let mut options = PdfOptions::default();
+    options.fonts = fonts_with(|builder| {
+        builder.fallback(FontKind::Serif, "Inter");
+    });
+    let (_, report) = render(&document, &options).unwrap();
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert_eq!(report.warnings[0].code, "pdf_font_substituted");
+    assert!(
+        report.warnings[0]
+            .message
+            .contains("Calibri Regular (drawn in Inter")
+    );
+    options.strict = true;
+    assert!(render(&document, &options).is_err());
 }
 
 /// A page field with no saved result: only painting finds what it draws.
