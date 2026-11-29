@@ -335,15 +335,38 @@ fn lines(content: &str) -> Vec<String> {
     lines.into_iter().map(|(_, text)| text).collect()
 }
 
+/// A run of `text` with a `w:softHyphen` for each `~`.
+fn hyphenated(text: &str) -> String {
+    let text = text.replace('~', "</w:t><w:softHyphen/><w:t>");
+    run(&text)
+}
+
 #[test]
 fn a_soft_hyphen_shows_only_where_its_line_breaks_at_it() {
-    let element = r#"<w:r><w:t>nnnnnn</w:t><w:softHyphen/><w:t>mmmmm</w:t><w:softHyphen/><w:t>oooooo</w:t></w:r>"#;
-    assert_eq!(lines(element), ["nnnnnnmmmmm-", "oooooo"]);
     assert_eq!(
-        lines(&run("nnnnnn\u{AD}mmmmm\u{AD}oooooo")),
+        lines(&hyphenated("nnnnnn~mmmmm~oooooo")),
         ["nnnnnnmmmmm-", "oooooo"]
     );
-    assert_eq!(lines(&run("co\u{AD}op\u{AD} end\u{AD}")), ["coop end"]);
+    assert_eq!(lines(&hyphenated("co~op~ end~")), ["coop end"]);
+}
+
+#[test]
+fn a_literal_u00ad_is_a_hyphen_drawn_everywhere() {
+    assert_eq!(lines(&run("co\u{AD}op\u{AD} end\u{AD}")), ["co-op- end-"]);
+}
+
+/// Word for Mac gives no line break after a literal U+00AD: the word moves
+/// whole, and one longer than its line breaks by width.
+#[test]
+fn a_line_never_breaks_after_a_literal_u00ad() {
+    assert_eq!(
+        lines(&run("nnnn nnnnnnnn\u{AD}mmmmm")),
+        ["nnnn ", "nnnnnnnn-mmmmm"]
+    );
+    let n = "n".repeat(12);
+    let broken = lines(&run(&format!("{n}\u{AD}nnnnnnnn")));
+    assert_eq!(broken.concat(), format!("{n}-nnnnnnnn"));
+    assert!(broken[0].starts_with(&format!("{n}-n")), "{broken:?}");
 }
 
 #[test]
@@ -352,10 +375,10 @@ fn a_soft_hyphen_whose_hyphen_does_not_fit_is_no_break() {
     // hyphen 4.
     let n = "n".repeat(15);
     assert_eq!(
-        lines(&run(&format!("{n}i\u{AD}nnnn"))),
+        lines(&hyphenated(&format!("{n}i~nnnn"))),
         [format!("{n}i-"), "nnnn".to_string()]
     );
-    let broken = lines(&run(&format!("{n}ii\u{AD}nnnn")));
+    let broken = lines(&hyphenated(&format!("{n}ii~nnnn")));
     assert_eq!(broken, [format!("{n}ii"), "nnnn".to_string()]);
 }
 
@@ -697,10 +720,10 @@ fn links_and_the_outline_use_each_page_s_own_height() {
 fn a_soft_hyphen_breaks_justified_underlined_and_linked_lines() {
     let justified = format!(
         r#"<w:pPr><w:jc w:val="both"/></w:pPr>{}"#,
-        run("nn nn nnnnn\u{AD}nnnnnnnn")
+        hyphenated("nn nn nnnnn~nnnnnnnn")
     );
     assert_eq!(lines(&justified), ["nn nn nnnnn-", "nnnnnnnn"]);
-    let text = "nnnnnnmmmmm\u{AD}oooooo";
+    let text = "nnnnnnmmmmm</w:t><w:softHyphen/><w:t>oooooo";
     let broken = ["nnnnnnmmmmm-", "oooooo"];
     let underlined = format!(r#"<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>{text}</w:t></w:r>"#);
     assert_eq!(lines(&underlined), broken);

@@ -1185,7 +1185,7 @@ fn by_look(
             }),
         };
         match piece {
-            model::Piece::Char { ch, look, .. } => push(*ch, *look, left + origin),
+            model::Piece::Char { ch, look, .. } => push(model::read_as(*ch), *look, left + origin),
             model::Piece::Tab { look, .. } => push('\t', *look, left + origin),
             model::Piece::NoteRef {
                 note, width, look, ..

@@ -262,10 +262,12 @@ impl Face {
         self.glyphs.get(self.mapped(ch)?).copied()
     }
 
-    /// The character whose glyph shows `ch`: a hyphen-minus for a no-break
-    /// hyphen the face lacks.
+    /// The character whose glyph shows `ch`: a hyphen-minus for a literal
+    /// U+00AD, which Word for Mac draws as one (measured), but in a symbol
+    /// font, and for a no-break hyphen the face lacks.
     pub(crate) fn shown_as(&self, ch: char) -> char {
-        if ch == '\u{2011}' && self.glyph(ch).is_none() {
+        let soft = ch == '\u{AD}' && !self.symbol;
+        if soft || ch == '\u{2011}' && self.glyph(ch).is_none() {
             '-'
         } else {
             ch

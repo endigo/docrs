@@ -342,7 +342,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 let stand_in = self.stand_in.clone().ok_or_else(|| {
                     Error::internal("pdf_font_unchecked", "no stand-in to draw with")
                 })?;
-                let shown = look.caps.apply(ch, look.size).0;
+                let shown = stand_in.shown_as(look.caps.apply(ch, look.size).0);
                 let shown = if stand_in.glyph(shown).is_some() {
                     shown
                 } else {

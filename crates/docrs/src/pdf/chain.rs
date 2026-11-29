@@ -14,6 +14,7 @@ use crate::layout::NumberFormat;
 use crate::layout::fonts::{Face, FaceSource, FontBook, metric_alias_differs, symbol_font};
 use crate::layout::model::{
     Appearance, Block, Model, NoteId, NoteKind, NoteNumbering, Para, Piece, Restart, RunFace,
+    read_as,
 };
 use crate::layout::variation::Style;
 use crate::{Error, ErrorDetails, MissingFont, Result};
@@ -203,6 +204,7 @@ impl<'b> Chain<'b> {
     fn decide(&mut self, run: &RunFace, drawn: char, ch: char, label: bool) -> Option<Drawn> {
         let face = &run.face;
         let drawn = face.shown_as(drawn);
+        let ch = if drawn == '-' { read_as(ch) } else { ch };
         let substitute = run.source == FaceSource::Substitute;
         if !substitute && face.draws(drawn) {
             let warning = self.own_face(run, drawn);

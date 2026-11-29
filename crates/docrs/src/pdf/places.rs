@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::nav::{LinkId, Navigation, Rect};
 use crate::layout::flow::{Line, Point};
-use crate::layout::model::{Align, Model, Para, Piece, StoryId};
+use crate::layout::model::{Align, Model, Para, Piece, SOFT_HYPHEN, StoryId};
 use crate::xml::NodeId;
 
 /// Word's link rectangles reach this far, in points, past the text's ends
@@ -260,7 +260,7 @@ fn title(para: &Para) -> String {
         pieces
             .iter()
             .filter_map(|piece| match piece {
-                Piece::Char { ch, .. } => Some(*ch),
+                Piece::Char { ch, .. } => Some(*ch).filter(|ch| *ch != SOFT_HYPHEN),
                 Piece::NoteRef { .. } | Piece::Separator { .. } | Piece::SoftHyphen { .. } => None,
                 _ => Some(' '),
             })
