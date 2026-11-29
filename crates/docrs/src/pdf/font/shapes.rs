@@ -15,6 +15,8 @@ pub(crate) enum Shape {
     BallotChecked,
     BallotCrossed,
     Unknown,
+    /// A space: nothing.
+    Blank,
 }
 
 impl Shape {
@@ -41,6 +43,7 @@ impl Shape {
             Shape::BallotChecked => "ballotcheck",
             Shape::BallotCrossed => "ballotx",
             Shape::Unknown => "unknown",
+            Shape::Blank => "space",
         }
     }
 
@@ -52,6 +55,7 @@ impl Shape {
             Shape::Ring => 600.0,
             Shape::Ballot | Shape::BallotChecked | Shape::BallotCrossed => 1000.0,
             Shape::Unknown => 600.0,
+            Shape::Blank => 500.0,
         }
     }
 
@@ -98,6 +102,7 @@ impl Shape {
                 [75.0, 0.0, 525.0, 700.0],
                 ballot([75.0, 0.0, 525.0, 700.0], [125.0, 50.0, 475.0, 650.0]),
             ),
+            Shape::Blank => ([0.0; 4], Vec::new()),
         }
     }
 

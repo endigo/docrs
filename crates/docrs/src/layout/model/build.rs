@@ -15,7 +15,7 @@ use crate::layout::fields::{
     Case, FIELD_CACHED, FieldKind, FieldSpan, LayoutWarning, UNMEASURED_PROPERTY, instruction,
     lock_holds, locked, saved_in_body,
 };
-use crate::layout::fonts::{Face, FaceSource, FontKind, Resolved};
+use crate::layout::fonts::{Face, FaceSource, FontKind, Resolved, unicode_symbol_font};
 use crate::layout::variation::Style;
 use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH, TWIPS_PER_PT};
 use crate::wml::{M, R, W, first_choice_children, w_attr, w_child};
@@ -475,6 +475,8 @@ impl Builder<'_> {
     /// The piece of `ch` in `pen`'s look, else, when its face has a font
     /// program without the glyph, in the first face of the chain that has
     /// one: that face measures it and its ascent and descent join the line.
+    /// So does a declared fallback for MS Gothic's text without its
+    /// program; its ballot boxes and spaces keep the bundled measures.
     fn char_piece(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> Piece {
         let (measurer, look) = match self.glyph_pen(rpr, pen, ch) {
             Some((measurer, look)) => (measurer, look),
@@ -496,23 +498,33 @@ impl Builder<'_> {
         let m = &pen.measurer;
         let drawn = m.caps.apply(ch, m.size).0;
         let face = m.face(ch);
-        if face.file().is_none() || face.glyph(face.shown_as(drawn)).is_some() {
+        let asked = &self.faces[m.faces[usize::from(!is_ascii_slot(ch))] as usize].family;
+        let unsupplied_text = face.file().is_none()
+            && unicode_symbol_font(asked)
+            && !drawn.is_whitespace()
+            && !matches!(drawn, '\u{2610}'..='\u{2612}');
+        if !unsupplied_text && (face.file().is_none() || face.glyph(face.shown_as(drawn)).is_some())
+        {
             return None;
         }
-        let requested = self.faces[m.faces[usize::from(!is_ascii_slot(ch))] as usize]
-            .family
-            .clone();
+        let requested = asked.clone();
         let kind = self.kind(&requested);
-        let face = self
-            .fonts
-            .glyph_fallback(&requested, m.style, kind, drawn)?;
+        let (face, source) = if unsupplied_text {
+            let face = self.fonts.declared_drawing(m.style, kind, drawn)?;
+            (face, FaceSource::Fallback)
+        } else {
+            let face = self
+                .fonts
+                .glyph_fallback(&requested, m.style, kind, drawn)?;
+            (face, FaceSource::Glyph)
+        };
         let key = (pen.look, Arc::as_ptr(&face) as usize);
         if let Some(known) = self.glyph_pens.get(&key) {
             return Some(known.clone());
         }
         let resolved = Resolved {
             face,
-            source: FaceSource::Glyph,
+            source,
             style_missing: false,
             restricted: false,
         };
