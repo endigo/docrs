@@ -63,7 +63,8 @@ fn standalone(data: &[u8], index: u32, outlines: Outlines) -> Result<Vec<u8>> {
     let total = tables
         .iter()
         .try_fold(0_usize, |sum, (_, table)| sum.checked_add(table.len()));
-    if total.is_none_or(|total| total > data.len()) {
+    // 4096 tables or more overflow the header's 16-bit search fields.
+    if tables.len() >= 4096 || total.is_none_or(|total| total > data.len()) {
         return Err(FontError::Malformed("table directory").into_error());
     }
     tables.sort_by_key(|(tag, _)| *tag);
@@ -160,5 +161,21 @@ mod tests {
         assert_eq!(checksum(&[0, 0, 0, 1, 0, 0, 0, 2]), 3);
         assert_eq!(checksum(&[1]), 0x0100_0000);
         assert_eq!(checksum(&[0xFF; 8]), 0xFFFF_FFFE);
+    }
+
+    /// A one-face collection of `count` empty tables.
+    fn collection(count: u16) -> Vec<u8> {
+        let mut data = b"ttcf\0\x01\0\0\0\0\0\x01\0\0\0\x10\0\x01\0\0".to_vec();
+        data.extend_from_slice(&count.to_be_bytes());
+        data.resize(data.len() + 6 + 16 * usize::from(count), 0);
+        data
+    }
+
+    #[test]
+    fn a_table_directory_its_header_cannot_count_is_refused() {
+        let font = standalone(&collection(4095), 0, Outlines::TrueType).unwrap();
+        assert_eq!(font[4..12], [0x0F, 0xFF, 0x80, 0, 0, 0x0B, 0x7F, 0xF0]);
+        let error = standalone(&collection(4096), 0, Outlines::TrueType).unwrap_err();
+        assert!(error.to_string().contains("table directory"), "{error}");
     }
 }
