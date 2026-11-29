@@ -65,8 +65,11 @@ and the [warning codes](docs/pdf-warnings.md).
 * New `Document::new_with`, a blank document held to the caller's budgets.
   The command line and the Node packages use it when there is no reference,
   so `serverless` (and `--trusted`) budgets now hold there too. Under
-  `serverless`, this includes 12 MiB for one part of the output, which only
-  very dense Markdown near the 384 KiB source limit reaches.
+  `serverless`, this includes 12 MiB for one part of the output, which input
+  of one character a block reaches inside the 384 KiB source limit: Markdown
+  tables of one-digit cells from about 192 KiB, `***` rules and HTML `<hr>`s
+  from about 255 KiB, and lines such as `- a`, `# a` or `- [ ] a` from about
+  327 to 367 KiB.
 * Paragraphs with the same tab stops share one list.
 * Showing fields and checking note references take time in proportion to the
   document. An anchored picture after a field now moves with its text.

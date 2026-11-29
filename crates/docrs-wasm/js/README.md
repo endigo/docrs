@@ -93,7 +93,8 @@ and `limit`; a refusal produces nothing.
 are refused by their size before they are copied into WebAssembly memory:
 the source text, the reference document (`max_archive_bytes`: 1 GiB by
 default, 8 MiB with `serverless`) and, with `serverless`, 384 KiB of source
-and 12 MiB of reference and images together. `now` must be a finite number
+and 12 MiB of reference and images together. `serverless` also holds each part
+of the output to 12 MiB. `now` must be a finite number
 of milliseconds from 0 to the end of the year 9999.
 
 A panic is a bug in docrs-wasm, and the package recovers from one by
