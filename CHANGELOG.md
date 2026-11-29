@@ -121,6 +121,7 @@ and the [warning codes](docs/pdf-warnings.md).
 
 #### Page estimates: what the PDF shares with the contents page numbers
 
+- A line in MS Mincho, Meiryo, Microsoft YaHei or Malgun Gothic is 1.3 times as tall too, within 0.3 pt of Word for Mac. A PDF reports any other font claiming a Japanese, Chinese or Korean code page (SimSun, PMingLiU, Batang, DengXian, Yu Gothic, …) as `pdf_line_height_approximated`, which `strict` refuses.
 - A line holding MS Gothic (the converter's task-list boxes) is 0.3 of that font's height taller, half above and half below, as in Word for Mac: such lines were about 1.2 pt short each, in 42 of the 93 oracle documents.
 - A word wider than its line or cell breaks as in Word for Mac: up to 0.01 pt of overflow was allowed ("To" stayed in a cell 0.008 pt narrower).
 - A table cell's text clears half of each side border where the cell margin is narrower than that half, as in Word for Mac's cells without margins ("Mainl/and", not "Mainla/nd").

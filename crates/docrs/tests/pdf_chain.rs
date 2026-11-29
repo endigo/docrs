@@ -349,6 +349,38 @@ fn with_fs_type(font: &[u8], fs_type: u16) -> Vec<u8> {
     out
 }
 
+/// `font` claiming the Japanese code page (`OS/2` `ulCodePageRange1` bit 17).
+fn japanese(mut font: Vec<u8>) -> Vec<u8> {
+    let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);
+    let os2 = (0..be(4, 2))
+        .map(|index| 12 + 16 * index)
+        .find(|record| &font[*record..record + 4] == b"OS/2")
+        .map(|record| be(record + 8, 4))
+        .unwrap();
+    assert!(be(os2, 2) >= 1, "code page ranges need OS/2 version 1");
+    font[os2 + 79] |= 0x02;
+    font
+}
+
+#[test]
+fn an_east_asian_font_with_an_unmeasured_line_height_refuses_strict() {
+    for (family, unmeasured) in [("SimSun", true), ("Meiryo", false)] {
+        let east_asian = japanese(renamed(font(SERIF), family));
+        let fonts = set(vec![font(INTER), east_asian], |_| {});
+        let document = html(&para(family, "Total"));
+        let mut options = options(&fonts);
+        let (_, report, _) = pdf(&document, &options);
+        let expected: &[_] = if unmeasured {
+            &[("pdf_line_height_approximated", 1)]
+        } else {
+            &[]
+        };
+        assert_eq!(codes(&report), expected, "{family}");
+        options.strict = true;
+        assert_eq!(render(&document, &options).is_err(), unmeasured, "{family}");
+    }
+}
+
 /// `font` with its subfamily (name id 2) renamed Bold.
 fn as_bold(font: &[u8]) -> Vec<u8> {
     let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);

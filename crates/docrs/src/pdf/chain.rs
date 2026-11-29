@@ -107,7 +107,19 @@ impl<'b> Chain<'b> {
             self.count_para(model, para);
             self.decide_fields(model, para, &formats);
         });
+        self.count_line_heights(model);
         self.refusal().map_or(Ok(()), Err)
+    }
+
+    /// Every face layout measured, as an empty line takes its height too.
+    fn count_line_heights(&mut self, model: &Model) {
+        for run in &model.faces {
+            if run.face.line_box_unmeasured() {
+                let item = run.face.family.clone();
+                let noted = self.warn("pdf_line_height_approximated", "East Asian font", item);
+                self.warnings[noted.at].count += 1;
+            }
+        }
     }
 
     /// Decides the characters of `para`: its label, its text and its tab
