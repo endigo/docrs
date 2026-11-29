@@ -23,6 +23,12 @@ use crate::xml::{NodeData, NodeId, XmlTree};
 const TWIP: f64 = 1.0 / TWIPS_PER_PT as f64;
 const DRAWINGML_WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 const VML: &str = "urn:schemas-microsoft-com:vml";
+/// Tab stops one paragraph sets, and clears: `cTabs` in [MS-DOC] 2.9.179.
+const MAX_TABS: usize = 64;
+/// Word for Mac starts letters over past this many repeats and roman
+/// numerals past [`MAX_ROMAN`] (measured).
+const MAX_REPEATS: i64 = 30;
+const MAX_ROMAN: i64 = i16::MAX as i64;
 
 /// Word shows nothing of a field, result included, while any enclosing
 /// field is still in its code.
@@ -128,7 +134,7 @@ pub struct Para {
     pub contextual: bool,
     /// Justified: Word lets the spaces of a line shrink to fit it.
     pub justified: bool,
-    pub style: String,
+    pub style: Rc<str>,
     pub tabs: Vec<(f64, TabKind)>,
     pub label: Option<Label>,
     /// The paragraph mark's metric (empty paragraphs, the last line).
@@ -243,7 +249,7 @@ impl PPr {
         );
         for (pos, kind) in &other.tabs {
             self.tabs.retain(|(p, _)| (p - pos).abs() > 0.01);
-            if *kind != TabKind::Clear {
+            if *kind != TabKind::Clear && self.tabs.len() < MAX_TABS {
                 self.tabs.push((*pos, *kind));
             }
         }
@@ -321,6 +327,7 @@ fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>) -> PPr {
     let Some(ppr) = ppr else {
         return out;
     };
+    let (mut sets, mut clears) = (0, 0);
     for child in tree.child_elements(ppr) {
         let Some(local) = tree.local_name(child) else {
             continue;
@@ -385,6 +392,15 @@ fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>) -> PPr {
                         Some("clear") => TabKind::Clear,
                         _ => TabKind::Left,
                     };
+                    let count = if kind == TabKind::Clear {
+                        &mut clears
+                    } else {
+                        &mut sets
+                    };
+                    if *count == MAX_TABS {
+                        continue;
+                    }
+                    *count += 1;
                     out.tabs.push((pos, kind));
                 }
             }
@@ -472,7 +488,7 @@ struct StyleDef {
 
 struct Styles {
     defs: HashMap<String, StyleDef>,
-    default_para: Option<String>,
+    default_para: Option<Rc<str>>,
     default_table: Option<String>,
     default_ppr: PPr,
     default_rpr: RPr,
@@ -545,7 +561,7 @@ impl Styles {
             let kind = w_attr(tree, style, "type").unwrap_or("paragraph");
             let default = matches!(w_attr(tree, style, "default"), Some("1" | "true" | "on"));
             if default && kind == "paragraph" && styles.default_para.is_none() {
-                styles.default_para = Some(id.to_string());
+                styles.default_para = Some(id.into());
             }
             if default && kind == "table" && styles.default_table.is_none() {
                 styles.default_table = Some(id.to_string());
@@ -653,6 +669,10 @@ impl Styles {
     }
 }
 
+/// Characters read of a `w:lvlText` and kept of a list label; Word allows
+/// 31 ([MS-OI29500] 17.9.11).
+const MAX_LABEL: usize = 255;
+
 struct Level {
     format: String,
     text: String,
@@ -672,11 +692,15 @@ struct Numbering {
     counters: HashMap<String, [i64; 9]>,
 }
 
+fn capped(label: &str) -> String {
+    label.chars().take(MAX_LABEL).collect()
+}
+
 fn read_level(tree: &XmlTree, lvl: NodeId) -> Level {
     let val = |name: &str| w_child(tree, lvl, name).and_then(|n| w_attr(tree, n, "val"));
     Level {
         format: val("numFmt").unwrap_or("decimal").to_string(),
-        text: val("lvlText").unwrap_or("").to_string(),
+        text: capped(val("lvlText").unwrap_or("")),
         start: val("start").and_then(|v| v.parse().ok()).unwrap_or(1),
         ppr: read_ppr(tree, w_child(tree, lvl, "pPr")),
         rpr: read_rpr(tree, w_child(tree, lvl, "rPr")),
@@ -777,7 +801,7 @@ impl Numbering {
             }
             out.push(c);
         }
-        Some(out)
+        Some(capped(&out))
     }
 }
 
@@ -798,7 +822,7 @@ fn level_in<'a>(
 fn format_number(value: i64, format: &str) -> String {
     match format {
         "lowerLetter" | "upperLetter" => {
-            let n = value.max(1) - 1;
+            let n = (value.max(1) - 1) % (26 * MAX_REPEATS);
             let letter = (b'a' + (n % 26) as u8) as char;
             let s: String = std::iter::repeat_n(letter, (n / 26 + 1) as usize).collect();
             if format == "upperLetter" {
@@ -808,7 +832,11 @@ fn format_number(value: i64, format: &str) -> String {
             }
         }
         "lowerRoman" | "upperRoman" => {
-            let s = roman(value);
+            let s = roman(if value > MAX_ROMAN {
+                (value - 1) % MAX_ROMAN + 1
+            } else {
+                value
+            });
             if format == "upperRoman" {
                 s.to_uppercase()
             } else {
@@ -1309,7 +1337,7 @@ impl Builder<'_> {
         let style = ppr_node
             .and_then(|pp| w_child(tree, pp, "pStyle"))
             .and_then(|s| w_attr(tree, s, "val"))
-            .map(str::to_string)
+            .map(Rc::from)
             .or_else(|| self.styles.default_para.clone())
             .unwrap_or_default();
         let (ppr, para_rpr) = self.para_props(&style, &direct, table);
@@ -1674,5 +1702,128 @@ impl Measurer {
             return 0.0;
         }
         face(left).kern(left, right) * self.size * self.scale
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ppr(tabs: &str) -> PPr {
+        let xml = format!(r#"<w:pPr xmlns:w="{W}"><w:tabs>{tabs}</w:tabs></w:pPr>"#);
+        let tree = crate::xml::parse_str(&xml).unwrap();
+        read_ppr(&tree, Some(tree.root()))
+    }
+
+    fn stops(kind: &str, from: usize, count: usize) -> String {
+        (from..from + count)
+            .map(|n| format!(r#"<w:tab w:val="{kind}" w:pos="{}"/>"#, n * 20))
+            .collect()
+    }
+
+    #[test]
+    fn a_paragraph_keeps_64_tab_stops() {
+        let read = ppr(&(stops("left", 1, 1000) + &stops("clear", 2000, 1000)));
+        assert_eq!(read.tabs.len(), 2 * MAX_TABS);
+        let mut merged = PPr::default();
+        merged.merge(&read);
+        merged.merge(&ppr(&stops("left", 3000, 1000)));
+        assert_eq!(merged.tabs.len(), MAX_TABS);
+        // A full list still takes clears, and stops in the room they make.
+        merged.merge(&ppr(&(stops("clear", 1, 1) + &stops("right", 3000, 1))));
+        assert_eq!(merged.tabs.len(), MAX_TABS);
+        assert_eq!(merged.tabs.last(), Some(&(3000.0, TabKind::Right)));
+    }
+
+    #[test]
+    fn paragraphs_share_the_default_style_id() {
+        let xml = format!(
+            r#"<w:styles xmlns:w="{W}"><w:style w:type="paragraph" w:default="1" w:styleId="{}"/></w:styles>"#,
+            "x".repeat(1000)
+        );
+        let styles = crate::xml::parse_str(&xml).unwrap();
+        let body = format!(r#"<w:body xmlns:w="{W}"><w:p/><w:p/></w:body>"#);
+        let body = crate::xml::parse_str(&body).unwrap();
+        let mut fonts = FontBook::new(Vec::new());
+        let mut builder = Builder {
+            styles: Styles::read(Some(&styles)),
+            numbering: Numbering::read(None),
+            theme: read_theme(None),
+            kinds: read_font_kinds(None),
+            fonts: &mut fonts,
+            metrics: Vec::new(),
+            metric_index: HashMap::new(),
+            sections_seen: 0,
+        };
+        let mut blocks = Vec::new();
+        builder.blocks(&body, body.root(), None, &mut blocks);
+        let [Block::Para(first), Block::Para(second)] = blocks.as_slice() else {
+            panic!("two paragraphs");
+        };
+        assert_eq!(first.style.len(), 1000);
+        assert_eq!(first.style.as_ptr(), second.style.as_ptr());
+    }
+
+    fn numbering(format: &str, text: &str) -> Numbering {
+        let xml = format!(
+            r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="32767"/><w:numFmt w:val="{format}"/><w:lvlText w:val="{text}"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+        );
+        Numbering::read(Some(&crate::xml::parse_str(&xml).unwrap()))
+    }
+
+    #[test]
+    fn a_long_level_text_is_read_and_written_short() {
+        let literal = "é".repeat(10_000);
+        let placeholders = "%1".repeat(10_000);
+        for (format, text) in [
+            ("decimal", &literal),
+            ("bullet", &literal),
+            ("lowerRoman", &placeholders),
+            ("none", &placeholders),
+        ] {
+            let mut list = numbering(format, text);
+            let read = &list.level("1", 0).unwrap().text;
+            assert_eq!(read.chars().count(), MAX_LABEL, "{format}");
+            let label = list.label("1", 0).unwrap();
+            assert!(label.chars().count() <= MAX_LABEL, "{format}");
+        }
+        let mut list = numbering("decimal", "Article %1.");
+        assert_eq!(list.label("1", 0).unwrap(), "Article 32767.");
+    }
+
+    #[test]
+    fn many_w_tabs_in_one_ppr_share_the_64() {
+        let tabs = stops("left", 1, 64) + &stops("clear", 100, 64);
+        let read = ppr(&vec![tabs; 10].join("</w:tabs><w:tabs>"));
+        assert_eq!(read.tabs.len(), 2 * MAX_TABS);
+    }
+
+    #[test]
+    fn letters_and_roman_numerals_start_over_past_their_limits() {
+        let z = "z".repeat(30);
+        let longest = "m".repeat(32) + "dcclxvii";
+        for (value, format, written) in [
+            (-1, "lowerLetter", "a"),
+            (0, "lowerLetter", "a"),
+            (28, "upperLetter", "BB"),
+            (780, "lowerLetter", z.as_str()),
+            (781, "lowerLetter", "a"),
+            (0, "lowerRoman", ""),
+            (4000, "upperRoman", "MMMM"),
+            (32767, "lowerRoman", longest.as_str()),
+            (32768, "lowerRoman", "i"),
+        ] {
+            assert_eq!(format_number(value, format), written, "{value} {format}");
+        }
+    }
+
+    #[test]
+    fn a_huge_list_number_is_written_short() {
+        for format in ["lowerLetter", "upperLetter", "lowerRoman", "upperRoman"] {
+            for value in [i64::from(i32::MAX), i64::MAX] {
+                let written = format_number(value, format);
+                assert!(written.len() <= 64, "{format} {value}: {}", written.len());
+            }
+        }
     }
 }
