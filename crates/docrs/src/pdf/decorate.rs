@@ -128,10 +128,11 @@ const WAVE_DOUBLE_GAP: f64 = 0.48;
 const WAVE_DOUBLE_CLIP: f64 = 1.0;
 
 /// The underlines and strikethrough of a line whose baseline is at page y
-/// `baseline`, over a paragraph shaded `paragraph`.
+/// `baseline`, over a paragraph shaded `paragraph`, on a page `page` wide.
 pub(super) fn decorations(
     out: &mut Vec<u8>,
     spans: &[Span],
+    page: f64,
     baseline: f64,
     paragraph: Option<Rgb>,
     cap: Cap,
@@ -143,7 +144,7 @@ pub(super) fn decorations(
     }
     out.extend_from_slice(b"q\n");
     for mark in marks {
-        draw(out, &mark, cap)?;
+        draw(out, &mark, page, cap)?;
     }
     out.extend_from_slice(b"Q\n");
     Ok(())
@@ -365,7 +366,7 @@ fn merged<'s, 'm, K: PartialEq>(
     out
 }
 
-fn draw(out: &mut Vec<u8>, mark: &Mark, cap: Cap) -> Result<()> {
+fn draw(out: &mut Vec<u8>, mark: &Mark, page: f64, cap: Cap) -> Result<()> {
     if mark.to - mark.from <= 0.0 || mark.width <= 0.0 {
         return Ok(());
     }
@@ -391,7 +392,7 @@ fn draw(out: &mut Vec<u8>, mark: &Mark, cap: Cap) -> Result<()> {
         _ => out.extend_from_slice(b"[] 0 d "),
     }
     match mark.pattern {
-        Pattern::Wave { height, clip } => wave(out, mark, height, clip, cap),
+        Pattern::Wave { height, clip } => wave(out, mark, (height, clip), page, cap),
         _ => {
             numbers(out, [mark.from, mark.y])?;
             out.extend_from_slice(b"m ");
@@ -404,8 +405,16 @@ fn draw(out: &mut Vec<u8>, mark: &Mark, cap: Cap) -> Result<()> {
 
 /// A wave from `from` to `to` about `y`, `height` from peak to trough,
 /// clipped to the underline's extent and a band `band` high: whole half
-/// waves, the last one cut by the clip.
-fn wave(out: &mut Vec<u8>, mark: &Mark, height: f64, band: f64, cap: Cap) -> Result<()> {
+/// waves, the last one cut by the clip. Only those on a page `page` wide
+/// are written: a font's advance is unbounded, and so is the underline
+/// under its glyph.
+fn wave(
+    out: &mut Vec<u8>,
+    mark: &Mark,
+    (height, band): (f64, f64),
+    page: f64,
+    cap: Cap,
+) -> Result<()> {
     let half = WAVE_PERIOD / 2.0;
     // A cubic's control points 4/3 out put its peak at the wave's height.
     let lift = height / 2.0 * 4.0 / 3.0;
@@ -415,12 +424,13 @@ fn wave(out: &mut Vec<u8>, mark: &Mark, height: f64, band: f64, cap: Cap) -> Res
         [mark.from, mark.y - band / 2.0, mark.to - mark.from, band],
     )?;
     out.extend_from_slice(b"re W n ");
-    numbers(out, [mark.from, mark.y])?;
+    // Whole periods left of the page are skipped, which keeps the phase.
+    let mut x = mark.from + (-mark.from / WAVE_PERIOD).floor().max(0.0) * WAVE_PERIOD;
+    let end = mark.to.min(page);
+    numbers(out, [x, mark.y])?;
     out.extend_from_slice(b"m ");
-    let mut x = mark.from;
     let mut up = true;
-    while x < mark.to - 1e-6 {
-        // A font's advance is unbounded, and so is the wave under its glyph.
+    while x < end - 1e-6 {
         cap.check(out.len())?;
         let y = if up { mark.y + lift } else { mark.y - lift };
         numbers(
@@ -451,13 +461,10 @@ pub(super) fn colour(out: &mut Vec<u8>, rgb: [u8; 3]) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// A font with a huge advance makes one glyph's underline millions of
-    /// points long.
-    #[test]
-    fn a_wave_stops_at_the_content_cap() {
-        let mark = Mark {
-            from: 0.0,
-            to: 4e7,
+    fn wavy(from: f64, to: f64) -> Mark {
+        Mark {
+            from,
+            to,
             y: 100.0,
             rgb: [0, 0, 0],
             width: WAVE_WIDTH,
@@ -465,13 +472,37 @@ mod tests {
                 height: 1.0,
                 clip: WAVE_CLIP,
             },
+        }
+    }
+
+    /// A font with a huge advance makes one glyph's underline millions of
+    /// points long; only the half waves on the page are written.
+    #[test]
+    fn a_wave_is_written_only_across_the_page() {
+        let cap = Cap {
+            max: u64::MAX,
+            taken: 0,
         };
+        for (from, to) in [(0.0, 4e7), (-4e7, 612.0), (-4e7, 4e7)] {
+            let mut out = Vec::new();
+            draw(&mut out, &wavy(from, to), 612.0, cap).unwrap();
+            let halves = out.windows(3).filter(|w| w == b" c ").count();
+            assert!(
+                (510..=512).contains(&halves),
+                "{from}..{to}: {halves} half waves"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wave_stops_at_the_content_cap() {
+        let mark = wavy(0.0, 4e7);
         let cap = Cap {
             max: 1000,
             taken: 0,
         };
         let mut out = Vec::new();
-        let err = draw(&mut out, &mark, cap).unwrap_err();
+        let err = draw(&mut out, &mark, 612.0, cap).unwrap_err();
         assert_eq!(err.reason(), "max_pdf_content_bytes");
         assert!(out.len() < 1200, "{} bytes written", out.len());
     }

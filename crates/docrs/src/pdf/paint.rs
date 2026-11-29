@@ -285,6 +285,11 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(())
     }
 
+    fn page_width(&self) -> Result<f64> {
+        let page = self.page.as_ref().ok_or_else(no_page)?;
+        Ok(self.geometry(page).width)
+    }
+
     fn page_height(&self) -> Result<f64> {
         let page = self.page.as_ref().ok_or_else(no_page)?;
         Ok(self.geometry(page).height)
@@ -742,6 +747,7 @@ impl Sink for Painter<'_, '_, '_, '_> {
         let runs = self.runs(&marks)?;
         let spans = self.line_spans(at.x, para, line);
         let height = self.page_height()?;
+        let width = self.page_width()?;
         let baseline = at.y + line.baseline;
         if !is_furniture(para.story) && self.body_at.is_none() {
             self.body_at = Some(self.content.len());
@@ -752,7 +758,8 @@ impl Sink for Painter<'_, '_, '_, '_> {
         }
         let cap = self.content_cap();
         let from_bottom = height - baseline;
-        decorate::decorations(&mut self.content, &spans, from_bottom, para.shade, cap)?;
+        let out = &mut self.content;
+        decorate::decorations(out, &spans, width, from_bottom, para.shade, cap)?;
         self.bars(at, para, line)?;
         let painted = Painted {
             page: self.pages.len(),
