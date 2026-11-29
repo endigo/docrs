@@ -483,7 +483,7 @@ const PROPERTY_FIELDS: [&str; 5] = [
 ];
 
 #[test]
-fn header_and_note_property_fields_show_the_current_properties() {
+fn header_property_fields_show_the_current_properties_and_footnotes_the_saved() {
     let header = in_header(&PROPERTY_FIELDS.map(field).concat(), named_properties());
     assert_eq!(pages(&header), ["PlanJoROOFa, bAcme"]);
     let note =
@@ -492,8 +492,9 @@ fn header_and_note_property_fields_show_the_current_properties() {
         footnote: Some(paragraph(&field("DOCPROPERTY &quot;Client&quot;"))),
         ..named_properties()
     };
-    let drawn = pages(&document(&note, &parts)).concat();
-    assert!(drawn.ends_with("Acme"), "{drawn}");
+    let (drawn, warnings) = rendered(&document(&note, &parts));
+    assert!(drawn.ends_with("saved"), "{drawn}");
+    assert_eq!(warnings, []);
 }
 
 #[test]
@@ -534,10 +535,12 @@ fn body_property_fields_keep_their_saved_results() {
     let text: String = drawn[0].iter().map(|g| g.text.as_str()).collect();
     assert_eq!(text, "saved".repeat(5));
     assert_eq!(strict(&saved).1.warnings, []);
-    // `KEYWORDS`, and a field with no saved result, are unmeasured.
-    let current = field("KEYWORDS") + &complex_field("TITLE", None);
-    let body = paragraph(&current) + &section(12000, 8000, "");
-    assert_eq!(pages(&document(&body, &named_properties())), ["a, bPlan"]);
+    // `KEYWORDS` keeps its result too, and with none a field shows nothing.
+    let rest = run("[") + &field("KEYWORDS") + &complex_field("TITLE", None) + &run("]");
+    let body = paragraph(&rest) + &section(12000, 8000, "");
+    let (drawn, warnings) = rendered(&document(&body, &named_properties()));
+    assert_eq!(drawn, "[saved]");
+    assert_eq!(warnings, []);
 }
 
 /// Each preflight warning's count, and whether it is of an unmeasured field.
@@ -944,11 +947,14 @@ fn used_fonts_lists_every_face_a_pdf_asks_for() {
     let body = [
         paragraph(&complex(&latin("Inter"), "KEYWORDS", "")),
         // The saved result is ASCII; the property takes the other font slot.
-        paragraph(&complex(
-            accented,
-            "KEYWORDS",
-            &in_fonts(accented, "<w:t>saved</w:t>"),
-        )),
+        paragraph(
+            &complex(
+                accented,
+                "KEYWORDS",
+                &in_fonts(accented, "<w:t>saved</w:t>"),
+            )
+            .replace(r#""begin""#, r#""begin" w:dirty="1""#),
+        ),
         section(
             6000,
             8000,
@@ -1146,10 +1152,12 @@ fn repeated_property(bytes: usize, references: usize) -> Document {
         custom: vec![("Big", "a".repeat(bytes).leak())],
         ..Parts::default()
     };
-    let body =
-        paragraph(r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#) + &section(12000, 15000, "");
+    // A page tall enough that a 4 KB header stays above its middle.
+    let reference = r#"<w:headerReference w:type="default" r:id="head"/>"#;
+    let body = paragraph("") + &section(12000, 31000, reference);
+    let header = paragraph(&field("DOCPROPERTY Big").repeat(references));
     let parts = Parts {
-        footnote: Some(paragraph(&field("DOCPROPERTY Big").repeat(references))),
+        stories: vec![("head", "header", header)],
         ..parts
     };
     document(&body, &parts)

@@ -501,16 +501,17 @@ pub(crate) fn lock_holds(code: &str, story: &str) -> bool {
     !(updated && matches!(story, "header" | "footer"))
 }
 
-/// The property fields Word for Mac's PDF export leaves as saved in the
-/// body, updating them in headers. `KEYWORDS`, and footers and notes, are
-/// unmeasured and show the current property. So do the fields [`Unmeasured`]
-/// names, with a warning.
-const SAVED_IN_BODY: [&str; 4] = ["TITLE", "SUBJECT", "AUTHOR", "DOCPROPERTY"];
+/// The property fields Word for Mac's PDF export leaves as saved in the body
+/// and in footnotes, showing nothing for one with no saved result, while it
+/// updates them in headers and footers. The fields [`Unmeasured`] names show
+/// the current property, with a warning; endnotes follow footnotes,
+/// unmeasured.
+const SAVED_IN_BODY: [&str; 5] = ["TITLE", "SUBJECT", "AUTHOR", "KEYWORDS", "DOCPROPERTY"];
 
 /// Whether a PDF shows the saved result of the field of `code` in a `story`
 /// though layout reads its property.
 pub(crate) fn saved_in_body(code: &str, story: &str, properties: &Properties) -> bool {
-    story == "body"
+    matches!(story, "body" | "footnotes" | "endnotes")
         && words(code)
             .and_then(|words| command(&words))
             .is_some_and(|command| SAVED_IN_BODY.contains(&command.as_str()))
@@ -543,10 +544,10 @@ impl Unmeasured {
         Unmeasured { update_all, marked }
     }
 
-    /// Of the field begun by `node` (`w:fldChar` or `w:fldSimple`) in the
-    /// tree read.
-    pub(crate) fn holds(&self, tree: &XmlTree, node: NodeId) -> bool {
-        self.update_all || self.marked.contains(&node) || dirty(tree, node)
+    /// Of the field begun by `node` (`w:fldChar` or `w:fldSimple`); `body`:
+    /// in the tree read, else the marks found reading on are not known.
+    pub(crate) fn holds(&self, tree: &XmlTree, node: NodeId, body: bool) -> bool {
+        self.update_all || body && self.marked.contains(&node) || dirty(tree, node)
     }
 }
 

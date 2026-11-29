@@ -236,6 +236,11 @@ impl Builder<'_> {
         index
     }
 
+    fn unmeasured_field(&self, tree: &XmlTree, node: NodeId) -> bool {
+        self.unmeasured
+            .holds(tree, node, self.story == StoryId::Body)
+    }
+
     fn lock_keeps_result(&self, code: &str, locked: bool) -> bool {
         locked && lock_holds(code, self.story.kind())
     }
@@ -782,7 +787,7 @@ impl Builder<'_> {
                     let shown = !fields.iter().any(|f| f.part == FieldPart::Code);
                     let live = match w_attr(tree, child, "instr") {
                         Some(code) if name == "fldSimple" && shown => {
-                            let unmeasured = self.unmeasured.holds(tree, child);
+                            let unmeasured = self.unmeasured_field(tree, child);
                             if self.keeps_result(code, locked(tree, child), unmeasured) {
                                 None
                             } else {
@@ -858,7 +863,7 @@ impl Builder<'_> {
                         link: None,
                         live: None,
                         locked: locked(tree, child),
-                        unmeasured: self.unmeasured.holds(tree, child),
+                        unmeasured: self.unmeasured_field(tree, child),
                     }),
                     Some("separate") => {
                         let Some((last, outer)) = fields.split_last_mut() else {
@@ -889,8 +894,10 @@ impl Builder<'_> {
                                 if !outer_code
                                     && !self.lock_keeps_result(&field.code, field.locked) =>
                             {
-                                self.saved_property(&field.code, field.unmeasured);
-                                self.field_kind(&field.code).map(|kind| {
+                                let nothing = self.saved_property(&field.code, field.unmeasured)
+                                    && !field.unmeasured;
+                                let kind = (!nothing).then(|| self.field_kind(&field.code));
+                                kind.flatten().map(|kind| {
                                     let pen = self.field_pen(&kind, &rpr, link);
                                     LiveField::new(kind, para, pen)
                                 })

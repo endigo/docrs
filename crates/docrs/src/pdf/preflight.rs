@@ -560,17 +560,11 @@ impl<'s, 'd> Scan<'s, 'd> {
             "endnoteReference" => self.note_reference(tree, node, 1),
             "fldSimple" => {
                 let instruction = w_attr(tree, node, "instr").unwrap_or("");
-                let unmeasured = self.unmeasured.holds(tree, node);
-                self.field(
-                    instruction,
-                    field_locked(tree, node),
-                    true,
-                    unmeasured,
-                    true,
-                )
+                let unmeasured = self.unmeasured.holds(tree, node, self.kind == "body");
+                self.field(instruction, field_locked(tree, node), unmeasured, true)
             }
             "fldChar" => {
-                let unmeasured = self.unmeasured.holds(tree, node);
+                let unmeasured = self.unmeasured.holds(tree, node, self.kind == "body");
                 let kind = w_attr(tree, node, "fldCharType");
                 self.field_char(kind, field_locked(tree, node), unmeasured)
             }
@@ -804,22 +798,22 @@ impl<'s, 'd> Scan<'s, 'd> {
                 unmeasured,
                 toc: None,
             }),
-            Some("separate") => self.close_instruction(true),
+            Some("separate") => self.close_instruction(),
             Some("end") => {
-                self.close_instruction(false);
+                self.close_instruction();
                 self.fields.pop();
             }
             _ => {}
         }
     }
 
-    fn close_instruction(&mut self, separated: bool) {
+    fn close_instruction(&mut self) {
         if let Some(field) = self.fields.last_mut().filter(|f| f.open) {
             field.open = false;
             let locked = field.locked;
             let unmeasured = field.unmeasured;
             let instruction = std::mem::take(&mut field.instruction);
-            self.field(&instruction, locked, separated, unmeasured, false);
+            self.field(&instruction, locked, unmeasured, false);
         }
     }
 
@@ -827,29 +821,23 @@ impl<'s, 'd> Scan<'s, 'd> {
     /// read of them, not what Word would.
     fn close_fields(&mut self) {
         while !self.fields.is_empty() {
-            self.close_instruction(false);
+            self.close_instruction();
             self.fields.pop();
             self.note(FIELD, "field without an end");
         }
     }
 
-    /// `has_saved`: it has a saved result. `unmeasured`: [`Unmeasured`].
+    /// `unmeasured`: [`Unmeasured`].
     /// `simple`: a `w:fldSimple`, whose result holds no field.
-    fn field(
-        &mut self,
-        instruction: &str,
-        locked: bool,
-        has_saved: bool,
-        unmeasured: bool,
-        simple: bool,
-    ) {
+    fn field(&mut self, instruction: &str, locked: bool, unmeasured: bool, simple: bool) {
         let locked = locked && field_lock_holds(instruction, self.kind);
         let property = field_saved_in_body(instruction, self.kind, &self.properties);
         // As layout warns: not of a field inside another's instruction.
         if property && unmeasured && !locked && !self.fields.iter().any(|f| f.open) {
             self.note(FIELD, UNMEASURED_PROPERTY);
         }
-        let saved = locked || has_saved && property && !unmeasured;
+        // With no saved result such a field shows nothing.
+        let saved = locked || property && !unmeasured;
         let command = instruction
             .split(|c: char| c.is_whitespace() || c == '\\')
             .find(|token| !token.is_empty())

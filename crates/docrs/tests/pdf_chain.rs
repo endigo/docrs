@@ -1136,7 +1136,7 @@ fn equation_and_title(equation: &str, title: &str) -> Document {
     use support::{RawMember, build_zip};
     let math = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
     let body = format!(
-        r#"<w:document {MAIN} {math}><w:body><w:p>{}</w:p><w:p><m:oMath><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>{equation}</m:t></m:r></m:oMath></w:p><w:p><w:fldSimple w:instr=" KEYWORDS ">{}</w:fldSimple></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#,
+        r#"<w:document {MAIN} {math}><w:body><w:p>{}</w:p><w:p><m:oMath><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>{equation}</m:t></m:r></m:oMath></w:p><w:p><w:fldSimple w:instr=" KEYWORDS " w:dirty="true">{}</w:fldSimple></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#,
         run("", "", "<w:t>Plain line</w:t>"),
         run("", "", "<w:t>Stored</w:t>"),
     );
@@ -1181,7 +1181,10 @@ fn equations_and_field_results_draw_a_character_their_face_lacks_in_the_next_fac
         );
         let (bytes, report) = render_unchecked_for_tests(&document, &options(&fallback)).unwrap();
         qpdf_check("equation.pdf", &bytes);
-        assert_eq!(codes(&report), [("pdf_glyph_missing", 1)]);
+        assert_eq!(
+            codes(&report),
+            [("pdf_glyph_missing", 1), ("pdf_field_cached", 1)]
+        );
         let drawn = glyphs(&Pdf::parse(&bytes).unwrap());
         assert_same_positions(
             "pdf",
