@@ -68,6 +68,8 @@ deferred](docs/compatibility.md#pdf-export-against-word-for-mac) and the
 
 #### Bounds on what a small document can make layout do
 
+1.0.2 has the tab stop, list label and style id bounds of these already.
+
 * A paragraph keeps 64 tab stops, the most [MS-DOC] gives one, and a table
   whose deleted cells shift others keeps Word's 63 grid columns.
 * Layout and PDF export read 255 characters of a `w:lvlText` and of each list
@@ -292,6 +294,15 @@ fresh process (20 processes), warm 150 `fromHtml` (to a `.docx`) and 300
 | combined (before the split) | 3,449,043 | 1,535,916 | 1,574,566 | 90 / 93 | 68 / 70 | 134 / 137 | 90 / 93 |
 | docrs-wasm (now) | 3,722,111 | 1,497,614 | 1,522,370 | 82 / 84 | 50 / 51 | - | - |
 | pdfrs-wasm (now) | 3,448,836 | 1,535,936 | 1,573,867 | 91 / 95 | 68 / 70 | 134 / 138 | 90 / 94 |
+
+## 1.0.2 (2026-11-29)
+
+### Library
+
+- A document with very many tab stops no longer costs contents page estimates time and memory that grow with the stops times the paragraphs. A paragraph keeps 64 tab stops, the most Word's own format holds, however many `w:tabs` elements its properties write them in.
+- A list numbered in letters or roman numerals from a huge `w:start` no longer builds a label of millions of characters for each item. As in Word for Mac, letters start over at "a" after 30 repeats (the 781st item is "a" again) and roman numerals after 32767.
+- A list with a very long `w:lvlText` no longer costs contents page estimates time that grows with its length times the list's items. Estimates read 255 characters of it and of each label it gives; Word allows 31.
+- Contents page estimates no longer give every paragraph its own copy of the default paragraph style's id, so a very long `w:styleId` no longer costs memory that grows with its length times the paragraphs.
 
 ## 1.0.1 (2026-11-23)
 
