@@ -1569,6 +1569,11 @@ pub(crate) fn unicode_symbol_font(family: &str) -> bool {
     family.trim().eq_ignore_ascii_case("ms gothic")
 }
 
+/// Whether `ch` has no ink. U+1680, white space to Unicode, has.
+pub(crate) fn blank_in_symbol_font(ch: char) -> bool {
+    ch.is_whitespace() && ch != '\u{1680}'
+}
+
 #[derive(Clone, Copy)]
 enum Source {
     Own,

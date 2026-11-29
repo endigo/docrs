@@ -779,6 +779,43 @@ fn ms_gothic_text_takes_a_declared_fallback_which_measures_it() {
 }
 
 #[test]
+fn a_note_mark_in_ms_gothic_is_measured_by_the_fallback_that_draws_it() {
+    let fallback = set(vec![font(SERIF), font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+    });
+    // How far the letter after the mark stands from it.
+    let after_mark = |family: &str| {
+        let body = format!(
+            r#"<w:p>{}{}</w:p><w:sectPr>{LETTER}</w:sectPr>"#,
+            run(family, SUPERSCRIPT, r#"<w:footnoteReference w:id="1"/>"#),
+            run("", "", "<w:t>x</w:t>"),
+        );
+        let note = r#"<w:footnote w:id="1"><w:p/></w:footnote>"#;
+        let document = with_footnotes(&body, note);
+        let (bytes, _) = render_unchecked_for_tests(&document, &options(&fallback)).unwrap();
+        let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+        let at = |text: &str| drawn.iter().find(|g| g.text == text).unwrap().x;
+        at("x") - at("1")
+    };
+    assert!((after_mark("MS Gothic") - after_mark("Inter")).abs() < 0.01);
+}
+
+#[test]
+fn a_supplied_ms_gothic_that_forbids_embedding_is_measured_by_the_fallback() {
+    let gothic = with_fs_type(&renamed(font(SERIF), "MS Gothic"), 0x0002);
+    let fallback = set(vec![gothic, font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+    });
+    let mut options = options(&fallback);
+    options.allow_unembedded = true;
+    let advance = |family: &str| {
+        let (_, _, drawn) = pdf(&html(&para(family, "Now")), &options);
+        drawn[1].x - drawn[0].x
+    };
+    assert!((advance("MS Gothic") - advance("Inter")).abs() < 0.01);
+}
+
+#[test]
 fn a_tab_leader_in_ms_gothic_takes_a_declared_fallback() {
     let gothic = r#"<w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic"/>"#;
     let xml = format!(

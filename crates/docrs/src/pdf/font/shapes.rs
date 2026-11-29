@@ -332,14 +332,20 @@ mod tests {
             Shape::BallotChecked,
             Shape::BallotCrossed,
             Shape::Unknown,
+            Shape::Blank,
         ] {
             let procedure = String::from_utf8(shape.procedure().unwrap()).unwrap();
             let painting: Vec<&str> = procedure
                 .split_whitespace()
                 .filter(|op| ["S", "s", "B", "B*", "b", "b*", "f", "f*"].contains(op))
                 .collect();
+            assert_eq!(
+                painting.is_empty(),
+                shape == Shape::Blank,
+                "{shape:?}: {procedure}"
+            );
             assert!(
-                !painting.is_empty() && painting.iter().all(|op| op.starts_with('f')),
+                painting.iter().all(|op| op.starts_with('f')),
                 "{shape:?}: {procedure}"
             );
         }

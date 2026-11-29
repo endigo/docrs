@@ -16,7 +16,9 @@ use crate::layout::fields::{
     Case, FIELD_CACHED, FieldKind, FieldSpan, LayoutWarning, UNMEASURED_PROPERTY, instruction,
     lock_holds, locked, saved_in_body,
 };
-use crate::layout::fonts::{Face, FaceSource, FontKind, Resolved, unicode_symbol_font};
+use crate::layout::fonts::{
+    Face, FaceSource, FontKind, Resolved, blank_in_symbol_font, unicode_symbol_font,
+};
 use crate::layout::variation::Style;
 use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH, TWIPS_PER_PT};
 use crate::wml::{M, R, W, first_choice_children, w_attr, w_child};
@@ -570,9 +572,10 @@ impl Builder<'_> {
         let drawn = m.caps.apply(ch, m.size).0;
         let face = m.face(ch);
         let asked = &self.faces[m.faces[usize::from(!is_ascii_slot(ch))] as usize].family;
-        let unsupplied_text = face.file().is_none()
+        // No program a PDF may embed draws it.
+        let unsupplied_text = !face.embeddable()
             && unicode_symbol_font(asked)
-            && !drawn.is_whitespace()
+            && !blank_in_symbol_font(drawn)
             && !matches!(drawn, '\u{2610}'..='\u{2612}');
         if !unsupplied_text && (face.file().is_none() || face.glyph(face.shown_as(drawn)).is_some())
         {
@@ -581,7 +584,10 @@ impl Builder<'_> {
         let requested = asked.clone();
         let kind = self.kind(&requested);
         let (face, source) = if unsupplied_text {
-            let face = self.fonts.declared_drawing(m.style, kind, drawn)?;
+            // MS Gothic is a sans face; the painter asks the same.
+            let face = self
+                .fonts
+                .declared_drawing(m.style, FontKind::Sans, drawn)?;
             (face, FaceSource::Fallback)
         } else {
             let face = self
@@ -945,12 +951,18 @@ impl Builder<'_> {
                         continue;
                     };
                     let pen = self.pen(&mut pen, &rpr, link);
-                    let m = &pen.measurer;
+                    // A mark is drawn in one face: the one its first
+                    // character takes.
+                    let (m, look) = mark
+                        .chars()
+                        .next()
+                        .and_then(|first| self.glyph_pen(&rpr, pen, first))
+                        .unwrap_or_else(|| (pen.measurer.clone(), pen.look));
                     para.pieces.push(Piece::NoteRef {
                         note,
                         width: mark.chars().map(|c| m.width(c)).sum(),
                         metric: m.metric,
-                        look: pen.look,
+                        look,
                     });
                 }
                 name @ ("separator" | "continuationSeparator") => {
