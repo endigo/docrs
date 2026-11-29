@@ -562,7 +562,9 @@ fn deleted_columns(tree: &XmlTree, tbl: NodeId) -> Vec<bool> {
 }
 
 /// Where each kept row's kept cells sit. Cells after a deleted one move left
-/// and keep their widths, so `grid` gains a line wherever one then ends.
+/// and keep their widths, so `grid` gains a line wherever one then ends. A
+/// side past the grid has no position, so its cell takes its own span, and
+/// the cells after it follow by count.
 fn places(tree: &XmlTree, tbl: NodeId, deleted: &[bool], grid: &mut Vec<f64>) -> Vec<Vec<Place>> {
     let lines: Vec<f64> = std::iter::once(0.0)
         .chain(grid.iter().scan(0.0, |x, width| {
@@ -575,11 +577,13 @@ fn places(tree: &XmlTree, tbl: NodeId, deleted: &[bool], grid: &mut Vec<f64>) ->
         let reach = column.min(MAX_GRID_COLUMNS);
         column - deleted[..reach].iter().filter(|&&d| d).count()
     };
-    // Each cell's sides as (grid line, width moved left, columns moved left).
-    let rows: Vec<Vec<[(usize, f64, usize); 2]>> = rows(tree, tbl)
+    // Each row's `gridBefore` line, then each cell's span and its sides as
+    // (grid line, width moved left).
+    let rows: Vec<_> = rows(tree, tbl)
         .map(|tr| {
             let mut column = grid_before(tree, tr);
-            let (mut moved, mut columns) = (0.0, 0);
+            let before = kept_before(column);
+            let mut moved = 0.0;
             let mut sides = Vec::new();
             for tc in w_children(tree, tr, "tc") {
                 let span = grid_span(tree, tc);
@@ -588,16 +592,16 @@ fn places(tree: &XmlTree, tbl: NodeId, deleted: &[bool], grid: &mut Vec<f64>) ->
                 if cell_deleted(tree, tc) {
                     let right = kept_before(column);
                     moved += lines[right.min(end)] - lines[left.min(end)];
-                    columns += right - left;
                 } else {
-                    sides.push([left, left + span].map(|line| (line, moved, columns)));
+                    sides.push((span, [left, left + span].map(|line| (line, moved))));
                 }
             }
-            sides
+            (before, sides)
         })
         .collect();
     let mut split = lines.clone();
-    for &(line, moved, _) in rows.iter().flatten().flatten() {
+    let all = rows.iter().flat_map(|(_, sides)| sides);
+    for &(line, moved) in all.flat_map(|(_, sides)| sides) {
         if moved > 0.0 && line <= end {
             let x = lines[line] - moved;
             if !split.iter().any(|&at| (at - x).abs() < SAME_LINE) {
@@ -611,21 +615,25 @@ fn places(tree: &XmlTree, tbl: NodeId, deleted: &[bool], grid: &mut Vec<f64>) ->
         split.sort_by(f64::total_cmp);
         *grid = split.windows(2).map(|pair| pair[1] - pair[0]).collect();
     }
-    let index = |(line, moved, columns): (usize, f64, usize)| match lines.get(line) {
+    let index = |(line, moved): (usize, f64)| match lines.get(line) {
         Some(&at) if moved > 0.0 => split.partition_point(|&x| x < at - moved - SAME_LINE),
         Some(&at) => line + added.iter().filter(|&&x| x < at).count(),
-        None => line - columns + added.len(),
+        None => line + added.len(),
     };
     rows.into_iter()
-        .map(|sides| {
+        .map(|(before, sides)| {
+            let mut next = index((before, 0.0));
             sides
                 .into_iter()
-                .map(|[left, right]| {
-                    let column = index(left);
-                    Place {
-                        column,
-                        span: index(right) - column,
-                    }
+                .map(|(span, [left, right])| {
+                    let column = if left.0 <= end { index(left) } else { next };
+                    let span = if right.0 <= end {
+                        index(right) - column
+                    } else {
+                        span
+                    };
+                    next = column + span;
+                    Place { column, span }
                 })
                 .collect()
         })

@@ -887,6 +887,57 @@ fn a_deleted_cell_lets_the_rest_of_its_row_move_left_keeping_their_widths() {
     );
 }
 
+#[test]
+fn cells_past_the_grid_after_a_deleted_one_follow_by_count() {
+    let gone = deleted_cell("x");
+    let rows = [
+        plain_row(&["a", "b", "c"]),
+        row(
+            "",
+            &[
+                gone.clone(),
+                gone.clone(),
+                cell("", &para("d")),
+                cell("", &para("e")),
+            ],
+        ),
+    ];
+    // The deleted cells cover no width: d still starts at the left edge.
+    let accepted = [
+        rows[0].clone(),
+        row("", &[spanning(3, "d"), cell("", &para("e"))]),
+    ];
+    assert_draws_as(
+        &ruled(&[0, 0, 1200], &rows),
+        &ruled(&[0, 0, 1200], &accepted),
+    );
+
+    // c2's left side is on the grid and its right past it.
+    let grid = [1200, 1200, 900, 900, 3600];
+    let deleted = |span: usize| {
+        let mark = format!(r#"<w:gridSpan w:val="{span}"/><w:cellDel {MARK}/>"#);
+        cell(&mark, &tracked_para("del", "x"))
+    };
+    let rows = [
+        row(
+            "",
+            &[spanning(3, "c0"), gone, deleted(2), spanning(2, "c3")],
+        ),
+        row(
+            "",
+            &[
+                deleted(3),
+                spanning(2, "c1"),
+                cell("", &para("c2")),
+                deleted(2),
+            ],
+        ),
+    ];
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    render(&document(&ruled(&grid, &rows)), &options).unwrap();
+}
+
 fn merged(vmerge: &str, texts: [&str; 2]) -> String {
     row(
         "",
