@@ -705,6 +705,8 @@ fn a_page_number_past_its_letters_or_numerals_warns_wherever_it_shows() {
         let warnings = doc.settle().unwrap().warnings;
         warnings
             .iter()
+            // A start past 780 is warned of itself, whatever the format.
+            .filter(|w| w.subject != "page number start")
             .map(|w| (w.subject, w.story))
             .collect::<Vec<_>>()
     };

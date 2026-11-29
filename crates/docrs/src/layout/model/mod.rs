@@ -586,6 +586,8 @@ pub enum Block {
 /// `w:pgNumType w:start` is kept within 0 and the largest 32-bit integer,
 /// so page numbers stay small to write.
 const MAX_PAGE_START: i64 = i32::MAX as i64;
+/// Word for Mac saves no PDF of a document numbering pages from further on.
+const MAX_PAGE_START_WORD_EXPORTS: i64 = 780;
 
 /// A section's headers or footers: indices into `Model.stories`, each
 /// inherited from the previous section when the section names none.
@@ -881,13 +883,19 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         let numbering = w_child(tree, *sect, "pgNumType");
         let format = NumberFormat::of_section(numbering.and_then(|n| w_attr(tree, n, "fmt")));
         let chapters = numbering.is_some_and(|n| w_attr(tree, n, "chapStyle").is_some());
+        let start = numbering.and_then(|n| w_attr(tree, n, "start"));
+        if start.is_some_and(|v| {
+            !v.parse()
+                .is_ok_and(|n| (0..=MAX_PAGE_START_WORD_EXPORTS).contains(&n))
+        }) {
+            builder.warn_document("page number start");
+        }
         sections.push(Section {
             page: page_of(tree, Some(*sect)),
             headers,
             footers,
             title_page: w_child(tree, *sect, "titlePg").is_some_and(|t| on_off(tree, t)),
-            page_start: numbering
-                .and_then(|n| w_attr(tree, n, "start"))
+            page_start: start
                 .and_then(|v| v.parse::<i64>().ok())
                 .map(|start| start.clamp(0, MAX_PAGE_START)),
             number_format: format.unwrap_or(NumberFormat::Arabic),
@@ -943,6 +951,9 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             builder.max_grid_slots,
             builder.grid_slots,
         ));
+    }
+    if builder.fmt.numbering.start_changed {
+        builder.warn_document("list number start");
     }
     let mut warnings = builder.warnings;
     if sections.iter().any(|s| s.number_approximated) {

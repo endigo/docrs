@@ -268,6 +268,14 @@ impl Builder<'_> {
         }
     }
 
+    /// A number layout writes otherwise than the document asks, wherever
+    /// it shows.
+    pub(super) fn warn_document(&mut self, subject: &'static str) {
+        let story = std::mem::replace(&mut self.story, StoryId::Body);
+        self.warn(crate::layout::fields::FIELD_FORMAT_APPROXIMATED, subject);
+        self.story = story;
+    }
+
     /// Reads a field's instruction where its result shows: its warning,
     /// and its kind when layout computes it.
     fn field_kind(&mut self, code: &str) -> Option<(FieldKind, Case)> {

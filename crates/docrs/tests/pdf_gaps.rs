@@ -268,10 +268,13 @@ fn a_page_number_past_its_numerals_is_arabic_and_refused_under_strict() {
     assert!(drawn.contains("4000"), "{drawn}");
     assert_eq!(
         warnings,
-        [(
-            "pdf_field_format_approximated",
-            "page number past its format"
-        )]
+        [
+            ("pdf_field_format_approximated", "page number start"),
+            (
+                "pdf_field_format_approximated",
+                "page number past its format"
+            ),
+        ]
     );
     assert!(refused_under_strict(&document));
 }
@@ -292,6 +295,44 @@ fn a_page_reference_to_page_zero_in_numerals_is_refused_under_strict() {
         [("pdf_field_format_approximated", "page reference to page 0")]
     );
     assert!(refused_under_strict(&document));
+}
+
+#[test]
+fn a_start_out_of_range_is_refused_under_strict() {
+    let listed = |start: &str| {
+        let numbering = format!(
+            r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="{start}"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#
+        );
+        let item = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p>"#;
+        let parts = Parts {
+            numbering: Some(numbering),
+            ..Parts::default()
+        };
+        document(&(item.to_string() + &section(6000, 8000, "")), &parts)
+    };
+    let numbered = |start: &str| {
+        let start = format!(r#"<w:pgNumType w:start="{start}"/>"#);
+        let body = paragraph(&run("a")) + &section(6000, 8000, &start);
+        document(&body, &Parts::default())
+    };
+    let warned = |document: &Document| rendered(document).1;
+    for start in ["-5", "4294967295", "99999999999999999999999"] {
+        assert_eq!(
+            warned(&listed(start)),
+            [("pdf_field_format_approximated", "list number start")],
+            "{start}"
+        );
+    }
+    for start in ["-1", "781", "9223372036854775807"] {
+        assert_eq!(
+            warned(&numbered(start)),
+            [("pdf_field_format_approximated", "page number start")],
+            "{start}"
+        );
+    }
+    assert!(refused_under_strict(&numbered("781")));
+    assert_eq!(warned(&listed("2147483647")), []);
+    assert_eq!(warned(&numbered("780")), []);
 }
 
 /// A page field with no saved result: only painting finds what it draws.

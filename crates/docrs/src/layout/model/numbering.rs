@@ -4,7 +4,7 @@ use super::Align;
 use super::colour::Palette;
 use super::props::{PPr, RPr, read_ppr, read_rpr};
 use crate::layout::fields::{MAX_REPEATS, roman};
-use crate::wml::{w_attr, w_child, w_children};
+use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
 /// Word for Mac writes a roman numeral in full up to here (measured).
@@ -46,6 +46,8 @@ pub(super) struct Numbering {
     counters: HashMap<String, [i64; 9]>,
     /// The `w:num`s used so far.
     used: HashSet<String>,
+    /// Some start is not the number written for it.
+    pub(super) start_changed: bool,
 }
 
 fn read_start(value: &str) -> Option<i64> {
@@ -80,6 +82,11 @@ impl Numbering {
             return out;
         };
         let root = tree.root();
+        out.start_changed = tree.descendants(root).any(|node| {
+            (tree.is(node, W, "start") || tree.is(node, W, "startOverride"))
+                && w_attr(tree, node, "val")
+                    .is_some_and(|v| !v.parse().is_ok_and(|n| (0..=MAX_START).contains(&n)))
+        });
         for abs in w_children(tree, root, "abstractNum") {
             let Some(id) = w_attr(tree, abs, "abstractNumId").and_then(list_id) else {
                 continue;
@@ -261,8 +268,8 @@ fn repeated(value: i64, cycle: i64, symbol: impl Fn(usize) -> char) -> String {
 #[cfg(test)]
 mod tests {
     use super::{MAX_ID, MAX_LABEL, Numbering, format_number, read_ppr};
-    use crate::layout::model::colour::Palette;
     use crate::wml::W;
+    use crate::layout::model::colour::Palette;
 
     fn numbering(format: &str, text: &str) -> Numbering {
         let xml = format!(

@@ -21,6 +21,8 @@ and the [warning codes](docs/pdf-warnings.md).
   documents have no matched baseline over 0.5 pt off, with Word's Symbol and
   Wingdings fonts supplied. `strict` passes 69 and refuses 24, by design, for
   equations and right-to-left text.
+* `strict` also refuses a list or page number start out of range, which is
+  drawn as the nearest number read: a list below 0, pages from past 780.
 * Not drawn yet, and refused: among others, positional tabs, links on
   pictures and fields such as `REF` and `SEQ`.
 * Page estimates changed in many places to match Word, so contents page
