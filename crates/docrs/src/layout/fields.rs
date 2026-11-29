@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::flow::Placed;
 use super::furniture::Pages;
@@ -256,7 +257,7 @@ pub(crate) enum FieldKind {
         format: NumberFormat,
     },
     /// A document property, read when the model is built.
-    Text(String),
+    Text(Arc<str>),
 }
 
 /// A field instruction read: its kind when layout computes it, the case
@@ -444,7 +445,7 @@ pub(crate) enum Shown {
     /// is placed).
     Computed,
     /// A document property's current value.
-    Property(String),
+    Property(Arc<str>),
     /// Its saved result, though Word would compute it: the subject.
     Cached(&'static str),
     /// Its saved result; the PDF engine does not draw it yet.
@@ -514,7 +515,10 @@ const BUILT_IN: [&str; 26] = [
 
 /// Document properties by lower-cased name: the core properties under
 /// their field names, then the custom ones not named as a built-in one.
-pub(crate) type Properties = HashMap<String, String>;
+pub(crate) type Properties = HashMap<String, Arc<str>>;
+
+/// A longer property is not read, so its fields keep their saved results.
+const MAX_PROPERTY_BYTES: usize = 4096;
 
 pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
     let mut out = Properties::new();
@@ -529,7 +533,7 @@ pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
             ("category", CoreProperty::Category),
             ("lastsavedby", CoreProperty::LastModifiedBy),
         ] {
-            out.insert(name.to_string(), on_one_line(core.text(property)));
+            out.insert(name.to_string(), on_one_line(core.text(property)).into());
         }
     }
     if let Some(tree) = related(txn, CUSTOM_PROPERTIES) {
@@ -548,10 +552,11 @@ pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
             let name = tree.attr(property, None, "name").map(str::to_lowercase);
             if let Some(name) = name.filter(|n| plain && !BUILT_IN.contains(&n.as_str())) {
                 out.entry(name)
-                    .or_insert_with(|| on_one_line(&tree.text_content(property)));
+                    .or_insert_with(|| on_one_line(&tree.text_content(property)).into());
             }
         }
     }
+    out.retain(|_, value| value.len() <= MAX_PROPERTY_BYTES);
     out
 }
 
@@ -789,7 +794,7 @@ impl Context<'_> {
             FieldKind::PageRef { bookmark, format } => {
                 values.bookmarks.get(bookmark).map(|p| p.write(*format))
             }
-            FieldKind::Text(text) => Some(text.clone()),
+            FieldKind::Text(text) => Some(text.to_string()),
         }
     }
 }
@@ -934,8 +939,8 @@ mod tests {
 
     fn kind(code: &str) -> Instruction {
         let properties = Properties::from([
-            ("title".to_string(), "Annual report".to_string()),
-            ("client".to_string(), "Acme".to_string()),
+            ("title".to_string(), "Annual report".into()),
+            ("client".to_string(), "Acme".into()),
         ]);
         instruction(code, &properties)
     }
@@ -1070,10 +1075,10 @@ mod tests {
         ] {
             assert_eq!(shown(code, &Properties::new()), want, "{code}");
         }
-        let properties = Properties::from([("title".to_string(), "Plan".to_string())]);
+        let properties = Properties::from([("title".to_string(), "Plan".into())]);
         assert_eq!(
             shown(" TITLE ", &properties),
-            Shown::Property("Plan".to_string())
+            Shown::Property("Plan".into())
         );
     }
 
@@ -1110,14 +1115,24 @@ mod tests {
     }
 
     #[test]
+    fn every_reference_to_a_property_shares_its_text() {
+        let properties = Properties::from([("client".to_string(), "Acme".into())]);
+        let text = || match instruction(" DOCPROPERTY Client ", &properties).kind {
+            Some(FieldKind::Text(value)) => value,
+            kind => panic!("{kind:?}"),
+        };
+        assert!(std::ptr::eq(text().as_ptr(), text().as_ptr()));
+    }
+
+    #[test]
     fn properties_are_read_and_nothing_else_is_computed() {
         assert_eq!(
             kind(" TITLE ").kind,
-            Some(FieldKind::Text("Annual report".to_string()))
+            Some(FieldKind::Text("Annual report".into()))
         );
         assert_eq!(
             kind(" DOCPROPERTY Client ").kind,
-            Some(FieldKind::Text("Acme".to_string()))
+            Some(FieldKind::Text("Acme".into()))
         );
         for code in [
             " TITLE \"New title\" ",

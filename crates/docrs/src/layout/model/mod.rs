@@ -33,12 +33,12 @@ use std::sync::Arc;
 use super::fields::{Context, FieldSpan, LayoutWarning, NumberFormat, Properties, Values};
 use super::fonts::{Face, FaceSource, FontBook, FontKind};
 use super::variation::Style;
-use crate::Result;
 use crate::authoring::SectionStart;
 use crate::package::rels::{Relationship, rt};
 use crate::txn::Txn;
 use crate::wml::{R, W, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
+use crate::{Error, Result};
 pub(crate) use build::Measurer;
 #[cfg(feature = "pdf")]
 pub(crate) use build::field_link;
@@ -651,6 +651,9 @@ pub struct Model {
     pub notes: Notes,
 }
 
+/// Bytes of property text one document's fields show.
+const MAX_PROPERTY_TEXT: u64 = 1_000_000;
+
 pub(super) struct Builder<'a> {
     fmt: Formatting,
     kinds: HashMap<String, FontKind>,
@@ -682,6 +685,8 @@ pub(super) struct Builder<'a> {
     notes: notes::NoteState<'a>,
     depth: usize,
     properties: Properties,
+    /// Bytes of property text the fields read so far show.
+    property_text: u64,
     warnings: Vec<LayoutWarning>,
     /// Before Word 2013 (compatibility mode under 15, or none), a left-
     /// aligned table not nested in another moves left by its first cell's
@@ -755,6 +760,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         loose: Vec::new(),
         depth: 0,
         properties: super::fields::properties(txn),
+        property_text: 0,
         warnings: Vec::new(),
         outdent_tables: settings
             .and_then(crate::wml::compatibility_mode)
@@ -863,6 +869,13 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         builder.blocks(tree, body, None, &mut blocks);
     }
     let notes = builder.note_stories();
+    if builder.property_text > MAX_PROPERTY_TEXT {
+        return Err(Error::work_bound(
+            "max_property_text",
+            MAX_PROPERTY_TEXT,
+            builder.property_text,
+        ));
+    }
     let mut warnings = builder.warnings;
     if sections.iter().any(|s| s.number_approximated) {
         let chapters = sections.iter().any(|s| s.chapter_numbers);

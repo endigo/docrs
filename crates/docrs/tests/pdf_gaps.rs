@@ -722,3 +722,39 @@ fn a_soft_hyphen_in_a_field_value_breaks_its_line() {
     let (_, report) = strict(&document(&body, &parts));
     assert_eq!(report.warnings, []);
 }
+
+/// `references` fields showing a custom property of `bytes` letters.
+fn repeated_property(bytes: usize, references: usize) -> Document {
+    let parts = Parts {
+        custom: vec![("Big", "a".repeat(bytes).leak())],
+        ..Parts::default()
+    };
+    let body = paragraph(&field("DOCPROPERTY Big").repeat(references)) + &section(12000, 15000, "");
+    document(&body, &parts)
+}
+
+#[test]
+fn the_property_text_one_document_shows_is_bounded() {
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    // 1,200,000 bytes from one property of 4,000.
+    let error = render(&repeated_property(4_000, 300), &options).unwrap_err();
+    assert_eq!(error.reason(), "max_property_text");
+    let limit = error.limit_exceeded().unwrap();
+    assert_eq!((limit.allowed, limit.observed), (1_000_000, 1_004_000));
+    render(&repeated_property(4_000, 200), &options).unwrap();
+}
+
+#[test]
+fn a_property_longer_than_4096_bytes_keeps_its_saved_result() {
+    let drawn = pages(&repeated_property(4_096, 1));
+    assert_eq!(drawn[0].matches('a').count(), 4_096);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (bytes, report) = render(&repeated_property(4_097, 1), &options).unwrap();
+    let drawn = glyphs(&Pdf::parse(&bytes).unwrap());
+    let text: String = drawn[0].iter().map(|g| g.text.as_str()).collect();
+    assert_eq!(text, "saved");
+    let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(codes, ["pdf_field_cached"]);
+}

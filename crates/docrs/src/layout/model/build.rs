@@ -7,8 +7,8 @@ use super::object::{self, Drawing, Placement};
 use super::props::{BODY_TEXT, FontRef, RPr, length, number, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
-    Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing, Metric,
-    Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN, TabStop,
+    Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
+    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN, TabStop,
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
@@ -188,7 +188,20 @@ impl Builder<'_> {
                 self.warnings.push(warning);
             }
         }
-        read.kind.map(|kind| (kind, read.case))
+        let kind = read.kind.filter(|kind| self.shows(kind))?;
+        Some((kind, read.case))
+    }
+
+    /// Counts a property's text before it is copied into the pieces; past
+    /// the bound the field is not read and the build fails.
+    fn shows(&mut self, kind: &FieldKind) -> bool {
+        let FieldKind::Text(value) = kind else {
+            return true;
+        };
+        if self.property_text <= MAX_PROPERTY_TEXT {
+            self.property_text += value.len() as u64;
+        }
+        self.property_text <= MAX_PROPERTY_TEXT
     }
 
     /// `w:hyperlink`'s target: its relationship's, with its bookmark as the
@@ -238,7 +251,7 @@ impl Builder<'_> {
             .chain('A'..='Z')
             .collect();
         if let FieldKind::Text(text) = kind {
-            shown.extend(case.apply(text.clone()).chars());
+            shown.extend(case.apply(text.to_string()).chars());
         }
         shown.sort_unstable();
         shown.dedup();
