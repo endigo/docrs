@@ -3021,7 +3021,7 @@ fn keep_with_next_needs_no_more_than_the_lines_up_to_a_page_break() {
 
 /// `r1-row-split-cells` (Word for Mac 16.115): a row splits at a page's
 /// foot only where every cell with a line places one, and no cell places a
-/// paragraph's first line alone; else the row moves whole.
+/// paragraph's first line alone; else the row moves whole. In mode 15.
 #[test]
 fn a_row_splits_only_where_every_cell_with_a_line_places_one() {
     let lines = |name: &str, count: usize| -> String {
@@ -3043,7 +3043,9 @@ fn a_row_splits_only_where_every_cell_with_a_line_places_one() {
             lines("f", filler),
             lines("c", 6),
         );
-        let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+        let body = format!("{body}<w:sectPr>{SECT_PR}</w:sectPr>");
+        let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+        let doc = open(&package_with(&body, "", Some(mode)));
         let records = records_of(&doc);
         text_lines(&records).find(|l| l.text == "c0").unwrap().page
     };
@@ -3155,4 +3157,67 @@ fn a_continued_part_of_a_set_height_row_stays_above_the_bottom_margin() {
     for part in parts {
         assert!(part.y + part.height <= 720.0 + 0.01, "{part:?}");
     }
+}
+
+/// `q1`-`q3` (Word for Mac 16.115): a line kept at a page's foot needs the
+/// row's widest bottom margin below it, and widow control applies in mode
+/// 15 only.
+#[test]
+fn a_split_row_keeps_room_for_its_widest_bottom_margin() {
+    let pages = |filler: usize, mode: &str, margin: u32| {
+        let lines: String = (1..6)
+            .map(|n| format!("<w:r><w:t>w{n}</w:t><w:br/></w:r>"))
+            .collect();
+        let long = format!("<w:tc><w:p>{lines}<w:r><w:t>w6</w:t></w:r></w:p></w:tc>");
+        let short = format!(
+            r#"<w:tc><w:tcPr><w:tcMar><w:bottom w:w="{margin}" w:type="dxa"/></w:tcMar></w:tcPr>{}</w:tc>"#,
+            para("n", "")
+        );
+        let filler: String = (0..filler).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr>{long}{short}</w:tr></w:tbl><w:sectPr>{SECT_PR}</w:sectPr>"#
+        );
+        let settings = format!(
+            r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
+        );
+        let doc = open(&package_with(&body, "", Some(&settings)));
+        let records = records_of(&doc);
+        ["w1", "w3", "w4", "w5"]
+            .map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
+    };
+    // 51 lines fit the page: four of the six below the filler, three with
+    // the short cell's 6 points below them.
+    assert_eq!(pages(47, "15", 0), [1, 1, 1, 2]);
+    assert_eq!(pages(47, "15", 120), [1, 1, 2, 2]);
+    // Room for one line: widow control moves the row whole in mode 15.
+    assert_eq!(pages(50, "15", 0), [2, 2, 2, 2]);
+    assert_eq!(pages(50, "14", 0), [1, 2, 2, 2]);
+}
+
+/// `q6-spaceafter` (Word for Mac 16.115): in a splitting row, a kept line
+/// ending a paragraph needs its space after too.
+#[test]
+fn a_split_row_keeps_room_for_a_paragraph_s_space_after() {
+    let pages = |after: u32| {
+        let lines = |names: [&str; 3]| {
+            let [a, b, c] = names;
+            format!("<w:r><w:t>{a}</w:t><w:br/><w:t>{b}</w:t><w:br/><w:t>{c}</w:t></w:r>")
+        };
+        let cell = format!(
+            r#"<w:p><w:pPr><w:spacing w:after="{after}"/></w:pPr>{}</w:p><w:p>{}</w:p>"#,
+            lines(["w1", "w2", "w3"]),
+            lines(["w4", "w5", "w6"])
+        );
+        let filler: String = (0..48).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl><w:sectPr>{SECT_PR}</w:sectPr>"#
+        );
+        let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
+        let doc = open(&package_with(&body, "", Some(mode)));
+        let records = records_of(&doc);
+        ["w2", "w3"].map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
+    };
+    // 51 lines fit the page: three of the cell's below the filler.
+    assert_eq!(pages(0), [1, 1]);
+    assert_eq!(pages(400), [1, 2]);
 }
