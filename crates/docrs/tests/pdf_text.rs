@@ -1117,7 +1117,7 @@ fn highlights_and_shading_fill_the_line_behind_the_text() {
     let rgb = |hex: u32| [16, 8, 0].map(|shift| f64::from((hex >> shift) & 0xFF) / 255.0);
     let close3 = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.001);
     for colour in [
-        0x000000, 0xFFFF00, 0x000080, 0xC0C0C0, 0x7F7F7F, 0x4472C4, 0xB4C6E7,
+        0x000000, 0xFFFF00, 0x00008B, 0xD3D3D3, 0x7F7F7F, 0x4472C4, 0xB4C6E7,
     ] {
         assert!(
             fills.iter().any(|f| close3(f.rgb, rgb(colour))),
@@ -1182,6 +1182,28 @@ fn multiple_spacing_leaves_its_extra_below_a_fill_unfilled() {
         assert!((height - single).abs() < 0.002, "{height} {single}");
     }
     assert_eq!((at_single.len(), at_multiple.len()), (2, 2));
+}
+
+#[test]
+fn at_least_spacing_fills_the_single_spaced_box_at_the_lines_bottom() {
+    let fill = |spacing: &str| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing {spacing}/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:sz w:val="22"/><w:highlight w:val="yellow"/></w:rPr><w:t>marked</w:t></w:r></w:p>"#
+        );
+        let document = raw(&body, "", "");
+        let height = records(&document, &fonts()).0[0].height;
+        let pdf = pdf_of(&document);
+        let fills = marks(&pdf).1;
+        assert_eq!(fills.len(), 1, "{spacing}: {fills:?}");
+        (height, fills[0].y, fills[0].width)
+    };
+    let (_, single_y, single) = fill(r#"w:line="240" w:lineRule="auto""#);
+    let (height, y, filled) = fill(r#"w:line="600" w:lineRule="atLeast""#);
+    assert!(close(height, 30.0), "{height}");
+    assert!(close(filled, single), "{filled} {single}");
+    assert!(close(single_y - y, height - single), "{single_y} {y}");
+    let (_, _, exact) = fill(r#"w:line="600" w:lineRule="exact""#);
+    assert!(close(exact, 30.0), "{exact}");
 }
 
 #[test]

@@ -424,12 +424,13 @@ impl Face {
         self.east_asian && !self.tall_line()
     }
 
-    /// A face with these metrics in 2048 units: hhea ascender, descender and
+    /// A `family` face with these metrics in 2048 units: hhea ascender, descender and
     /// line gap; OS/2 script size, superscript and subscript offsets.
     #[cfg(test)]
-    pub(crate) fn with_script_metrics(metrics: [u16; 6]) -> Face {
+    pub(crate) fn with_script_metrics(family: &str, metrics: [u16; 6]) -> Face {
         let [ascender, descender, line_gap, size, sup, sub] = metrics.map(f64::from);
         Face {
+            family: family.to_string(),
             units_per_em: 2048.0,
             ascender,
             descender,
@@ -2054,7 +2055,7 @@ mod coverage {
 
     #[test]
     fn only_measured_families_take_the_taller_line() {
-        let face = Face::with_script_metrics([1800, 400, 0, 1300, 900, 300]);
+        let face = Face::with_script_metrics("Test", [1800, 400, 0, 1300, 900, 300]);
         let height = face.line_height();
         for (family, tall) in [
             ("MS Gothic", true),

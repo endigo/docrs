@@ -44,14 +44,14 @@ const HIGHLIGHTS: [(&str, &str); 16] = [
     ("red", "FF0000"),
     ("yellow", "FFFF00"),
     ("white", "FFFFFF"),
-    ("darkBlue", "000080"),
-    ("darkCyan", "008080"),
-    ("darkGreen", "008000"),
+    ("darkBlue", "00008B"),
+    ("darkCyan", "008B8B"),
+    ("darkGreen", "006400"),
     ("darkMagenta", "800080"),
-    ("darkRed", "800000"),
+    ("darkRed", "8B0000"),
     ("darkYellow", "808000"),
-    ("darkGray", "808080"),
-    ("lightGray", "C0C0C0"),
+    ("darkGray", "A9A9A9"),
+    ("lightGray", "D3D3D3"),
 ];
 
 /// The Office theme's colours (Word 2013–2022).

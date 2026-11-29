@@ -99,18 +99,76 @@ fn script(size: f64, vert: Option<VertAlign>, face: &Face) -> (f64, f64) {
         VertAlign::Superscript => true,
         VertAlign::Subscript => false,
     };
-    // Word for Mac rounds each of these to the nearest half point (halves up).
-    let half = |points: f64| (points * 2.0).round() / 2.0;
     let small = half(face.script_size(superscript) * size);
-    // It moves the script by the OS/2 offset, but no further than keeps it
-    // within the full size's ascent or descent (measured to 0.5 pt).
+    let shift = arial_shift(size, superscript, face)
+        .unwrap_or_else(|| os2_shift(size, small, superscript, face));
+    (small, if superscript { shift } else { -shift })
+}
+
+/// Word for Mac 16.115.2's superscript rise and subscript drop in Arial,
+/// every half point from 8 to 26, which no rule from its metrics gives.
+const ARIAL_SHIFTS: [[f64; 2]; 37] = [
+    [3.12, 0.48],
+    [3.12, 0.48],
+    [3.12, 0.96],
+    [3.6, 0.96],
+    [3.6, 0.48],
+    [4.08, 0.48],
+    [4.56, 0.96],
+    [4.56, 0.96],
+    [4.08, 0.96],
+    [5.04, 0.96],
+    [4.56, 0.96],
+    [4.56, 0.96],
+    [5.04, 0.96],
+    [5.04, 0.96],
+    [5.52, 0.96],
+    [5.52, 1.44],
+    [5.52, 1.44],
+    [6.0, 1.44],
+    [6.0, 0.96],
+    [6.0, 0.96],
+    [6.48, 1.44],
+    [6.48, 1.44],
+    [6.48, 1.44],
+    [6.48, 1.44],
+    [6.48, 1.92],
+    [6.96, 1.44],
+    [7.44, 1.44],
+    [7.44, 1.44],
+    [7.92, 1.44],
+    [7.92, 1.92],
+    [7.92, 1.92],
+    [7.92, 1.44],
+    [8.4, 1.44],
+    [8.4, 1.92],
+    [9.12, 1.92],
+    [9.12, 1.92],
+    [8.4, 1.92],
+];
+
+fn arial_shift(size: f64, superscript: bool, face: &Face) -> Option<f64> {
+    let step = (size - 8.0) * 2.0;
+    let listed = face.family.eq_ignore_ascii_case("Arial") && step >= 0.0 && step.fract() == 0.0;
+    let shifts = ARIAL_SHIFTS.get(step as usize).filter(|_| listed)?;
+    Some(shifts[usize::from(!superscript)])
+}
+
+fn os2_shift(size: f64, small: f64, superscript: bool, face: &Face) -> f64 {
+    // Word for Mac moves a script by the OS/2 offset, but no further than
+    // keeps it within the full size's ascent or descent (measured to 0.5 pt).
     let room = if superscript {
         half(face.hhea_ascent() * size) - half(face.ascender() * small)
     } else {
         half(face.descent() * size) - half(face.descent() * small)
     };
-    let shift = half(face.script_offset(superscript) * size).min(room);
-    (small, if superscript { shift } else { -shift })
+    half(face.script_offset(superscript) * size).min(room)
+}
+
+/// Word for Mac rounds script sizes and shifts to the nearest half point
+/// (halves up).
+fn half(points: f64) -> f64 {
+    (points * 2.0).round() / 2.0
 }
 
 /// A run's measurer and its look for the link it is in.
@@ -1225,20 +1283,49 @@ mod tests {
     ];
 
     /// The measurements the rule misses, each by half a point.
-    const HALF_A_POINT_OFF: [(&str, f64, VertAlign); 7] = [
-        ("Arial", 10.5, VertAlign::Superscript),
-        ("Arial", 11.0, VertAlign::Superscript),
-        ("Arial", 12.0, VertAlign::Superscript),
+    const HALF_A_POINT_OFF: [(&str, f64, VertAlign); 4] = [
         ("Times New Roman", 24.0, VertAlign::Subscript),
         ("Georgia", 12.0, VertAlign::Subscript),
         ("Courier New", 24.0, VertAlign::Subscript),
         ("Cambria", 12.0, VertAlign::Subscript),
     ];
 
+    /// Word for Mac's Arial PDF, `size:rise/drop`, whatever the paragraph
+    /// mark's font.
+    const ARIAL: &str = "8:3.12/0.48 8.5:3.12/0.48 9:3.12/0.96 9.5:3.6/0.96 10:3.6/0.48 10.5:4.08/0.48 11:4.56/0.96 11.5:4.56/0.96 12:4.08/0.96 12.5:5.04/0.96 13:4.56/0.96 13.5:4.56/0.96 14:5.04/0.96 \
+        14.5:5.04/0.96 15:5.52/0.96 15.5:5.52/1.44 16:5.52/1.44 16.5:6.0/1.44 17:6.0/0.96 17.5:6.0/0.96 18:6.48/1.44 18.5:6.48/1.44 19:6.48/1.44 19.5:6.48/1.44 20:6.48/1.92 20.5:6.96/1.44 \
+        21:7.44/1.44 21.5:7.44/1.44 22:7.92/1.44 22.5:7.92/1.92 23:7.92/1.92 23.5:7.92/1.44 24:8.4/1.44 24.5:8.4/1.92 25:9.12/1.92 25.5:9.12/1.92 26:8.4/1.92";
+
+    #[test]
+    fn arial_scripts_from_8_to_26_points_are_shifted_by_word_s_table() {
+        let face = Face::with_script_metrics(WORD[0].0, WORD[0].1);
+        let shifts = |size: f64| {
+            [VertAlign::Superscript, VertAlign::Subscript]
+                .map(|vert| script(size, Some(vert), &face).1)
+        };
+        let mut sizes = 0;
+        for entry in ARIAL.split_whitespace() {
+            let (size, shift) = entry.split_once(':').unwrap();
+            let (rise, drop) = shift.split_once('/').unwrap();
+            let [size, rise, drop] = [size, rise, drop].map(|n| n.parse::<f64>().unwrap());
+            assert_eq!(shifts(size), [rise, -drop], "{size}");
+            sizes += 1;
+        }
+        assert_eq!(sizes, 37);
+        // Outside the table, Arial is shifted by its metrics, as any face.
+        let other = Face::with_script_metrics("Other", WORD[0].1);
+        for size in [7.5, 10.25, 26.5] {
+            for vert in [VertAlign::Superscript, VertAlign::Subscript] {
+                let by_metrics = script(size, Some(vert), &other);
+                assert_eq!(script(size, Some(vert), &face), by_metrics, "{size}");
+            }
+        }
+    }
+
     #[test]
     fn scripts_are_shifted_as_word_shifts_them() {
         for &(font, metrics, shifts) in WORD {
-            let face = Face::with_script_metrics(metrics);
+            let face = Face::with_script_metrics(font, metrics);
             for &(size, rise, drop) in shifts {
                 let measured = [
                     (VertAlign::Superscript, Some(rise)),
