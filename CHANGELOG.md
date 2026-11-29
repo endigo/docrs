@@ -58,6 +58,12 @@ and the [warning codes](docs/pdf-warnings.md).
   apart from the default one.
 * A table row at a page's foot also splits where only the space after a cell's
   last paragraph, or its bottom margin, does not fit: the last line moves on.
+  Each line it keeps there needs the bottom margin below it, and a
+  paragraph's last line its space after too, as in Word; in Compatibility
+  Mode no widow control applies. Contents page numbers can change where such
+  rows fill pages.
+* As in Word, every cell of a table row takes the row's widest top and bottom
+  margins.
 * A `.docx`'s contents page numbers can change where headings fill pages: a
   heading now moves with a following paragraph that moves whole.
 * Not drawn yet, and refused: among others, positional tabs, links on

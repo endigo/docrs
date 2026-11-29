@@ -959,6 +959,9 @@ struct CellLine {
     /// not fit, when widow control would otherwise leave one line of the
     /// paragraph behind or send one ahead: an earlier line's top.
     widow_cut: Option<f64>,
+    /// A paragraph's space after, below its last line where another follows
+    /// in the cell: a split needs room for it too.
+    after: f64,
 }
 
 impl CellLine {
@@ -968,6 +971,7 @@ impl CellLine {
             height: self.height,
             cut: self.cut + by,
             widow_cut: self.widow_cut.map(|cut| cut + by),
+            after: self.after,
         }
     }
 }
@@ -1079,6 +1083,9 @@ fn cell_layout<'m>(
                 });
             }
             Block::Para(para) => {
+                if let (Some(previous), Some(line)) = (previous, out.lines.last_mut()) {
+                    line.after = spacing(previous, para).0;
+                }
                 y += match column {
                     Column::Cell { left, .. } if index == 0 => cell_top(left, para),
                     _ => gap(previous, para),
@@ -1108,6 +1115,7 @@ fn cell_layout<'m>(
                         // Not between the first two lines, which would
                         // leave one (Word moves the row whole).
                         widow_cut: widow.then_some(if index <= 2 { top } else { above }),
+                        after: 0.0,
                     });
                     above = y;
                     out.drawn.push(Drawn {
@@ -1152,6 +1160,7 @@ fn cell_layout<'m>(
                             height: layout.height,
                             cut: y,
                             widow_cut: None,
+                            after: 0.0,
                         });
                     } else {
                         for part in &layout.cells {

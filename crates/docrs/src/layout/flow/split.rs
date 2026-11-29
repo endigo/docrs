@@ -18,6 +18,8 @@ struct Rest<'a, 'm> {
     /// the cell's bottom margin, which the last line needs room for; none
     /// in a vertical merge's part.
     end_room: Option<f64>,
+    /// The row's bottom margin, which a part needs below its last line.
+    below: f64,
     /// Compatibility mode under 15, or none.
     legacy: bool,
     /// Where the content starts on a later page: below the border drawn at
@@ -43,6 +45,7 @@ impl<'a, 'm> Rest<'a, 'm> {
         Rest {
             part,
             end_room: (!part.merged).then(|| part.layout.content + cell.margins[1]),
+            below: cell.margins[1],
             legacy,
             continued_top: row.border_cut + cell.margins[0],
             start: 0.0,
@@ -57,7 +60,8 @@ impl<'a, 'm> Rest<'a, 'm> {
 
     /// The first line that moves to the next page when this part's top is
     /// `top` below a slice of `available` points, widow control applied;
-    /// none when the rest fits. Also the lines looked at.
+    /// none when the rest fits. Also the lines looked at. Before Word 2013,
+    /// Word for Mac 16.115 applies no widow control here.
     fn cut(&self, top: f64, available: f64) -> (Option<usize>, u64) {
         if self.done {
             return (None, 0);
@@ -65,9 +69,12 @@ impl<'a, 'm> Rest<'a, 'm> {
         let lines = &self.part.layout.lines;
         let shift = top - self.start;
         let over = |end: f64| shift + end > available + EPSILON;
-        let found = (self.line..lines.len()).find(|&k| over(lines[k].offset + lines[k].height));
-        // Word for Mac 16.115 moves the last line when only what follows it
-        // does not fit, before Word 2013 even alone.
+        let found = (self.line..lines.len()).find(|&k| {
+            let line = &lines[k];
+            over(line.offset + line.height + line.after + self.below)
+        });
+        // Word for Mac 16.115 also moves the last line when only what follows
+        // it does not fit.
         let trailing =
             found.is_none() && self.line < lines.len() && self.end_room.is_some_and(over);
         let Some(k) = found.or_else(|| trailing.then(|| lines.len() - 1)) else {
@@ -75,7 +82,7 @@ impl<'a, 'm> Rest<'a, 'm> {
         };
         let at = lines[k]
             .widow_cut
-            .filter(|cut| *cut >= self.start - EPSILON && !(trailing && self.legacy))
+            .filter(|cut| *cut >= self.start - EPSILON && !self.legacy)
             .unwrap_or(lines[k].offset);
         let cut = self.line + lines[self.line..k].partition_point(|l| l.offset < at - EPSILON);
         (Some(cut), (k + 1 - self.line) as u64)
@@ -184,6 +191,11 @@ fn rests<'a, 'm>(layout: &'a RowLayout<'m>, row: &Row, legacy: bool) -> Vec<Rest
         .collect()
 }
 
+/// The row's bottom margin, which all its cells share.
+fn bottom_margin(rests: &[Rest<'_, '_>]) -> f64 {
+    rests.first().map_or(0.0, |rest| rest.below)
+}
+
 fn any_places_a_line(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
     rests
         .iter()
@@ -269,8 +281,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             }
             let last = cuts.iter().all(Option::is_none);
             if first && last {
-                // Only its padding is past the page bottom: Word moves the
-                // row whole.
+                // No line can move on, only padding: Word moves the row whole.
                 return Ok(false);
             }
             let refs =
@@ -309,8 +320,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             } else if row.height.is_some() {
                 self.bottom - self.y
             } else {
-                // Word closes the part after its content.
-                (self.hanging - self.y + row.border_close).min(self.bottom - self.y)
+                // Word closes the part a bottom margin below its content.
+                let bottom = self.hanging.max(self.y + kept + bottom_margin(&rests));
+                (bottom - self.y + row.border_close).min(self.bottom - self.y)
             };
             let ends_page = match following.filter(|_| last) {
                 Some(following) => {
@@ -445,7 +457,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let mut area = self.notes.area.clone();
             let bottom = slice_bottom(layout, rests, &cuts, first);
             if !self.admit(&mut area, &refs, y + bottom)? {
-                available = kept - 2.0 * EPSILON;
+                available = kept + bottom_margin(rests) - 2.0 * EPSILON;
                 continue;
             }
             let citing = area.going_on().and_then(|going_on| {
@@ -456,7 +468,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     .reduce(f64::min)
             });
             match citing {
-                Some(bottom) if bottom < kept - EPSILON => available = bottom,
+                Some(bottom) if bottom < kept - EPSILON => {
+                    available = bottom + bottom_margin(rests);
+                }
                 _ => return Ok(cuts),
             }
         }

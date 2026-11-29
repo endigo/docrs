@@ -582,6 +582,7 @@ impl Builder<'_> {
             })
             .collect();
         border_insets(&mut rows, &grid_rows, &edges);
+        share_margins(&mut rows);
         let cells = rows.iter_mut().flat_map(|row| &mut row.cells);
         for (cell, measured) in cells.zip(measured) {
             if measured {
@@ -812,6 +813,23 @@ fn half_border(edges: &Edges, row: usize, line: usize) -> f64 {
     edges
         .vertical(row, line)
         .map_or(0.0, |border| border.thickness() / 2.0)
+}
+
+/// Word for Mac 16.115 gives every cell of a row the widest top margin and
+/// the widest bottom margin among them.
+fn share_margins(rows: &mut [Row]) {
+    for row in rows {
+        for side in [0, 1] {
+            let widest = row
+                .cells
+                .iter()
+                .map(|c| c.margins[side])
+                .fold(0.0, f64::max);
+            for cell in &mut row.cells {
+                cell.margins[side] = widest;
+            }
+        }
+    }
 }
 
 /// A cell's text clears its half of a side border, which a margin narrower
