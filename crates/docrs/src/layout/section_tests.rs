@@ -479,13 +479,17 @@ fn a_continuous_section_after_a_centred_one_s_empty_break_centres_the_whole_page
 /// Each line's page, story and left edge with mirror margins: left 90,
 /// right 36, gutter 54, as in the `mm` probes.
 fn mirrored_lines(page_start: &str) -> Vec<(u32, String, f64)> {
+    mirrored_lines_with(page_start, &para(&run("Header")))
+}
+
+fn mirrored_lines_with(page_start: &str, header: &str) -> Vec<(u32, String, f64)> {
     let margins = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="720" w:bottom="1440" w:left="1800" w:header="720" w:footer="720" w:gutter="1080"/>"#;
     let doc = Doc {
         body: body(
             lines(LINES_PER_PAGE + 1),
             sect_on(margins, &["header:default:h1"], page_start),
         ),
-        stories: vec![("h1", para(&run("Header")))],
+        stories: vec![("h1", header.to_string())],
         even_and_odd: false,
     };
     let document = doc.document_with("<w:mirrorMargins/>");
@@ -534,4 +538,25 @@ fn mirror_margins_swap_on_pages_showing_an_even_number() {
             at(2, "body", 144.0),
         ]
     );
+}
+
+/// A header's text box positioned from the margin follows the mirrored
+/// margin; one positioned from the page stays.
+#[test]
+fn a_header_s_text_box_from_the_margin_follows_mirror_margins() {
+    let text_box = |from: &str| {
+        let content = para(&run(from));
+        format!(
+            r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" distT="0" distB="0" distL="0" distR="0" simplePos="0" behindDoc="0" relativeHeight="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="{from}"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="457200"/><wp:wrapNone/><wp:docPr id="1" name="Text Box 1"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></wps:spPr><wps:txbx><w:txbxContent>{content}</w:txbxContent></wps:txbx><wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#
+        )
+    };
+    let lefts = |from: &str| -> Vec<_> {
+        mirrored_lines_with("", &para(&text_box(from)))
+            .into_iter()
+            .filter(|(_, story, _)| story == "header1")
+            .map(|(page, _, x)| (page, x))
+            .collect()
+    };
+    assert_eq!(lefts("margin"), [(1, 144.0), (2, 36.0)]);
+    assert_eq!(lefts("page"), [(1, 0.0), (2, 0.0)]);
 }
