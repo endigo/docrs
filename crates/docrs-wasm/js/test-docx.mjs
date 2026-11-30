@@ -5,14 +5,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { compile, load } from "./test-support.mjs";
+import { compile, load, namedExports } from "./test-support.mjs";
 
 const packaged = load("pkg");
 const { pkg, lib } = packaged;
 
 test("no PDF or font export exists", () => {
   assert.equal(packaged.name, "docrs-wasm");
-  assert.deepEqual(Object.keys(lib).sort(), [
+  assert.deepEqual(namedExports(lib), [
     "fromHtml",
     "fromJson",
     "fromMarkdown",

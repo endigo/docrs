@@ -28,6 +28,14 @@ package() {
   node -e 'const [src, out, version] = process.argv.slice(1); const p = require(src);
     require("fs").writeFileSync(out, JSON.stringify({ name: p.name, version, ...p }, null, 2) + "\n");' \
     "$js/package.json" "$out/package.json" "$version"
+  { printf '%s\n' \
+      '// An ES module only, from 1.2.0: import it, or require() it from CommonJS' \
+      '// on Node.js 20.19+ within 20.x, or 22.12+. The default export holds the named exports.' \
+      && cat "$out/docrs.d.ts" \
+      && printf '%s\n' \
+      'declare const _default: Omit<typeof import("./docrs.js"), "default">;' \
+      'export default _default;'; } > "$out/docrs.d.ts.new"
+  mv "$out/docrs.d.ts.new" "$out/docrs.d.ts"
   cp "$here/js/runtime.js" "$js/index.js" "$js/README.md" "$root/LICENSE" "$root/NOTICE.md" "$out/"
   if [ "$pack" = "--pack" ]; then
     mkdir -p "$here/pack"

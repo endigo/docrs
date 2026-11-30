@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+**npm packages are ES modules only.** From 1.2.0, `docrs-wasm` and
+`pdfrs-wasm` are ES modules (`"type": "module"`, an `exports` map with
+`types` and `default`) and need Node.js 20.19 or newer within 20.x, or
+22.12 or newer (`engines`), the versions that load an ES module with
+`require()` unflagged. Node 18, and bundler setups that cannot load an ES
+module, stay on 1.1.x.
+
+* `import { fromHtml } from "docrs-wasm"` works as before, and so does
+  `const { fromHtml } = require("docrs-wasm")` from CommonJS on those
+  versions (Node 22.12 alone prints an `ExperimentalWarning` for it).
+  The default export of 1.1 stays: `import docrs from "docrs-wasm"` and
+  `(await import("docrs-wasm")).default` hold the same functions, and the
+  object `require()` returns now also has `default` and `__esModule: true`,
+  as Node gives every ES module with a default export. Files inside the
+  package can no longer be imported by path.
+* The WebAssembly module is still read and compiled synchronously while the
+  package loads (no top-level await), from files found through
+  `import.meta.url`. Serverless output file tracing copies `docrs_bg.wasm`
+  with the package, as it did.
+* Panic recovery, instance recycling and font set rehydration are
+  unchanged, as are the documented exports, options and typings; the
+  undocumented `__wasm` is gone. The package tests load each package with
+  `import`, `require()` and the default import, in JavaScript and in
+  TypeScript consumers under NodeNext, Bundler and CommonJS resolution, on
+  Node 20.19, 22.12, 24 and 26 in CI. A separate ES module package installs
+  both tarballs and loads them only by `await import()`: built with a
+  bundler, mocked over the original exports in a test runner, and from the
+  route handlers of a serverless framework that keeps both packages
+  external, on the latest Node 22 and 24, and from the framework alone on
+  Node 20, which that bundler and test runner do not support
+  (`crates/docrs-wasm/smoke.sh`).
+
 ### Library
 
 - Nested bulleted lists show • at level 1, ◦ at level 2 and ▪ at level 3, then ◦ and ▪ in turn, when Markdown, HTML or TipTap JSON is converted. This covers the bundled reference document, used when no reference is given (and so also `markdown-reference`'s output), and the converter's own list for a reference without bullets. Before, every level of the bundled reference showed •, and the converter's own list repeated • o ▪ from level 4. In the bundled reference, List Bullet, List Bullet 2 and List Bullet 3 are now levels 1-3 of one nine-level list, with the same indents as before. ◦ is U+25E6 in Courier New, and ▪ is Wingdings' U+F0A7, as Word writes it. A reference with its own bullet lists keeps them.

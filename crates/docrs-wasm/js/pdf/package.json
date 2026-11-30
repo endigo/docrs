@@ -8,6 +8,14 @@
     "url": "git+https://github.com/endigo/docrs.git",
     "directory": "crates/docrs-wasm"
   },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./docrs.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
   "main": "index.js",
   "types": "docrs.d.ts",
   "files": [
@@ -22,7 +30,7 @@
     "NOTICE.md"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19 <21 || >=22.12"
   },
   "sideEffects": false
 }

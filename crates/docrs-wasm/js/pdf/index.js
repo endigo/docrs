@@ -1,8 +1,7 @@
-"use strict";
 // pdfrs-wasm: the conversions and PDF output. Font sets live in an
 // instance's memory: each handle keeps its files and registers them again on
 // the next instance that needs them.
-const runtime = require("./runtime.js");
+import runtime from "./runtime.js";
 
 // WebAssembly memory never shrinks: after a call leaves the instance past
 // this, the next call runs on a fresh one. Measured in Node 26: conversions
@@ -454,22 +453,35 @@ async function loadFontManifest(entries, options = {}) {
   return fonts;
 }
 
-// One assignment per name: Node reads the named exports of a CommonJS
-// module from its source.
-exports.createFontCache = createFontCache;
-exports.fromHtml = converting("fromHtml");
-exports.fromJson = converting("fromJson");
-exports.fromMarkdown = converting("fromMarkdown");
-exports.fromTiptap = converting("fromTiptap");
-exports.inspectReference = fontless("inspectReference", 1);
-exports.loadFontManifest = loadFontManifest;
-exports.loadFonts = loadFonts;
-exports.markdownStyles = fontless("markdownStyles", 2);
-exports.referenceDocument = guarded("referenceDocument");
-exports.start = guarded("start");
-exports.toPdf = converting("toPdf");
-exports.usedFonts = fontless("usedFonts", 0, 1);
-exports.version = guarded("version");
+export { createFontCache, loadFontManifest, loadFonts };
+export const fromHtml = converting("fromHtml");
+export const fromJson = converting("fromJson");
+export const fromMarkdown = converting("fromMarkdown");
+export const fromTiptap = converting("fromTiptap");
+export const inspectReference = fontless("inspectReference", 1);
+export const markdownStyles = fontless("markdownStyles", 2);
+export const referenceDocument = guarded("referenceDocument");
+export const start = guarded("start");
+export const toPdf = converting("toPdf");
+export const usedFonts = fontless("usedFonts", 0, 1);
+export const version = guarded("version");
 
-// For tests and diagnostics; not part of the documented interface.
-Object.defineProperty(exports, "__wasm", { get: wasm });
+export default {
+  createFontCache,
+  fromHtml,
+  fromJson,
+  fromMarkdown,
+  fromTiptap,
+  inspectReference,
+  loadFontManifest,
+  loadFonts,
+  markdownStyles,
+  referenceDocument,
+  start,
+  toPdf,
+  usedFonts,
+  version,
+};
+
+// For tests; a symbol, not an export, so the namespace holds the documented names only.
+Object.defineProperty(version, Symbol.for("docrs.wasm"), { get: wasm });

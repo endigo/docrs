@@ -9,7 +9,7 @@ For PDF, use [`pdfrs-wasm`](https://www.npmjs.com/package/pdfrs-wasm)
 (experimental): the same conversions, drawn as PDF.
 
 ```js
-const { fromMarkdown } = require("docrs-wasm");
+import { fromMarkdown } from "docrs-wasm";
 
 const { docx, report } = fromMarkdown(markdown, {
   reference: templateBytes, // Uint8Array of a .docx (optional)
@@ -23,7 +23,7 @@ const { docx, report } = fromMarkdown(markdown, {
 Editor HTML (TipTap's `getHTML()` and similar) takes the same options:
 
 ```js
-const { fromHtml } = require("docrs-wasm");
+import { fromHtml } from "docrs-wasm";
 
 const { docx, report } = fromHtml(editorHtml, {
   reference: templateBytes,
@@ -59,7 +59,7 @@ A TipTap document converts from its JSON directly, without `getHTML()` in
 between, with the same options:
 
 ```js
-const { fromJson } = require("docrs-wasm");
+import { fromJson } from "docrs-wasm";
 
 const { docx, report } = fromJson(editor.getJSON(), { reference: templateBytes });
 // also takes the JSON as a string
@@ -108,20 +108,33 @@ panicked is left to the garbage collector with everything the call had
 allocated; V8 frees it at its next full collection. Errors docrs reports
 (an `Error` with a `code`) leave the instance in place.
 
-## Next.js
+## Node.js versions and module format
 
-Use it from a Route Handler or Server Action on the Node.js runtime and keep
-it out of the server bundle so its `.wasm` file is loaded from the package:
+From 1.2.0, docrs-wasm is an ES module only, for Node.js 20.19 or newer
+(within 20.x) or 22.12 or newer. `import` it, or `require()` it from
+CommonJS: these versions load an ES module with `require()` unflagged, and
+the named exports destructure as before
+(`const { fromMarkdown } = require("docrs-wasm")`; Node 22.12 alone prints an
+`ExperimentalWarning` for it). The default export holds the same
+functions, as in 1.1 (`import docrs from "docrs-wasm"`). The WebAssembly module is
+read and compiled synchronously while the package loads (no top-level
+await), from files found through `import.meta.url`, which the output file
+tracing of serverless platforms follows. On Node 18, or with a bundler
+that cannot load an ES module, stay on docrs-wasm@1.1.
 
-```js
-// next.config.js
-module.exports = { serverExternalPackages: ["docrs-wasm"] };
-```
+## Bundlers and serverless functions
+
+Mark `docrs-wasm` and `pdfrs-wasm` as external, runtime dependencies in your
+bundler or framework, so the `.wasm` file is loaded from `node_modules`:
+the package loads it from beside its entry through `import.meta.url`, and
+bundlers do not copy that file. Output file tracing for serverless functions
+copies `docrs_bg.wasm` with the package, as it follows `import.meta.url`.
+Call it on the Node.js runtime. The handlers below are ES modules; CommonJS
+server code can `require()` the package on the Node versions above.
 
 ```ts
-// app/api/export/route.ts
+// a POST handler on the Node.js runtime
 import { fromMarkdown } from "docrs-wasm";
-export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   const form = await request.formData();
@@ -146,10 +159,9 @@ needs no wrapper around the module: a panic throws in the request that hit
 it, and the next request runs on a fresh instance.
 
 ```ts
-// app/api/export/route.ts
+// a POST handler on the Node.js runtime
 import { readFile } from "node:fs/promises";
 import { fromJson } from "docrs-wasm";
-export const runtime = "nodejs";
 
 const reference = new Uint8Array(await readFile("templates/letter.docx"));
 

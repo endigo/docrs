@@ -8,7 +8,7 @@ import timers from "node:timers/promises";
 
 import {
   EDITOR_HTML, OVER_BUDGET, collect, compile, documentXml, isZip, load, readBytes, require, root,
-  trappingFor,
+  trappingFor, wasmOf,
 } from "./test-support.mjs";
 
 const packaged = load("pkg-pdf");
@@ -104,9 +104,9 @@ test("one bad file refuses the whole set and is named", () => {
 test("a font set survives the instance being replaced", () => {
   const fonts = lib.loadFonts([INTER]);
   const before = contents(fonts);
-  const instance = lib.__wasm;
+  const instance = wasmOf(lib);
   assert.throws(trapInside, WebAssembly.RuntimeError);
-  assert.notEqual(lib.__wasm, instance);
+  assert.notEqual(wasmOf(lib), instance);
   assert.deepEqual(contents(fonts), before);
   assert.deepEqual(before.missing, []);
   fonts.free();
@@ -123,7 +123,7 @@ test("a font set keeps its own copy of the files", () => {
 
 test("a live font set keeps no replaced instance reachable", async () => {
   const fonts = lib.loadFonts([SERIF]);
-  const replaced = new WeakRef(lib.__wasm.memory);
+  const replaced = new WeakRef(wasmOf(lib).memory);
   assert.throws(trapInside, WebAssembly.RuntimeError);
   assert.ok(isZip(lib.fromHtml("<p>x</p>", { fonts }).docx));
   await timers.setImmediate();
@@ -221,15 +221,15 @@ test("a large call is followed by a fresh instance, and alternating tenants keep
   const picture = blackPng(1500);
   const images = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`p${i}.png`, picture]));
   const large = Object.keys(images).map((name) => `![](${name})\n\n`).join("");
-  const instance = lib.__wasm;
+  const instance = wasmOf(lib);
   assert.equal(lib.fromMarkdown(large, { images, fonts: inter }).report.counts.images, 24);
-  assert.notEqual(lib.__wasm, instance, "the instance past the high-water mark was replaced");
-  assert.ok(lib.__wasm.memory.buffer.byteLength < 32 << 20);
+  assert.notEqual(wasmOf(lib), instance, "the instance past the high-water mark was replaced");
+  assert.ok(wasmOf(lib).memory.buffer.byteLength < 32 << 20);
   // Every hundredth call measures its contents with the tenant's font.
   const failing = { images, strict: true };
-  const before = lib.__wasm;
+  const before = wasmOf(lib);
   assert.throws(() => lib.fromMarkdown(`${large}![x](missing.png)\n`, failing), (err) => err.refusal === true);
-  assert.notEqual(lib.__wasm, before, "a refusal past the high-water mark replaces the instance too");
+  assert.notEqual(wasmOf(lib), before, "a refusal past the high-water mark replaces the instance too");
   const small = (i) => {
     const fonts = i % 2 ? inter : serif;
     if (i % 100 !== 99) return lib.fromHtml(`<p>Call ${i}</p>`, { fonts });
@@ -237,9 +237,9 @@ test("a large call is followed by a fresh instance, and alternating tenants keep
     assert.deepEqual(report.toc.missing_fonts, [], `call ${i}`);
   };
   for (let i = 0; i < 100; i++) small(i);
-  const settled = { wasm: lib.__wasm.memory.buffer.byteLength, rss: process.memoryUsage().rss };
+  const settled = { wasm: wasmOf(lib).memory.buffer.byteLength, rss: process.memoryUsage().rss };
   for (let i = 100; i < 1000; i++) small(i);
-  assert.equal(lib.__wasm.memory.buffer.byteLength, settled.wasm);
+  assert.equal(wasmOf(lib).memory.buffer.byteLength, settled.wasm);
   assert.ok(process.memoryUsage().rss - settled.rss < 64 << 20, "resident memory grew over 1,000 calls");
   inter.free();
   serif.free();
@@ -558,14 +558,14 @@ test("usedFonts lists the faces a PDF needs, from a docx or a source and its opt
 
 test("a missing font refuses with each family and style in details, and the instance stays", () => {
   const serif = lib.loadFonts([SERIF]);
-  const instance = lib.__wasm;
+  const instance = wasmOf(lib);
   const missing = (faces) => (err) =>
     err.refusal === true && err.reason === "pdf_font_program_missing" && assert.deepEqual(err.details.missing_fonts, faces) === undefined;
   assert.throws(() => lib.fromHtml(ADVICE, { reference: INTER_REFERENCE, fonts: serif, pdf: true }), missing(ADVICE_FACES));
   const { docx } = lib.fromHtml(ADVICE, { reference: INTER_REFERENCE });
   assert.throws(() => lib.toPdf(docx), missing(ADVICE_FACES));
   assert.throws(() => lib.toPdf(docx, { fonts: serif, redact: true }), missing(ADVICE_FACES));
-  assert.equal(lib.__wasm, instance, "a refusal leaves the instance in place");
+  assert.equal(wasmOf(lib), instance, "a refusal leaves the instance in place");
   assert.ok(isPdf(lib.toPdf(docx, { fonts: lib.loadFonts([INTER, SERIF], { aliases: SERIF_ALIAS }) }).pdf));
   serif.free();
 });
@@ -625,16 +625,16 @@ test("a large PDF is followed by a fresh instance, and small PDFs after it keep 
   const fonts = [tenantFonts(), lib.loadFonts([INTER], { aliases: { "Times New Roman": "Inter" } })];
   const small = (i) => lib.fromHtml(ADVICE, { reference: INTER_REFERENCE, fonts: fonts[i % 2], pdf: true, docx: false, now: NOW }).pdf;
   const before = [small(0), small(1)];
-  const instance = lib.__wasm;
+  const instance = wasmOf(lib);
   // About 1,000 pages: past the high-water mark.
   const large = lib.fromHtml(sections(1000), { reference: INTER_REFERENCE, fonts: fonts[0], pdf: true, docx: false });
   assert.ok(large.pdfReport.pages > 900);
-  assert.notEqual(lib.__wasm, instance, "the instance past the high-water mark was replaced");
-  assert.ok(lib.__wasm.memory.buffer.byteLength < 32 << 20);
+  assert.notEqual(wasmOf(lib), instance, "the instance past the high-water mark was replaced");
+  assert.ok(wasmOf(lib).memory.buffer.byteLength < 32 << 20);
   for (let i = 0; i < 50; i++) assert.deepEqual(small(i), before[i % 2], `call ${i}`);
-  const settled = { wasm: lib.__wasm.memory.buffer.byteLength, rss: process.memoryUsage().rss };
+  const settled = { wasm: wasmOf(lib).memory.buffer.byteLength, rss: process.memoryUsage().rss };
   for (let i = 50; i < 500; i++) assert.deepEqual(small(i), before[i % 2], `call ${i}`);
-  assert.equal(lib.__wasm.memory.buffer.byteLength, settled.wasm);
+  assert.equal(wasmOf(lib).memory.buffer.byteLength, settled.wasm);
   assert.ok(process.memoryUsage().rss - settled.rss < 64 << 20, "resident memory grew over 500 PDFs");
   for (const set of fonts) set.free();
 });

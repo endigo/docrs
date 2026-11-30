@@ -1,25 +1,33 @@
-"use strict";
 // Both packages' entry points (index.js) run on this. The wasm-bindgen glue
 // (docrs.js) keeps its instance in a variable of its own with no way to
 // replace it, and a panic leaves that instance poisoned. This file evaluates
 // the glue as a function and calls it again for a fresh instance once the
 // current one is poisoned, or has grown past `highWater`.
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+// No top-level await: require() of an ES module (Node 20.19+ within 20.x, 22.12+) refuses one.
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+const require = createRequire(import.meta.url);
 const { name: packageName } = require("./package.json");
 
-const glueFile = path.resolve(__dirname, "docrs.js");
-const wasmFile = path.resolve(__dirname, "docrs_bg.wasm");
-const compiled = new WebAssembly.Module(fs.readFileSync(wasmFile));
+const glueUrl = new URL("./docrs.js", import.meta.url);
+const wasmUrl = new URL("./docrs_bg.wasm", import.meta.url);
+const glueFile = fileURLToPath(glueUrl);
+// Bundlers rename the assets, so the glue's read is checked against the directory it is handed.
+const glueDirectory = path.dirname(glueFile);
+const glueWasm = path.join(glueDirectory, "docrs_bg.wasm");
+const compiled = new WebAssembly.Module(fs.readFileSync(wasmUrl));
 const glue = vm.compileFunction(
-  fs.readFileSync(glueFile, "utf8"),
+  fs.readFileSync(glueUrl, "utf8"),
   ["exports", "require", "__dirname", "WebAssembly"],
   { filename: glueFile },
 );
 
 // `names` are the functions the glue must export.
-module.exports = function runtime(names, { highWater = Infinity } = {}) {
+export default function runtime(names, { highWater = Infinity } = {}) {
   const expected = [...names].sort();
 
   const unexpected = (what) =>
@@ -53,7 +61,7 @@ module.exports = function runtime(names, { highWater = Infinity } = {}) {
     // module not compiled again.
     const files = {
       readFileSync(file) {
-        if (path.resolve(String(file)) !== wasmFile) throw unexpected(`reads ${file}`);
+        if (path.resolve(String(file)) !== glueWasm) throw unexpected(`reads ${file}`);
         return null;
       },
     };
@@ -69,7 +77,7 @@ module.exports = function runtime(names, { highWater = Infinity } = {}) {
       },
     });
     const exports = {};
-    glue(exports, requires, __dirname, namespace);
+    glue(exports, requires, glueDirectory, namespace);
     const exported = Object.keys(exports).filter(
       (name) => typeof exports[name] === "function" && !name.startsWith("__"),
     );
@@ -125,4 +133,4 @@ module.exports = function runtime(names, { highWater = Infinity } = {}) {
       current !== null && !current.poisoned && current.generation === generation ? current : null,
     wasm: () => live().wasm,
   };
-};
+}

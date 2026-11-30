@@ -19,6 +19,11 @@ export function load(built) {
   return { pkg, lib: require(pkg), name: require(join(pkg, "package.json")).name };
 }
 
+export const wasmOf = (lib) => lib.version[Symbol.for("docrs.wasm")];
+
+// require() of an ES module with a default export adds `__esModule`, as Node does for interop.
+export const namedExports = (lib) => Object.keys(lib).filter((key) => key !== "default" && key !== "__esModule").sort();
+
 export const templates = join(root, "tests", "fixtures", "markdown", "templates");
 export const readBytes = (path) => new Uint8Array(readFileSync(path));
 export const isZip = (bytes) => bytes[0] === 0x50 && bytes[1] === 0x4b;
@@ -76,7 +81,7 @@ export const documentXml = (docx) => {
 export const trappingFor = (lib) => ({
   images: {
     get "a.png"() {
-      lib.__wasm.__wbindgen_malloc(0xfffffff0, 1);
+      wasmOf(lib).__wbindgen_malloc(0xfffffff0, 1);
       return PNG;
     },
   },
@@ -86,14 +91,20 @@ v8.setFlagsFromString("--expose-gc");
 export const collect = vm.runInNewContext("gc");
 
 // A consumer project around the installed package: `lib` its TypeScript libs.
-export async function compile({ pkg, name: packageName }, name, lib, source) {
+export async function compile({ pkg, name: packageName }, name, lib, source, { packageType, compilerOptions } = {}) {
   const dir = mkdtempSync(join(tmpdir(), `docrs-${name}-`));
   mkdirSync(join(dir, "node_modules"));
   symlinkSync(pkg, join(dir, "node_modules", packageName), "dir");
   writeFileSync(
     join(dir, "tsconfig.json"),
-    JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: "nodenext", moduleResolution: "nodenext", target: "es2022", lib, types: [] }, files: ["consumer.ts"] }),
+    JSON.stringify({
+      compilerOptions: { strict: true, noEmit: true, module: "nodenext", moduleResolution: "nodenext", target: "es2022", lib, types: [], ...compilerOptions },
+      files: ["consumer.ts"],
+    }),
   );
+  if (packageType !== undefined) {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "consumer", private: true, type: packageType }));
+  }
   writeFileSync(join(dir, "consumer.ts"), source);
   try {
     execFileSync(process.env.DOCRS_TSC, ["-p", dir], { stdio: "pipe" });
