@@ -10,6 +10,10 @@ use crate::Result;
 use crate::layout::fonts::{fallback_symbol, gothic_advance};
 use crate::pdf::writer::{Dict, Object, Ref, Writer, name, write_number};
 
+/// The least ink-free margin a fitted fallback symbol keeps on each side,
+/// in thousandths of an em.
+const SIDE_BEARING: f64 = 50.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shape {
     Bullet,
@@ -22,8 +26,9 @@ pub(crate) enum Shape {
     Unknown,
     /// A space: nothing.
     Blank,
-    /// A fallback symbol other than a ballot box, as MS Gothic draws it.
-    Gothic(char),
+    /// A fallback symbol as MS Gothic draws it, at an advance in
+    /// millionths of an em.
+    Fallback(char, u32),
 }
 
 impl Shape {
@@ -42,15 +47,9 @@ impl Shape {
         })
     }
 
-    /// The shape of a fallback symbol a run's font lacks, as MS Gothic's.
-    pub(crate) fn fallback(ch: char) -> Option<Shape> {
-        Some(match ch {
-            '\u{2610}' => Shape::Ballot,
-            '\u{2611}' => Shape::BallotChecked,
-            '\u{2612}' => Shape::BallotCrossed,
-            _ if fallback_symbol(ch) => Shape::Gothic(ch),
-            _ => return None,
-        })
+    /// MS Gothic's shape of fallback symbol `ch`, at `advance` (ems).
+    pub(crate) fn fallback(ch: char, advance: f64) -> Option<Shape> {
+        fallback_symbol(ch).then(|| Shape::Fallback(ch, (advance * 1e6).round() as u32))
     }
 
     fn name(self) -> String {
@@ -64,7 +63,7 @@ impl Shape {
             Shape::BallotCrossed => "ballotx",
             Shape::Unknown => "unknown",
             Shape::Blank => "space",
-            Shape::Gothic(ch) => return format!("uni{:04X}", ch as u32),
+            Shape::Fallback(ch, width) => return format!("uni{:04X}.{width}", ch as u32),
         };
         name.to_string()
     }
@@ -78,7 +77,7 @@ impl Shape {
             Shape::Ballot | Shape::BallotChecked | Shape::BallotCrossed => 1000.0,
             Shape::Unknown => 600.0,
             Shape::Blank => 500.0,
-            Shape::Gothic(ch) => 1000.0 * gothic_advance(ch),
+            Shape::Fallback(_, width) => f64::from(width) / 1000.0,
         }
     }
 
@@ -133,10 +132,40 @@ impl Shape {
                 ballot([75.0, 0.0, 525.0, 700.0], [125.0, 50.0, 475.0, 650.0]),
             ),
             Shape::Blank => ([0.0; 4], Vec::new()),
-            Shape::Gothic(ch) => {
-                let paths = gothic(ch);
+            Shape::Fallback(ch, _) => {
+                let paths = match ch {
+                    '\u{2610}'..='\u{2612}' => {
+                        Shape::of(ch).map_or_else(Vec::new, |s| s.outline().1)
+                    }
+                    _ => gothic(ch),
+                };
                 (bounds(&paths), paths)
             }
+        }
+    }
+
+    /// The scale and shift that fit a fallback symbol's shape to its
+    /// advance: none at MS Gothic's own; else centred, and shrunk to keep
+    /// [`SIDE_BEARING`] on each side.
+    fn fit(self) -> Option<(f64, f64)> {
+        let Shape::Fallback(ch, _) = self else {
+            return None;
+        };
+        let width = self.width();
+        if (width - 1000.0 * gothic_advance(ch)).abs() < 0.5 {
+            return None;
+        }
+        let ([x0, _, x1, _], _) = self.outline();
+        let scale = ((width - 2.0 * SIDE_BEARING) / (x1 - x0)).min(1.0);
+        Some((scale, (width - (x1 - x0) * scale) / 2.0 - x0 * scale))
+    }
+
+    /// The bounding box as drawn, fitted.
+    fn bbox(self) -> [f64; 4] {
+        let ([x0, y0, x1, y1], _) = self.outline();
+        match self.fit() {
+            Some((scale, dx)) => [x0 * scale + dx, y0 * scale, x1 * scale + dx, y1 * scale],
+            None => [x0, y0, x1, y1],
         }
     }
 
@@ -145,13 +174,20 @@ impl Shape {
     /// colour of its text (ISO 32000-1, 9.6.5); a stroke here would take the
     /// stroking colour in some viewers.
     fn procedure(self) -> Result<Vec<u8>> {
-        let (bbox, paths) = self.outline();
+        let (_, paths) = self.outline();
         let mut out = Vec::new();
-        for value in [self.width(), 0.0].into_iter().chain(bbox) {
+        for value in [self.width(), 0.0].into_iter().chain(self.bbox()) {
             write_number(&mut out, value)?;
             out.push(b' ');
         }
         out.extend_from_slice(b"d1\n");
+        if let Some((scale, dx)) = self.fit() {
+            for value in [scale, 0.0, 0.0, scale, dx, 0.0] {
+                write_number(&mut out, value)?;
+                out.push(b' ');
+            }
+            out.extend_from_slice(b"cm\n");
+        }
         let (lines, closed): (Vec<&Path>, Vec<&Path>) = paths
             .iter()
             .partition(|path| matches!(path, Path::Line(..)));
@@ -495,7 +531,7 @@ impl Shapes {
             let proc = writer.alloc()?;
             writer.stream(proc, Dict::new(), &shape.procedure()?)?;
             procs.set(&shape.name(), proc);
-            let (own, _) = shape.outline();
+            let own = shape.bbox();
             for at in 0..4 {
                 bbox[at] = if at < 2 {
                     bbox[at].min(own[at])
@@ -550,19 +586,39 @@ impl Shapes {
 mod tests {
     use super::*;
 
+    /// Each fallback symbol at MS Gothic's advance and at the narrowest and
+    /// widest Word's cascade gives.
     fn fallback_shapes() -> impl Iterator<Item = Shape> {
-        ('\u{2190}'..='\u{2718}').filter_map(Shape::fallback)
+        ('\u{2190}'..='\u{2718}').flat_map(|ch| {
+            [gothic_advance(ch), 0.472, 1.0]
+                .into_iter()
+                .filter_map(move |advance| Shape::fallback(ch, advance))
+        })
     }
 
     #[test]
     fn every_fallback_symbol_is_inked_within_its_advance_and_ms_gothic_s_line() {
-        assert_eq!(fallback_shapes().count(), 33);
+        assert_eq!(fallback_shapes().count(), 3 * 33);
         for shape in fallback_shapes() {
-            let ([x0, y0, x1, y1], paths) = shape.outline();
-            assert!(!paths.is_empty(), "{shape:?}");
+            let [x0, y0, x1, y1] = shape.bbox();
+            assert!(!shape.outline().1.is_empty(), "{shape:?}");
             assert!(x0 >= 0.0 && x1 <= shape.width(), "{shape:?}");
             assert!(y0 >= -36.0 / 0.256 && y1 <= 220.0 / 0.256, "{shape:?}");
         }
+    }
+
+    #[test]
+    fn a_fallback_symbol_keeps_ms_gothic_s_place_at_its_advance_and_is_centred_at_another() {
+        let own = Shape::fallback('\u{2713}', gothic_advance('\u{2713}')).unwrap();
+        assert_eq!(own.fit(), None);
+        assert_eq!(own.bbox(), own.outline().0);
+        let narrow = Shape::fallback('\u{2713}', 0.749).unwrap();
+        let [x0, _, x1, _] = narrow.bbox();
+        assert!((x0 - SIDE_BEARING).abs() < 1e-9 && (749.0 - x1 - SIDE_BEARING).abs() < 1e-9);
+        let wide = Shape::fallback('\u{2194}', 1.0).unwrap();
+        let [x0, _, x1, _] = wide.bbox();
+        assert_eq!(wide.fit().map(|(scale, _)| scale), Some(1.0));
+        assert!((x0 - (1000.0 - x1)).abs() < 1e-9);
     }
 
     /// Viewers differ on the colour a stroke takes in a `d1` glyph.

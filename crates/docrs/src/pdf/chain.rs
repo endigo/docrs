@@ -279,14 +279,9 @@ impl<'b> Chain<'b> {
             return Some(self.face(face.clone(), drawn, text, warning));
         }
         if run.source == FaceSource::Symbols
-            && let Some(shape) = Shape::fallback(drawn)
+            && let Some(shape) = Shape::fallback(drawn, face.advance(drawn))
         {
-            let item = format!(
-                "U+{:04X} ({}, drawn in the built-in symbol font)",
-                drawn as u32, run.family
-            );
-            let warning = self.warn("pdf_glyph_missing", "glyph", item);
-            return Some(self.shape(run, shape, ch.to_string(), Some(warning)));
+            return Some(self.shape(run, shape, ch.to_string(), None));
         }
         if let Some(symbol) = self.symbol(run, drawn, ch, label) {
             return Some(symbol);
@@ -367,9 +362,8 @@ impl<'b> Chain<'b> {
                 );
                 ("glyph_fallback", Some(("pdf_glyph_missing", "glyph", item)))
             }
-            FaceSource::Measured | FaceSource::Substitute | FaceSource::Symbols => {
-                ("measured", None)
-            }
+            FaceSource::Symbols => ("symbols", None),
+            FaceSource::Measured | FaceSource::Substitute => ("measured", None),
         };
         let warning = warning.or_else(|| {
             let from = style_name(face.bold, face.italic);
@@ -430,11 +424,13 @@ impl<'b> Chain<'b> {
         text: String,
         warning: Option<Noted>,
     ) -> Drawn {
+        // A fallback symbol is measured in the face of Word's cascade.
+        let selected = (run.source == FaceSource::Symbols).then(|| run.face.family.clone());
         let entry = PdfFontUse {
             requested_family: run.family.clone(),
             bold: run.bold,
             italic: run.italic,
-            selected_family: None,
+            selected_family: selected,
             source: "symbols",
             synthesized: false,
         };
@@ -576,7 +572,9 @@ pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape
         if blank_in_symbol_font(drawn) {
             return Some(Shape::Blank);
         }
-        if let Some(shape) = Shape::fallback(drawn) {
+        if !matches!(drawn, '\u{2610}'..='\u{2612}')
+            && let Some(shape) = Shape::fallback(drawn, run.face.advance(drawn))
+        {
             return Some(shape);
         }
     }

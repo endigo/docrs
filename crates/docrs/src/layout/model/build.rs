@@ -539,7 +539,11 @@ impl Builder<'_> {
             style,
             size: small,
             caps: Caps::of(rpr.caps.unwrap_or(false), rpr.small_caps.unwrap_or(false)),
-            bold: style.weight >= 600,
+            emboldening: if style.weight >= 600 {
+                SYNTHETIC_BOLD_ADVANCE
+            } else {
+                0.0
+            },
             spacing: rpr.spacing.unwrap_or(0.0),
             scale: rpr.scale.unwrap_or(100.0) / 100.0,
             kern: rpr.kern.is_some_and(|from| from > 0.0 && size >= from),
@@ -568,11 +572,11 @@ impl Builder<'_> {
     }
 
     /// The piece of `ch` in `pen`'s look, else, when its face lacks the
-    /// glyph, in the first face of the chain that has one, or MS Gothic for
-    /// a fallback symbol: that face measures it and its ascent and descent
-    /// join the line. So does a declared fallback for MS Gothic's text
-    /// without its program; its symbols and spaces keep the bundled
-    /// measures.
+    /// glyph, in the first face of the chain that has one, or of Word's
+    /// cascade for a fallback symbol: that face measures it and its ascent
+    /// and descent join the line. So does a declared fallback for MS
+    /// Gothic's text without its program; its symbols and spaces keep the
+    /// bundled measures.
     fn char_piece(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> Piece {
         let (measurer, look) = match self.glyph_pen(rpr, pen, ch) {
             Some((measurer, look)) => (measurer, look),
@@ -605,6 +609,7 @@ impl Builder<'_> {
         }
         let requested = asked.clone();
         let kind = self.kind(&requested);
+        let mut cascaded = false;
         let (face, source) = if unsupplied_text {
             // MS Gothic is a sans face; the painter asks the same.
             let face = self
@@ -617,7 +622,10 @@ impl Builder<'_> {
                 .and_then(|_| self.fonts.glyph_fallback(&requested, m.style, kind, drawn));
             match chained {
                 Some(face) => (face, FaceSource::Glyph),
-                None => self.fonts.symbol_fallback(m.style, drawn)?,
+                None => {
+                    cascaded = true;
+                    self.fonts.symbol_fallback(face, m.style, kind, drawn)?
+                }
             }
         };
         let key = (pen.look, Arc::as_ptr(&face) as usize);
@@ -631,7 +639,10 @@ impl Builder<'_> {
             restricted: false,
         };
         let faces = [(requested.clone(), resolved.clone()), (requested, resolved)];
-        let measurer = self.measurer_of(rpr, m.style, faces);
+        let mut measurer = self.measurer_of(rpr, m.style, faces);
+        if cascaded && measurer.emboldening > 0.0 {
+            measurer.emboldening = SYNTHETIC_BOLD_SYMBOL_ADVANCE;
+        }
         let look = self.look(rpr, &measurer, pen.link);
         self.glyph_pens.insert(key, (measurer.clone(), look));
         Some((measurer, look))
@@ -1198,6 +1209,8 @@ fn vml_size(style: &str) -> (f64, f64) {
 /// The advance Word for Mac adds to each glyph of a bold run set in a face
 /// that is not bold, in ems (measured, 11 pt Liberation Serif).
 const SYNTHETIC_BOLD_ADVANCE: f64 = 0.018;
+/// The same for a fallback symbol (measured, 12 pt, Word's cascade faces).
+const SYNTHETIC_BOLD_SYMBOL_ADVANCE: f64 = 0.02;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Measurer {
@@ -1208,8 +1221,9 @@ pub(crate) struct Measurer {
     style: Style,
     pub(super) size: f64,
     caps: Caps,
-    /// The run is bold: a face that is not is drawn emboldened.
-    bold: bool,
+    /// The advance, in ems, a bold run adds to each glyph of a face that is
+    /// not bold, which is drawn emboldened; 0 for a run that is not bold.
+    emboldening: f64,
     spacing: f64,
     scale: f64,
     /// Pair kerning on (`w:kern` at or below the size).
@@ -1240,10 +1254,10 @@ impl Measurer {
         let face = self.face(ch);
         let (ch, size) = self.caps.apply(ch, self.size);
         let ch = face.shown_as(ch);
-        let emboldened = if self.bold && !face.bold {
-            size * SYNTHETIC_BOLD_ADVANCE
-        } else {
+        let emboldened = if face.bold {
             0.0
+        } else {
+            size * self.emboldening
         };
         face.advance(ch) * size * self.scale + self.spacing + emboldened
     }

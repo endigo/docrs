@@ -487,12 +487,12 @@ const PRODUCER: &str = concat!("docrs ", env!("CARGO_PKG_VERSION"));
 /// character is drawn: in the face that measured it (the document's
 /// embedded font, else one of `options.fonts`: the family's own, an alias,
 /// the declared fallback for its kind), a character the face lacks in the
-/// next face of that chain, else a common symbol in MS Gothic or the
-/// built-in symbol font, and a symbol font's character in the built-in
-/// symbol font. A family
-/// and style with no program refuses (`pdf_font_program_missing`, every
-/// one listed in the error's details) unless `allow_unembedded`, and so
-/// does a character nothing draws (`pdf_glyph_missing`). Page numbers,
+/// next face of that chain, else a common symbol in the face of Word's
+/// cascade for it or the built-in symbol font, and a symbol font's
+/// character in the built-in symbol font. A family and style with no
+/// program refuses (`pdf_font_program_missing`, every one listed in the
+/// error's details) unless `allow_unembedded`, and so does a character
+/// nothing draws (`pdf_glyph_missing`). Page numbers,
 /// page counts and page references, the contents' included, show the PDF's
 /// own pages, and what layout changes in the stories some page shows is
 /// reported. With `strict`, any warning refuses. Reads only; the document

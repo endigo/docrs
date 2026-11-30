@@ -27,6 +27,9 @@ pub struct Face {
     pub italic: bool,
     /// A symbol font: characters U+0020-00FF are read from U+F020-F0FF.
     symbol: bool,
+    /// Its PANOSE serif style is a serif one (`false`: a sans one), which
+    /// picks Word's face for a [`fallback_symbol`] it lacks.
+    serif: Option<bool>,
     east_asian: EastAsian,
     /// Its `fsType` allows embedding its outlines.
     embeddable: bool,
@@ -301,7 +304,7 @@ impl Face {
     /// no glyph for it).
     pub fn advance(&self, ch: char) -> f64 {
         let width = match self.mapped(ch) {
-            Some(index) if self.widths[index] != u16::MAX => f64::from(self.widths[index]),
+            Some(index) if self.widths[index] < UNKNOWN => f64::from(self.widths[index]),
             _ => self.average_width,
         };
         width / self.units_per_em
@@ -345,13 +348,20 @@ impl Face {
     pub(crate) fn lacks(&self, ch: char) -> bool {
         match self.file {
             Some(_) => self.glyph(ch).is_none(),
-            None => {
-                fallback_symbol(ch)
-                    && self
-                        .mapped(ch)
-                        .is_some_and(|at| self.widths[at] == u16::MAX)
-            }
+            None => fallback_symbol(ch) && self.recorded(ch) == Some(MISSING),
         }
+    }
+
+    /// Has a glyph for `ch`, in its font file or the bundled table.
+    fn has(&self, ch: char) -> bool {
+        match self.file {
+            Some(_) => self.glyph(ch).is_some(),
+            None => self.recorded(ch).is_some_and(|width| width < UNKNOWN),
+        }
+    }
+
+    fn recorded(&self, ch: char) -> Option<u16> {
+        self.mapped(ch).map(|at| self.widths[at])
     }
 
     /// Draws `ch` from a program a PDF may embed.
@@ -648,6 +658,9 @@ impl Face {
             bold,
             italic,
             symbol: mapping_is_symbol,
+            serif: os2
+                .and_then(|os2| os2.get(33))
+                .and_then(|&style| panose_serif(style)),
             east_asian: EastAsian::read(os2, &mapping, family, ttf.table(b"CFF ").is_some()),
             embeddable: licence(ttf).0,
             units_per_em,
@@ -1161,18 +1174,36 @@ fn push(out: &mut Vec<(u32, u16)>, c: u32, glyph: u16) -> Parsed<()> {
     Ok(())
 }
 
-fn builtin() -> &'static [Arc<Face>] {
-    static FACES: OnceLock<Vec<Arc<Face>>> = OnceLock::new();
-    FACES.get_or_init(|| read_table(include_bytes!("font_metrics.bin")).unwrap_or_default())
+/// The bundled table's advance of a code point its face lacks.
+const MISSING: u16 = u16::MAX;
+/// The bundled table's advance of a code point its face's font was not at
+/// hand to measure.
+const UNKNOWN: u16 = u16::MAX - 1;
+
+/// The bundled table: the faces documents name, and those only Word's
+/// cascade for a [`fallback_symbol`] takes.
+#[derive(Default)]
+struct Table {
+    faces: Vec<Arc<Face>>,
+    cascade: Vec<Arc<Face>>,
 }
 
-fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
+fn table() -> &'static Table {
+    static TABLE: OnceLock<Table> = OnceLock::new();
+    TABLE.get_or_init(|| read_table(include_bytes!("font_metrics.bin")).unwrap_or_default())
+}
+
+fn builtin() -> &'static [Arc<Face>] {
+    &table().faces
+}
+
+fn read_table(packed: &[u8]) -> Option<Table> {
     let mut data = Vec::new();
     flate2::read::ZlibDecoder::new(packed)
         .read_to_end(&mut data)
         .ok()?;
     let le16 = |at: usize| Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]));
-    if data.get(..4)? != b"DCFM" || le16(4)? != 3 {
+    if data.get(..4)? != b"DCFM" || le16(4)? != 4 {
         return None;
     }
     let set_count = usize::from(le16(6)?);
@@ -1197,7 +1228,7 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
     }
     let faces = usize::from(le16(at)?);
     at += 2;
-    let mut out = Vec::with_capacity(faces);
+    let mut out = Table::default();
     for _ in 0..faces {
         let length = usize::from(*data.get(at)?);
         let family = String::from_utf8(data.get(at + 1..at + 1 + length)?.to_vec()).ok()?;
@@ -1234,12 +1265,17 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
             at += 4;
         }
         kerning.sort_unstable_by_key(|(key, _)| *key);
-        out.push(Arc::new(Face {
+        let face = Arc::new(Face {
             east_asian: EastAsian::of_builtin(&family),
             family,
             bold: flags & 1 != 0,
             italic: flags & 2 != 0,
             symbol: flags & 4 != 0,
+            serif: match flags & 48 {
+                16 => Some(false),
+                32 => Some(true),
+                _ => None,
+            },
             embeddable: false,
             units_per_em,
             ascender,
@@ -1260,9 +1296,24 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
             math: None,
             file: None,
             instance: None,
-        }));
+        });
+        if flags & 8 != 0 {
+            out.cascade.push(face);
+        } else {
+            out.faces.push(face);
+        }
     }
     Some(out)
+}
+
+/// Whether PANOSE serif style `style` is a serif one (2-10) or a sans one
+/// (11-15); `None` for any other.
+fn panose_serif(style: u8) -> Option<bool> {
+    match style {
+        2..=10 => Some(true),
+        11..=15 => Some(false),
+        _ => None,
+    }
 }
 
 /// How Word for Mac substitutes a font it does not have (measured): a font
@@ -1613,8 +1664,8 @@ pub(crate) fn unicode_symbol_font(family: &str) -> bool {
     family.trim().eq_ignore_ascii_case("ms gothic")
 }
 
-/// The symbols a run's font may lack that Word draws from another font;
-/// layout measures them in MS Gothic, whose advances the bundled table has.
+/// The symbols a run's font may lack that Word draws from another face of
+/// its cascade, which every face of the bundled table records.
 const FALLBACK_SYMBOLS: &str = "\u{2713}\u{2714}\u{2715}\u{2716}\u{2717}\u{2718}\u{2190}\u{2191}\u{2192}\u{2193}\u{2194}\u{21D2}\u{25A0}\u{25A1}\u{25AA}\u{25AB}\u{25B2}\u{25B3}\u{25B6}\u{25BA}\u{25BC}\u{25BD}\u{25C0}\u{25C6}\u{25C7}\u{25CB}\u{25CF}\u{25E6}\u{2605}\u{2606}\u{2610}\u{2611}\u{2612}";
 
 /// One of the check marks, crosses, arrows, geometric shapes and ballot
@@ -1630,6 +1681,15 @@ pub(crate) fn gothic_advance(ch: char) -> f64 {
         .and_then(|slots| slots[0])
         .expect("bundled MS Gothic");
     builtin()[at].advance(ch)
+}
+
+/// Word for Mac's cascade for a [`fallback_symbol`] the run's font lacks
+/// (measured, Word 16.115): the emoji font, Times New Roman under a serif
+/// font or Arial under a sans one, Cambria Math, then Segoe UI Symbol. The
+/// first that has the symbol draws it.
+fn cascade(serif: bool) -> [&'static str; 4] {
+    let text = if serif { "times new roman" } else { "arial" };
+    ["apple color emoji", text, "cambria math", "segoe ui symbol"]
 }
 
 /// Whether `ch` has no ink. U+1680, white space to Unicode, has.
@@ -1678,8 +1738,8 @@ pub(crate) enum FaceSource {
     Fallback,
     /// A face of another family, for a character the run's face lacks.
     Glyph,
-    /// The bundled MS Gothic, for a [`fallback_symbol`] the run's face
-    /// lacks, which the built-in symbol font draws.
+    /// A face of Word's cascade, for a [`fallback_symbol`] the run's face
+    /// lacks: its program draws it, else the built-in symbol font.
     Symbols,
     /// The bundled table: metrics without a font program.
     Measured,
@@ -1966,23 +2026,40 @@ impl FontBook {
         self.first_drawing(&sets, style, ch)
     }
 
-    /// MS Gothic for a [`fallback_symbol`]: its program when supplied,
-    /// else the bundled table's metrics.
+    /// The face of Word's [`cascade`] that has fallback symbol `ch`, which
+    /// `run`'s face lacks: its program when supplied, else the bundled
+    /// table's metrics. `kind` stands in for a run face's unknown serifs.
     pub(crate) fn symbol_fallback(
         &mut self,
+        run: &Face,
         style: Style,
+        kind: FontKind,
         ch: char,
     ) -> Option<(Arc<Face>, FaceSource)> {
         if !fallback_symbol(ch) {
             return None;
         }
-        let face = self.resolve("MS Gothic", style, FontKind::Sans).face;
-        let source = if face.draws(ch) {
-            FaceSource::Glyph
-        } else {
-            FaceSource::Symbols
-        };
-        Some((face, source))
+        for family in cascade(run.serif.unwrap_or(kind == FontKind::Serif)) {
+            let supplied: Vec<Slots> = self.direct(family).into_iter().collect();
+            if let Some(face) = self.first_drawing(&supplied, style, ch) {
+                return Some((face, FaceSource::Symbols));
+            }
+            let bundled = match builtin_slots(family) {
+                Some(slots) => {
+                    let (from, at) = pick(&slots, wanted(style));
+                    Some(self.face_at(from, at))
+                }
+                None => table()
+                    .cascade
+                    .iter()
+                    .find(|face| face.family.eq_ignore_ascii_case(family))
+                    .cloned(),
+            };
+            if let Some(face) = bundled.filter(|face| face.has(ch)) {
+                return Some((face, FaceSource::Symbols));
+            }
+        }
+        None
     }
 
     /// The first declared fallback, `kind`'s first, that draws `ch`.
@@ -2091,29 +2168,69 @@ mod tests {
     }
 
     #[test]
-    fn the_bundled_ms_gothic_measures_every_fallback_symbol_and_others_record_lacking_some() {
+    fn every_bundled_text_face_records_each_fallback_symbol_and_ms_gothic_has_them_all() {
+        for face in builtin().iter().chain(&table().cascade) {
+            if face.symbol {
+                continue;
+            }
+            for ch in FALLBACK_SYMBOLS.chars() {
+                assert!(face.recorded(ch).is_some(), "{} {ch}", face.family);
+            }
+        }
         let mut book = FontBook::default();
         let gothic = book.face("MS Gothic", false, false, FontKind::Sans);
-        for ch in FALLBACK_SYMBOLS.chars() {
-            let half = matches!(
-                ch,
-                '\u{2194}'
-                    | '\u{25AA}'
-                    | '\u{25AB}'
-                    | '\u{25B6}'
-                    | '\u{25BA}'
-                    | '\u{25C0}'
-                    | '\u{25E6}'
+        assert!(FALLBACK_SYMBOLS.chars().all(|ch| gothic.has(ch)));
+    }
+
+    #[test]
+    fn a_fallback_symbol_takes_the_face_word_s_cascade_gives_it() {
+        let mut book = FontBook::default();
+        let regular = Style::of(false, false);
+        let mut pick = |family: &str, ch: char| {
+            let run = book.face(family, false, false, FontKind::Serif);
+            if !run.lacks(ch) {
+                return (family.to_string(), run.advance(ch));
+            }
+            let (face, source) = book
+                .symbol_fallback(&run, regular, FontKind::Serif, ch)
+                .unwrap();
+            assert_eq!(source, FaceSource::Symbols);
+            (face.family.clone(), face.advance(ch))
+        };
+        // Word for Mac 16.115, 12 pt, one symbol a line.
+        for (family, ch, face, advance) in [
+            ("Georgia", '\u{2713}', "Segoe UI Symbol", 0.749),
+            ("Georgia", '\u{2714}', "Apple Color Emoji", 1.0),
+            ("Georgia", '\u{2191}', "Times New Roman", 0.5),
+            ("Georgia", '\u{21D2}', "Cambria Math", 0.866),
+            ("Georgia", '\u{25CF}', "Georgia", 0.604),
+            ("Cambria", '\u{25AA}', "Apple Color Emoji", 1.0),
+            ("Cambria", '\u{25A0}', "Times New Roman", 0.604),
+            ("Calibri", '\u{25B2}', "Arial", 0.990),
+            ("Verdana", '\u{2194}', "Apple Color Emoji", 1.0),
+            ("Aptos", '\u{2610}', "Aptos", 0.75),
+            ("Aptos", '\u{2612}', "Segoe UI Symbol", 0.861),
+        ] {
+            let (picked, measured) = pick(family, ch);
+            assert_eq!(picked, face, "{family} {ch}");
+            assert!(
+                (measured - advance).abs() < 0.001,
+                "{family} {ch}: {measured}"
             );
-            let advance = if half { 0.5 } else { 1.0 };
-            assert!((gothic.advance(ch) - advance).abs() < 1e-9, "{ch}");
-            assert!(!gothic.lacks(ch), "{ch}");
         }
-        let cambria = book.face("Cambria", false, false, FontKind::Serif);
-        assert!(cambria.lacks('\u{25CF}') && cambria.lacks('\u{2713}'));
-        assert!(!cambria.lacks('\u{2192}'));
-        // The table records no other symbols, so the run's face measures them.
-        assert!(!cambria.lacks('\u{2714}') && !cambria.lacks('\u{2318}'));
+    }
+
+    #[test]
+    fn a_face_whose_symbols_were_not_measured_measures_its_own() {
+        let mut book = FontBook::default();
+        let face = book.face("Liberation Sans", false, false, FontKind::Sans);
+        assert_eq!(face.recorded('\u{2714}'), Some(UNKNOWN));
+        assert!(!face.lacks('\u{2714}') && !face.has('\u{2714}'));
+        assert_eq!(
+            face.advance('\u{2714}'),
+            face.average_width / face.units_per_em
+        );
+        assert!(face.lacks('\u{2713}'));
     }
 
     #[test]
