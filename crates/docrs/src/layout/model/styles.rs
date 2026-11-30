@@ -50,6 +50,8 @@ pub(super) struct Styles {
     tables: HashMap<Option<String>, Rc<TableStyle>>,
     /// Resolved once: its id may be long, and every unstyled table asks.
     default_table_style: Option<Rc<TableStyle>>,
+    /// Whether a table style takes from a `basedOn` style defined after it.
+    later_bases: bool,
 }
 
 /// A table style resolved through its `basedOn` chain.
@@ -108,7 +110,7 @@ pub(super) fn band_size(tree: &XmlTree, tbl_pr: Option<NodeId>, name: &str) -> O
 }
 
 impl Styles {
-    pub(super) fn read(tree: Option<&XmlTree>, theme: &Theme) -> Styles {
+    pub(super) fn read(tree: Option<&XmlTree>, theme: &Theme, later_bases: bool) -> Styles {
         let palette = &theme.palette;
         let mut styles = Styles {
             defs: HashMap::new(),
@@ -120,6 +122,7 @@ impl Styles {
             chains: HashMap::new(),
             tables: HashMap::new(),
             default_table_style: None,
+            later_bases,
         };
         let Some(tree) = tree else {
             styles.word_paragraph_defaults();
@@ -378,15 +381,13 @@ impl Styles {
                     *slot = value;
                 }
             }
-            // Word reads a table style with properties of its own before a
-            // base style defined after it: the base adds nothing, and the
-            // cell margins it leaves unset are 0.
+            // Word for Mac ignores a later base unless settings.xml has w:clrSchemeMapping.
             let later = def
                 .based_on
                 .as_ref()
                 .and_then(|b| self.defs.get(b))
                 .is_some_and(|base| base.order > def.order);
-            if later && def.table_props {
+            if later && def.table_props && !self.later_bases {
                 for slot in &mut margins {
                     slot.get_or_insert(0.0);
                 }

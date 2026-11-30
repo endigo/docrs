@@ -322,7 +322,16 @@ fn package_with(body: &str, styles: &str, settings: Option<&str>) -> Vec<u8> {
 }
 
 fn estimate(body: &str, styles: &str) -> docrs::layout::Layout {
-    let doc = Document::open_bytes(&styled_package(body, styles), &Limits::default()).unwrap();
+    estimate_with(body, styles, None)
+}
+
+fn estimate_with(body: &str, styles: &str, settings: Option<&str>) -> docrs::layout::Layout {
+    let package = package_with(
+        &format!("{body}<w:sectPr>{SECT_PR}</w:sectPr>"),
+        styles,
+        settings,
+    );
+    let doc = Document::open_bytes(&package, &Limits::default()).unwrap();
     let txn = Txn::new(&doc);
     let main = doc.package().main_part_name().to_string();
     layout(&txn, &main, Vec::new()).unwrap()
@@ -501,33 +510,87 @@ fn a_word_wider_than_its_cell_breaks_where_words_does() {
 }
 
 #[test]
-fn a_table_style_based_on_a_later_style_takes_no_cell_margins_from_it() {
-    // Word reads "Early" (which has table properties) before its base:
-    // its cells get no left and right margins. 4000-twip cells hold 200
-    // points; "W" in Arial 11 is 10.38 points wide, so 19 of them fit only
-    // without the base's 5.4-point margins.
+fn a_table_style_takes_a_later_base_s_margins_only_with_a_colour_scheme_mapping() {
+    // Word for Mac: without w:clrSchemeMapping in settings.xml, a table style
+    // with table properties takes no cell margins from a base defined after
+    // it, at any link of its chain. 4000-twip cells hold 200 points; "W" in
+    // Arial 11 is 10.38 points wide, so 19 of them fit only without the
+    // base's 5.4-point margins.
     let base = "<w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/><w:tblPr><w:tblCellMar><w:left w:w=\"108\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr></w:style>";
-    let style = |id: &str| {
+    let style = |id: &str, based_on: &str| {
         format!(
-            "<w:style w:type=\"table\" w:styleId=\"{id}\"><w:name w:val=\"{id}\"/><w:basedOn w:val=\"TableNormal\"/><w:tblPr><w:tblStyleRowBandSize w:val=\"1\"/></w:tblPr></w:style>"
+            "<w:style w:type=\"table\" w:styleId=\"{id}\"><w:name w:val=\"{id}\"/><w:basedOn w:val=\"{based_on}\"/><w:tblPr><w:tblStyleRowBandSize w:val=\"1\"/></w:tblPr></w:style>"
         )
     };
-    let styles = format!("{}{base}{}", style("Early"), style("Late"));
+    let styles = [
+        style("Early", "TableNormal"),
+        style("Mid", "TableNormal"),
+        style("Outer", "Mid"),
+        base.to_string(),
+        style("Late", "TableNormal"),
+    ]
+    .concat();
     let text = "W".repeat(19);
     let cell = format!(
         "<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>{}</w:tc>",
         para(&text, "")
     );
-    for (id, lines) in [("Early", 1.0), ("Late", 2.0)] {
+    let mapping = "<w:clrSchemeMapping w:bg1=\"light1\" w:t1=\"dark1\"/>";
+    for (settings, id, lines) in [
+        (None, "Early", 1.0),
+        (Some(""), "Early", 1.0),
+        (Some(""), "Outer", 1.0),
+        (Some(""), "Late", 2.0),
+        (Some(mapping), "Early", 2.0),
+        (Some(mapping), "Outer", 2.0),
+        (Some(mapping), "Late", 2.0),
+    ] {
         let body = format!(
             "<w:tbl><w:tblPr><w:tblStyle w:val=\"{id}\"/><w:tblW w:w=\"4000\" w:type=\"dxa\"/><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr>{cell}</w:tr></w:tbl>{}",
             para("after", "")
         );
-        let placed = estimate(&body, &styles).placed;
+        let placed = estimate_with(&body, &styles, settings).placed;
         let height = placed[2].y - placed[0].y;
         assert!(
             (height - lines * 2355.0 / 2048.0 * 11.0).abs() < 0.01,
-            "{id}: {height}"
+            "{settings:?} {id}: {height}"
+        );
+    }
+}
+
+#[test]
+fn paragraph_and_character_styles_inherit_from_bases_defined_later() {
+    // Word for Mac draws both with their later bases' indent, spacing and size.
+    let styles = "<w:style w:type=\"paragraph\" w:styleId=\"Early\"><w:name w:val=\"Early\"/><w:basedOn w:val=\"Base\"/></w:style><w:style w:type=\"character\" w:styleId=\"EarlyChar\"><w:name w:val=\"Early Char\"/><w:basedOn w:val=\"BaseChar\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Base\"><w:name w:val=\"Base\"/><w:pPr><w:spacing w:before=\"720\"/><w:ind w:left=\"1440\"/></w:pPr></w:style><w:style w:type=\"character\" w:styleId=\"BaseChar\"><w:name w:val=\"Base Char\"/><w:rPr><w:sz w:val=\"44\"/></w:rPr></w:style>";
+    let body = format!(
+        "{}<w:p><w:r><w:rPr><w:rStyle w:val=\"EarlyChar\"/></w:rPr><w:t>big</w:t></w:r></w:p>",
+        para("styled", "<w:pStyle w:val=\"Early\"/>")
+    );
+    let doc = Document::open_bytes(&styled_package(&body, styles), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    let lines: Vec<_> = text_lines(&records).collect();
+    assert_eq!((lines[0].x, lines[0].y), (144.0, 108.0));
+    assert!((lines[1].height - 22.0 * 2355.0 / 2048.0).abs() < 0.01);
+}
+
+#[test]
+fn a_tab_character_in_text_moves_to_the_next_stop() {
+    // Word for Mac draws a literal U+0009 in `w:t` as a tab: "b" ends at
+    // the right stop.
+    let tabs = "<w:tabs><w:tab w:val=\"right\" w:pos=\"7200\"/></w:tabs>";
+    for run in [
+        "<w:r><w:t xml:space=\"preserve\">a\tb</w:t></w:r>",
+        "<w:r><w:t>a</w:t></w:r><w:r><w:tab/><w:t>b</w:t></w:r>",
+    ] {
+        let body = format!("<w:p><w:pPr>{tabs}</w:pPr>{run}</w:p>");
+        let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+        let records = records_of(&doc);
+        let line = text_lines(&records).next().unwrap();
+        assert_eq!(line.tabs.len(), 1, "{run}");
+        assert!(
+            (line.x + line.width - 72.0 - 360.0).abs() < 0.01,
+            "{run}: {}",
+            line.x + line.width
         );
     }
 }

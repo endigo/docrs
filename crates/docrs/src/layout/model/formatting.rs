@@ -46,7 +46,11 @@ impl Formatting {
     ) -> Formatting {
         let theme = read_theme(theme);
         Formatting {
-            styles: Styles::read(styles, &theme),
+            styles: Styles::read(
+                styles,
+                &theme,
+                settings.is_some_and(|s| w_child(s, s.root(), "clrSchemeMapping").is_some()),
+            ),
             numbering: Numbering::read(numbering, &theme.palette),
             theme,
             table_style_order: settings
