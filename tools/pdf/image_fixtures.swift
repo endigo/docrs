@@ -1,5 +1,6 @@
 // Writes the image fixtures of tests/fixtures/pdf/images that come from
-// macOS ImageIO, plus photo.ppm and photo.pgm for libjpeg's cjpeg
+// the macOS system image decoder, plus photo.ppm and photo.pgm for
+// libjpeg's cjpeg
 // (tests/fixtures/pdf/images/PROVENANCE.md).
 //
 //   swift tools/pdf/image_fixtures.swift OUT_DIR

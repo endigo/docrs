@@ -1066,8 +1066,8 @@ fn an_animated_gif_is_its_first_frame_with_a_warning() {
     assert_eq!(warnings, ["pdf_image_animated"]);
     let (width, height, pixels) = rgba(&pdf);
     assert_eq!((width, height), (48, 32));
-    // ImageIO's first frame: a red square from x 4 to 19, rows 8 to 23
-    // counted from the bottom.
+    // The system image decoder's first frame: a red square from x 4 to 19,
+    // rows 8 to 23 counted from the bottom.
     let at = |x: u32, y: u32| pixels[(y * width + x) as usize];
     assert!(
         at(10, 15)[0] > 200 && at(10, 15)[1] < 80,

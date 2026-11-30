@@ -1,4 +1,4 @@
-// Page 1: Core Text lines 20 pt apart. Page 2: a paragraph at 0.8 line height.
+// Page 1: system text engine lines 20 pt apart. Page 2: a paragraph at 0.8 line height.
 import AppKit
 import CoreText
 

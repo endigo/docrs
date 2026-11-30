@@ -128,8 +128,8 @@ printable ASCII and `–—‘’“”…é`, 103 code points:
 
 - **Output tables:** `glyf head hhea hmtx loca maxp name post`, plus `prep`
   at 400. There is no `fvar`, `gvar`, `HVAR`, `avar`, `STAT` or `cmap`.
-  That is a static TrueType program fit for `FontFile2`, and CoreText loads
-  all four outputs.
+  That is a static TrueType program fit for `FontFile2`, and the system text
+  engine loads all four outputs.
 - **Accuracy:** 103/103 of the output's `hmtx` advances equal skrifa's
   advances for the source at that location (maximum difference 0.00 units),
   and 103/103 outlines are identical point for point.

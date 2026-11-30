@@ -1503,10 +1503,10 @@ fn describe_rpr(rpr: &str) -> Value {
 impl Sample {
     /// Whether the template writes no prose in this style while its prose
     /// is elsewhere: in the default style, or, for a First Paragraph, in
-    /// any style at all. Only prose counts as use: templates built from
-    /// a Markdown converter's sample reference carry one short line per style ("First
-    /// Paragraph."), a label rather than use, and a Body Text holding only
-    /// the steps of a closing section is not the body.
+    /// any style at all. Only prose counts as use: templates built from a
+    /// Markdown converter's sample reference carry one short line per style
+    /// ("First Paragraph."), a label rather than use, and a Body Text
+    /// holding only the steps of a closing section is not the body.
     fn unused(&self, name: &str, id: &str) -> bool {
         let elsewhere = if name.eq_ignore_ascii_case("First Paragraph") {
             !self.body_spacings.is_empty()
