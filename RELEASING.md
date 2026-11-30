@@ -22,7 +22,7 @@ The publish jobs run in the GitHub environment `release`. Give it required revie
 **Trusted publishing** (no stored tokens) is the default. It needs each package to exist on its registry first, so it can be set up only after the first release:
 
 - crates.io: on each of `docrs` and `docrs-cli`, Settings → Trusted Publishing → GitHub. Repository `endigo/docrs`, workflow `release.yml`, environment `release`.
-- npm: on `docrs-wasm` and on `pdfrs-wasm`, each Settings → Trusted publishing → GitHub Actions. Same repository, workflow and environment. Allow `npm publish`, because new configurations otherwise allow only `npm stage publish`.
+- npm: on `docrs-wasm` and on `pdfrs-wasm`, each Settings → Trusted publishing → GitHub Actions. Same repository, workflow and environment. Allow `npm publish`, because new configurations otherwise allow only `npm stage publish`. npm marks a new trusted publisher "Pending validation" until its first successful publish, and expires it if none comes within 2 days. An expired one can be neither used nor edited: delete it and create a new one. So set up or re-create it no more than 2 days before tagging, and after the release check that its status shows validated.
 
 **The first `pdfrs-wasm` publish** cannot use trusted publishing: npm configures it on a package that already exists. Publish that version with an `NPM_TOKEN` secret, or by hand from the run's `npm` artifact (`npm publish pdfrs-wasm-VERSION.tgz --access public`) and rerun the failed jobs; then set up trusted publishing on `pdfrs-wasm` too. Without either, the publish job publishes `docrs-wasm` and fails at `pdfrs-wasm`.
 
