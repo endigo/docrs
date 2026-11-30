@@ -19,7 +19,6 @@ export function load(built) {
   return { pkg, lib: require(pkg), name: require(join(pkg, "package.json")).name };
 }
 
-// The live instance's exports: a hidden property, not an export.
 export const wasmOf = (lib) => lib.version[Symbol.for("docrs.wasm")];
 
 export const templates = join(root, "tests", "fixtures", "markdown", "templates");
@@ -89,8 +88,7 @@ v8.setFlagsFromString("--expose-gc");
 export const collect = vm.runInNewContext("gc");
 
 // A consumer project around the installed package: `lib` its TypeScript libs.
-// `type`, when given, is the consumer package's "type".
-export async function compile({ pkg, name: packageName }, name, lib, source, type) {
+export async function compile({ pkg, name: packageName }, name, lib, source, packageType) {
   const dir = mkdtempSync(join(tmpdir(), `docrs-${name}-`));
   mkdirSync(join(dir, "node_modules"));
   symlinkSync(pkg, join(dir, "node_modules", packageName), "dir");
@@ -98,7 +96,9 @@ export async function compile({ pkg, name: packageName }, name, lib, source, typ
     join(dir, "tsconfig.json"),
     JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: "nodenext", moduleResolution: "nodenext", target: "es2022", lib, types: [] }, files: ["consumer.ts"] }),
   );
-  if (type !== undefined) writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "consumer", private: true, type }));
+  if (packageType !== undefined) {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "consumer", private: true, type: packageType }));
+  }
   writeFileSync(join(dir, "consumer.ts"), source);
   try {
     execFileSync(process.env.DOCRS_TSC, ["-p", dir], { stdio: "pipe" });

@@ -25,7 +25,5 @@ export const referenceDocument = guarded("referenceDocument");
 export const start = guarded("start");
 export const version = guarded("version");
 
-// The live instance's exports, for tests and diagnostics; not part of the
-// documented interface, and not an export, so the module's names are the
-// documented ones alone.
+// For tests; a symbol, not an export, so the namespace holds the documented names only.
 Object.defineProperty(version, Symbol.for("docrs.wasm"), { get: wasm });

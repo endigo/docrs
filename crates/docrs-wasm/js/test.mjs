@@ -393,8 +393,7 @@ test("the package is ESM-only, for Node 20.19+ and 22.12+", () => {
   }
 });
 
-// A consumer project with the package in node_modules, as npm installs it.
-function consumer(files) {
+function consumerWithPackage(files) {
   const dir = mkdtempSync(join(tmpdir(), `docrs-consumer-`));
   mkdirSync(join(dir, "node_modules"));
   symlinkSync(pkg, join(dir, "node_modules", name), "dir");
@@ -409,10 +408,8 @@ test("CommonJS and ES module consumers load it by name, and get the same instanc
     out({ names, zip: docx[0] === 0x50 && docx[1] === 0x4b, version: lib.version(), same: other.fromHtml === lib.fromHtml });
   `;
   const out = "const out = (value) => process.stdout.write(JSON.stringify(value));";
-  const dir = consumer({
+  const dir = consumerWithPackage({
     "package.json": JSON.stringify({ name: "consumer", private: true }),
-    // require() of an ES module, unflagged in Node 20.19 and 22.12; the
-    // named exports destructure as from a CommonJS module.
     "required.cjs": `${out}
       const lib = require(${JSON.stringify(name)});
       const { fromHtml } = require(${JSON.stringify(name)});

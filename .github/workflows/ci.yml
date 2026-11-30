@@ -66,9 +66,7 @@ jobs:
         with:
           name: npm
           path: crates/docrs-wasm/pack/*.tgz
-  # The ES module packages from the wasm job, as npm installs them, on the
-  # oldest Node versions their engines allow (where require() of an ES
-  # module is unflagged) and on the current LTS.
+  # The oldest Node versions the packages' engines allow, and the current LTS.
   wasm-node:
     needs: wasm
     strategy:

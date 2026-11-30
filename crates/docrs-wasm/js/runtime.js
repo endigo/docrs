@@ -3,13 +3,7 @@
 // replace it, and a panic leaves that instance poisoned. This file evaluates
 // the glue as a function and calls it again for a fresh instance once the
 // current one is poisoned, or has grown past `highWater`.
-//
-// An ES module with no top-level await: the module is compiled and
-// instantiated synchronously while it loads, so require() of the package
-// works wherever Node loads ES modules with require() (20.19+, 22.12+). The
-// files are found from import.meta.url, which output file tracing
-// (@vercel/nft, Next.js) follows. docrs.js is wasm-bindgen's CommonJS-shaped
-// output; it is read as text and never loaded as a module.
+// No top-level await: require() of an ES module (Node 20.19+, 22.12+) refuses one.
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -22,9 +16,7 @@ const { name: packageName } = require("./package.json");
 const glueUrl = new URL("./docrs.js", import.meta.url);
 const wasmUrl = new URL("./docrs_bg.wasm", import.meta.url);
 const glueFile = fileURLToPath(glueUrl);
-// The glue reads the module from its `__dirname`; that read is answered
-// below with the module compiled here. A bundler that moves the files
-// renames them, so the path the glue asks for is the one it is handed.
+// Bundlers rename the assets, so the glue's read is checked against the directory it is handed.
 const glueDirectory = path.dirname(glueFile);
 const glueWasm = path.join(glueDirectory, "docrs_bg.wasm");
 const compiled = new WebAssembly.Module(fs.readFileSync(wasmUrl));
