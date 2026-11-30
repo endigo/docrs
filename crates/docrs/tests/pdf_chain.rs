@@ -677,7 +677,6 @@ fn bulleted_and_task_lists_draw_their_symbols_with_no_warning_under_strict() {
     assert!(used.iter().all(|u| !u.embedded));
 }
 
-/// A six-deep bullet list converted into the bundled reference, in Cambria.
 fn nested_list() -> Document {
     let mut document = Document::default();
     let source = "- 1\n  - 2\n    - 3\n      - 4\n        - 5\n          - 6\n";

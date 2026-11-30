@@ -11,8 +11,8 @@ use crate::{Error, Limits, Result};
 
 static NEXT_DOCUMENT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// The blank-document package (upstream `templates/default.docx`, MIT; see
-/// `NOTICE.md`).
+/// The blank-document package: upstream `templates/default.docx` (MIT) with
+/// docrs's bullet numbering; see `NOTICE.md`.
 const DEFAULT_DOCX: &[u8] = include_bytes!("../assets/default.docx");
 
 /// Session-local identity of one opened document.
