@@ -358,80 +358,76 @@ fn a_character_its_face_lacks_is_measured_and_drawn_by_the_next_face() {
 }
 
 #[test]
-fn a_common_symbol_its_face_lacks_is_measured_as_ms_gothic_and_drawn_by_the_built_in_font() {
+fn a_common_symbol_its_face_lacks_is_measured_in_words_cascade_and_drawn_by_the_built_in_font() {
     let document = html(&format!(
         "{}{}",
         para("Liberation Serif", "Plain line"),
-        para("Liberation Serif", "Done \u{2714} \u{2605} \u{25B6} line")
+        para("Liberation Serif", "Done \u{2714} \u{2605} \u{21D2} line")
     ));
     let serif = fonts(&[SERIF]);
     let (lines, _) = records_for(&document, &serif, PDF);
-    let (plain, symbols) = (&lines[0], &lines[1]);
-    let face = docrs::layout::Face::parse_file(&font(SERIF)).remove(0);
-    // MS Gothic's line: 1.3 em, its ascender (0.859 em) and 0.15 em above.
-    let (ascent, descent) = (220.0 / 256.0 + 0.15, 1.3 - 220.0 / 256.0 - 0.15);
-    let mixed = face.ascent().max(ascent) + (face.line_height() - face.ascent()).max(descent);
-    let ratio = symbols.height / plain.height;
-    assert!(
-        (ratio - mixed / face.line_height()).abs() < 1e-6,
-        "{} → {}: {ratio}",
-        plain.height,
-        symbols.height
-    );
-    let (_, report, drawn) = pdf(&document, &options(&serif));
-    assert_eq!(codes(&report), [("pdf_glyph_missing", 3)]);
-    assert!(
-        report.warnings[0]
-            .message
-            .contains("U+2714 (Liberation Serif, drawn in the built-in symbol font)"),
-        "{}",
-        report.warnings[0].message
-    );
+    // Segoe UI Symbol's and the emoji font's lines are taller.
+    assert!(lines[1].height > lines[0].height + 1.0);
+    let mut strict = options(&serif);
+    strict.strict = true;
+    let (_, report, drawn) = pdf(&document, &strict);
+    assert_eq!(codes(&report), []);
     let at = |text: &str| drawn.iter().position(|g| g.text == text).unwrap();
-    for symbol in ["\u{2714}", "\u{2605}", "\u{25B6}"] {
-        assert!(built_in(&drawn[at(symbol)].font), "{symbol}");
-    }
-    let size = 11.0;
     let advance = |symbol| drawn[at(symbol) + 1].x - drawn[at(symbol)].x;
-    assert!((advance("\u{2714}") - size).abs() < 1e-3);
-    assert!((advance("\u{25B6}") - size / 2.0).abs() < 1e-3);
+    // Word for Mac's faces: the emoji font, Segoe UI Symbol, Cambria Math.
+    let size = 11.0;
+    for (symbol, ems, face) in [
+        ("\u{2714}", 1.0, "Apple Color Emoji"),
+        ("\u{2605}", 1706.0 / 2048.0, "Segoe UI Symbol"),
+        ("\u{21D2}", 1773.0 / 2048.0, "Cambria Math"),
+    ] {
+        assert!(built_in(&drawn[at(symbol)].font), "{symbol}");
+        assert!((advance(symbol) - ems * size).abs() < 1e-3, "{symbol}");
+        assert!(sources(&report).contains(&(
+            "Liberation Serif".into(),
+            Some(face.into()),
+            "symbols"
+        )));
+    }
 }
 
 #[test]
-fn contents_numbers_measure_a_symbol_the_bundled_family_lacks_in_ms_gothic() {
+fn contents_numbers_measure_a_symbol_the_bundled_family_lacks_in_words_cascade() {
     let document = html(&format!(
         "{}{}",
         para("Cambria", "Plain line"),
-        para("Cambria", "Key \u{25CF} risk")
+        para("Cambria", "Key \u{25CF} risk \u{25AA} low")
     ));
     let (lines, _) = records_for(&document, &FontSet::default(), WORD);
+    // The emoji font's line is taller.
     assert!(lines[1].height > lines[0].height);
     let (text, origins) = &breaks(&document, &FontSet::default(), WORD)[1];
-    let at = text.chars().position(|ch| ch == '\u{25CF}').unwrap();
-    assert!((origins[at + 1] - origins[at] - 11.0).abs() < 1e-3);
+    let advance = |symbol| {
+        let at = text.chars().position(|ch| ch == symbol).unwrap();
+        origins[at + 1] - origins[at]
+    };
+    // Times New Roman's ●, the emoji font's ▪ (Word for Mac).
+    assert!((advance('\u{25CF}') - 1237.0 / 2048.0 * 11.0).abs() < 1e-3);
+    assert!((advance('\u{25AA}') - 11.0).abs() < 1e-3);
 }
 
 #[test]
-fn a_supplied_ms_gothic_draws_the_common_symbols_a_face_lacks() {
-    let document = html(&para("Liberation Serif", "Checked \u{2713} line"));
-    let gothic = set(
-        vec![font(SERIF), renamed(font(SOURCE_SANS), "MS Gothic")],
+fn a_supplied_face_of_words_cascade_draws_the_common_symbols_a_face_lacks() {
+    let document = html(&para("Liberation Serif", "So \u{21D2} line"));
+    let symbols = set(
+        vec![font(SERIF), renamed(font(SOURCE_SANS), "Cambria Math")],
         |_| {},
     );
-    let (_, report, drawn) = pdf(&document, &options(&gothic));
-    assert!(
-        report.warnings[0]
-            .message
-            .contains("U+2713 (Liberation Serif, drawn in MS Gothic)"),
-        "{}",
-        report.warnings[0].message
-    );
-    let check = drawn.iter().find(|g| g.text == "\u{2713}").unwrap();
-    assert!(!built_in(&check.font));
+    let mut strict = options(&symbols);
+    strict.strict = true;
+    let (_, report, drawn) = pdf(&document, &strict);
+    assert_eq!(codes(&report), []);
+    let implies = drawn.iter().find(|g| g.text == "\u{21D2}").unwrap();
+    assert!(!built_in(&implies.font));
     assert!(sources(&report).contains(&(
         "Liberation Serif".into(),
-        Some("MS Gothic".into()),
-        "glyph_fallback"
+        Some("Cambria Math".into()),
+        "symbols"
     )));
 }
 
