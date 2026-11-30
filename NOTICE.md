@@ -56,3 +56,7 @@ belong to their owners.
 ## Fonts
 
 `tests/fixtures/fonts/` holds openly licensed fonts the PDF fixtures use, each with its licence; `tests/fixtures/fonts/PROVENANCE.md` gives their sources and hashes.
+
+## Font dependencies
+
+Layout links `skrifa`, and through it `read-fonts` and `font-types` (Google's fontations), to measure variable fonts. The experimental `pdf` feature also links `subsetter` (Laurenz Mädje, Laurenz Stampfl), and through it `write-fonts` and `kurbo`. Each is under the MIT or Apache-2.0 licence, at the user's choice.

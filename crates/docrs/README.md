@@ -6,6 +6,7 @@ Edit Word (`.docx`) documents without disturbing what you didn't touch, and turn
 [dependencies]
 docrs = "1"                                       # editing
 docrs = { version = "1", features = ["markdown"] } # + Markdown/HTML to Word
+docrs = { version = "1", features = ["pdf"] }      # + PDF export (beta, experimental)
 ```
 
 ## Editing
@@ -55,6 +56,10 @@ println!("{} warnings", report.warnings.len());
 **Untrusted input:** by default nothing is read from disk; pictures come from `MarkdownOptions::images` and `data:` URIs. Set `resource_dir` to read local images, which must then stay inside that directory (no absolute, UNC or `file:` paths, no `..` or symbolic link out of it). Pictures over the document's `Limits::max_part_bytes` and damaged pictures are left out with a warning, and links keep their target only for `http`, `https`, `mailto`, `tel`, `#fragment` and relative references. Warnings quote the source, never a resolved path.
 
 **Table of contents:** it is written out with page numbers computed by estimating Word for Mac's layout from bundled font metrics, so the document opens without an update prompt. Against Word's own update, 95.8% of 1,344 entries on 84 test documents match exactly, and none is more than one page off.
+
+## PDF export (`pdf` feature, beta, experimental)
+
+`docrs::pdf::render(&document, &options)` draws a document as PDF with its own engine, in font files you supply (`layout::FontSet`), placing lines where the contents page numbers' layout does. What a PDF would leave out or change is a warning with a stable code, and `PdfOptions::strict` refuses any. The API and output are exempt from semantic versioning until the beta ends. How close it comes to Word for Mac, what `strict` refuses and what is deferred: [docs/compatibility.md](https://github.com/endigo/docrs/blob/main/docs/compatibility.md#pdf-export-against-word-for-mac).
 
 ## License
 

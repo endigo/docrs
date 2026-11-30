@@ -10,8 +10,9 @@
 //! * [`ErrorKind::InvalidArgument`] — the caller passed something unusable
 //!   (upstream raises `TypeError`/`ValueError`). Also leaves state unchanged.
 //! * [`ErrorKind::ResourceLimit`] — an explicit [`crate::Limits`] budget was
-//!   exceeded. This is a *policy* outcome, never evidence that the input is
-//!   malformed; [`LimitExceeded`] names the budget.
+//!   exceeded, and [`LimitExceeded`] names the budget; or (reason
+//!   `out_of_memory`, without [`LimitExceeded`]) the memory an input needs
+//!   could not be reserved. Never evidence that the input is malformed.
 //! * [`ErrorKind::Io`] — the filesystem failed. A failed save never replaces
 //!   an existing destination, but it does not undo an earlier successful edit.
 //! * [`ErrorKind::Internal`] — an invariant inside this crate failed (a bug).
@@ -103,12 +104,47 @@ pub struct LimitExceeded {
     pub observed: u64,
 }
 
+/// Structured detail of an error, for callers that act on what caused it.
+/// Holds codes and counts, and the font families a document names when
+/// their programs are missing; nothing else from the input.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct ErrorDetails {
+    /// The warnings behind the error, one entry per code.
+    pub warnings: Vec<WarningCount>,
+    /// Each family and style a PDF needs a font program for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing_fonts: Vec<MissingFont>,
+}
+
+/// A family and style with no font program to draw it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct MissingFont {
+    pub family: String,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+/// How often a warning code occurred.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct WarningCount {
+    /// Stable warning code.
+    pub code: &'static str,
+    /// Occurrences.
+    pub count: usize,
+    /// The code's fixed description.
+    pub description: &'static str,
+}
+
 /// The single error type of this crate.
 pub struct Error {
     kind: ErrorKind,
     reason: &'static str,
     message: String,
     limit: Option<LimitExceeded>,
+    details: Option<Box<ErrorDetails>>,
     source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
 }
 
@@ -120,6 +156,7 @@ impl Error {
             reason,
             message: message.into(),
             limit: None,
+            details: None,
             source: None,
         }
     }
@@ -146,6 +183,7 @@ impl Error {
             reason,
             message: message.into(),
             limit: None,
+            details: None,
             source: None,
         }
     }
@@ -165,6 +203,7 @@ impl Error {
                 allowed,
                 observed,
             }),
+            details: None,
             source: None,
         }
     }
@@ -183,6 +222,64 @@ impl Error {
                 allowed,
                 observed,
             }),
+            details: None,
+            source: None,
+        }
+    }
+
+    /// `max_xml_nodes` passed by the table grid slots layout builds, not
+    /// by the nodes of a part.
+    pub(crate) fn grid_slots(allowed: u64, observed: u64) -> Self {
+        let message = format!(
+            "resource budget max_xml_nodes exceeded by table grid slots (rows times grid \
+             columns and one, over all tables): allowed {allowed}, observed at least \
+             {observed}; this is a configured policy limit, not evidence the input is malformed"
+        );
+        Error {
+            message,
+            ..Error::limit("max_xml_nodes", allowed, observed)
+        }
+    }
+
+    /// `max_xml_nodes` passed by the table cells a conversion would build
+    /// beyond those its source wrote.
+    #[cfg(feature = "markdown")]
+    pub(crate) fn unwritten_cells(allowed: u64, observed: u64) -> Self {
+        let message = format!(
+            "resource budget max_xml_nodes exceeded by table cells the source did not write \
+             (short rows padded to the table's columns, and columns or rows a span covers), \
+             at four nodes each: allowed {allowed}, observed at least {observed}; this is a \
+             configured policy limit, not evidence the input is malformed"
+        );
+        Error {
+            message,
+            ..Error::limit("max_xml_nodes", allowed, observed)
+        }
+    }
+
+    /// Memory for `what` could not be reserved: the input needs more than
+    /// this process has, which no budget names (no [`LimitExceeded`]).
+    #[cfg(feature = "pdf")]
+    pub(crate) fn out_of_memory(what: impl fmt::Display) -> Self {
+        Error {
+            kind: ErrorKind::ResourceLimit,
+            reason: "out_of_memory",
+            message: format!("could not reserve memory for {what}"),
+            limit: None,
+            details: None,
+            source: None,
+        }
+    }
+
+    /// The same error without its `source`, for an outcome given again.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn repeated(&self) -> Self {
+        Error {
+            kind: self.kind,
+            reason: self.reason,
+            message: self.message.clone(),
+            limit: self.limit.clone(),
+            details: self.details.clone(),
             source: None,
         }
     }
@@ -194,6 +291,7 @@ impl Error {
             reason,
             message: message.into(),
             limit: None,
+            details: None,
             source: Some(Box::new(source)),
         }
     }
@@ -205,6 +303,7 @@ impl Error {
             reason,
             message: message.into(),
             limit: None,
+            details: None,
             source: None,
         }
     }
@@ -249,16 +348,35 @@ impl Error {
     }
 
     /// A message with nothing taken from the input (no text, names, paths
-    /// or values): the codes, and a budget's numbers. For logs that must not
-    /// hold client data.
+    /// or values): the codes, a budget's numbers and the details' fixed
+    /// descriptions. For logs that must not hold client data.
     pub fn redacted_message(&self) -> String {
-        match &self.limit {
+        let mut message = match &self.limit {
             Some(limit) => format!(
                 "resource budget {} exceeded: allowed {}, observed at least {}",
                 limit.limit, limit.allowed, limit.observed
             ),
             None => format!("{} ({})", self.code(), self.reason),
+        };
+        for warning in self.details.iter().flat_map(|d| &d.warnings) {
+            message.push_str(&format!(
+                "; {} x{}: {}",
+                warning.code, warning.count, warning.description
+            ));
         }
+        message
+    }
+
+    /// Attach structured details.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn with_details(mut self, details: ErrorDetails) -> Self {
+        self.details = Some(Box::new(details));
+        self
+    }
+
+    /// Structured details, when the error carries them.
+    pub fn details(&self) -> Option<&ErrorDetails> {
+        self.details.as_deref()
     }
 
     /// Budget details for [`ErrorKind::ResourceLimit`].
@@ -272,9 +390,10 @@ impl Error {
         self
     }
 
-    /// JSON diagnostic (`schema_version: 1`).
+    /// JSON diagnostic (`schema_version: 1`); `error.details` only when the
+    /// error carries details.
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut json = serde_json::json!({
             "schema_version": 1,
             "error": {
                 "code": self.code(),
@@ -283,7 +402,11 @@ impl Error {
                 "refusal": self.is_refusal(),
                 "limit": self.limit,
             }
-        })
+        });
+        if let Some(details) = &self.details {
+            json["error"]["details"] = serde_json::json!(details);
+        }
+        json
     }
 }
 

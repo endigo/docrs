@@ -27,6 +27,7 @@ pub(crate) struct Ref(u32);
 /// A direct PDF object.
 #[derive(Debug, Clone)]
 pub(crate) enum Object {
+    Null,
     Bool(bool),
     Int(i64),
     Real(f64),
@@ -59,6 +60,10 @@ impl Dict {
             Some((_, slot)) => *slot = value,
             None => self.0.push((key.to_string(), value)),
         }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// Adds a key the writer owns, refusing one the caller already set.
@@ -205,7 +210,6 @@ impl Writer {
     /// Writes `data` as it is. `Some(filter)` names its encoding; with `None`,
     /// a `/Filter` already in `dict` is kept, which is how to write a filter
     /// array.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn stream_raw(
         &mut self,
         at: Ref,
@@ -371,6 +375,7 @@ impl Write for Bounded {
 
 fn write_object(out: &mut Vec<u8>, object: &Object) -> Result<()> {
     match object {
+        Object::Null => out.extend_from_slice(b"null"),
         Object::Bool(value) => emit(out, format_args!("{value}")),
         Object::Int(value) => emit(out, format_args!("{value}")),
         Object::Real(value) => write_number(out, *value)?,
@@ -585,8 +590,12 @@ mod tests {
             (-3_i32).into(),
             u32::MAX.into(),
             count(7).unwrap(),
+            Object::Null,
         ]);
-        assert_eq!(serialized(array).unwrap(), "[true false -3 4294967295 7]");
+        assert_eq!(
+            serialized(array).unwrap(),
+            "[true false -3 4294967295 7 null]"
+        );
     }
 
     #[test]

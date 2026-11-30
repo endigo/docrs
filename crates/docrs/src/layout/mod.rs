@@ -6,15 +6,27 @@
 //! labels and line spacing), paragraph spacing with contextual spacing,
 //! page breaks, keep-with-next, keep-lines, widow/orphan control, tables
 //! (rows as tall as their tallest cell, split between lines, repeated
-//! header rows), inline pictures, and the header and footer heights that
-//! push the body down. Floating objects, footnotes, columns and multiple
-//! sections with different page setups are not modelled.
+//! header rows), inline pictures, each page's header and footer (first,
+//! even or default), which push the body down when taller than the margin,
+//! footnotes at the foot of their page, endnotes after the last block,
+//! and sections with their own page setup, start (next, even or odd page,
+//! continuous) and page numbering. Page numbers, page counts, page
+//! references and document properties are computed; other fields show
+//! their stored result. Floating objects and columns are not
+//! modelled.
 
-mod flow;
+mod fields;
+pub(crate) mod flow;
 pub mod fonts;
-mod model;
+mod furniture;
+pub(crate) mod model;
+#[cfg(test)]
+mod note_tests;
+pub(crate) mod strokes;
+pub(crate) mod variation;
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub use flow::Placed;
 #[cfg(test)]
@@ -27,7 +39,13 @@ pub(crate) use flow::TEST_LAYOUT_WORK;
 pub fn set_test_layout_work(budget: Option<u64>) {
     flow::TEST_LAYOUT_WORK.set(budget);
 }
-pub use fonts::{Face, FontBook};
+pub use fonts::{
+    Face, FontBook, FontFile, FontInfo, FontKind, FontSet, FontSetBuilder, LayoutTarget,
+};
+#[doc(hidden)]
+pub use model::{
+    Appearance, Border, BorderStyle, Caps, Colour, Link, Rgb, Strike, Underline, UnderlineStyle,
+};
 
 use fonts::{FontError, Parsed};
 
@@ -37,7 +55,20 @@ use crate::protection::{OperationClass, refuse_if_protected};
 use crate::txn::Txn;
 use crate::wml::{R, W, set_leading_text, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
-use crate::{Document, Result};
+use crate::{Document, Error, Result};
+pub(crate) use fields::LayoutWarning;
+use fields::{Context, Values};
+#[cfg(feature = "pdf")]
+pub(crate) use fields::{
+    FIELD_CACHED, FIELD_FORMAT_APPROXIMATED, FIELD_SWITCH_IGNORED, NumberFormat,
+    PAGE_NUMBER_PAST_FORMAT, PAGE_ZERO_REFERENCE, PROPERTY as PROPERTY_FIELD, Properties,
+    Shown as FieldShown, UNMEASURED_PROPERTY, Unmeasured, lock_holds as field_lock_holds,
+    locked as field_locked, properties as field_properties, saved_in_body as field_saved_in_body,
+    shown as field_shown,
+};
+use furniture::Pages;
+#[cfg(feature = "pdf")]
+pub(crate) use furniture::STORY_OVERFLOW;
 use model::StoryId;
 
 /// The estimated layout of a document's body.
@@ -56,6 +87,7 @@ pub struct Layout {
     /// Families measured from fonts embedded in the document.
     pub embedded_fonts: Vec<String>,
     bookmarks: HashMap<String, u32>,
+    numbers: Vec<fields::Number>,
 }
 
 impl Layout {
@@ -65,9 +97,18 @@ impl Layout {
         self.bookmarks.get(name).copied()
     }
 
-    /// The page number shown on physical page `page`.
+    /// The first page's number counted on to physical page `page`, past
+    /// any later section's restart; [`Layout::page_label`] gives the shown one.
     pub fn page_number(&self, page: u32) -> i64 {
         self.first_page_number + i64::from(page) - 1
+    }
+
+    /// The page number physical page `page` (from 1) shows, with its
+    /// section's restarts and written in its section's format (`iii`, `1`).
+    pub fn page_label(&self, page: u32) -> Option<String> {
+        let index = usize::try_from(page.checked_sub(1)?).ok()?;
+        let number = self.numbers.get(index)?;
+        Some(number.write(fields::NumberFormat::Section))
     }
 }
 
@@ -111,16 +152,15 @@ fn embedded_fonts(txn: &Txn<'_>, main: &str) -> Result<(Vec<Face>, Vec<String>)>
                 None => None,
             };
             let face = parsed.entry((part.as_str(), key)).or_insert_with(|| {
-                let unreadable = Err(FontError::Malformed("embedded font part"));
                 let Some(bytes) = txn.binary(part) else {
-                    return unreadable;
+                    return Err(FontError::Malformed("embedded font part"));
                 };
                 let Some(key) = key else {
-                    return Face::parse_within(&bytes, name, bold, italic, &mut budget);
+                    return Face::parse_embedded(&bytes, part, None, name, &mut budget);
                 };
                 let copy = copies.entry(part).or_insert_with(|| bytes.to_vec());
                 fonts::xor_font_key(copy, &key);
-                let face = Face::parse_within(copy, name, bold, italic, &mut budget);
+                let face = Face::parse_embedded(copy, part, Some(key), name, &mut budget);
                 fonts::xor_font_key(copy, &key);
                 face
             });
@@ -134,50 +174,340 @@ fn embedded_fonts(txn: &Txn<'_>, main: &str) -> Result<(Vec<Face>, Vec<String>)>
     Ok((out, unread))
 }
 
-fn model_of(
+pub(crate) fn model_of(
     txn: &Txn<'_>,
     main: &str,
-    extra: Vec<Face>,
+    fonts: &FontSet,
+    target: LayoutTarget,
 ) -> Result<(model::Model, FontBook, Vec<String>, Vec<String>)> {
     let (embedded, unread) = embedded_fonts(txn, main)?;
     let mut embedded_names: Vec<String> = embedded.iter().map(|f| f.family.clone()).collect();
     embedded_names.dedup();
-    let mut own = embedded;
-    own.extend(extra);
-    let mut book = FontBook::new(own);
+    let mut book = FontBook::with_fonts(embedded, fonts).with_target(target);
     let model = model::build(txn, main, &mut book)?;
     Ok((model, book, embedded_names, unread))
 }
 
-/// Estimate the layout of `main`'s body. `fonts` are extra font files the
-/// caller has (measured locally, never shipped); the document's embedded
-/// fonts take precedence over them and over the bundled table.
+/// Estimate the layout of `main`'s body, measuring `extra` faces in the
+/// styles the document embeds no font for. See [`layout_with`].
 pub fn layout(txn: &Txn<'_>, main: &str, extra: Vec<Face>) -> Result<Layout> {
-    let (model, book, embedded_names, unread) = model_of(txn, main, extra)?;
-    let mut by_node: HashMap<(StoryId, NodeId), Vec<String>> = HashMap::new();
+    layout_with(txn, main, &FontSet::from_faces(extra))
+}
+
+/// Estimate the layout of `main`'s body. Each family and style is measured
+/// from the document's embedded fonts, else `fonts`, else the bundled
+/// table, else a substitute of its kind (reported in `missing_fonts`).
+/// Headers and footers show their page's number; other page fields show
+/// their stored result.
+pub fn layout_with(txn: &Txn<'_>, main: &str, fonts: &FontSet) -> Result<Layout> {
+    let (mut model, book, embedded_names, unread) = model_of(txn, main, fonts, LayoutTarget::Word)?;
+    let values = Values::default();
+    show_body(&mut model, &values);
+    let (pages, record) = paginate_merges(&mut model, &values)?;
+    Ok(Layout {
+        bookmarks: bookmark_pages(&model, &record),
+        placed: record.placed,
+        pages: pages.count,
+        first_page_number: first_page_number(&model),
+        missing_fonts: missing_fonts(&book.missing, unread),
+        embedded_fonts: embedded_names,
+        numbers: pages.numbers,
+    })
+}
+
+fn first_page_number(model: &model::Model) -> i64 {
+    model
+        .sections
+        .first()
+        .and_then(|s| s.page_start)
+        .unwrap_or(1)
+}
+
+/// The body's document property fields that show their values, as headers,
+/// footers and notes have them from the build; page fields keep their saved
+/// results.
+#[cfg(feature = "pdf")]
+pub(crate) fn show_body_properties(model: &mut model::Model) {
+    show_body(model, &Values::default());
+}
+
+fn show_body(model: &mut model::Model, values: &Values) -> fields::Doubts {
+    let context = Context { values, page: None };
+    fields::show(&mut model.blocks, &context)
+}
+
+/// The physical page of each body bookmark: that of the line it starts in.
+fn bookmark_pages(model: &model::Model, record: &PassRecord) -> HashMap<String, u32> {
+    let mut by_node: HashMap<(StoryId, NodeId), Vec<model::Bookmark>> = HashMap::new();
     collect_bookmarks(&model.blocks, &mut by_node);
-    let mut placed = Vec::new();
-    let pages = flow::paginate(&model, &mut placed)?;
     let mut bookmarks = HashMap::new();
-    for entry in &placed {
-        if let Some(names) = entry.node.and_then(|n| by_node.get(&(StoryId::Body, n))) {
-            for name in names {
-                bookmarks.entry(name.clone()).or_insert(entry.page);
+    for entry in &record.placed {
+        let Some(node) = entry.node else {
+            continue;
+        };
+        let Some(names) = by_node.get(&(StoryId::Body, node)) else {
+            continue;
+        };
+        let lines = record.lines.get(&node).map_or(&[][..], Vec::as_slice);
+        for bookmark in names {
+            let page = fields::line_at(lines, bookmark.piece).unwrap_or(entry.page);
+            bookmarks.entry(bookmark.name.clone()).or_insert(page);
+        }
+    }
+    bookmarks
+}
+
+/// Layout passes before [`settle`] refuses.
+const MAX_PASSES: usize = 8;
+
+/// Field values that change the layout that gives them.
+pub(crate) const NOT_CONVERGED: &str = "pdf_layout_not_converged";
+
+/// A layout whose computed fields show the values it gives them.
+pub(crate) struct Settled {
+    model: model::Model,
+    values: Values,
+    pub layout: Layout,
+    /// The layouts it took, for tests of convergence.
+    #[cfg(test)]
+    pub passes: usize,
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF report gives them")
+    )]
+    pub warnings: Vec<LayoutWarning>,
+}
+
+impl Settled {
+    /// The settled layout again, into `sink`.
+    pub(crate) fn paginate<S: flow::Sink>(&self, sink: &mut S) -> Result<()> {
+        flow::paginate(&self.model, &self.values, sink).map(|_| ())
+    }
+
+    /// The model laid out: body fields show their settled values.
+    #[allow(dead_code, reason = "the PDF painter reads it")]
+    pub(crate) fn model(&self) -> &model::Model {
+        &self.model
+    }
+
+    /// The part of a header or footer; `None` for the body.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn story_part(&self, story: StoryId) -> Option<&str> {
+        self.model
+            .stories
+            .iter()
+            .find(|s| s.id == story)
+            .map(|s| s.part.as_str())
+    }
+}
+
+/// Lay `main` out until every page number, page count and page reference,
+/// in the body and in each page's header and footer, shows what the layout
+/// it is shown in gives it, and every page breaks where the pass before
+/// broke it. Refuses with `pdf_layout_not_converged` when the values
+/// repeat an earlier pass's or after 8 passes. Also gives the fonts it
+/// measured with.
+pub(crate) fn settle(
+    txn: &Txn<'_>,
+    main: &str,
+    fonts: &FontSet,
+    target: LayoutTarget,
+) -> Result<(Settled, FontBook)> {
+    let (mut model, book, embedded_names, unread) = model_of(txn, main, fonts, target)?;
+    let feeds_back = fields::feeds_back(&model);
+    let page_fields = fields::page_field_nodes(&model.blocks);
+    let mut values = Values::default();
+    let mut seen: Vec<u64> = Vec::new();
+    for passes in 1..=MAX_PASSES {
+        let doubts = show_body(&mut model, &values);
+        let (pages, record) = paginate_merges(&mut model, &values)?;
+        let bookmarks = bookmark_pages(&model, &record);
+        let next = Values::of(
+            &pages,
+            &bookmarks,
+            &record.placed,
+            &record.lines,
+            &page_fields,
+        );
+        let signature = signature(&next, record.breaks.finish());
+        if !feeds_back || seen.last() == Some(&signature) {
+            let mut warnings = pages.warnings;
+            warnings.extend(doubts.warnings(StoryId::Body, None));
+            let stories = model.stories.iter().filter(|s| model.shows(s.id));
+            let stories = stories.map(|s| (s.id, s.blocks.as_slice()));
+            let body = std::iter::once((StoryId::Body, model.blocks.as_slice()));
+            warnings.extend(fields::unplaced_references(body.chain(stories), &values));
+            let layout = Layout {
+                bookmarks,
+                placed: record.placed,
+                pages: pages.count,
+                first_page_number: first_page_number(&model),
+                missing_fonts: missing_fonts(&book.missing, unread),
+                embedded_fonts: embedded_names,
+                numbers: pages.numbers,
+            };
+            let settled = Settled {
+                model,
+                values,
+                layout,
+                #[cfg(test)]
+                passes,
+                warnings,
+            };
+            return Ok((settled, book));
+        }
+        if seen.contains(&signature) {
+            return Err(Error::unsupported(
+                NOT_CONVERGED,
+                format!("page numbers repeat an earlier layout's after {passes} passes"),
+            ));
+        }
+        seen.push(signature);
+        values = next;
+    }
+    Err(Error::unsupported(
+        NOT_CONVERGED,
+        format!("page numbers still change after {MAX_PASSES} passes"),
+    ))
+}
+
+/// A layout feature the PDF does not show as Word does.
+pub(crate) const FEATURE_IGNORED: &str = "pdf_layout_feature_ignored";
+
+/// A decoration the PDF draws only approximately.
+pub(crate) const DECORATION_APPROXIMATED: &str = "pdf_decoration_approximated";
+
+/// [`flow::paginate`], and again when a page break falls inside an aligned
+/// merged box, to draw its content as Word does. Alignment moves no row or
+/// page break, so the second layout breaks where the first did.
+fn paginate_merges(model: &mut model::Model, values: &Values) -> Result<(Pages, PassRecord)> {
+    let paginate = |model: &model::Model| -> Result<(Pages, PassRecord)> {
+        let mut record = PassRecord::default();
+        let pages = flow::paginate(model, values, &mut record)?;
+        Ok((pages, record))
+    };
+    // An earlier pass's breaks may have differed.
+    for (story, blocks) in flowed_stories(model) {
+        place_merges(story, blocks, &HashMap::new(), &mut Vec::new());
+    }
+    let (pages, record) = paginate(model)?;
+    if pages.merges.is_empty() {
+        return Ok((pages, record));
+    }
+    let mut warnings = Vec::new();
+    for (story, blocks) in flowed_stories(model) {
+        place_merges(story, blocks, &pages.merges, &mut warnings);
+    }
+    let (mut pages, record) = paginate(model)?;
+    pages.warnings.append(&mut warnings);
+    Ok((pages, record))
+}
+
+/// The blocks whose tables a page break can fall inside: the body's and
+/// the notes'.
+fn flowed_stories(
+    model: &mut model::Model,
+) -> impl Iterator<Item = (StoryId, &mut Vec<model::Block>)> {
+    let notes = &mut model.notes;
+    let notes = [
+        (StoryId::Footnotes, &mut notes.footnotes),
+        (StoryId::Endnotes, &mut notes.endnotes),
+    ];
+    let notes = notes.into_iter().flat_map(|(id, story)| {
+        let separators = [&mut story.separator, &mut story.continuation];
+        let notes = story.notes.iter_mut().map(|note| &mut note.blocks);
+        separators.into_iter().chain(notes).map(move |b| (id, b))
+    });
+    std::iter::once((StoryId::Body, &mut model.blocks)).chain(notes)
+}
+
+/// Say how far down each merge of `blocks` in `crossing` is drawn: in its
+/// first page's part where Word was measured to, the body; else at the top,
+/// with a warning.
+fn place_merges(
+    story: StoryId,
+    blocks: &mut [model::Block],
+    crossing: &HashMap<flow::MergeKey, flow::Placement>,
+    warnings: &mut Vec<LayoutWarning>,
+) {
+    for block in blocks {
+        let model::Block::Table(table) = block else {
+            continue;
+        };
+        let address = std::ptr::from_ref::<model::Table>(table);
+        for (index, row) in table.rows.iter_mut().enumerate() {
+            for cell in &mut row.cells {
+                let placement = crossing.get(&(address, (index, cell.column)));
+                cell.merge_shift = placement.map(|placement| {
+                    let room = placement.first_page_room();
+                    match room.filter(|_| story == StoryId::Body) {
+                        Some(room) => cell.valign.share() * room,
+                        None => {
+                            warnings.push(LayoutWarning {
+                                code: FEATURE_IGNORED,
+                                subject: "merged cell alignment across pages",
+                                story,
+                                page: Some(placement.page),
+                            });
+                            0.0
+                        }
+                    }
+                });
+                place_merges(story, &mut cell.blocks, crossing, warnings);
             }
         }
     }
-    Ok(Layout {
-        placed,
-        pages,
-        first_page_number: model
-            .sections
-            .first()
-            .and_then(|s| s.page_start)
-            .unwrap_or(1),
-        missing_fonts: missing_fonts(&book.missing, unread),
-        embedded_fonts: embedded_names,
-        bookmarks,
-    })
+}
+
+fn signature(values: &Values, breaks: u64) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    values.pages.hash(&mut hasher);
+    values.section_pages.hash(&mut hasher);
+    let mut paragraphs: Vec<_> = values.paragraphs.iter().collect();
+    paragraphs.sort_by_key(|(node, _)| node.0);
+    paragraphs.hash(&mut hasher);
+    let mut bookmarks: Vec<_> = values.bookmarks.iter().collect();
+    bookmarks.sort_by_key(|(name, _)| *name);
+    bookmarks.hash(&mut hasher);
+    breaks.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Where each body paragraph landed, where every line broke, and the page
+/// of each body line.
+#[derive(Default)]
+struct PassRecord {
+    placed: Vec<Placed>,
+    breaks: DefaultHasher,
+    page: u32,
+    lines: fields::LinePages,
+}
+
+impl flow::Sink for PassRecord {
+    fn page(&mut self, page: &flow::PageStart) -> Result<()> {
+        self.page = page.number;
+        Ok(())
+    }
+
+    fn line(&mut self, _: flow::Point, para: &model::Para, line: &flow::Line) -> Result<()> {
+        (self.page, para.story, para.node, line.pieces.start).hash(&mut self.breaks);
+        if let (StoryId::Body, Some(node)) = (para.story, para.node) {
+            let lines = self.lines.entry(node).or_default();
+            // A table header row drawn again keeps its first page.
+            if lines
+                .last()
+                .is_none_or(|(start, _)| *start < line.pieces.start)
+            {
+                lines.push((line.pieces.start, self.page));
+            }
+        }
+        Ok(())
+    }
+
+    fn placed(&mut self, placed: Placed) -> Result<()> {
+        self.placed.push(placed);
+        Ok(())
+    }
 }
 
 fn missing_fonts(substituted: &[String], unread: Vec<String>) -> Vec<String> {
@@ -191,56 +521,36 @@ fn missing_fonts(substituted: &[String], unread: Vec<String>) -> Vec<String> {
     out
 }
 
-/// A number written can change the contents' length and so later pages.
-const PAGE_NUMBER_PASSES: usize = 3;
-
-/// Returns how many numbers changed and the last layout. With
+/// Settle the layout (contents page numbers included) and write each of
+/// `numbers`' bookmark page numbers as the settled layout shows them, in
+/// their section's format. Returns how many changed and the layout. With
 /// `blank_unplaced`, a bookmark the layout does not place gets no number.
 pub(crate) fn write_page_numbers(
     txn: &mut Txn<'_>,
     main: &str,
     numbers: &[(NodeId, String)],
     blank_unplaced: bool,
+    fonts: &FontSet,
 ) -> Result<(usize, Layout)> {
-    let before: Vec<String> = {
-        let tree = txn.tree(main)?;
-        numbers.iter().map(|(t, _)| tree.text_content(*t)).collect()
-    };
-    let mut pass = 0;
-    let estimate = loop {
-        let estimate = layout(txn, main, Vec::new())?;
-        pass += 1;
-        let updates: Vec<(NodeId, String)> = {
-            let tree = txn.tree(main)?;
-            numbers
-                .iter()
-                .filter_map(|(t, bookmark)| {
-                    let shown = match estimate.bookmark_page(bookmark) {
-                        Some(page) => estimate.page_number(page).to_string(),
-                        None if blank_unplaced => String::new(),
-                        None => return None,
-                    };
-                    (tree.text_content(*t) != shown).then_some((*t, shown))
-                })
-                .collect()
+    let (settled, _) = settle(txn, main, fonts, LayoutTarget::Word)?;
+    let tree = txn.tree_mut(main)?;
+    let mut changed = 0;
+    for (t, bookmark) in numbers {
+        let page = settled.layout.bookmark_page(bookmark);
+        let shown = match page.and_then(|page| settled.layout.page_label(page)) {
+            // Page 0 in letters or roman numerals: a contents number is
+            // left empty, not a space, so a later refresh takes it again.
+            Some(shown) if shown == " " => String::new(),
+            Some(shown) => shown,
+            None if blank_unplaced => String::new(),
+            None => continue,
         };
-        if !updates.is_empty() {
-            let tree = txn.tree_mut(main)?;
-            for (t, shown) in &updates {
-                set_leading_text(tree, *t, shown)?;
-            }
+        if tree.text_content(*t) != shown {
+            set_leading_text(tree, *t, &shown)?;
+            changed += 1;
         }
-        if updates.is_empty() || pass == PAGE_NUMBER_PASSES {
-            break estimate;
-        }
-    };
-    let tree = txn.tree(main)?;
-    let changed = numbers
-        .iter()
-        .zip(&before)
-        .filter(|((t, _), old)| tree.text_content(*t) != **old)
-        .count();
-    Ok((changed, estimate))
+    }
+    Ok((changed, settled.layout))
 }
 
 /// Internal to docrs-wasm.
@@ -254,12 +564,23 @@ pub struct TocRefresh {
 
 /// Internal to docrs-wasm, not covered by semver. With `converted_only`,
 /// only the contents the last Markdown conversion of this document wrote.
-/// Entries in a section numbered other than in decimal or after a restart
-/// keep their numbers.
+/// Entries in a section whose page number format layout does not write, or
+/// with chapter numbers, keep their numbers.
 #[doc(hidden)]
 pub fn refresh_toc_page_numbers(
     document: &mut Document,
     converted_only: bool,
+) -> Result<TocRefresh> {
+    refresh_toc_page_numbers_with(document, converted_only, &FontSet::default())
+}
+
+/// [`refresh_toc_page_numbers`], measuring with `fonts`. Internal to
+/// docrs-wasm, not covered by semver.
+#[doc(hidden)]
+pub fn refresh_toc_page_numbers_with(
+    document: &mut Document,
+    converted_only: bool,
+    fonts: &FontSet,
 ) -> Result<TocRefresh> {
     refuse_if_protected(
         document,
@@ -269,17 +590,17 @@ pub fn refresh_toc_page_numbers(
     let main = document.package().main_part_name().to_string();
     let numbers = {
         let tree = document.package().xml(&main)?;
-        let decimal = decimal_bookmarks(tree);
+        let written = written_bookmarks(tree);
         let converted = document.converted_toc();
         toc_page_refs(tree)
             .into_iter()
             .filter(|(t, bookmark)| {
-                decimal.contains(bookmark) && (!converted_only || converted.contains(t))
+                written.contains(bookmark) && (!converted_only || converted.contains(t))
             })
             .collect::<Vec<_>>()
     };
     let mut txn = Txn::new(document);
-    let (changed, layout) = write_page_numbers(&mut txn, &main, &numbers, false)?;
+    let (changed, layout) = write_page_numbers(&mut txn, &main, &numbers, false, fonts)?;
     if changed > 0 {
         let staged = txn.finish()?;
         document.commit(staged)?;
@@ -287,28 +608,69 @@ pub fn refresh_toc_page_numbers(
     Ok(TocRefresh { changed, layout })
 }
 
-/// Bookmarks in decimal sections with no restart after the first section.
-fn decimal_bookmarks(tree: &XmlTree) -> HashSet<String> {
+/// Whether `error` means contents page numbers are not estimated: the
+/// document passes a bound of layout's, or its page numbers do not settle.
+pub(crate) fn leaves_toc_to_word(error: &Error) -> bool {
+    matches!(
+        error.reason(),
+        "max_layout_work"
+            | "max_property_text"
+            | "max_label_text"
+            | "max_xml_nodes"
+            | NOT_CONVERGED
+    )
+}
+
+/// [`refresh_toc_page_numbers`], except that page numbers which are not
+/// estimated ([`leaves_toc_to_word`]) keep their stored values, Word is
+/// asked to update fields when it opens the document, and `None` is
+/// returned. Internal to docrs-wasm, not covered by semver.
+#[doc(hidden)]
+pub fn refresh_toc_page_numbers_if_settled(
+    document: &mut Document,
+    converted_only: bool,
+) -> Result<Option<TocRefresh>> {
+    refresh_toc_page_numbers_if_settled_with(document, converted_only, &FontSet::default())
+}
+
+/// [`refresh_toc_page_numbers_if_settled`], measuring with `fonts`. Internal
+/// to docrs-wasm, not covered by semver.
+#[doc(hidden)]
+pub fn refresh_toc_page_numbers_if_settled_with(
+    document: &mut Document,
+    converted_only: bool,
+    fonts: &FontSet,
+) -> Result<Option<TocRefresh>> {
+    match refresh_toc_page_numbers_with(document, converted_only, fonts) {
+        Err(error) if leaves_toc_to_word(&error) => {
+            let mut txn = Txn::new(document);
+            crate::fields::set_update_fields_on_open(&mut txn)?;
+            let staged = txn.finish()?;
+            document.commit(staged)?;
+            Ok(None)
+        }
+        result => result.map(Some),
+    }
+}
+
+/// Bookmarks in sections whose page numbers layout writes.
+fn written_bookmarks(tree: &XmlTree) -> HashSet<String> {
     let mut sections = Sections {
         tree,
-        decimal: HashSet::new(),
+        written: HashSet::new(),
         pending: Vec::new(),
-        first: true,
-        restarted: false,
     };
     if let Some(body) = w_child(tree, tree.root(), "body") {
         sections.visit(body);
         sections.close(None);
     }
-    sections.decimal
+    sections.written
 }
 
 struct Sections<'t> {
     tree: &'t XmlTree,
-    decimal: HashSet<String>,
+    written: HashSet<String>,
     pending: Vec<String>,
-    first: bool,
-    restarted: bool,
 }
 
 impl Sections<'_> {
@@ -336,20 +698,14 @@ impl Sections<'_> {
     }
 
     fn close(&mut self, sect_pr: Option<NodeId>) {
-        if self.pending.is_empty() && sect_pr.is_none() {
-            return;
-        }
         let tree = self.tree;
         let numbering = sect_pr.and_then(|s| w_child(tree, s, "pgNumType"));
-        self.restarted |=
-            !self.first && numbering.is_some_and(|n| w_attr(tree, n, "start").is_some());
-        self.first = false;
-        let decimal = numbering.is_none_or(|n| {
-            w_attr(tree, n, "fmt").is_none_or(|fmt| fmt == "decimal")
+        let written = numbering.is_none_or(|n| {
+            fields::NumberFormat::of_section(w_attr(tree, n, "fmt")).is_some()
                 && w_attr(tree, n, "chapStyle").is_none()
         });
-        if decimal && !self.restarted {
-            self.decimal.extend(self.pending.drain(..));
+        if written {
+            self.written.extend(self.pending.drain(..));
         }
         self.pending.clear();
     }
@@ -466,13 +822,25 @@ fn close_field(tree: &XmlTree, open: &mut Vec<OpenField>, out: &mut Vec<(NodeId,
         .iter()
         .any(|outer| !outer.in_code && !outer.deleted && is_command(&outer.instruction, "TOC"));
     let [t] = field.texts.as_slice() else { return };
-    let shows_digits = tree.text_content(*t).chars().all(|c| c.is_ascii_digit());
-    if !in_toc || field.deleted || !shows_digits {
+    if !in_toc || field.deleted || !shows_page_number(&tree.text_content(*t)) {
         return;
     }
     if let Some(bookmark) = page_ref_bookmark(&field.instruction) {
         out.push((*t, bookmark));
     }
+}
+
+/// Whether `text` reads as a page number: digits, roman numerals or one
+/// letter repeated, in one case.
+fn shows_page_number(text: &str) -> bool {
+    let one_case = text.chars().all(|c| c.is_ascii_lowercase())
+        || text.chars().all(|c| c.is_ascii_uppercase());
+    let roman = || {
+        text.chars()
+            .all(|c| "ivxlcdm".contains(c.to_ascii_lowercase()))
+    };
+    let repeated = || text.chars().all(|c| text.starts_with(c));
+    text.chars().all(|c| c.is_ascii_digit()) || one_case && (roman() || repeated())
 }
 
 /// A PAGEREF begins and ends in one paragraph: one still open when an end
@@ -518,6 +886,9 @@ fn page_ref_bookmark(instruction: &str) -> Option<String> {
 pub struct LineRecord {
     /// Physical page, from 1.
     pub page: u32,
+    /// The page's size in points.
+    pub page_width: f64,
+    pub page_height: f64,
     pub story: String,
     /// Points from the page's top-left corner, as are `baseline` and `tabs`.
     pub x: f64,
@@ -536,53 +907,206 @@ pub struct LineRecord {
     /// `w:jc`'s value: `left`, `center`, `right`, `both`, `distribute`…
     pub align: &'static str,
     pub text: String,
+    /// The line's text by look.
+    pub runs: Vec<RunRecord>,
+    /// A list label, on its paragraph's first line.
+    pub label: Option<RunRecord>,
+    /// Each tab's leader, in the order of `tabs`; `None` without one.
+    pub leaders: Vec<Option<RunRecord>>,
 }
 
-/// Every line of `main`'s body. Experimental.
+/// Text of a line in one look. Experimental.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct RunRecord {
+    pub text: String,
+    /// Index into the looks `line_records` gives first.
+    pub look: u32,
+    /// Where each character of `text` starts, points from the page's left.
+    pub origins: Vec<f64>,
+}
+
+/// The part of a table row on one page (`docrs layout --lines`).
+/// Experimental.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct RowRecord {
+    /// Physical page, from 1.
+    pub page: u32,
+    /// The page's size in points.
+    pub page_width: f64,
+    pub page_height: f64,
+    pub story: String,
+    /// The row's index in its table.
+    pub row: usize,
+    /// Points from the page's top-left corner.
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// The row starts on this page, and ends on it.
+    pub first: bool,
+    pub last: bool,
+    /// A header row repeated on a page the table continues on.
+    pub repeat: bool,
+    pub cells: Vec<CellRecord>,
+    /// Its borders after conflicts: above, below and beside its cells.
+    pub edges: Vec<EdgeRecord>,
+}
+
+/// A border line of a [`RowRecord`], centred on its grid line, points from
+/// the page's top-left corner. Experimental.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct EdgeRecord {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub border: Border,
+}
+
+/// A cell of a [`RowRecord`]. Experimental.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct CellRecord {
+    pub x: f64,
+    pub width: f64,
+    /// The cell's content on this page, points from the content's top:
+    /// the lines whose top is in `from..to`.
+    pub from: f64,
+    pub to: f64,
+    /// Drawn behind the cell's part.
+    pub fill: Option<Rgb>,
+}
+
+/// A line or a row part, in the order they are laid out. Experimental.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Record {
+    Line(LineRecord),
+    Row(RowRecord),
+}
+
+/// The looks and links of `main`, then every line of each page: its
+/// header's, its footer's, then its body's, with fields settled.
+/// Experimental.
 #[doc(hidden)]
 pub fn line_records(
     txn: &Txn<'_>,
     main: &str,
     extra: Vec<Face>,
-    each: impl FnMut(LineRecord) -> Result<()>,
+    looks: impl FnOnce(&[Appearance], &[Link]) -> Result<()>,
+    mut each: impl FnMut(LineRecord) -> Result<()>,
 ) -> Result<()> {
-    let (model, ..) = model_of(txn, main, extra)?;
-    flow::paginate(&model, &mut LineDump { page: 0, each })?;
-    Ok(())
+    records_with(
+        txn,
+        main,
+        &FontSet::from_faces(extra),
+        looks,
+        |record| match record {
+            Record::Line(line) => each(line),
+            Record::Row(_) => Ok(()),
+        },
+    )
 }
 
-struct LineDump<F> {
+/// The looks and links of `main`, then every line and row part of its
+/// body, measuring with `fonts`. Experimental.
+#[doc(hidden)]
+pub fn records_with(
+    txn: &Txn<'_>,
+    main: &str,
+    fonts: &FontSet,
+    looks: impl FnOnce(&[Appearance], &[Link]) -> Result<()>,
+    each: impl FnMut(Record) -> Result<()>,
+) -> Result<()> {
+    records_for(txn, main, fonts, LayoutTarget::Word, looks, each)
+}
+
+/// [`records_with`], laid out for `target`. Experimental.
+#[doc(hidden)]
+pub fn records_for(
+    txn: &Txn<'_>,
+    main: &str,
+    fonts: &FontSet,
+    target: LayoutTarget,
+    looks: impl FnOnce(&[Appearance], &[Link]) -> Result<()>,
+    each: impl FnMut(Record) -> Result<()>,
+) -> Result<()> {
+    let (settled, _) = settle(txn, main, fonts, target)?;
+    looks(&settled.model.looks, &settled.model.links)?;
+    settled.paginate(&mut LineDump {
+        model: &settled.model,
+        page: 0,
+        marks: HashMap::new(),
+        paper: (0.0, 0.0),
+        each,
+    })
+}
+
+struct LineDump<'m, F> {
+    model: &'m model::Model,
     page: u32,
+    marks: HashMap<model::NoteId, String>,
+    paper: (f64, f64),
     each: F,
 }
 
-impl<F: FnMut(LineRecord) -> Result<()>> flow::Sink for LineDump<F> {
+fn story_name(story: StoryId) -> String {
+    match story {
+        StoryId::Body => "body".to_string(),
+        StoryId::Header(n) => format!("header{n}"),
+        StoryId::Footer(n) => format!("footer{n}"),
+        StoryId::Footnotes => "footnotes".to_string(),
+        StoryId::Endnotes => "endnotes".to_string(),
+    }
+}
+
+impl<F: FnMut(Record) -> Result<()>> flow::Sink for LineDump<'_, F> {
     fn page(&mut self, page: &flow::PageStart) -> Result<()> {
+        let geometry = &self.model.sections[page.section].page;
         self.page = page.number;
+        self.paper = (geometry.width, geometry.height);
+        Ok(())
+    }
+
+    fn note(&mut self, note: model::NoteId, mark: &str) -> Result<()> {
+        self.marks.insert(note, mark.to_string());
         Ok(())
     }
 
     fn line(&mut self, at: flow::Point, para: &model::Para, line: &flow::Line) -> Result<()> {
-        let pieces = para
-            .pieces
-            .get(line.pieces.start as usize..line.pieces.end as usize)
-            .unwrap_or_default();
-        let text = pieces
+        let (origins, label_origins) = line.origins(para);
+        let runs = by_look(&line.drawn(para), &origins, at.x, &self.marks);
+        let label = para
+            .label
+            .as_ref()
+            .filter(|_| line.label.is_some())
+            .and_then(|label| by_look(&label.pieces, &label_origins, at.x, &self.marks).pop());
+        let mut leaders = line.leaders(para, self.model, at.x).into_iter().peekable();
+        let leaders = line
+            .tabs
             .iter()
-            .filter_map(|piece| match piece {
-                model::Piece::Char { ch, .. } => Some(*ch),
-                model::Piece::Tab { .. } => Some('\t'),
-                _ => None,
+            .map(|tab| {
+                leaders
+                    .next_if(|leader| leader.piece == tab.piece)
+                    .map(|leader| RunRecord {
+                        text: std::iter::repeat_n(leader.ch, leader.origins.len()).collect(),
+                        look: leader.look,
+                        origins: leader.origins,
+                    })
             })
             .collect();
-        let story = match para.story {
-            StoryId::Body => "body".to_string(),
-            StoryId::Header(n) => format!("header{n}"),
-            StoryId::Footer(n) => format!("footer{n}"),
-        };
-        (self.each)(LineRecord {
+        let text = runs.iter().map(|run| run.text.as_str()).collect();
+        (self.each)(Record::Line(LineRecord {
             page: self.page,
-            story,
+            page_width: self.paper.0,
+            page_height: self.paper.1,
+            story: story_name(para.story),
             x: at.x + line.start,
             y: at.y,
             width: line.width,
@@ -598,11 +1122,111 @@ impl<F: FnMut(LineRecord) -> Result<()>> flow::Sink for LineDump<F> {
             last: line.last,
             align: para.align.name(),
             text,
-        })
+            runs,
+            label,
+            leaders,
+        }))
+    }
+
+    fn row(
+        &mut self,
+        origin: flow::Point,
+        table: &model::Table,
+        row: usize,
+        slice: &flow::RowSlice,
+    ) -> Result<()> {
+        let cells = table.rows[row]
+            .cells
+            .iter()
+            .zip(table.cell_lefts(row))
+            .zip(&slice.cells)
+            .map(|((cell, left), content)| CellRecord {
+                x: origin.x + left,
+                width: cell.width,
+                from: content.start,
+                to: content.end,
+                fill: cell.fill,
+            })
+            .collect();
+        let edges = strokes::row_strokes(origin, table, row, slice)
+            .into_iter()
+            .map(|stroke| EdgeRecord {
+                from: (stroke.from.x, stroke.from.y),
+                to: (stroke.to.x, stroke.to.y),
+                border: stroke.border,
+            })
+            .collect();
+        (self.each)(Record::Row(RowRecord {
+            page: self.page,
+            page_width: self.paper.0,
+            page_height: self.paper.1,
+            story: story_name(table.story),
+            row,
+            x: origin.x,
+            y: origin.y,
+            width: table.width(),
+            height: slice.height,
+            first: slice.first,
+            last: slice.last,
+            repeat: slice.repeat,
+            cells,
+            edges,
+        }))
     }
 }
 
-fn collect_bookmarks(blocks: &[model::Block], out: &mut HashMap<(StoryId, NodeId), Vec<String>>) {
+/// `pieces` by look, their characters at `origins` from `left`; a tab is
+/// `\t`.
+/// A note's mark, each character at its x: spread evenly over the mark's
+/// width, which layout measured with the mark's number in document order.
+pub(crate) fn mark_characters(mark: &str, width: f64, x: f64) -> impl Iterator<Item = (char, f64)> {
+    let step = width / mark.chars().count().max(1) as f64;
+    mark.chars()
+        .enumerate()
+        .map(move |(i, ch)| (ch, x + step * i as f64))
+}
+
+/// A line's text by look, each character at its origin.
+fn by_look(
+    pieces: &[model::Piece],
+    origins: &[f64],
+    left: f64,
+    marks: &HashMap<model::NoteId, String>,
+) -> Vec<RunRecord> {
+    let mut runs: Vec<RunRecord> = Vec::new();
+    for (piece, origin) in pieces.iter().zip(origins) {
+        let mut push = |ch: char, look: u32, x: f64| match runs.last_mut() {
+            Some(run) if run.look == look => {
+                run.text.push(ch);
+                run.origins.push(x);
+            }
+            _ => runs.push(RunRecord {
+                text: ch.to_string(),
+                look,
+                origins: vec![x],
+            }),
+        };
+        match piece {
+            model::Piece::Char { ch, look, .. } => push(model::read_as(*ch), *look, left + origin),
+            model::Piece::Tab { look, .. } => push('\t', *look, left + origin),
+            model::Piece::NoteRef {
+                note, width, look, ..
+            } => {
+                let mark = marks.get(note).map_or("", String::as_str);
+                for (ch, x) in mark_characters(mark, *width, left + origin) {
+                    push(ch, *look, x);
+                }
+            }
+            _ => {}
+        }
+    }
+    runs
+}
+
+fn collect_bookmarks(
+    blocks: &[model::Block],
+    out: &mut HashMap<(StoryId, NodeId), Vec<model::Bookmark>>,
+) {
     for block in blocks {
         match block {
             model::Block::Para(para) => {
@@ -622,8 +1246,13 @@ fn collect_bookmarks(blocks: &[model::Block], out: &mut HashMap<(StoryId, NodeId
 }
 
 #[cfg(test)]
+mod section_tests;
+#[cfg(test)]
+mod story_tests;
+
+#[cfg(test)]
 mod tests {
-    use super::model::{Block, Para, StoryId};
+    use super::model::{Block, Bookmark, Para, StoryId};
     use super::*;
 
     #[test]
@@ -635,7 +1264,10 @@ mod tests {
             Block::Para(Para {
                 story,
                 node,
-                bookmarks: vec![name.to_string()],
+                bookmarks: vec![Bookmark {
+                    name: name.to_string(),
+                    piece: 0,
+                }],
                 ..Para::default()
             })
         };
@@ -645,7 +1277,13 @@ mod tests {
         ];
         let mut map = HashMap::new();
         collect_bookmarks(&blocks, &mut map);
-        assert_eq!(map[&(StoryId::Body, NodeId(3))], ["inBody"]);
-        assert_eq!(map[&(StoryId::Header(1), NodeId(3))], ["inHeader"]);
+        let names = |key| {
+            map[&key]
+                .iter()
+                .map(|b: &Bookmark| b.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names((StoryId::Body, NodeId(3))), ["inBody"]);
+        assert_eq!(names((StoryId::Header(1), NodeId(3))), ["inHeader"]);
     }
 }

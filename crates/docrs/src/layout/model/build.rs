@@ -1,16 +1,36 @@
-use super::props::{FontRef, PPr, RPr, length, number, read_ppr, read_rpr};
-use super::table::TableCtx;
-use super::{Block, Builder, Label, LineRule, LineSpacing, Metric, Para, Piece};
-use crate::layout::fonts::FontKind;
+use super::equation::lone_equation;
+use super::formatting::ParaFormat;
+use std::sync::Arc;
+
+use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
+use super::object::{self, Drawing, Placement};
+use super::props::{BODY_TEXT, FontRef, RPr, length, number, read_rpr};
+use super::table::{TableCtx, cell_deleted, row_deleted};
+use super::{
+    Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
+    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN, StoryId,
+    TabStop,
+};
+use crate::fields::fieldcode;
+use crate::layout::fields::{
+    Case, FIELD_CACHED, FieldKind, FieldSpan, LayoutWarning, UNMEASURED_PROPERTY, instruction,
+    lock_holds, locked, saved_in_body,
+};
+use crate::layout::fonts::{
+    Face, FaceSource, FontKind, Resolved, blank_in_symbol_font, unicode_symbol_font,
+};
+use crate::layout::variation::Style;
 use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH, TWIPS_PER_PT};
-use crate::wml::{W, w_attr, w_child};
+use crate::wml::{M, R, W, first_choice_children, w_attr, w_child};
 use crate::xml::{NodeData, NodeId, XmlTree};
 
-const DRAWINGML_WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 const VML: &str = "urn:schemas-microsoft-com:vml";
 
 /// Tables nested deeper are laid out as their paragraphs.
 const MAX_TABLE_DEPTH: usize = 32;
+
+/// A run's size when nothing sets one.
+pub(super) const DEFAULT_SIZE: f64 = 10.0;
 
 /// Word shows nothing of a field, result included, while any enclosing
 /// field is still in its code.
@@ -20,8 +40,149 @@ enum FieldPart {
     Result,
 }
 
+struct Field {
+    part: FieldPart,
+    code: String,
+    /// A HYPERLINK field's target, for its result.
+    link: Option<u32>,
+    live: Option<LiveField>,
+    /// `w:fldLock`.
+    locked: bool,
+    /// [`Unmeasured`](crate::layout::fields::Unmeasured).
+    unmeasured: bool,
+}
+
+/// A field layout computes, open: where its result starts in its
+/// paragraph's pieces and fields.
+struct LiveField {
+    kind: FieldKind,
+    case: Case,
+    piece: u32,
+    span: usize,
+    pen: FieldPen,
+}
+
+impl LiveField {
+    fn new((kind, case): (FieldKind, Case), para: &Para, pen: FieldPen) -> LiveField {
+        LiveField {
+            kind,
+            case,
+            piece: para.pieces.len() as u32,
+            span: para.fields.len(),
+            pen,
+        }
+    }
+
+    /// Close it at the paragraph's last piece, in place of the fields
+    /// nested in its result. One that ends inside an earlier field's result
+    /// (fields closed out of order) keeps its stored result.
+    fn close(self, para: &mut Para) {
+        para.fields.truncate(self.span);
+        if para
+            .fields
+            .last()
+            .is_some_and(|span| span.pieces.end > self.piece)
+        {
+            return;
+        }
+        para.fields.push(FieldSpan {
+            kind: self.kind,
+            case: self.case,
+            pieces: self.piece..para.pieces.len() as u32,
+            pen: self.pen,
+        });
+    }
+}
+
+/// A run's size and drawn baseline shift under `w:vertAlign`, for the family
+/// the document asks for and the face that measures it.
+fn script(size: f64, vert: Option<VertAlign>, family: &str, face: &Face) -> (f64, f64) {
+    let superscript = match vert.unwrap_or_default() {
+        VertAlign::Baseline => return (size, 0.0),
+        VertAlign::Superscript => true,
+        VertAlign::Subscript => false,
+    };
+    let small = half(face.script_size(superscript) * size);
+    let shift = arial_shift(size, superscript, family)
+        .unwrap_or_else(|| os2_shift(size, small, superscript, face));
+    (small, if superscript { shift } else { -shift })
+}
+
+/// Word for Mac 16.115.2's superscript rise and subscript drop in Arial,
+/// every half point from 8 to 26, which no rule from its metrics gives.
+const ARIAL_SHIFTS: [[f64; 2]; 37] = [
+    [3.12, 0.48],
+    [3.12, 0.48],
+    [3.12, 0.96],
+    [3.6, 0.96],
+    [3.6, 0.48],
+    [4.08, 0.48],
+    [4.56, 0.96],
+    [4.56, 0.96],
+    [4.08, 0.96],
+    [5.04, 0.96],
+    [4.56, 0.96],
+    [4.56, 0.96],
+    [5.04, 0.96],
+    [5.04, 0.96],
+    [5.52, 0.96],
+    [5.52, 1.44],
+    [5.52, 1.44],
+    [6.0, 1.44],
+    [6.0, 0.96],
+    [6.0, 0.96],
+    [6.48, 1.44],
+    [6.48, 1.44],
+    [6.48, 1.44],
+    [6.48, 1.44],
+    [6.48, 1.92],
+    [6.96, 1.44],
+    [7.44, 1.44],
+    [7.44, 1.44],
+    [7.92, 1.44],
+    [7.92, 1.92],
+    [7.92, 1.92],
+    [7.92, 1.44],
+    [8.4, 1.44],
+    [8.4, 1.92],
+    [9.12, 1.92],
+    [9.12, 1.92],
+    [8.4, 1.92],
+];
+
+fn arial_shift(size: f64, superscript: bool, family: &str) -> Option<f64> {
+    let step = (size - 8.0) * 2.0;
+    let listed = family.eq_ignore_ascii_case("Arial") && step >= 0.0 && step.fract() == 0.0;
+    let shifts = ARIAL_SHIFTS.get(step as usize).filter(|_| listed)?;
+    Some(shifts[usize::from(!superscript)])
+}
+
+fn os2_shift(size: f64, small: f64, superscript: bool, face: &Face) -> f64 {
+    // Word for Mac moves a script by the OS/2 offset, but no further than
+    // keeps it within the full size's ascent or descent (measured to 0.5 pt).
+    let room = if superscript {
+        half(face.hhea_ascent() * size) - half(face.ascender() * small)
+    } else {
+        half(face.descent() * size) - half(face.descent() * small)
+    };
+    half(face.script_offset(superscript) * size).min(room)
+}
+
+/// Word for Mac rounds script sizes and shifts to the nearest half point
+/// (halves up).
+fn half(points: f64) -> f64 {
+    (points * 2.0).round() / 2.0
+}
+
+/// A run's measurer and its look for the link it is in.
+pub(super) struct Pen {
+    pub(super) measurer: Measurer,
+    pub(super) link: Option<u32>,
+    pub(super) look: u32,
+}
+
 impl Builder<'_> {
-    fn metric(&mut self, height: f64, ascent: f64) -> u32 {
+    pub(super) fn metric(&mut self, height: f64, ascent: f64) -> u32 {
         let key = (height.to_bits(), ascent.to_bits());
         if let Some(index) = self.metric_index.get(&key) {
             return *index;
@@ -30,6 +191,219 @@ impl Builder<'_> {
         self.metrics.push(Metric { height, ascent });
         self.metric_index.insert(key, index);
         index
+    }
+
+    pub(super) fn look(&mut self, rpr: &RPr, measurer: &Measurer, link: Option<u32>) -> u32 {
+        let family = &self.faces[measurer.faces[0] as usize].family;
+        let size = rpr.size.unwrap_or(DEFAULT_SIZE);
+        let (_, shift) = script(size, rpr.vert, family, &measurer.ascii);
+        let on = |toggle: Option<bool>| toggle.unwrap_or(false);
+        let look = Appearance {
+            metric: measurer.metric,
+            ascii: measurer.faces[0],
+            hansi: measurer.faces[1],
+            size: measurer.size,
+            rise: rpr.position.unwrap_or(0.0) + shift,
+            colour: rpr.colour.unwrap_or_default(),
+            bold: on(rpr.bold),
+            italic: on(rpr.italic),
+            underline: rpr.underline.flatten(),
+            strike: if on(rpr.dstrike) {
+                Strike::Double
+            } else if on(rpr.strike) {
+                Strike::Single
+            } else {
+                Strike::None
+            },
+            highlight: rpr.highlight.flatten(),
+            shade: rpr.shd.flatten(),
+            caps: measurer.caps,
+            spacing: measurer.spacing,
+            scale: measurer.scale,
+            link,
+        };
+        let next = self.looks.len() as u32;
+        *self.looks.entry(look).or_insert(next)
+    }
+
+    fn link(&mut self, link: Link) -> u32 {
+        if let Some(index) = self.link_index.get(&link) {
+            return *index;
+        }
+        let index = self.links.len() as u32;
+        self.links.push(link.clone());
+        self.link_index.insert(link, index);
+        index
+    }
+
+    fn unmeasured_field(&self, tree: &XmlTree, node: NodeId) -> bool {
+        self.unmeasured
+            .holds(tree, node, self.story == StoryId::Body)
+    }
+
+    fn lock_keeps_result(&self, code: &str, locked: bool) -> bool {
+        locked && lock_holds(code, self.story.kind())
+    }
+
+    /// Whether a field with a saved result shows it, not its value.
+    fn keeps_result(&mut self, code: &str, locked: bool, unmeasured: bool) -> bool {
+        self.lock_keeps_result(code, locked) || self.saved_property(code, unmeasured) && !unmeasured
+    }
+
+    /// Whether `code` is a property field whose saved result Word for Mac
+    /// keeps in a PDF, warning of one it was not measured on.
+    fn saved_property(&mut self, code: &str, unmeasured: bool) -> bool {
+        let saved =
+            self.fonts.draws_pdf() && saved_in_body(code, self.story.kind(), &self.properties);
+        if saved && unmeasured {
+            self.warn(FIELD_CACHED, UNMEASURED_PROPERTY);
+        }
+        saved
+    }
+
+    fn warn(&mut self, code: &'static str, subject: &'static str) {
+        let warning = LayoutWarning {
+            code,
+            subject,
+            story: self.story,
+            page: None,
+        };
+        if !self.warnings.contains(&warning) {
+            self.warnings.push(warning);
+        }
+    }
+
+    /// A number layout writes otherwise than the document asks, wherever
+    /// it shows.
+    pub(super) fn warn_document(&mut self, subject: &'static str) {
+        let story = std::mem::replace(&mut self.story, StoryId::Body);
+        self.warn(crate::layout::fields::FIELD_FORMAT_APPROXIMATED, subject);
+        self.story = story;
+    }
+
+    /// Reads a field's instruction where its result shows: its warning,
+    /// and its kind when layout computes it.
+    fn field_kind(&mut self, code: &str) -> Option<(FieldKind, Case)> {
+        let read = instruction(code, &self.properties);
+        for (code, subject) in read.warnings {
+            self.warn(code, subject);
+        }
+        let kind = read.kind.filter(|kind| self.shows(kind))?;
+        Some((kind, read.case))
+    }
+
+    /// Counts a table's grid slots, which its borders take memory for,
+    /// before they are resolved; past `max_xml_nodes` they are not and the
+    /// build fails.
+    pub(super) fn charge_grid(&mut self, rows: usize, columns: usize) -> bool {
+        let slots = (rows as u64).saturating_mul(columns as u64 + 1);
+        self.grid_slots = self.grid_slots.saturating_add(slots);
+        self.grid_slots <= self.max_grid_slots
+    }
+
+    /// Counts a property's text before it is copied into the pieces; past
+    /// the bound the field is not read and the build fails.
+    fn shows(&mut self, kind: &FieldKind) -> bool {
+        let FieldKind::Text(value) = kind else {
+            return true;
+        };
+        if self.property_text <= MAX_PROPERTY_TEXT {
+            self.property_text += value.len() as u64;
+        }
+        self.property_text <= MAX_PROPERTY_TEXT
+    }
+
+    /// Counts a list label's characters before its pieces are made; past
+    /// the bound they are not and the build fails.
+    fn charge_label(&mut self, text: &str) -> bool {
+        if self.label_text <= self.max_label_text {
+            self.label_text += text.chars().count() as u64;
+        }
+        self.label_text <= self.max_label_text
+    }
+
+    /// `w:hyperlink`'s target: its relationship's, with its bookmark as the
+    /// fragment, else the bookmark. A relationship to `#name` is the
+    /// bookmark `name`.
+    fn hyperlink_target(&self, tree: &XmlTree, hyperlink: NodeId) -> Option<Link> {
+        let uri = tree
+            .attr(hyperlink, Some(R), "id")
+            .and_then(|id| self.hyperlinks.get(id));
+        let anchor = w_attr(tree, hyperlink, "anchor");
+        match (uri, anchor) {
+            (Some(uri), Some(anchor)) => Some(Link::Uri(format!("{uri}#{anchor}"))),
+            (Some(uri), None) => Some(Link::to(uri)),
+            (None, anchor) => anchor.map(|a| Link::Anchor(a.to_string())),
+        }
+    }
+
+    /// `stops` in order, shared by every paragraph with the same.
+    fn shared_tabs(&mut self, stops: &[TabStop]) -> Arc<[TabStop]> {
+        let mut sorted = stops.to_vec();
+        sorted.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+        if let Some(shared) = self.tabs.get(sorted.as_slice()) {
+            return shared.clone();
+        }
+        let shared: Arc<[TabStop]> = sorted.into();
+        self.tabs.insert(shared.clone());
+        shared
+    }
+
+    /// The pen for a field of `kind`, with the face of the chain that
+    /// draws each character its value can show that the run's face lacks.
+    fn field_pen(
+        &mut self,
+        (kind, case): &(FieldKind, Case),
+        rpr: &RPr,
+        link: Option<u32>,
+    ) -> FieldPen {
+        let measurer = self.measurer(rpr);
+        let look = self.look(rpr, &measurer, link);
+        let pen = Pen {
+            measurer,
+            link,
+            look,
+        };
+        let mut shown: Vec<char> = ('0'..='9')
+            .chain(['-'])
+            .chain('a'..='z')
+            .chain('A'..='Z')
+            .collect();
+        if let FieldKind::Text(text) = kind {
+            shown.extend(case.apply(text.to_string()).chars());
+        }
+        shown.sort_unstable();
+        shown.dedup();
+        let glyphs = shown
+            .into_iter()
+            .filter_map(|ch| {
+                let (measurer, look) = self.glyph_pen(rpr, &pen, ch)?;
+                Some((ch, measurer, look))
+            })
+            .collect();
+        FieldPen {
+            measurer: pen.measurer,
+            look: pen.look,
+            glyphs,
+        }
+    }
+
+    /// The pen for `rpr`, made on first use and given the look for `link`.
+    fn pen<'p>(&mut self, pen: &'p mut Option<Pen>, rpr: &RPr, link: Option<u32>) -> &'p Pen {
+        let stale = pen.as_ref().is_none_or(|p| p.link != link);
+        if stale {
+            let measurer = match pen.take() {
+                Some(old) => old.measurer,
+                None => self.measurer(rpr),
+            };
+            let look = self.look(rpr, &measurer, link);
+            *pen = Some(Pen {
+                measurer,
+                link,
+                look,
+            });
+        }
+        pen.as_ref().expect("made above")
     }
 
     pub(super) fn blocks(
@@ -49,7 +423,9 @@ impl Builder<'_> {
                     self.depth += 1;
                     let table = self.table(tree, child);
                     self.depth -= 1;
-                    out.push(Block::Table(table));
+                    if !table.rows.is_empty() {
+                        out.push(Block::Table(table));
+                    }
                 }
                 "tbl" => self.flattened(tree, child, table, out),
                 "sdt" => {
@@ -58,9 +434,16 @@ impl Builder<'_> {
                     }
                 }
                 "customXml" | "ins" | "moveTo" => self.blocks(tree, child, table, out),
+                "bookmarkStart" | "del" | "moveFrom" => self.loose_bookmarks(tree, child),
                 _ => {}
             }
         }
+    }
+
+    /// Bookmarks outside a paragraph, at `node` or deleted inside it: they
+    /// go to the next paragraph's start.
+    pub(super) fn loose_bookmarks(&mut self, tree: &XmlTree, node: NodeId) {
+        self.loose.extend(bookmark_names(tree, node));
     }
 
     /// A table nested too deep: its paragraphs, and those of the tables in
@@ -79,6 +462,9 @@ impl Builder<'_> {
             }
             match tree.local_name(node).unwrap_or("") {
                 "p" => out.push(Block::Para(self.paragraph(tree, node, table))),
+                "tr" if row_deleted(tree, node) => self.loose_bookmarks(tree, node),
+                "tc" if cell_deleted(tree, node) => self.loose_bookmarks(tree, node),
+                "bookmarkStart" | "del" | "moveFrom" => self.loose_bookmarks(tree, node),
                 "tbl" | "tr" | "tc" | "sdt" | "sdtContent" | "customXml" | "ins" | "moveTo" => {
                     let children: Vec<NodeId> = tree.child_elements(node).collect();
                     stack.extend(children.into_iter().rev());
@@ -88,46 +474,14 @@ impl Builder<'_> {
         }
     }
 
-    /// Effective paragraph and paragraph-mark run properties.
-    fn para_props(&mut self, style: &str, direct: &PPr, table: Option<&TableCtx>) -> (PPr, RPr) {
-        let mut ppr = self.styles.default_ppr.clone();
-        let mut rpr = self.styles.default_rpr.clone();
-        if let Some(table) = table
-            && let Some(id) = &table.style
-        {
-            let chain = self.styles.chain(id);
-            ppr.merge(&chain.0);
-            rpr.layer(&chain.1);
-            if table.first_row
-                && let Some((p, r)) = self.styles.defs.get(id).and_then(|d| d.first_row.as_ref())
-            {
-                ppr.merge(p);
-                rpr.layer(r);
-            }
-        }
-        let chain = self.styles.chain(style);
-        ppr.merge(&chain.0);
-        rpr.layer(&chain.1);
-        // Numbering's indents sit between the style and direct formatting.
-        let num = direct.num.clone().or_else(|| ppr.num.clone());
-        if let Some((id, ilvl)) = num {
-            let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
-            if let Some(level) = self.numbering.level(&id, ilvl) {
-                ppr.merge(&level.ppr);
-            }
-        }
-        ppr.merge(direct);
-        (ppr, rpr)
-    }
-
-    fn font_name(&self, font: &Option<FontRef>) -> String {
+    pub(super) fn font_name(&self, font: &Option<FontRef>) -> String {
         match font {
             Some(FontRef::Name(name)) => name.clone(),
             Some(FontRef::Theme(major)) => {
                 let theme = if *major {
-                    &self.theme.major
+                    &self.fmt.theme.major
                 } else {
-                    &self.theme.minor
+                    &self.fmt.theme.minor
                 };
                 theme.clone().unwrap_or_else(|| "Calibri".to_string())
             }
@@ -135,13 +489,15 @@ impl Builder<'_> {
         }
     }
 
-    fn measurer(&mut self, rpr: &RPr) -> Measurer {
-        let size = rpr.size.unwrap_or(10.0);
-        let small = if rpr.vert == Some(true) {
-            size * 2.0 / 3.0
-        } else {
-            size
-        };
+    /// Not in the font table: Word substitutes as for a roman font.
+    fn kind(&self, name: &str) -> FontKind {
+        self.kinds
+            .get(&name.to_lowercase())
+            .copied()
+            .unwrap_or(FontKind::Serif)
+    }
+
+    pub(super) fn measurer(&mut self, rpr: &RPr) -> Measurer {
         let bold = rpr.bold.unwrap_or(false);
         let italic = rpr.italic.unwrap_or(false);
         let ascii = self.font_name(&rpr.ascii);
@@ -149,50 +505,149 @@ impl Builder<'_> {
             .hansi
             .as_ref()
             .map_or_else(|| ascii.clone(), |f| self.font_name(&Some(f.clone())));
-        // Not in the font table: Word substitutes as for a roman font.
-        let kind = |name: &str| {
-            self.kinds
-                .get(&name.to_lowercase())
-                .copied()
-                .unwrap_or(FontKind::Serif)
-        };
-        let (ascii_kind, hansi_kind) = (kind(&ascii), kind(&hansi));
-        let face = self.fonts.face(&ascii, bold, italic, ascii_kind);
+        let style = Style::of(bold, italic);
+        let face = self.fonts.resolve(&ascii, style, self.kind(&ascii));
         let face_hansi = if hansi.eq_ignore_ascii_case(&ascii) {
             face.clone()
         } else {
-            self.fonts.face(&hansi, bold, italic, hansi_kind)
+            self.fonts.resolve(&hansi, style, self.kind(&hansi))
         };
-        let metric = self.metric(face.line_height() * size, face.ascent() * size);
+        self.measurer_of(rpr, style, [(ascii, face), (hansi, face_hansi)])
+    }
+
+    /// The measurer of `rpr` with its `w:ascii` and `w:hAnsi` families
+    /// (as asked for) resolved to `faces`.
+    fn measurer_of(&mut self, rpr: &RPr, style: Style, faces: [(String, Resolved); 2]) -> Measurer {
+        let size = rpr.size.unwrap_or(DEFAULT_SIZE);
+        let [(ascii, face), (hansi, face_hansi)] = faces;
+        let (small, _) = script(size, rpr.vert, &ascii, &face.face);
+        let (height, ascent) = face.face.line_box();
+        let metric = self.metric(height * size, ascent * size);
+        // A character of the `w:hAnsi` slot takes that font's line beside
+        // another `w:ascii` one (measured).
+        let (height, ascent) = face_hansi.face.line_box();
+        let hansi_metric = self.metric(height * size, ascent * size);
+        let faces = [
+            self.run_face(ascii, style, &face),
+            self.run_face(hansi, style, &face_hansi),
+        ];
         Measurer {
-            ascii: face,
-            hansi: face_hansi,
+            ascii: face.face,
+            hansi: face_hansi.face,
+            faces,
+            style,
             size: small,
-            caps: rpr.caps.unwrap_or(false),
-            small_caps: rpr.small_caps.unwrap_or(false),
+            caps: Caps::of(rpr.caps.unwrap_or(false), rpr.small_caps.unwrap_or(false)),
+            bold: style.weight >= 600,
             spacing: rpr.spacing.unwrap_or(0.0),
             scale: rpr.scale.unwrap_or(100.0) / 100.0,
             kern: rpr.kern.is_some_and(|from| from > 0.0 && size >= from),
             metric,
+            hansi_metric,
         }
+    }
+
+    fn run_face(&mut self, family: String, style: Style, face: &Resolved) -> u32 {
+        let key = (family, style, Arc::as_ptr(&face.face) as usize);
+        if let Some(index) = self.face_index.get(&key) {
+            return *index;
+        }
+        let index = self.faces.len() as u32;
+        self.faces.push(RunFace {
+            family: key.0.clone(),
+            bold: style.weight >= 600,
+            italic: style.italic,
+            face: face.face.clone(),
+            source: face.source,
+            style_missing: face.style_missing,
+            restricted: face.restricted,
+        });
+        self.face_index.insert(key, index);
+        index
+    }
+
+    /// The piece of `ch` in `pen`'s look, else, when its face has a font
+    /// program without the glyph, in the first face of the chain that has
+    /// one: that face measures it and its ascent and descent join the line.
+    /// So does a declared fallback for MS Gothic's text without its
+    /// program; its ballot boxes and spaces keep the bundled measures.
+    fn char_piece(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> Piece {
+        let (measurer, look) = match self.glyph_pen(rpr, pen, ch) {
+            Some((measurer, look)) => (measurer, look),
+            None => (pen.measurer.clone(), pen.look),
+        };
+        Piece::Char {
+            ch,
+            width: measurer.width(ch),
+            metric: measurer.metric_of(ch),
+            look,
+        }
+    }
+
+    fn soft_hyphen(&mut self, rpr: &RPr, pen: &Pen) -> Piece {
+        self.char_piece(rpr, pen, '-').into_soft_hyphen()
+    }
+
+    pub(super) fn glyph_pen(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> Option<(Measurer, u32)> {
+        let m = &pen.measurer;
+        let drawn = m.caps.apply(ch, m.size).0;
+        let face = m.face(ch);
+        let asked = &self.faces[m.faces[usize::from(!is_ascii_slot(ch))] as usize].family;
+        // No program a PDF may embed draws it.
+        let unsupplied_text = !face.embeddable()
+            && unicode_symbol_font(asked)
+            && !blank_in_symbol_font(drawn)
+            && !matches!(drawn, '\u{2610}'..='\u{2612}');
+        if !unsupplied_text && (face.file().is_none() || face.glyph(face.shown_as(drawn)).is_some())
+        {
+            return None;
+        }
+        let requested = asked.clone();
+        let kind = self.kind(&requested);
+        let (face, source) = if unsupplied_text {
+            // MS Gothic is a sans face; the painter asks the same.
+            let face = self
+                .fonts
+                .declared_drawing(m.style, FontKind::Sans, drawn)?;
+            (face, FaceSource::Fallback)
+        } else {
+            let face = self
+                .fonts
+                .glyph_fallback(&requested, m.style, kind, drawn)?;
+            (face, FaceSource::Glyph)
+        };
+        let key = (pen.look, Arc::as_ptr(&face) as usize);
+        if let Some(known) = self.glyph_pens.get(&key) {
+            return Some(known.clone());
+        }
+        let resolved = Resolved {
+            face,
+            source,
+            style_missing: false,
+            restricted: false,
+        };
+        let faces = [(requested.clone(), resolved.clone()), (requested, resolved)];
+        let measurer = self.measurer_of(rpr, m.style, faces);
+        let look = self.look(rpr, &measurer, pen.link);
+        self.glyph_pens.insert(key, (measurer.clone(), look));
+        Some((measurer, look))
     }
 
     fn paragraph(&mut self, tree: &XmlTree, p: NodeId, table: Option<&TableCtx>) -> Para {
         let ppr_node = w_child(tree, p, "pPr");
-        let direct = read_ppr(tree, ppr_node);
-        let style = ppr_node
-            .and_then(|pp| w_child(tree, pp, "pStyle"))
-            .and_then(|s| w_attr(tree, s, "val"))
-            .map(str::to_string)
-            .or_else(|| self.styles.default_para.clone())
-            .unwrap_or_default();
-        let (ppr, para_rpr) = self.para_props(&style, &direct, table);
+        let ParaFormat {
+            style,
+            direct,
+            ppr,
+            rpr: para_rpr,
+        } = self.fmt.paragraph(tree, p, table);
         let mut mark_rpr = para_rpr.clone();
         mark_rpr.merge(&read_rpr(
             tree,
             ppr_node.and_then(|pp| w_child(tree, pp, "rPr")),
+            &self.fmt.theme.palette,
         ));
-        let mark = self.measurer(&mark_rpr).metric;
+        let mark = self.measurer(&mark_rpr);
         let mut para = Para {
             story: self.story,
             node: Some(p),
@@ -216,39 +671,80 @@ impl Builder<'_> {
             widow_control: ppr.widow_control.unwrap_or(true),
             contextual: ppr.contextual.unwrap_or(false),
             align: ppr.align.unwrap_or_default(),
-            style: style.clone(),
-            tabs: ppr.tabs.clone(),
-            mark,
+            spread_breaks: self.spread_breaks,
+            mode_15: !self.legacy,
+            style,
+            tabs: self.shared_tabs(&ppr.tabs),
+            mark: mark.metric,
+            mark_face: mark.faces[0],
             section_break: None,
+            shade: ppr.shd.flatten(),
+            outline: ppr.outline.filter(|level| *level < BODY_TEXT),
+            borders: ParaBorders::from_sides(ppr.borders.map(Option::flatten)),
             ..Para::default()
         };
-        para.tabs.sort_by(|a, b| a.0.total_cmp(&b.0));
         let num = direct.num.clone().or_else(|| ppr.num.clone());
         if let Some((id, ilvl)) = num.filter(|(id, _)| id != "0") {
             let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
-            if let Some(text) = self.numbering.label(&id, ilvl) {
-                let level = self.numbering.level(&id, ilvl);
+            if let Some(text) = self.fmt.numbering.label(&id, ilvl)
+                && self.charge_label(&text)
+            {
+                let level = self.fmt.numbering.level(&id, ilvl);
                 let suffix = level.map_or("tab".to_string(), |l| l.suffix.clone());
+                let align = level.map_or(Align::Left, |l| l.align);
                 let level_rpr = level.map(|l| l.rpr.clone()).unwrap_or_default();
                 let mut label_rpr = mark_rpr.clone();
                 label_rpr.merge(&level_rpr);
                 let measurer = self.measurer(&label_rpr);
-                let width: f64 = text.chars().map(|c| measurer.width(c)).sum();
+                let pen = Pen {
+                    look: self.look(&label_rpr, &measurer, None),
+                    measurer,
+                    link: None,
+                };
+                // A soft hyphen draws nothing in a label, which never breaks.
+                let pieces: Vec<Piece> = text
+                    .chars()
+                    .filter(|ch| *ch != SOFT_HYPHEN)
+                    .map(|ch| self.char_piece(&label_rpr, &pen, ch))
+                    .collect();
+                let measurer = pen.measurer;
+                let width = pieces
+                    .iter()
+                    .map(|piece| match piece {
+                        Piece::Char { width, .. } => *width,
+                        _ => 0.0,
+                    })
+                    .sum();
                 let space = if suffix == "space" {
                     measurer.width(' ')
                 } else {
                     0.0
                 };
                 para.label = Some(Label {
+                    pieces,
                     width,
                     metric: measurer.metric,
                     tab: suffix == "tab",
                     space,
+                    align,
                 });
             }
         }
-        let mut fields: Vec<FieldPart> = Vec::new();
+        para.bookmarks = std::mem::take(&mut self.loose)
+            .into_iter()
+            .map(|name| Bookmark { name, piece: 0 })
+            .collect();
+        let mut fields = Vec::new();
+        self.display = None;
         self.inline(tree, p, &para_rpr, &mut para, &mut fields);
+        if let Some(display) = self.display.take()
+            && display.end == para.pieces.len()
+        {
+            para.pieces.pop();
+            if display.start == 0 {
+                para.align = display.align;
+            }
+        }
         if table.is_none()
             && ppr_node
                 .and_then(|pp| w_child(tree, pp, "sectPr"))
@@ -266,43 +762,78 @@ impl Builder<'_> {
         parent: NodeId,
         para_rpr: &RPr,
         para: &mut Para,
-        fields: &mut Vec<FieldPart>,
+        fields: &mut Vec<Field>,
     ) {
         for child in tree.child_elements(parent) {
+            if tree.ns_uri(child) == Some(M) {
+                match tree.local_name(child) {
+                    Some("oMath")
+                        if para.node == Some(parent)
+                            && lone_equation(tree, parent) == Some(child) =>
+                    {
+                        self.display_equation(tree, vec![child], Align::Center, para_rpr, para)
+                    }
+                    Some("oMath") => self.equation(tree, child, 1.0, para_rpr, para),
+                    Some("oMathPara") => self.math_para(tree, child, para_rpr, para),
+                    _ => {}
+                }
+                continue;
+            }
             if tree.ns_uri(child) != Some(W) {
                 continue;
             }
             match tree.local_name(child).unwrap_or("") {
                 "r" => self.run(tree, child, para_rpr, para, fields),
-                "hyperlink" | "smartTag" | "customXml" | "ins" | "moveTo" | "fldSimple" | "dir"
-                | "bdo" => self.inline(tree, child, para_rpr, para, fields),
+                name @ ("hyperlink" | "fldSimple") => {
+                    let target = if name == "hyperlink" {
+                        self.hyperlink_target(tree, child)
+                    } else {
+                        w_attr(tree, child, "instr").and_then(field_link)
+                    };
+                    let shown = !fields.iter().any(|f| f.part == FieldPart::Code);
+                    let live = match w_attr(tree, child, "instr") {
+                        Some(code) if name == "fldSimple" && shown => {
+                            let unmeasured = self.unmeasured_field(tree, child);
+                            if self.keeps_result(code, locked(tree, child), unmeasured) {
+                                None
+                            } else {
+                                self.field_kind(code)
+                            }
+                        }
+                        _ => None,
+                    };
+                    let outer = self.link;
+                    self.link = target.map(|t| self.link(t)).or(outer);
+                    let live = live.map(|kind| {
+                        let rpr = match w_child(tree, child, "r") {
+                            Some(r) => self.fmt.run(tree, r, para_rpr),
+                            None => para_rpr.clone(),
+                        };
+                        {
+                            let pen = self.field_pen(&kind, &rpr, self.link);
+                            LiveField::new(kind, para, pen)
+                        }
+                    });
+                    self.inline(tree, child, para_rpr, para, fields);
+                    if let Some(live) = live {
+                        live.close(para);
+                    }
+                    self.link = outer;
+                }
+                "smartTag" | "customXml" | "ins" | "moveTo" | "dir" | "bdo" => {
+                    self.inline(tree, child, para_rpr, para, fields)
+                }
                 "sdt" => {
                     if let Some(content) = w_child(tree, child, "sdtContent") {
                         self.inline(tree, content, para_rpr, para, fields);
                     }
                 }
-                "bookmarkStart" => {
-                    if let Some(name) = w_attr(tree, child, "name") {
-                        para.bookmarks.push(name.to_string());
-                    }
+                "bookmarkStart" | "del" | "moveFrom" => {
+                    let piece = para.pieces.len() as u32;
+                    para.bookmarks
+                        .extend(bookmark_names(tree, child).map(|name| Bookmark { name, piece }));
                 }
                 _ => {}
-            }
-        }
-        // Math: measured as its text in the paragraph font.
-        for child in tree.child_elements(parent) {
-            if tree.local_name(child) == Some("oMath")
-                || tree.local_name(child) == Some("oMathPara")
-            {
-                let text = tree.text_content(child);
-                let measurer = self.measurer(para_rpr);
-                for ch in text.chars() {
-                    para.pieces.push(Piece::Char {
-                        ch,
-                        width: measurer.width(ch),
-                        metric: measurer.metric,
-                    });
-                }
             }
         }
     }
@@ -313,57 +844,91 @@ impl Builder<'_> {
         r: NodeId,
         para_rpr: &RPr,
         para: &mut Para,
-        fields: &mut Vec<FieldPart>,
+        fields: &mut Vec<Field>,
     ) {
-        let rpr_node = w_child(tree, r, "rPr");
-        let direct = read_rpr(tree, rpr_node);
-        let mut rpr = para_rpr.clone();
-        if let Some(char_style) = rpr_node
-            .and_then(|n| w_child(tree, n, "rStyle"))
-            .and_then(|s| w_attr(tree, s, "val"))
-        {
-            let chain = self.styles.chain(char_style);
-            rpr.layer(&chain.1);
-        }
-        rpr.merge(&direct);
+        let rpr = self.fmt.run(tree, r, para_rpr);
         if rpr.vanish == Some(true) {
             return;
         }
-        let mut measurer: Option<Measurer> = None;
+        let mut pen: Option<Pen> = None;
         let mut previous: Option<char> = None;
-        for child in tree.child_elements(r) {
+        for child in first_choice_children(tree, r) {
             if tree.ns_uri(child) != Some(W) {
-                if tree.local_name(child) == Some("AlternateContent") {
-                    // Choose the fallback's VML size if any; inline content
-                    // rarely uses this.
-                }
                 continue;
             }
-            let in_instruction = fields.contains(&FieldPart::Code);
+            let in_instruction = fields.iter().any(|f| f.part == FieldPart::Code);
+            let link = fields.iter().rev().find_map(|f| f.link).or(self.link);
             if tree.local_name(child) != Some("t") {
                 previous = None;
             }
             match tree.local_name(child).unwrap_or("") {
                 "fldChar" => match w_attr(tree, child, "fldCharType") {
-                    Some("begin") => fields.push(FieldPart::Code),
+                    Some("begin") => fields.push(Field {
+                        part: FieldPart::Code,
+                        code: String::new(),
+                        link: None,
+                        live: None,
+                        locked: locked(tree, child),
+                        unmeasured: self.unmeasured_field(tree, child),
+                    }),
                     Some("separate") => {
-                        if let Some(last) = fields.last_mut() {
-                            *last = FieldPart::Result;
+                        let Some((last, outer)) = fields.split_last_mut() else {
+                            continue;
+                        };
+                        last.part = FieldPart::Result;
+                        let target = field_link(&last.code);
+                        last.link = target.map(|t| self.link(t));
+                        if outer.iter().any(|f| f.part == FieldPart::Code)
+                            || self.keeps_result(&last.code, last.locked, last.unmeasured)
+                        {
+                            continue;
+                        }
+                        let code = std::mem::take(&mut last.code);
+                        if let Some(kind) = self.field_kind(&code) {
+                            let pen = self.field_pen(&kind, &rpr, link);
+                            last.live = Some(LiveField::new(kind, para, pen));
                         }
                     }
                     Some("end") => {
-                        fields.pop();
+                        let Some(field) = fields.pop() else {
+                            continue;
+                        };
+                        let outer_code = fields.iter().any(|f| f.part == FieldPart::Code);
+                        let live = match field.part {
+                            // No result: Word shows the value where the field ends.
+                            FieldPart::Code
+                                if !outer_code
+                                    && !self.lock_keeps_result(&field.code, field.locked) =>
+                            {
+                                let nothing = self.saved_property(&field.code, field.unmeasured)
+                                    && !field.unmeasured;
+                                let kind = (!nothing).then(|| self.field_kind(&field.code));
+                                kind.flatten().map(|kind| {
+                                    let pen = self.field_pen(&kind, &rpr, link);
+                                    LiveField::new(kind, para, pen)
+                                })
+                            }
+                            _ => field.live,
+                        };
+                        if let Some(live) = live {
+                            live.close(para);
+                        }
                     }
                     _ => {}
                 },
+                "instrText" => {
+                    if let Some(field) = fields.last_mut().filter(|f| f.part == FieldPart::Code) {
+                        field.code.push_str(&tree.text_content(child));
+                    }
+                }
                 _ if in_instruction => {}
                 "t" => {
-                    let m = measurer.get_or_insert_with(|| self.measurer(&rpr));
+                    let pen = self.pen(&mut pen, &rpr, link);
                     for node in tree.children(child) {
                         if let NodeData::Text(text) = tree.data(*node) {
                             for ch in text.chars() {
                                 if let Some(left) = previous {
-                                    let kern = m.kern(left, ch);
+                                    let kern = pen.measurer.kern(left, ch);
                                     if let (true, Some(Piece::Char { width, .. })) =
                                         (kern != 0.0, para.pieces.last_mut())
                                     {
@@ -371,68 +936,94 @@ impl Builder<'_> {
                                     }
                                 }
                                 previous = Some(ch);
-                                para.pieces.push(Piece::Char {
-                                    ch,
-                                    width: m.width(ch),
-                                    metric: m.metric,
-                                });
+                                let piece = self.char_piece(&rpr, pen, ch);
+                                para.pieces.push(piece);
                             }
                         }
                     }
                 }
+                "pgNum" => {
+                    let kind = (FieldKind::Page(Default::default()), Case::AsIs);
+                    let pen = self.field_pen(&kind, &rpr, link);
+                    LiveField::new(kind, para, pen).close(para);
+                }
                 "tab" | "ptab" => {
-                    let m = measurer.get_or_insert_with(|| self.measurer(&rpr));
-                    para.pieces.push(Piece::Tab { metric: m.metric });
+                    let pen = self.pen(&mut pen, &rpr, link);
+                    para.pieces.push(Piece::Tab {
+                        metric: pen.measurer.metric,
+                        look: pen.look,
+                    });
                 }
                 "br" => match w_attr(tree, child, "type") {
                     Some("page" | "column") => para.pieces.push(Piece::PageBreak),
                     _ => {
-                        let m = measurer.get_or_insert_with(|| self.measurer(&rpr));
-                        para.pieces.push(Piece::LineBreak { metric: m.metric });
+                        let pen = self.pen(&mut pen, &rpr, link);
+                        para.pieces.push(Piece::LineBreak {
+                            metric: pen.measurer.metric,
+                            look: pen.look,
+                        });
                     }
                 },
                 "cr" => {
-                    let m = measurer.get_or_insert_with(|| self.measurer(&rpr));
-                    para.pieces.push(Piece::LineBreak { metric: m.metric });
-                }
-                "noBreakHyphen" | "sym" | "footnoteReference" | "endnoteReference" => {
-                    let m = measurer.get_or_insert_with(|| self.measurer(&rpr));
-                    let ch = if tree.local_name(child) == Some("sym") {
-                        '0'
-                    } else {
-                        '\u{2011}'
-                    };
-                    let width = if ch == '\u{2011}' {
-                        m.width('-')
-                    } else {
-                        m.width(ch)
-                    };
-                    para.pieces.push(Piece::Char {
-                        ch,
-                        width,
-                        metric: m.metric,
+                    let pen = self.pen(&mut pen, &rpr, link);
+                    para.pieces.push(Piece::LineBreak {
+                        metric: pen.measurer.metric,
+                        look: pen.look,
                     });
                 }
-                "drawing" => {
-                    for node in tree.descendants(child) {
-                        if tree.is(node, DRAWINGML_WP, "inline") {
-                            if let Some(extent) =
-                                tree.first_child_named(node, DRAWINGML_WP, "extent")
-                            {
-                                let emu = |name: &str| {
-                                    tree.attr(extent, None, name)
-                                        .and_then(number)
-                                        .map_or(0.0, |emu| length(emu / EMU_PER_PT as f64))
-                                };
-                                para.pieces.push(Piece::Object {
-                                    width: emu("cx"),
-                                    height: emu("cy"),
-                                });
-                            }
-                            break;
-                        }
-                    }
+                "footnoteReference" | "endnoteReference" | "footnoteRef" | "endnoteRef" => {
+                    let Some((note, mark)) = self.note_mark(tree, child) else {
+                        continue;
+                    };
+                    let pen = self.pen(&mut pen, &rpr, link);
+                    // A mark is drawn in one face: the one its first
+                    // character takes.
+                    let (m, look) = mark
+                        .chars()
+                        .next()
+                        .and_then(|first| self.glyph_pen(&rpr, pen, first))
+                        .unwrap_or_else(|| (pen.measurer.clone(), pen.look));
+                    para.pieces.push(Piece::NoteRef {
+                        note,
+                        width: mark.chars().map(|c| m.width(c)).sum(),
+                        metric: m.metric,
+                        look,
+                    });
                 }
+                name @ ("separator" | "continuationSeparator") => {
+                    let pen = self.pen(&mut pen, &rpr, link);
+                    para.pieces.push(Piece::Separator {
+                        full: name == "continuationSeparator"
+                            && (self.legacy || self.story == StoryId::Endnotes),
+                        metric: pen.measurer.metric,
+                        look: pen.look,
+                    });
+                }
+                "sym" => {
+                    let Some(ch) = sym_char(tree, child) else {
+                        continue;
+                    };
+                    let mut sym_rpr = rpr.clone();
+                    if let Some(font) = w_attr(tree, child, "font") {
+                        sym_rpr.ascii = Some(FontRef::Name(font.to_string()));
+                        sym_rpr.hansi = sym_rpr.ascii.clone();
+                    }
+                    let mut sym_pen = None;
+                    let pen = self.pen(&mut sym_pen, &sym_rpr, link);
+                    let piece = self.char_piece(&sym_rpr, pen, ch);
+                    para.pieces.push(piece);
+                }
+                "noBreakHyphen" => {
+                    let pen = self.pen(&mut pen, &rpr, link);
+                    let piece = self.char_piece(&rpr, pen, '\u{2011}');
+                    para.pieces.push(piece);
+                }
+                "softHyphen" => {
+                    let pen = self.pen(&mut pen, &rpr, link);
+                    let piece = self.soft_hyphen(&rpr, pen);
+                    para.pieces.push(piece);
+                }
+                "drawing" => self.drawing(tree, child, para),
                 "pict" | "object" => {
                     // VML: the horizontal rule and sized shapes.
                     for node in tree.descendants(child) {
@@ -446,9 +1037,21 @@ impl Builder<'_> {
                                     Some("urn:schemas-microsoft-com:office:office"),
                                     "hr",
                                 ) == Some("t");
-                                para.pieces.push(Piece::Object {
-                                    width: if hr { 0.0 } else { width },
+                                let (width, kind) = if hr {
+                                    (0.0, ObjectKind::Rule)
+                                } else {
+                                    (width, ObjectKind::Unsupported)
+                                };
+                                let object = self.object(Object {
+                                    width,
                                     height,
+                                    effect: [0.0; 4],
+                                    kind,
+                                });
+                                para.pieces.push(Piece::Object {
+                                    width,
+                                    height,
+                                    object,
                                 });
                                 break;
                             }
@@ -459,6 +1062,88 @@ impl Builder<'_> {
             }
         }
     }
+
+    fn object(&mut self, object: Object) -> u32 {
+        self.objects.push(object);
+        self.objects.len() as u32 - 1
+    }
+
+    /// An inline drawing's box in the line, or an anchored one's place.
+    fn drawing(&mut self, tree: &XmlTree, node: NodeId, para: &mut Para) {
+        let Some(Drawing { object, anchor }) = object::read(tree, node, &self.parts) else {
+            return;
+        };
+        let [left, top, right, bottom] = object.effect;
+        let (width, height) = (
+            length(object.width + left + right).max(0.0),
+            length(object.height + top + bottom).max(0.0),
+        );
+        let index = self.object(object);
+        match anchor {
+            None => para.pieces.push(Piece::Object {
+                width,
+                height,
+                object: index,
+            }),
+            Some(Placement {
+                x,
+                y,
+                behind,
+                order,
+            }) => para.anchors.push(Anchor {
+                object: index,
+                piece: para.pieces.len() as u32,
+                x,
+                y,
+                behind,
+                order,
+            }),
+        }
+    }
+}
+
+/// `w:sym`'s character: `w:char`, in hex (U+F020-F0FF for a symbol font).
+fn sym_char(tree: &XmlTree, sym: NodeId) -> Option<char> {
+    let code = u32::from_str_radix(w_attr(tree, sym, "char")?, 16).ok()?;
+    char::from_u32(code)
+}
+
+/// A HYPERLINK field's target: its URI (with `\l`'s bookmark as the
+/// fragment), else the bookmark; a URI `#name` is the bookmark `name`.
+pub(crate) fn field_link(code: &str) -> Option<Link> {
+    let tokens = fieldcode::tokens(code).ok()?;
+    let (command, rest) = tokens.split_first()?;
+    if command.quoted || !command.value.eq_ignore_ascii_case("HYPERLINK") {
+        return None;
+    }
+    let (mut uri, mut anchor) = (None, None);
+    let mut rest = rest.iter();
+    while let Some(token) = rest.next() {
+        if token.quoted || !token.value.starts_with('\\') {
+            uri = uri.or(Some(token.value.clone()));
+            continue;
+        }
+        match token.value.to_ascii_lowercase().as_str() {
+            "\\l" => anchor = rest.next().map(|t| t.value.clone()),
+            "\\o" | "\\t" => {
+                rest.next();
+            }
+            _ => {}
+        }
+    }
+    match (uri, anchor) {
+        (Some(uri), Some(anchor)) => Some(Link::Uri(format!("{uri}#{anchor}"))),
+        (Some(uri), None) => Some(Link::to(&uri)),
+        (None, anchor) => anchor.map(Link::Anchor),
+    }
+}
+
+/// The names of `node`'s bookmark starts, itself included.
+fn bookmark_names(tree: &XmlTree, node: NodeId) -> impl Iterator<Item = String> + '_ {
+    tree.descendants(node)
+        .filter(|&n| tree.is(n, W, "bookmarkStart"))
+        .filter_map(|n| w_attr(tree, n, "name"))
+        .map(str::to_string)
 }
 
 fn vml_size(style: &str) -> (f64, f64) {
@@ -493,57 +1178,224 @@ fn vml_size(style: &str) -> (f64, f64) {
     (width, height)
 }
 
-pub(super) struct Measurer {
-    ascii: std::sync::Arc<crate::layout::fonts::Face>,
-    hansi: std::sync::Arc<crate::layout::fonts::Face>,
-    size: f64,
-    caps: bool,
-    small_caps: bool,
+/// The advance Word for Mac adds to each glyph of a bold run set in a face
+/// that is not bold, in ems (measured, 11 pt Liberation Serif).
+const SYNTHETIC_BOLD_ADVANCE: f64 = 0.018;
+
+#[derive(Debug, Clone)]
+pub(crate) struct Measurer {
+    ascii: Arc<Face>,
+    hansi: Arc<Face>,
+    /// Into `Model.faces`, for `ascii` and `hansi`.
+    faces: [u32; 2],
+    style: Style,
+    pub(super) size: f64,
+    caps: Caps,
+    /// The run is bold: a face that is not is drawn emboldened.
+    bold: bool,
     spacing: f64,
     scale: f64,
     /// Pair kerning on (`w:kern` at or below the size).
     kern: bool,
     pub metric: u32,
+    /// The line of a character of the `w:hAnsi` slot.
+    hansi_metric: u32,
 }
 
 impl Measurer {
-    pub(super) fn width(&self, ch: char) -> f64 {
-        let face = if (ch as u32) < 0x80 {
+    fn face(&self, ch: char) -> &Arc<Face> {
+        if is_ascii_slot(ch) {
             &self.ascii
         } else {
             &self.hansi
-        };
-        let (ch, size) = if self.caps || (self.small_caps && ch.is_lowercase()) {
-            let upper = ch.to_uppercase().next().unwrap_or(ch);
-            let size = if self.small_caps && ch.is_lowercase() && !self.caps {
-                self.size * 0.8
-            } else {
-                self.size
-            };
-            (upper, size)
+        }
+    }
+
+    fn metric_of(&self, ch: char) -> u32 {
+        if is_ascii_slot(ch) {
+            self.metric
         } else {
-            (ch, self.size)
+            self.hansi_metric
+        }
+    }
+
+    pub(crate) fn width(&self, ch: char) -> f64 {
+        let face = self.face(ch);
+        let (ch, size) = self.caps.apply(ch, self.size);
+        let ch = face.shown_as(ch);
+        let emboldened = if self.bold && !face.bold {
+            size * SYNTHETIC_BOLD_ADVANCE
+        } else {
+            0.0
         };
-        face.advance(ch) * size * self.scale + self.spacing
+        face.advance(ch) * size * self.scale + self.spacing + emboldened
     }
 
     /// The kerning `left` takes before `right` (points), when kerning is on
     /// and both are set in the same face.
     pub(super) fn kern(&self, left: char, right: char) -> f64 {
-        let face = |ch: char| {
-            if (ch as u32) < 0x80 {
-                &self.ascii
-            } else {
-                &self.hansi
-            }
-        };
-        if !self.kern
-            || !std::sync::Arc::ptr_eq(face(left), face(right))
-            || self.caps
-            || self.small_caps
-        {
+        let face = |ch: char| self.face(ch);
+        if !self.kern || !Arc::ptr_eq(face(left), face(right)) || self.caps != Caps::None {
             return 0.0;
         }
-        face(left).kern(left, right) * self.size * self.scale
+        let face = face(left);
+        face.kern(face.shown_as(left), face.shown_as(right)) * self.size * self.scale
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Size, superscript rise and subscript drop.
+    type Shifts = &'static [(f64, f64, Option<f64>)];
+
+    /// Word for Mac 16.115.2's baselines, from its PDFs (0.24 pt grid), with
+    /// each font's metrics as `Face::with_script_metrics` takes them.
+    const WORD: &[(&str, [u16; 6], Shifts)] = &[
+        (
+            "Arial",
+            [1854, 434, 67, 1331, 977, 283],
+            &[
+                (5.0, 1.92, Some(0.48)),
+                (8.0, 3.12, Some(0.48)),
+                (10.0, 3.6, Some(0.48)),
+                (10.5, 4.08, Some(0.48)),
+                (11.0, 4.56, Some(0.96)),
+                (12.0, 4.08, Some(0.96)),
+                (15.0, 5.52, Some(0.96)),
+                (24.0, 8.4, Some(1.44)),
+                (25.0, 9.12, Some(1.92)),
+                (72.0, 24.96, Some(5.52)),
+            ],
+        ),
+        (
+            "Times New Roman",
+            [1825, 443, 87, 1331, 928, 293],
+            &[
+                (8.0, 3.12, Some(0.48)),
+                (10.0, 3.6, Some(0.48)),
+                (11.0, 4.56, Some(0.96)),
+                (12.0, 4.08, Some(0.96)),
+                (24.0, 8.4, Some(1.92)),
+                (72.0, 24.96, Some(5.52)),
+            ],
+        ),
+        (
+            "Georgia",
+            [1878, 449, 0, 1331, 542, 155],
+            &[
+                (8.0, 1.92, Some(0.48)),
+                (10.0, 2.4, Some(0.48)),
+                (10.5, 3.12, Some(0.96)),
+                (11.0, 3.12, Some(0.96)),
+                (12.0, 3.12, Some(0.96)),
+                (24.0, 6.48, Some(1.92)),
+                (72.0, 18.96, Some(5.52)),
+            ],
+        ),
+        (
+            "Courier New",
+            [1705, 615, 0, 1331, 865, 285],
+            &[
+                (8.0, 2.4, Some(0.96)),
+                (10.0, 3.12, Some(0.96)),
+                (11.0, 3.12, Some(1.44)),
+                (12.0, 3.6, Some(0.96)),
+                (24.0, 6.96, Some(1.92)),
+                (72.0, 21.12, Some(7.44)),
+            ],
+        ),
+        (
+            "Calibri",
+            [1950, 550, 0, 1331, 976, 286],
+            &[(10.0, 3.6, Some(0.96)), (11.0, 4.08, Some(0.96))],
+        ),
+        (
+            "Cambria",
+            [1946, 455, 0, 1331, 503, 156],
+            &[(10.0, 2.4, None), (12.0, 3.12, Some(0.96))],
+        ),
+        (
+            "Garamond",
+            [1765, 539, 0, 1331, 469, 189],
+            &[(10.0, 2.4, None), (11.5, 2.4, Some(0.96))],
+        ),
+        (
+            "Helvetica",
+            [1577, 471, 0, 1331, 976, 286],
+            &[(10.0, 2.4, Some(0.96))],
+        ),
+        (
+            "Inter",
+            [1984, 494, 0, 1229, 717, 154],
+            &[(11.0, 4.08, Some(0.96)), (24.0, 8.4, Some(1.92))],
+        ),
+    ];
+
+    /// The measurements the rule misses, each by half a point.
+    const HALF_A_POINT_OFF: [(&str, f64, VertAlign); 4] = [
+        ("Times New Roman", 24.0, VertAlign::Subscript),
+        ("Georgia", 12.0, VertAlign::Subscript),
+        ("Courier New", 24.0, VertAlign::Subscript),
+        ("Cambria", 12.0, VertAlign::Subscript),
+    ];
+
+    /// Word for Mac's Arial PDF, `size:rise/drop`, whatever the paragraph
+    /// mark's font.
+    const ARIAL: &str = "8:3.12/0.48 8.5:3.12/0.48 9:3.12/0.96 9.5:3.6/0.96 10:3.6/0.48 10.5:4.08/0.48 11:4.56/0.96 11.5:4.56/0.96 12:4.08/0.96 12.5:5.04/0.96 13:4.56/0.96 13.5:4.56/0.96 14:5.04/0.96 \
+        14.5:5.04/0.96 15:5.52/0.96 15.5:5.52/1.44 16:5.52/1.44 16.5:6.0/1.44 17:6.0/0.96 17.5:6.0/0.96 18:6.48/1.44 18.5:6.48/1.44 19:6.48/1.44 19.5:6.48/1.44 20:6.48/1.92 20.5:6.96/1.44 \
+        21:7.44/1.44 21.5:7.44/1.44 22:7.92/1.44 22.5:7.92/1.92 23:7.92/1.92 23.5:7.92/1.44 24:8.4/1.44 24.5:8.4/1.92 25:9.12/1.92 25.5:9.12/1.92 26:8.4/1.92";
+
+    #[test]
+    fn arial_scripts_from_8_to_26_points_are_shifted_by_word_s_table() {
+        let face = Face::with_script_metrics(WORD[0].0, WORD[0].1);
+        let shifts = |size: f64| {
+            [VertAlign::Superscript, VertAlign::Subscript]
+                .map(|vert| script(size, Some(vert), "arial", &face).1)
+        };
+        let mut sizes = 0;
+        for entry in ARIAL.split_whitespace() {
+            let (size, shift) = entry.split_once(':').unwrap();
+            let (rise, drop) = shift.split_once('/').unwrap();
+            let [size, rise, drop] = [size, rise, drop].map(|n| n.parse::<f64>().unwrap());
+            assert_eq!(shifts(size), [rise, -drop], "{size}");
+            sizes += 1;
+        }
+        assert_eq!(sizes, 37);
+        // Outside the table, Arial is shifted by its metrics, as any family.
+        for size in [7.5, 10.25, 26.5] {
+            for vert in [VertAlign::Superscript, VertAlign::Subscript] {
+                let by_metrics = script(size, Some(vert), "Other", &face);
+                assert_eq!(
+                    script(size, Some(vert), "Arial", &face),
+                    by_metrics,
+                    "{size}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scripts_are_shifted_as_word_shifts_them() {
+        for &(font, metrics, shifts) in WORD {
+            let face = Face::with_script_metrics(font, metrics);
+            for &(size, rise, drop) in shifts {
+                let measured = [
+                    (VertAlign::Superscript, Some(rise)),
+                    (VertAlign::Subscript, drop.map(|drop| -drop)),
+                ];
+                for (vert, word) in measured {
+                    let Some(word) = word else { continue };
+                    let off = (script(size, Some(vert), font, &face).1 - word).abs();
+                    let expected = if HALF_A_POINT_OFF.contains(&(font, size, vert)) {
+                        0.3..0.6
+                    } else {
+                        0.0..0.17
+                    };
+                    assert!(expected.contains(&off), "{font} {size} {vert:?}: {off}");
+                }
+            }
+        }
     }
 }

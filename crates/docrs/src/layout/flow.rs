@@ -7,31 +7,85 @@
 //! object. Pages fill top to bottom with the
 //! paragraph spacing, page breaks, keep-with-next, keep-lines and
 //! widow/orphan control; table rows are as tall as their tallest cell and
-//! split across pages between lines.
+//! split across pages between lines. Paragraph borders take room above and
+//! below the text (see [`boxes`]).
 
+mod boxes;
+mod merge;
+mod notes;
+mod split;
+
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::Range;
 
-use super::model::{Align, Block, LineSpacing, Metric, Model, Para, Piece, Row, TabKind, Table};
+use boxes::Joins;
+pub(crate) use boxes::ParaBox;
+use merge::MergeRoom;
+use merge::Merges;
+pub(crate) use merge::{MergeKey, Placement};
+use notes::Area;
+
+use super::FEATURE_IGNORED;
+use super::fields::{LayoutWarning, Values};
+use super::furniture::{Furniture, PageAt, Pages};
+use super::model::{
+    Align, Block, Leader, LineSpacing, Metric, Model, NoteId, Para, Piece, Row, Section, TabKind,
+    TabStop, Table, VAlign,
+};
+use crate::authoring::SectionStart;
 use crate::xml::NodeId;
 use crate::{Error, Result};
 
-/// A tab on a line: its piece, and the x it moves from and to. A left tab
-/// that would pass the right margin ends its line with no width.
+/// A tab on a line: its piece, the x it moves from and to, and its stop's
+/// leader. A left tab that would pass the right margin ends its line with
+/// no width.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct TabPlace {
+pub(crate) struct TabPlace {
     pub piece: u32,
     pub from: f64,
     pub to: f64,
+    pub leader: Leader,
 }
+
+/// A note separator's rule on a line: its piece and the x it runs from
+/// and to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RulePlace {
+    pub piece: u32,
+    pub from: f64,
+    pub to: f64,
+    /// `from` is in the column, whatever comes before the piece and however
+    /// the line is aligned.
+    pub full: bool,
+}
+
+/// Word's note separator is a 2-inch rule, cut at the right indent; so is
+/// the continuation separator in compatibility mode 15.
+pub(crate) const SEPARATOR_LENGTH: f64 = 144.0;
+
+/// A tab's leader as drawn: its character, in the tab's look, at each x
+/// from the page's left edge.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LeaderRun {
+    pub piece: u32,
+    pub ch: char,
+    pub look: u32,
+    pub origins: Vec<f64>,
+}
+
+/// Leader characters narrower than this are not drawn: it bounds the
+/// glyphs one tab draws.
+const MIN_LEADER_ADVANCE: f64 = 0.25;
 
 /// One laid-out line. x values are points from the column's left edge.
 ///
 /// Left, centred and right-aligned lines start where their text is drawn.
 /// A justified line starts at the left, and the painter spreads `slack`
-/// over its `gaps`; a negative `slack` shrinks them, and can be left on a
-/// justified paragraph's last line too.
+/// over its `gaps` when `justified`; a negative `slack` shrinks them, and
+/// can be left on a justified paragraph's last line too.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Line {
+pub(crate) struct Line {
     pub height: f64,
     /// The height that must fit above the bottom margin: Word lets the
     /// extra height of multiple line spacing overflow it.
@@ -41,6 +95,10 @@ pub(super) struct Line {
     pub pieces: Range<u32>,
     /// From the line top.
     pub baseline: f64,
+    /// What at-least spacing adds above the text and objects.
+    pub lead: f64,
+    /// The largest descent of the line's fonts.
+    pub below: f64,
     pub start: f64,
     /// From `start` to the end of the last piece that is not a space.
     pub width: f64,
@@ -51,18 +109,196 @@ pub(super) struct Line {
     /// line may shrink.
     pub gaps: u32,
     pub tabs: Vec<TabPlace>,
+    /// The note separators' rules, which advance like a word.
+    pub rules: Vec<RulePlace>,
     /// Ends the paragraph, or in a line or page break.
     pub last: bool,
+    /// Its slack is spread over its gaps.
+    pub justified: bool,
+    /// Where the list label starts, on a paragraph's first line.
+    pub label: Option<f64>,
+    /// Broke at a soft hyphen, its last piece, which is drawn.
+    pub hyphen: bool,
 }
 
-const EPSILON: f64 = 0.01;
+impl Line {
+    /// The line's pieces of `para` as drawn: the soft hyphen it broke at
+    /// is a hyphen.
+    pub(crate) fn drawn<'p>(&self, para: &'p Para) -> Cow<'p, [Piece]> {
+        let pieces = para
+            .pieces
+            .get(self.pieces.start as usize..self.pieces.end as usize)
+            .unwrap_or_default();
+        match pieces.split_last() {
+            Some((
+                &Piece::SoftHyphen {
+                    width,
+                    metric,
+                    look,
+                },
+                before,
+            )) if self.hyphen => {
+                let mut drawn = before.to_vec();
+                drawn.push(Piece::Char {
+                    ch: '-',
+                    width,
+                    metric,
+                    look,
+                });
+                Cow::Owned(drawn)
+            }
+            _ => Cow::Borrowed(pieces),
+        }
+    }
+
+    /// The x of each piece in `pieces`, and of each label character on
+    /// the first line: the widths layout measured from `start`, each tab
+    /// moving to its stop, and a justified line's slack shared among its
+    /// gaps.
+    pub(crate) fn origins(&self, para: &Para) -> (Vec<f64>, Vec<f64>) {
+        let label = match (self.label, &para.label) {
+            (Some(x), Some(label)) => advance(x, &label.pieces, |_, piece, x| x + width(piece)),
+            _ => Vec::new(),
+        };
+        let first = self.pieces.start as usize;
+        let pieces = para
+            .pieces
+            .get(first..self.pieces.end as usize)
+            .unwrap_or_default();
+        let after_tab = self
+            .tabs
+            .last()
+            .map_or(0, |tab| tab.piece as usize + 1 - first);
+        let gaps = gap_pieces(pieces, after_tab);
+        let share = if self.justified && self.gaps > 0 {
+            self.slack / f64::from(self.gaps)
+        } else {
+            0.0
+        };
+        let origins = advance(self.start, pieces, |at, piece, x| {
+            let tab = self
+                .tabs
+                .iter()
+                .find(|tab| tab.piece as usize == first + at);
+            let rule = || {
+                self.rules
+                    .iter()
+                    .find(|rule| rule.piece as usize == first + at)
+            };
+            match (piece, tab) {
+                (Piece::Tab { .. }, Some(tab)) => tab.to,
+                (Piece::Separator { .. }, _) => {
+                    x + rule().filter(|r| !r.full).map_or(0.0, |r| r.to - r.from)
+                }
+                _ if gaps[at] => x + width(piece) + share,
+                _ => x + width(piece),
+            }
+        });
+        (origins, label)
+    }
+
+    /// Each tab's leader, `left` the column's x on the page. Word for Mac
+    /// sets leader characters at whole multiples of their advance from the
+    /// page's left edge, each one that fits between the tab's ends
+    /// (measured in 60 of its PDFs).
+    pub(crate) fn leaders(&self, para: &Para, model: &Model, left: f64) -> Vec<LeaderRun> {
+        self.tabs
+            .iter()
+            .filter_map(|tab| {
+                let ch = tab.leader.char()?;
+                let Some(Piece::Tab { look, .. }) = para.pieces.get(tab.piece as usize) else {
+                    return None;
+                };
+                let appearance = model.looks.get(*look as usize)?;
+                let face = &model.faces.get(appearance.face(ch) as usize)?.face;
+                let advance = face.advance(ch) * appearance.size * appearance.scale;
+                if advance < MIN_LEADER_ADVANCE {
+                    return None;
+                }
+                let first = ((left + tab.from) / advance - 1e-6).ceil();
+                let end = ((left + tab.to) / advance + 1e-6).floor();
+                let origins = (first as i64..end as i64)
+                    .map(|cell| cell as f64 * advance)
+                    .collect();
+                Some(LeaderRun {
+                    piece: tab.piece,
+                    ch,
+                    look: *look,
+                    origins,
+                })
+            })
+            .collect()
+    }
+}
+
+/// Each piece's x, from `start`; `next` gives the x after a piece.
+fn advance(
+    start: f64,
+    pieces: &[Piece],
+    mut next: impl FnMut(usize, &Piece, f64) -> f64,
+) -> Vec<f64> {
+    let mut x = start;
+    pieces
+        .iter()
+        .enumerate()
+        .map(|(at, piece)| {
+            let origin = x;
+            x = next(at, piece, x);
+            origin
+        })
+        .collect()
+}
+
+fn width(piece: &Piece) -> f64 {
+    match piece {
+        Piece::Char { width, .. } | Piece::Object { width, .. } | Piece::NoteRef { width, .. } => {
+            *width
+        }
+        _ => 0.0,
+    }
+}
+
+fn is_space(ch: char) -> bool {
+    ch == ' ' || ch == '\u{3000}'
+}
+
+/// The spaces from `from` on that a justified line widens: between two
+/// words, as the breaker counts its gaps.
+fn gap_pieces(pieces: &[Piece], from: usize) -> Vec<bool> {
+    let word = |piece: &Piece| match piece {
+        Piece::Char { ch, .. } => !is_space(*ch),
+        Piece::Object { .. } | Piece::NoteRef { .. } => true,
+        _ => false,
+    };
+    let first = pieces.iter().skip(from).position(word).map(|at| at + from);
+    let last = pieces.iter().rposition(word);
+    pieces
+        .iter()
+        .enumerate()
+        .map(|(at, piece)| {
+            matches!(piece, Piece::Char { ch, .. } if is_space(*ch))
+                && first.is_some_and(|first| at > first)
+                && last.is_some_and(|last| at < last)
+        })
+        .collect()
+}
+
+pub(super) const EPSILON: f64 = 0.01;
+/// Word for Mac 16.115 breaks a cell's word 0.003 points wider than the
+/// cell, so text gets only float error's slack.
+const TEXT_EPSILON: f64 = 0.001;
+
+/// Where Word for Mac 16.115 wraps text after a tab stop past the right
+/// indent below compatibility mode 15, from the column's left edge: 22 in,
+/// Word's widest page (`z1` G: the wrap falls between 1,567 and 1,599 pt).
+const WIDEST_LINE: f64 = 1584.0;
 
 /// How much of its width each space of a justified line may give up for
 /// the line to fit (Word for Mac, measured between 0.235 and 0.240).
 const JUSTIFIED_SHRINK: f64 = 0.2375;
 
 fn breaks_after(ch: char) -> bool {
-    matches!(ch, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}' | '\u{00AD}')
+    matches!(ch, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}')
 }
 
 fn metric(metrics: &[Metric], metric: u32) -> Metric {
@@ -75,7 +311,7 @@ fn metric(metrics: &[Metric], metric: u32) -> Metric {
 /// The text extent of a line. Word for Mac stacks the largest ascent on
 /// the largest descent of the fonts on the line, the line gap counting
 /// above the text; multiple line spacing adds each font's share of extra
-/// height above it (`extra`: the multiple less one).
+/// height (`extra`: the multiple less one), which [`baseline`] puts below.
 #[derive(Clone, Copy, Default)]
 struct Extent {
     above: f64,
@@ -113,37 +349,75 @@ impl Extent {
         self.above.max(label) + self.below
     }
 
+    /// The largest ascent, the label's included.
+    fn top_ascent(self) -> f64 {
+        self.ascent.max(self.label.unwrap_or(0.0))
+    }
+
     /// The height without multiple line spacing's extra.
     fn single_height(self) -> f64 {
-        self.ascent.max(self.label.unwrap_or(0.0)) + self.below
+        self.top_ascent() + self.below
     }
 }
 
 /// The height of a line whose text is `text` points tall (multiple line
-/// spacing included) and tallest object `object` points.
-fn line_height(para: &Para, text: f64, object: f64) -> f64 {
+/// spacing included), `tail` of it below the baseline, and tallest object
+/// `object` points. An object sits on the baseline with the text's tail
+/// below it (Word for Mac 16.115: a 201.6 pt picture at 1.15 spacing makes
+/// a 205.66 pt line).
+fn line_height(para: &Para, text: f64, tail: f64, object: f64) -> f64 {
+    let natural = natural_height(text, tail, object);
     match para.line {
         LineSpacing::Exact(points) => points,
-        LineSpacing::Multiple(_) => text.max(object),
-        LineSpacing::AtLeast(points) => text.max(points).max(object),
+        LineSpacing::Multiple(_) => natural,
+        LineSpacing::AtLeast(points) => natural.max(points),
     }
 }
 
-/// Next tab stop after `x` (points from the text-area left edge).
-fn tab_stop(para: &Para, x: f64, first_line: bool, default_tab: f64) -> (f64, TabKind) {
+/// The height before exact or at-least spacing.
+fn natural_height(text: f64, tail: f64, object: f64) -> f64 {
+    let object = if object > 0.0 { object + tail } else { 0.0 };
+    text.max(object)
+}
+
+/// From the line top (Word for Mac 16.115, the ascent including the line
+/// gap): a multiple of 1 or more puts its extra below the descent,
+/// at-least spacing above the ascent, and an exact line or a multiple
+/// below 1 has its baseline at 0.8 of its height. A multiple line's object
+/// taller than that has its bottom on the baseline, which is never below
+/// the line's height less its descent (a line of a list label only).
+fn baseline(para: &Para, height: f64, heights: &Heights, object: f64) -> f64 {
+    let above = height - heights.below;
+    match para.line {
+        LineSpacing::Multiple(multiple) if multiple < 1.0 => (0.8 * height).max(object),
+        LineSpacing::Multiple(_) => above.min(heights.ascent.max(object)),
+        LineSpacing::Exact(points) => 0.8 * points,
+        LineSpacing::AtLeast(_) => above,
+    }
+}
+
+/// Next tab stop after `x` (points from the text-area left edge). Bar
+/// tabs are not stops.
+fn tab_stop(para: &Para, x: f64, first_line: bool, default_tab: f64) -> TabStop {
+    let left = |pos| TabStop {
+        pos,
+        kind: TabKind::Left,
+        leader: Leader::None,
+    };
+    let mut stops = para
+        .tabs
+        .iter()
+        .filter(|stop| stop.kind != TabKind::Bar && stop.pos > x + EPSILON);
     if first_line && para.first < 0.0 && x + EPSILON < para.left {
         // The hanging indent is a tab stop on the first line.
-        let custom = para
-            .tabs
-            .iter()
-            .find(|(pos, _)| *pos > x + EPSILON && *pos < para.left);
-        return custom.copied().unwrap_or((para.left, TabKind::Left));
+        let custom = stops.find(|stop| stop.pos < para.left);
+        return custom.copied().unwrap_or(left(para.left));
     }
-    if let Some(stop) = para.tabs.iter().find(|(pos, _)| *pos > x + EPSILON) {
+    if let Some(stop) = stops.next() {
         return *stop;
     }
     let step = if default_tab > 1.0 { default_tab } else { 36.0 };
-    ((((x + EPSILON) / step).floor() + 1.0) * step, TabKind::Left)
+    left((((x + EPSILON) / step).floor() + 1.0) * step)
 }
 
 /// Width of `pieces` up to the next tab or break, or up to the decimal
@@ -153,7 +427,11 @@ fn segment_width(pieces: &[Piece], decimal: bool) -> f64 {
     for piece in pieces {
         match piece {
             Piece::Char { ch: '.', .. } if decimal => break,
-            Piece::Char { width: w, .. } | Piece::Object { width: w, .. } => width += w,
+            Piece::Char { width: w, .. }
+            | Piece::Object { width: w, .. }
+            | Piece::NoteRef { width: w, .. } => width += w,
+            Piece::Separator { full: false, .. } => width += SEPARATOR_LENGTH,
+            Piece::SoftHyphen { .. } => {}
             _ => break,
         }
     }
@@ -166,6 +444,11 @@ struct End {
     content: f64,
     gaps: u32,
     tabs: usize,
+    rules: usize,
+    /// Text other than spaces before the end.
+    ink: bool,
+    /// At a soft hyphen.
+    hyphen: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -179,6 +462,7 @@ enum Ending {
 struct Heights {
     text: f64,
     single: f64,
+    ascent: f64,
     below: f64,
 }
 
@@ -190,6 +474,9 @@ struct Open {
     /// Width of the spaces between words since the last tab.
     spaces: f64,
     object: f64,
+    /// Text other than spaces (a tab and a line break count): a line
+    /// ending with an object and only spaces has the object alone.
+    ink: bool,
     has_content: bool,
     /// Last break opportunity (piece index to restart from).
     last_break: Option<(usize, End)>,
@@ -200,16 +487,21 @@ struct Open {
     pending: u32,
     words: bool,
     tabs: Vec<TabPlace>,
+    rules: Vec<RulePlace>,
+    /// Where content stops fitting: the right indent, unless a tab stop
+    /// past it moved it.
+    limit: f64,
 }
 
 impl Open {
-    fn new(first_piece: usize, x: f64) -> Open {
+    fn new(first_piece: usize, x: f64, limit: f64) -> Open {
         Open {
             first_piece,
             x,
             text: Extent::default(),
             spaces: 0.0,
             object: 0.0,
+            ink: false,
             has_content: false,
             last_break: None,
             start: x,
@@ -218,6 +510,8 @@ impl Open {
             pending: 0,
             words: false,
             tabs: Vec::new(),
+            rules: Vec::new(),
+            limit,
         }
     }
 
@@ -226,6 +520,9 @@ impl Open {
             content: self.content,
             gaps: self.gaps,
             tabs: self.tabs.len(),
+            rules: self.rules.len(),
+            ink: self.ink,
+            hyphen: false,
         }
     }
 
@@ -250,11 +547,12 @@ impl Open {
         self.words = true;
     }
 
-    fn tab(&mut self, piece: usize, to: f64) {
+    fn tab(&mut self, piece: usize, to: f64, leader: Leader) {
         self.tabs.push(TabPlace {
             piece: piece as u32,
             from: self.x,
             to,
+            leader,
         });
         self.x = to;
         self.content = to;
@@ -278,6 +576,8 @@ struct Breaker<'a> {
     mark_single: f64,
     mark: f64,
     mark_below: f64,
+    /// The column's width, and less the right indent.
+    width: f64,
     right_limit: f64,
     first_line: bool,
     out: Vec<Line>,
@@ -297,29 +597,52 @@ impl Breaker<'_> {
             Heights {
                 text: height,
                 single: text.single_height(),
+                ascent: text.top_ascent(),
                 below,
             }
         } else if paragraph_end {
             Heights {
                 text: height.max(self.mark),
                 single: text.single_height().max(self.mark_single),
+                ascent: text.top_ascent().max(self.mark_single - self.mark_below),
                 below: text.below.max(self.mark_below),
             }
         } else {
             Heights {
                 text: self.mark,
                 single: self.mark_single,
+                ascent: self.mark_single - self.mark_below,
                 below: self.mark_below,
             }
         }
     }
 
     fn close(&mut self, ending: Ending, next_piece: usize, end: End) {
-        let heights = self.heights(ending == Ending::Paragraph);
+        let mut heights = self.heights(ending == Ending::Paragraph);
         let para = self.para;
-        let open = std::mem::replace(&mut self.line, Open::new(next_piece, para.left));
-        let height = line_height(para, heights.text, open.object);
+        let first_line = self.first_line;
+        let open = std::mem::replace(
+            &mut self.line,
+            Open::new(next_piece, para.left, self.right_limit),
+        );
+        // Word for Mac (the corpus's showcase pictures): an object alone on
+        // its line keeps the mark's extra spacing below it, not its descent.
+        let alone = open.object > 0.0 && !end.ink && open.text.label.is_none();
+        let descent = if alone { heights.below } else { 0.0 };
+        let tail = heights.text - heights.ascent - descent;
+        let height = line_height(para, heights.text, tail, open.object);
+        let fit = line_height(para, heights.single, heights.below - descent, open.object);
+        heights.below -= descent;
+        let lead = match para.line {
+            LineSpacing::AtLeast(_) => height - natural_height(heights.text, tail, open.object),
+            _ => 0.0,
+        };
         let slack = self.right_limit - end.content;
+        let spread = match ending {
+            Ending::Wrap => true,
+            Ending::LineBreak => para.spread_breaks,
+            _ => false,
+        };
         let offset = match para.align {
             Align::Center => slack.max(0.0) / 2.0,
             Align::Right => slack.max(0.0),
@@ -331,32 +654,91 @@ impl Breaker<'_> {
             tab.from += offset;
             tab.to += offset;
         }
+        let mut rules = open.rules;
+        rules.truncate(end.rules);
+        for rule in &mut rules {
+            rule.from += offset;
+            rule.to += offset;
+        }
         self.out.push(Line {
             height,
-            fit: line_height(para, heights.single, open.object),
+            fit,
             page_break: ending == Ending::PageBreak,
             pieces: open.first_piece as u32..next_piece as u32,
-            baseline: height - heights.below,
+            baseline: baseline(para, height, &heights, open.object),
+            below: heights.below,
+            lead,
             start: open.start + offset,
             width: end.content - open.start,
             slack,
             gaps: end.gaps,
             tabs,
+            rules,
             last: ending != Ending::Wrap,
+            // Word for Mac 16.115 justifies no line that a tab stop past the
+            // right indent carried past it (`z1`, `z2-mode15` A, B, H, N).
+            justified: para.align.justified()
+                && (spread || slack < 0.0)
+                && open.limit <= self.right_limit + EPSILON,
+            label: para
+                .label
+                .as_ref()
+                .filter(|_| first_line)
+                .map(|label| para.left + para.first - label.lead() + offset),
+            hyphen: end.hyphen,
         });
         self.first_line = false;
     }
 
-    /// The piece to go on with.
-    fn char(&mut self, index: usize, ch: char, width: f64, metric: u32) -> usize {
-        let is_space = ch == ' ' || ch == '\u{3000}';
-        let line = &self.line;
-        let shrink = if self.para.align.justified() {
-            JUSTIFIED_SHRINK * line.spaces
+    /// Whether `width` more fits on the line, its spaces shrunk when
+    /// justified.
+    fn fits(&self, width: f64) -> bool {
+        let shrink = if self.para.align.justified() && self.para.mode_15 {
+            JUSTIFIED_SHRINK * self.line.spaces
         } else {
             0.0
         };
-        if !is_space && line.x + width > self.right_limit + EPSILON + shrink && line.has_content {
+        self.line.x + width <= self.line.limit + TEXT_EPSILON + shrink
+    }
+
+    /// A break after a word, where its hyphen fits.
+    fn soft_hyphen(&mut self, index: usize, width: f64) {
+        let line = &self.line;
+        let after_text = index > line.first_piece && line.content == line.x;
+        if after_text && self.fits(width) {
+            let end = End {
+                content: line.x + width,
+                hyphen: true,
+                ..line.end()
+            };
+            self.line.last_break = Some((index + 1, end));
+        }
+    }
+
+    /// Below compatibility mode 15, Word for Mac 16.115 hangs no space
+    /// beside a picture wider than its line: the space starts the next one.
+    fn after_overflowing_object(&self, index: usize) -> bool {
+        !self.para.mode_15
+            && self.line.x > self.line.limit + EPSILON
+            && index > self.line.first_piece
+            && matches!(self.para.pieces[index - 1], Piece::Object { .. })
+    }
+
+    /// Below compatibility mode 15, Word for Mac 16.115 starts the next line
+    /// with a picture or tab that does not fit after a line's leading spaces.
+    fn after_leading_spaces(&self, index: usize) -> bool {
+        !self.para.mode_15 && !self.line.has_content && index > self.line.first_piece
+    }
+
+    /// The piece to go on with.
+    fn char(&mut self, index: usize, ch: char, width: f64, metric: u32) -> usize {
+        let is_space = is_space(ch);
+        if is_space && self.after_overflowing_object(index) {
+            self.close(Ending::Wrap, index, self.line.end());
+            return index;
+        }
+        let line = &self.line;
+        if !is_space && !self.fits(width) && line.has_content {
             let (restart, end) = match line.last_break {
                 Some((at, end)) if at > line.first_piece => (at, end),
                 _ if index > line.first_piece => (index, line.end()),
@@ -364,6 +746,7 @@ impl Breaker<'_> {
                     index + 1,
                     End {
                         content: line.x + width,
+                        ink: true,
                         ..line.end()
                     },
                 ),
@@ -378,6 +761,7 @@ impl Breaker<'_> {
             line.space(width);
             line.mark_break(index + 1);
         } else {
+            line.ink = true;
             line.word();
             if breaks_after(ch) {
                 line.mark_break(index + 1);
@@ -387,7 +771,8 @@ impl Breaker<'_> {
     }
 
     fn object(&mut self, index: usize, width: f64, height: f64) {
-        if self.line.x + width > self.right_limit + EPSILON && self.line.has_content {
+        let wraps = self.line.has_content || self.after_leading_spaces(index);
+        if self.line.x + width > self.line.limit + EPSILON && wraps {
             self.close(Ending::Wrap, index, self.line.end());
         }
         let line = &mut self.line;
@@ -397,26 +782,96 @@ impl Breaker<'_> {
         line.mark_break(index + 1);
     }
 
+    /// A note separator: a rule that advances like a word, so alignment
+    /// places it and text after it follows it. A separator that does not
+    /// fit after other content starts the next line. A `full` one runs
+    /// from indent to indent and moves nothing.
+    fn separator(&mut self, index: usize, full: bool, metric: u32) {
+        if !full
+            && self.line.has_content
+            && self.line.x + SEPARATOR_LENGTH > self.right_limit + EPSILON
+        {
+            self.close(Ending::Wrap, index, self.line.end());
+        }
+        let line = &mut self.line;
+        let (from, to) = if full {
+            (self.para.left, self.right_limit.max(self.para.left))
+        } else {
+            let room = (self.right_limit - line.x).max(0.0);
+            (line.x, line.x + SEPARATOR_LENGTH.min(room))
+        };
+        line.text.add(self.metrics, metric, self.extra);
+        line.ink = true;
+        line.rules.push(RulePlace {
+            piece: index as u32,
+            from,
+            to,
+            full,
+        });
+        if !full {
+            line.x = to;
+        }
+        line.word();
+        line.mark_break(index + 1);
+    }
+
     fn tab(&mut self, index: usize, metric: u32) {
         let x = self.line.x;
-        let (stop, kind) = tab_stop(self.para, x, self.first_line, self.default_tab);
+        let stop = tab_stop(self.para, x, self.first_line, self.default_tab);
+        let custom = self.para.tabs.contains(&stop);
+        if custom && stop.pos > self.line.limit + EPSILON {
+            self.pass_limit(stop);
+        }
+        let kind = stop.kind;
         let pieces = &self.para.pieces[index + 1..];
+        let segment = segment_width(pieces, false);
         let target = match kind {
-            TabKind::Right => (stop - segment_width(pieces, false)).max(x),
-            TabKind::Decimal => (stop - segment_width(pieces, true)).max(x),
-            TabKind::Center => (stop - segment_width(pieces, false) / 2.0).max(x),
-            _ => stop,
+            TabKind::Right => stop.pos - segment,
+            TabKind::Decimal => stop.pos - segment_width(pieces, true),
+            TabKind::Center => stop.pos - segment / 2.0,
+            _ => stop.pos,
         };
+        // In mode 15 Word for Mac ends the text of a right, center or decimal
+        // tab past the column's edge at the right indent.
+        let clamped = kind != TabKind::Left && stop.pos > self.line.limit + EPSILON;
+        let target = if clamped {
+            target.min(self.line.limit - segment)
+        } else {
+            target
+        }
+        .max(x);
+        let past = target > self.line.limit + EPSILON && kind == TabKind::Left;
+        // A list label is not text before the tab: the tab stays on its line
+        // (`z2-mode15` O).
+        let wraps = self.after_leading_spaces(index) || custom && index > self.line.first_piece;
+        if past && wraps {
+            self.close(Ending::Wrap, index, self.line.end());
+            return self.tab(index, metric);
+        }
         self.line.text.add(self.metrics, metric, self.extra);
-        if target > self.right_limit + EPSILON && self.line.has_content && kind == TabKind::Left {
+        self.line.ink = true;
+        if past && self.line.has_content {
             self.line.tabs.push(TabPlace {
                 piece: index as u32,
                 from: x,
                 to: x,
+                leader: Leader::None,
             });
             self.close(Ending::Wrap, index + 1, self.line.end());
         } else {
-            self.line.tab(index, target);
+            self.line.tab(index, target, stop.leader);
+        }
+    }
+
+    /// Word for Mac 16.115 honours a custom stop past the right indent
+    /// however far below compatibility mode 15, wrapping the text after it
+    /// only at `WIDEST_LINE`; in mode 15, one of any alignment up to the
+    /// column's edge (`z2-mode15` F, K, L).
+    fn pass_limit(&mut self, stop: TabStop) {
+        if !self.para.mode_15 {
+            self.line.limit = WIDEST_LINE.max(stop.pos);
+        } else if stop.pos <= self.width + EPSILON {
+            self.line.limit = self.width;
         }
     }
 
@@ -440,17 +895,18 @@ pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f6
         mark_single: mark.height,
         mark: mark.height * (1.0 + extra),
         mark_below: mark.height - mark.ascent,
+        width,
         right_limit: width - para.right,
         first_line: true,
         out: Vec::new(),
-        line: Open::new(0, para.left + para.first),
+        line: Open::new(0, para.left + para.first, width - para.right),
     };
     if let Some(label) = &para.label {
         let line = &mut b.line;
         line.text.add_label(metrics, label.metric);
-        line.x += label.width + label.space;
+        line.x += label.width - label.lead() + label.space;
         if label.tab {
-            line.x = tab_stop(para, line.x, true, default_tab).0;
+            line.x = tab_stop(para, line.x, true, default_tab).pos;
         }
         line.has_content = true;
         line.start = line.x;
@@ -460,22 +916,34 @@ pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f6
     let mut index = 0;
     while index < pieces.len() {
         index = match pieces[index] {
-            Piece::Char { ch, width, metric } => b.char(index, ch, width, metric),
-            Piece::Object { width, height } => {
+            Piece::Char {
+                ch, width, metric, ..
+            } => b.char(index, ch, width, metric),
+            Piece::NoteRef { width, metric, .. } => b.char(index, '0', width, metric),
+            Piece::Separator { full, metric, .. } => {
+                b.separator(index, full, metric);
+                index + 1
+            }
+            Piece::Object { width, height, .. } => {
                 b.object(index, width, height);
                 index + 1
             }
-            Piece::Tab { metric } => {
+            Piece::Tab { metric, .. } => {
                 b.tab(index, metric);
                 index + 1
             }
-            Piece::LineBreak { metric } => {
+            Piece::LineBreak { metric, .. } => {
                 b.line.text.add(metrics, metric, extra);
+                b.line.ink = true;
                 b.manual_break(index, Ending::LineBreak);
                 index + 1
             }
             Piece::PageBreak => {
                 b.manual_break(index, Ending::PageBreak);
+                index + 1
+            }
+            Piece::SoftHyphen { width, .. } => {
+                b.soft_hyphen(index, width);
                 index + 1
             }
         };
@@ -488,16 +956,14 @@ pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f6
     b.out
 }
 
-/// Total height of blocks stacked in `width` (headers, footers), and the
-/// work it took.
-pub(super) fn stack_height(
-    blocks: &[Block],
+/// Blocks stacked in `width`: a header or footer.
+pub(super) fn story_layout<'m>(
+    blocks: &'m [Block],
     metrics: &[Metric],
     width: f64,
     default_tab: f64,
-) -> (f64, u64) {
-    let layout = cell_layout(blocks, metrics, width, default_tab, false);
-    (layout.content, layout.work)
+) -> CellLayout<'m> {
+    cell_layout(blocks, metrics, width, default_tab, Column::Story)
 }
 
 impl Para {
@@ -505,18 +971,33 @@ impl Para {
         if self.before_auto { 14.0 } else { self.before }
     }
 
-    fn after_spacing(&self) -> f64 {
+    pub(crate) fn after_spacing(&self) -> f64 {
         if self.after_auto { 14.0 } else { self.after }
     }
 }
 
 /// The gap between `previous` and `para`: Word takes the larger of the
-/// previous paragraph's space after and this one's space before, after
-/// contextual spacing removed either between paragraphs of one style.
+/// previous paragraph's space after and this one's space before.
 fn gap(previous: Option<&Para>, para: &Para) -> f64 {
-    let Some(previous) = previous else {
-        return para.before_spacing();
-    };
+    previous.map_or(para.before_spacing(), |previous| {
+        let (after, before) = spacing(previous, para);
+        after.max(before)
+    })
+}
+
+/// The space above a paragraph a page break moved to a new page (after a
+/// next-page section break, `pageBreakBefore` before Word 2013, or a split
+/// table row): Word keeps what the previous paragraph's space after did not cover.
+fn space_after_break(previous: Option<&Para>, para: &Para) -> f64 {
+    previous.map_or(para.before_spacing(), |previous| {
+        let (after, before) = spacing(previous, para);
+        (before - after).max(0.0)
+    })
+}
+
+/// `previous`'s space after and `para`'s space before, after contextual
+/// spacing removed either between paragraphs of one style.
+fn spacing(previous: &Para, para: &Para) -> (f64, f64) {
     let same = previous.style == para.style;
     // Automatic (HTML) spacing is not added between list items.
     let list = previous.label.is_some() && para.label.is_some();
@@ -530,17 +1011,39 @@ fn gap(previous: Option<&Para>, para: &Para) -> f64 {
     } else {
         para.before_spacing()
     };
-    after.max(before)
+    (after, before)
 }
 
-/// A line of a cell's content: top relative to the content, height, and
-/// its place in its paragraph (for widow control when a row splits).
+/// A place a row can split before: a line of a cell's content (a nested
+/// table's included), or a nested row that cannot split. Top relative to
+/// the content.
 struct CellLine {
     offset: f64,
     height: f64,
-    index: usize,
-    count: usize,
-    widow_control: bool,
+    /// Where the content splits when this line is the first to move: its
+    /// top less the space its paragraph keeps there, or a nested row's top for the row's first lines, so the row's
+    /// top border and end move with them.
+    cut: f64,
+    /// Where the row splits instead when this is the first line that does
+    /// not fit, when widow control would otherwise leave one line of the
+    /// paragraph behind or send one ahead: an earlier line's top.
+    widow_cut: Option<f64>,
+    /// What a split needs below it besides the row's bottom margin: its
+    /// paragraph's space after where something follows in the cell, and a
+    /// nested cell's bottom margin.
+    after: f64,
+}
+
+impl CellLine {
+    fn shifted(&self, by: f64) -> CellLine {
+        CellLine {
+            offset: self.offset + by,
+            height: self.height,
+            cut: self.cut + by,
+            widow_cut: self.widow_cut.map(|cut| cut + by),
+            after: self.after,
+        }
+    }
 }
 
 /// A paragraph (or a nested row's end) and its offset from the top of the
@@ -549,6 +1052,9 @@ struct CellLine {
 struct ParaOffset {
     node: Option<NodeId>,
     offset: f64,
+    /// Below `offset` where it is drawn: its merged cell's alignment. Rows
+    /// and pages break by `offset` alone.
+    down: f64,
     row_end: bool,
 }
 
@@ -562,112 +1068,212 @@ impl ParaOffset {
 }
 
 /// What a cell draws: a paragraph's line or a nested table's row.
-enum Item<'m> {
+pub(super) enum Item<'m> {
     Line(&'m Para, Line),
-    Row(&'m Table, usize, f64),
+    Row(&'m Table, usize, RowSlice),
 }
 
 /// An item, its top from the top of the content holding it and its x from
 /// the content's left edge.
-struct Drawn<'m> {
-    offset: f64,
-    x: f64,
-    item: Item<'m>,
+pub(super) struct Drawn<'m> {
+    pub offset: f64,
+    /// As [`ParaOffset`]'s.
+    pub down: f64,
+    pub x: f64,
+    pub item: Item<'m>,
 }
 
-struct CellLayout<'m> {
+impl Drawn<'_> {
+    /// Where a line holding text or an object has its baseline, below the
+    /// content's top.
+    fn baseline(&self) -> Option<f64> {
+        let Item::Line(para, line) = &self.item else {
+            return None;
+        };
+        let labelled = para.label.is_some() && line.pieces.start == 0;
+        (line.width > 0.0 || labelled).then_some(self.offset + self.down + line.baseline)
+    }
+}
+
+pub(super) struct CellLayout<'m> {
+    /// Top down.
     lines: Vec<CellLine>,
-    /// Paragraphs (and nested row ends) with their offsets.
+    /// Paragraphs (and nested row ends) with their offsets, in document
+    /// order.
     paras: Vec<ParaOffset>,
-    drawn: Vec<Drawn<'m>>,
-    content: f64,
-    work: u64,
+    /// Top down.
+    pub drawn: Vec<Drawn<'m>>,
+    pub content: f64,
+    pub work: u64,
+    /// A nested table's row of exact height draws text below itself.
+    pub overrun: bool,
 }
 
-/// Lay out blocks as one column (a cell when `cell`: automatic spacing at
-/// its top and bottom is dropped).
+/// What a column of blocks is laid out as.
+#[derive(Clone, Copy)]
+enum Column<'m> {
+    Story,
+    /// A cell: automatic spacing at its top and bottom is dropped. With
+    /// the last paragraph of the cell before it in the row and the first of
+    /// the cell after it, and whether only its height is wanted.
+    Cell {
+        left: Option<&'m Para>,
+        right: Option<&'m Para>,
+        measuring: bool,
+    },
+}
+
+/// Lay out blocks as one column.
 fn cell_layout<'m>(
     blocks: &'m [Block],
     metrics: &[Metric],
     width: f64,
     default_tab: f64,
-    cell: bool,
+    column: Column<'m>,
 ) -> CellLayout<'m> {
+    let cell = matches!(column, Column::Cell { .. });
     let mut out = CellLayout {
         lines: Vec::new(),
         paras: Vec::new(),
         drawn: Vec::new(),
         content: 0.0,
         work: 0,
+        overrun: false,
     };
     let mut y = 0.0;
     let mut previous: Option<&Para> = None;
-    let mut first = true;
-    for block in blocks {
+    for (index, block) in blocks.iter().enumerate() {
         match block {
-            Block::Para(para) => {
-                y += if first && cell && para.before_auto {
-                    0.0
-                } else {
-                    gap(previous, para)
-                };
+            Block::Para(para) if cell && closes_nested_table(blocks, index) => {
                 out.paras.push(ParaOffset {
                     node: para.node,
                     offset: y,
+                    down: 0.0,
+                    row_end: false,
+                });
+            }
+            Block::Para(para) => {
+                if let (Some(previous), Some(line)) = (previous, out.lines.last_mut()) {
+                    line.after = spacing(previous, para).0;
+                }
+                // A part continuing a row keeps it above the paragraph
+                // (Word for Mac 16.115, `row-move/q6` and `q7`).
+                let kept = previous.map_or(0.0, |previous| space_after_break(Some(previous), para));
+                y += match column {
+                    Column::Cell { left, .. } if index == 0 => cell_top(left, para),
+                    _ => gap(previous, para),
+                };
+                let (lead, tail) = Joins::of(blocks, index).extents(para);
+                y += lead;
+                out.paras.push(ParaOffset {
+                    node: para.node,
+                    offset: y,
+                    down: 0.0,
                     row_end: false,
                 });
                 let para_lines = lines(para, metrics, width, default_tab);
                 let count = para_lines.len();
                 out.work += (para.pieces.len() + count) as u64;
+                let mut above = y;
+                let top = y;
                 for (index, line) in para_lines.into_iter().enumerate() {
                     let height = line.height;
+                    let widow = para.widow_control
+                        && count >= 2
+                        && (index == 1 || (index >= 2 && count - index == 1));
                     out.lines.push(CellLine {
                         offset: y,
                         height,
-                        index,
-                        count,
-                        widow_control: para.widow_control,
+                        cut: if index == 0 { y - kept } else { y },
+                        // Not between the first two lines, which would
+                        // leave one (Word moves the row whole).
+                        widow_cut: widow.then_some(if index <= 2 { top } else { above }),
+                        after: 0.0,
                     });
+                    above = y;
                     out.drawn.push(Drawn {
                         offset: y,
+                        down: 0.0,
                         x: 0.0,
                         item: Item::Line(para, line),
                     });
                     y += height;
                 }
+                y += tail;
                 previous = Some(para);
             }
             Block::Table(table) => {
                 if let Some(previous) = previous {
+                    if let Some(line) = out.lines.last_mut() {
+                        line.after = previous.after_spacing();
+                    }
                     y += previous.after_spacing();
                 }
+                let left = table.left(width);
+                let mut merges = match column {
+                    Column::Cell {
+                        measuring: true, ..
+                    } => Merges::measuring(),
+                    _ => Merges::of(table, metrics, default_tab),
+                };
+                out.work += merges.work;
                 for (row_index, row) in table.rows.iter().enumerate() {
-                    let layout = row_layout(row, metrics, default_tab);
+                    let layout = row_layout(table, row_index, metrics, default_tab, &mut merges);
                     out.work += layout.work;
+                    out.overrun |= layout.overrun;
                     out.paras
                         .extend(layout.paras.iter().map(|para| para.shifted(y)));
                     out.paras.push(ParaOffset {
                         node: row.node,
                         offset: y,
+                        down: 0.0,
                         row_end: true,
                     });
-                    out.lines.push(CellLine {
-                        offset: y,
-                        height: layout.height,
-                        index: 0,
-                        count: 1,
-                        widow_control: false,
-                    });
+                    let lineless = layout.cells.iter().all(|p| p.layout.lines.is_empty());
+                    if row.cant_split || row.header || lineless {
+                        out.lines.push(CellLine {
+                            offset: y,
+                            height: layout.height,
+                            cut: y,
+                            widow_cut: None,
+                            after: 0.0,
+                        });
+                    } else {
+                        // Word for Mac 16.115 needs the nested cell's
+                        // bottom margin too (`leftovers-t1` H and I).
+                        for (part, cell) in layout.cells.iter().zip(&row.cells) {
+                            let top = y + part.top + part.shift;
+                            let first = part.layout.lines.first().map_or(0.0, |l| l.offset);
+                            out.lines
+                                .extend(part.layout.lines.iter().map(|line| CellLine {
+                                    cut: if line.offset <= first + EPSILON {
+                                        y
+                                    } else {
+                                        line.cut + top
+                                    },
+                                    after: line.after + cell.margins[1],
+                                    ..line.shifted(top)
+                                }));
+                        }
+                    }
+                    let mut slice = RowSlice::whole(&layout);
+                    // No first page's room: a nested merge across pages is
+                    // not measured.
+                    for merge in &mut slice.aligned {
+                        merge.room = f64::NEG_INFINITY;
+                    }
                     out.drawn.push(Drawn {
                         offset: y,
-                        x: 0.0,
-                        item: Item::Row(table, row_index, layout.height),
+                        down: 0.0,
+                        x: left,
+                        item: Item::Row(table, row_index, slice),
                     });
                     for part in layout.cells {
                         out.drawn
                             .extend(part.layout.drawn.into_iter().map(|drawn| Drawn {
-                                offset: drawn.offset + part.top + y,
-                                x: drawn.x + part.x,
+                                offset: drawn.offset + part.top + part.shift + y,
+                                down: drawn.down,
+                                x: drawn.x + part.x + left,
                                 item: drawn.item,
                             }));
                     }
@@ -676,78 +1282,216 @@ fn cell_layout<'m>(
                 previous = None;
             }
         }
-        first = false;
     }
-    if let Some(last) = previous {
-        // A cell's last paragraph keeps no automatic spacing, nor any
-        // space after when it has contextual spacing.
-        if !(cell && (last.after_auto || last.contextual)) {
-            y += last.after_spacing();
-        }
+    if let Some(last) = previous
+        && !drops_after(column, last)
+    {
+        y += last.after_spacing();
     }
     out.content = y;
+    // A nested row's cells put their lines side by side.
+    out.lines.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+    out.drawn.sort_by(|a, b| a.offset.total_cmp(&b.offset));
     out
 }
 
-/// The line of a cell its row splits before, widow control applied; none
-/// when the cell fits in `available`.
-fn cut(part: &CellPart<'_>, available: f64) -> Option<usize> {
-    let lines = &part.layout.lines;
-    let k = lines
-        .iter()
-        .position(|line| part.top + line.offset + line.height > available + EPSILON)?;
-    let line = &lines[k];
-    // No paragraph leaves one line behind or sends one line ahead.
-    let widow = line.widow_control
-        && line.count >= 2
-        && (line.index == 1 || (line.index >= 2 && line.count - line.index == 1));
-    Some(if widow { k - 1 } else { k })
+/// Word gives the empty paragraph that has to follow a cell's last nested
+/// table no height (Word for Mac 16.115, `table-merged-nested`).
+fn closes_nested_table(blocks: &[Block], index: usize) -> bool {
+    let empty = |para: &Para| para.pieces.is_empty() && para.label.is_none();
+    index + 1 == blocks.len()
+        && matches!(&blocks[index], Block::Para(para) if empty(para) && para.anchors.is_empty())
+        && matches!(blocks[..index].last(), Some(Block::Table(_)))
+}
+
+/// A cell's last paragraph keeps no automatic spacing. With contextual
+/// spacing it drops its space after only before a paragraph of its style
+/// starting the cell to its right, and keeps it in a row's last cell (Word
+/// for Mac 16.115, a lone cell paragraph and the corpus's cell of inline
+/// code beside text).
+fn drops_after(column: Column<'_>, last: &Para) -> bool {
+    let Column::Cell { right, .. } = column else {
+        return false;
+    };
+    let contextual = last.contextual && right.is_some_and(|right| right.style == last.style);
+    last.after_auto || contextual
+}
+
+/// The space above a cell's first paragraph. Word drops a contextual
+/// space before after a paragraph of its style ending the cell to its left
+/// (Word for Mac 16.115, `banded-table-style` corpus).
+fn cell_top(left: Option<&Para>, para: &Para) -> f64 {
+    let contextual = para.contextual && left.is_some_and(|left| left.style == para.style);
+    if para.before_auto || contextual {
+        0.0
+    } else {
+        para.before_spacing()
+    }
 }
 
 /// A cell's layout and its content's offset from the row's top-left.
 struct CellPart<'m> {
     layout: CellLayout<'m>,
     top: f64,
+    /// Below `top` when the row is drawn whole: the content's share of the
+    /// room its vertical alignment leaves.
+    shift: f64,
     x: f64,
+    /// Holds a vertical merge's part.
+    merged: bool,
 }
 
 /// A row's height, its cells' layouts and their paragraphs' offsets from
 /// the row top.
 struct RowLayout<'m> {
     height: f64,
+    /// How far a vertical merge's line starting in the row reaches below
+    /// it.
+    overhang: f64,
+    /// The same, in a row of exact height too.
+    hang: f64,
+    /// The aligned merges covering the row.
+    aligned: Vec<MergeRoom>,
+    /// A row of exact height, this one or one nested in it, draws text
+    /// below itself.
+    overrun: bool,
     paras: Vec<ParaOffset>,
     cells: Vec<CellPart<'m>>,
     work: u64,
 }
 
-fn row_layout<'m>(row: &'m Row, metrics: &[Metric], default_tab: f64) -> RowLayout<'m> {
+impl RowLayout<'_> {
+    /// Moves the content down `by`, for a taller border above it.
+    fn lower(&mut self, by: f64) {
+        self.height += by;
+        for part in &mut self.cells {
+            part.top += by;
+        }
+        for para in &mut self.paras {
+            para.offset += by;
+        }
+    }
+}
+
+fn splittable(row: &Row, layout: &RowLayout<'_>) -> bool {
+    !row.cant_split && !row.header && layout.height > 0.0
+}
+
+const HANGING_LINE: &str = "merged cell line beside a page break";
+
+/// How far below `y` row `row` needs to be on the page there, with merged
+/// lines starting above it reaching `hanging` on the page. A border closing
+/// the table under the row goes below all of them.
+fn reach(table: &Table, row: usize, layout: &RowLayout<'_>, (y, hanging): (f64, f64)) -> f64 {
+    match closing(table, row) {
+        closing if closing > 0.0 => (layout.height + layout.hang).max(hanging - y) + closing,
+        _ => layout.height + layout.overhang,
+    }
+}
+
+/// The height below row `row` a page break after it, or inside it, needs:
+/// the table's bottom border.
+fn closing(table: &Table, row: usize) -> f64 {
+    if row + 1 < table.rows.len() {
+        table.rows[row].border_close
+    } else {
+        0.0
+    }
+}
+
+fn row_layout<'m>(
+    table: &'m Table,
+    index: usize,
+    metrics: &[Metric],
+    default_tab: f64,
+    merges: &mut Merges<'m>,
+) -> RowLayout<'m> {
+    let lefts = table.cell_lefts(index);
+    let row = &table.rows[index];
     let mut height = 0.0f64;
-    let mut paras = Vec::new();
     let mut cells = Vec::new();
     let mut work = 1;
-    let mut x = 0.0;
-    for cell in &row.cells {
+    let mut left = None;
+    let mut merged = Vec::new();
+    let mut others: Option<f64> = None;
+    for (index_in_row, (cell, x)) in row.cells.iter().zip(lefts).enumerate() {
         let width = (cell.width - cell.margins[2] - cell.margins[3]).max(1.0);
-        let layout = cell_layout(&cell.blocks, metrics, width, default_tab, true);
-        if cell.vmerge != 2 {
-            height = height.max(layout.content + cell.margins[0] + cell.margins[1]);
-        }
-        let top = row.border_top + cell.margins[0];
-        paras.extend(layout.paras.iter().map(|para| para.shifted(top)));
+        let next = row.cells.get(index_in_row + 1);
+        let column = Column::Cell {
+            left,
+            right: match next.and_then(|next| next.blocks.first()) {
+                Some(Block::Para(para)) => Some(para),
+                _ => None,
+            },
+            measuring: merges.measuring,
+        };
+        let layout = cell_layout(&cell.blocks, metrics, width, default_tab, column);
+        left = match cell.blocks.last() {
+            Some(Block::Para(para)) => Some(para),
+            _ => None,
+        };
         work += layout.work;
+        let (layout, first) = merges.start(table, index, cell, layout);
+        let margins = cell.margins[0] + cell.margins[1];
+        match first {
+            Some(first) => merged.push((first, margins)),
+            None => {
+                others = Some(others.unwrap_or(0.0).max(layout.content));
+                // A merged-up cell's own paragraph mark still holds its row
+                // open.
+                height = height.max(layout.content + margins);
+            }
+        }
         cells.push(CellPart {
             layout,
-            top,
-            x: x + cell.margins[2],
+            top: row.border_top + cell.margins[0],
+            shift: 0.0,
+            x: x + table.shift + cell.margins[2],
+            merged: false,
         });
-        x += cell.width;
     }
-    if let Some((value, exact)) = row.height {
+    for (first, margins) in merged {
+        height = height.max(first.holds(others) + margins);
+    }
+    height = height.max(merges.needed(table, index));
+    let exact = matches!(row.height, Some((_, true)));
+    if let Some((value, _)) = row.height {
         height = if exact { value } else { height.max(value) };
     }
-    height += row.border_top + row.border_bottom;
+    let outer = height + row.border_top + row.border_bottom;
+    let shared = merges.share(table, index, outer, &mut cells);
+    let (overhang, aligned) = (shared.overhang, shared.aligned);
+    let mut overrun = exact && shared.below;
+    let mut paras = Vec::new();
+    for (part, cell) in cells.iter_mut().zip(&row.cells) {
+        if cell.vmerge == 0 {
+            let room = height - part.layout.content - cell.margins[0] - cell.margins[1];
+            part.shift = cell.valign.share() * room.max(0.0);
+        }
+        paras.extend(
+            part.layout
+                .paras
+                .iter()
+                .map(|para| para.shifted(part.top + part.shift)),
+        );
+        // A merged cell's text may go on into its next rows: `share`
+        // judges it at the merge's end.
+        overrun |= part.layout.overrun
+            || exact
+                && !part.merged
+                && part
+                    .layout
+                    .drawn
+                    .iter()
+                    .filter_map(Drawn::baseline)
+                    .any(|baseline| part.top + part.shift + baseline > outer + EPSILON);
+    }
     RowLayout {
-        height,
+        height: outer,
+        overhang: if exact { 0.0 } else { overhang },
+        hang: overhang,
+        aligned,
+        overrun,
         paras,
         cells,
         work,
@@ -768,36 +1512,121 @@ pub struct Placed {
 
 /// Points from the page's top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Point {
+pub(crate) struct Point {
     pub x: f64,
     pub y: f64,
 }
 
+impl Point {
+    fn moved_down(self, by: f64) -> Point {
+        Point {
+            y: self.y + by,
+            ..self
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
-pub(super) struct PageStart {
+pub(crate) struct PageStart {
     pub number: u32,
+    /// The number the page shows is odd: its inside margin is on the left.
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "PDF pictures read it")
+    )]
+    pub odd: bool,
+    /// Into `Model.sections`.
+    pub section: usize,
+}
+
+/// What is drawn above a row's part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TopEdge {
+    /// The row's own.
+    Row,
+    /// The table's top border, on a page the table continues on.
+    Table,
+    /// Nothing: Word draws a row cut under repeated headers below their
+    /// bottom border alone.
+    Header,
 }
 
 /// The part of a row on one page.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct RowSlice {
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowSlice {
     pub height: f64,
+    /// The row's top is on this page, and its bottom.
     pub first: bool,
     pub last: bool,
+    /// A header row drawn again on a page the table continues on.
+    pub repeat: bool,
+    pub top: TopEdge,
+    /// The page breaks after it, so the table's bottom border closes it.
+    pub ends_page: bool,
+    /// Each cell's content on this page, points from the content's top:
+    /// the lines whose top is in the range.
+    pub cells: Vec<Range<f64>>,
+    /// The aligned merges covering the row.
+    pub aligned: Vec<MergeRoom>,
 }
 
 impl RowSlice {
-    fn whole(height: f64) -> RowSlice {
+    /// Its height no more than `max`.
+    fn cut_at(self, max: f64) -> RowSlice {
         RowSlice {
-            height,
+            height: self.height.min(max),
+            ..self
+        }
+    }
+
+    fn whole(layout: &RowLayout<'_>) -> RowSlice {
+        RowSlice {
+            height: layout.height,
             first: true,
             last: true,
+            repeat: false,
+            top: TopEdge::Row,
+            ends_page: false,
+            cells: layout
+                .cells
+                .iter()
+                .map(|part| 0.0..part.layout.content)
+                .collect(),
+            aligned: layout.aligned.clone(),
+        }
+    }
+
+    /// The part of this whole row from `from` to `to`, points from its top.
+    fn part(&self, row: &Row, from: f64, to: f64) -> RowSlice {
+        let cells = self
+            .cells
+            .iter()
+            .zip(&row.cells)
+            .map(|(whole, cell)| {
+                let top = row.border_top + cell.margins[0];
+                let clamp = |at: f64| (at - top).clamp(whole.start, whole.end);
+                clamp(from)..clamp(to)
+            })
+            .collect();
+        RowSlice {
+            height: to - from,
+            first: from <= EPSILON,
+            last: to >= self.height - EPSILON,
+            repeat: self.repeat,
+            top: if from <= EPSILON {
+                self.top
+            } else {
+                TopEdge::Table
+            },
+            ends_page: self.ends_page || to < self.height - EPSILON,
+            cells,
+            aligned: self.aligned.clone(),
         }
     }
 }
 
 /// Each call comes once its placement is final; an `Err` stops pagination.
-pub(super) trait Sink {
+pub(crate) trait Sink {
     fn page(&mut self, _page: &PageStart) -> Result<()> {
         Ok(())
     }
@@ -820,6 +1649,24 @@ pub(super) trait Sink {
 
     /// Body paragraphs and row ends only.
     fn placed(&mut self, _placed: Placed) -> Result<()> {
+        Ok(())
+    }
+
+    /// A note's mark (empty for a custom mark), once its reference is
+    /// placed: before the line holding it.
+    fn note(&mut self, _note: NoteId, _mark: &str) -> Result<()> {
+        Ok(())
+    }
+
+    /// A note holding a table that goes on to the next page, which Word
+    /// would not do; it is laid out all the same.
+    fn note_unplaced(&mut self, _note: NoteId) -> Result<()> {
+        Ok(())
+    }
+
+    /// A body paragraph's borders and shading on the current page, after
+    /// its lines.
+    fn para_box(&mut self, _boxed: &ParaBox) -> Result<()> {
         Ok(())
     }
 }
@@ -855,25 +1702,33 @@ pub(super) fn layout_work() -> u64 {
     MAX_LAYOUT_WORK
 }
 
-fn bounds(model: &Model, section: usize, first: bool) -> (f64, f64) {
-    let s = &model.sections[section.min(model.sections.len() - 1)];
-    let p = &s.page;
-    let (header, footer) = if first {
-        (
-            s.first_header_height.unwrap_or(s.header_height),
-            s.first_footer_height.unwrap_or(s.footer_height),
-        )
-    } else {
-        (s.header_height, s.footer_height)
-    };
-    let top = p.top.max(p.header + header);
-    let bottom = p.height - p.bottom.max(p.footer + footer);
-    (top, bottom.max(top + 36.0))
+/// A table's header rows and their height.
+type Headers<'a, 'm> = (&'a [RowLayout<'m>], f64);
+
+fn same_paper(a: &Section, b: &Section) -> bool {
+    (a.page.width, a.page.height) == (b.page.width, b.page.height)
+}
+
+/// Body output of a page whose section is centred or bottom-aligned, held
+/// until the page ends and moved down by `share` of the room left below it.
+struct Held<'m> {
+    share: f64,
+    items: Vec<HeldItem<'m>>,
+    /// Where the body ends, when not at the current position.
+    end: Option<f64>,
+}
+
+enum HeldItem<'m> {
+    Line(Point, &'m Para, Line),
+    Row(Point, &'m Table, usize, RowSlice),
+    Placed(Placed),
+    Box(ParaBox),
 }
 
 struct Flow<'m, 's, S: Sink> {
     model: &'m Model,
     sink: &'s mut S,
+    furniture: Furniture<'m>,
     section: usize,
     /// The physical page the current section started on.
     section_first_page: u32,
@@ -888,10 +1743,26 @@ struct Flow<'m, 's, S: Sink> {
     /// Nothing placed in this section yet (its first page keeps space
     /// before).
     at_section_start: bool,
+    /// The paragraph that ended the previous section.
+    section_end: Option<&'m Para>,
+    held: Option<Held<'m>>,
     previous: Option<&'m Para>,
     last: Option<(u32, f64)>,
+    /// The last paragraph's box, until what follows it shows how far its
+    /// lines and fill reach; and whether the next paragraph joins it.
+    open_box: Option<(ParaBox, bool)>,
     work: u64,
     budget: u64,
+    notes: notes::Notes<'m>,
+    /// How far the page's content is drawn below where it was laid out.
+    shift: f64,
+    /// Where each aligned merge was drawn.
+    merges: HashMap<MergeKey, Placement>,
+    /// Header rows are being drawn again.
+    repeating: bool,
+    /// How far down the page the merged lines of the table's rows placed on
+    /// it reach.
+    hanging: f64,
 }
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
@@ -911,30 +1782,160 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(lines)
     }
 
-    fn row_layout(&mut self, row: &'m Row) -> Result<RowLayout<'m>> {
-        let layout = row_layout(row, self.metrics(), self.model.default_tab);
+    fn row_layout(
+        &mut self,
+        table: &'m Table,
+        row: usize,
+        merges: &mut Merges<'m>,
+    ) -> Result<RowLayout<'m>> {
+        let layout = row_layout(table, row, self.metrics(), self.model.default_tab, merges);
         self.charge(layout.work)?;
         Ok(layout)
+    }
+
+    /// Report what `table` draws here that Word clips or was not measured
+    /// on.
+    fn doubt_table(&mut self, table: &Table, subject: &'static str) {
+        self.furniture.warn(LayoutWarning {
+            code: FEATURE_IGNORED,
+            subject,
+            story: table.story,
+            page: Some(self.page),
+        });
+    }
+
+    /// Whether a row that does not fit here, needing `needed` below this
+    /// point, would without the merged lines hanging below it.
+    fn hang_alone_breaks(&mut self, refs: &[NoteId], needed: f64, own: f64) -> Result<bool> {
+        Ok(needed > own + EPSILON && self.row_admits(refs, self.y + own)?.0)
     }
 
     fn section(&self) -> usize {
         self.section.min(self.model.sections.len() - 1)
     }
 
-    fn open_page(&mut self) -> Result<()> {
-        self.sink.page(&PageStart { number: self.page })
+    /// Start the page: its header and footer, then the body at its top.
+    fn open_page(&mut self, blank: bool) -> Result<()> {
+        let first = self.page == self.section_first_page;
+        let shown = self
+            .furniture
+            .next_number(first, &self.model.sections[self.section()]);
+        self.sink.page(&PageStart {
+            number: self.page,
+            odd: shown.rem_euclid(2) == 1,
+            section: self.section(),
+        })?;
+        let at = PageAt {
+            page: self.page,
+            section: self.section(),
+            first: self.page == self.section_first_page,
+            blank,
+        };
+        let share = match self.model.sections[at.section].valign {
+            VAlign::Top => None,
+            VAlign::Center => Some(0.5),
+            VAlign::Bottom => Some(1.0),
+        };
+        self.held = share.map(|share| Held {
+            share,
+            items: Vec::new(),
+            end: None,
+        });
+        let Flow {
+            furniture,
+            sink,
+            work,
+            budget,
+            ..
+        } = self;
+        let body = furniture.page(at, *sink, &mut |cost| {
+            *work = work.saturating_add(cost);
+            within(*work, *budget)
+        })?;
+        self.top = body.top;
+        self.bottom = body.bottom;
+        self.y = body.top;
+        Ok(())
     }
 
+    /// Close the page with its notes and open the next one with room for
+    /// the body.
     fn new_page(&mut self) -> Result<()> {
+        self.break_page(false)
+    }
+
+    /// Close the page and open the next, blank when `blank`, until one has
+    /// room for the body.
+    fn break_page(&mut self, blank: bool) -> Result<()> {
+        let mut blank = blank;
+        loop {
+            self.close_page()?;
+            self.turn_page(blank)?;
+            self.hanging = 0.0;
+            blank = false;
+            if !self.open_notes()? {
+                return Ok(());
+            }
+        }
+    }
+
+    /// The page's last box, its body, moved down when centred or
+    /// bottom-aligned, then its notes, which do not move.
+    fn close_page(&mut self) -> Result<()> {
+        self.close_box(0.0, 0.0, None)?;
+        self.release_held()?;
+        self.shift = 0.0;
+        self.finish_notes()
+    }
+
+    fn turn_page(&mut self, blank: bool) -> Result<()> {
         self.page += 1;
-        let first = self.page == self.section_first_page;
-        let (top, bottom) = bounds(self.model, self.section, first);
-        self.top = top;
-        self.bottom = bottom;
-        self.y = top;
         self.at_top = true;
         self.previous = None;
-        self.open_page()
+        self.open_page(blank)?;
+        self.continue_endnotes()
+    }
+
+    /// Send a centred or bottom-aligned page's body, moved down.
+    fn release_held(&mut self) -> Result<()> {
+        let Some(held) = self.held.take() else {
+            return Ok(());
+        };
+        let end = held.end.unwrap_or(self.y);
+        let shift = (self.bottom - end).max(0.0) * held.share;
+        let down = |at: Point| at.moved_down(shift);
+        for item in held.items {
+            match item {
+                HeldItem::Line(at, para, line) => self.sink.line(down(at), para, &line)?,
+                HeldItem::Row(at, table, row, slice) => {
+                    self.sink.row(down(at), table, row, &slice)?
+                }
+                HeldItem::Placed(placed) => self.sink.placed(Placed {
+                    y: placed.y + shift,
+                    ..placed
+                })?,
+                HeldItem::Box(boxed) => self.sink.para_box(&boxed.moved_down(shift))?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Emit the open box; `next` follows it on this page `gap` below, of
+    /// which `after` is the boxed paragraph's space after.
+    fn close_box(&mut self, after: f64, gap: f64, next: Option<&Para>) -> Result<()> {
+        let Some((mut boxed, joined)) = self.open_box.take() else {
+            return Ok(());
+        };
+        boxed.reach_down(after, gap, next.filter(|_| joined));
+        if !self.notes.area.is_empty() {
+            // Above the footnote area, which the body's bottom now ends at.
+            boxed.end_by(self.bottom);
+        }
+        let boxed = boxed.moved_down(self.shift);
+        if self.hold(|| HeldItem::Box(boxed)) {
+            return Ok(());
+        }
+        self.sink.para_box(&boxed)
     }
 
     fn body_height(&self) -> f64 {
@@ -943,7 +1944,23 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn emit(&mut self, placed: Placed) -> Result<()> {
         self.last = Some((placed.page, placed.y));
+        if self.notes.in_endnotes {
+            self.check_endnote_opening();
+            return Ok(());
+        }
+        if self.hold(|| HeldItem::Placed(placed.clone())) {
+            return Ok(());
+        }
         self.sink.placed(placed)
+    }
+
+    /// Keep `item` for a centred or bottom-aligned page; false on others.
+    fn hold(&mut self, item: impl FnOnce() -> HeldItem<'m>) -> bool {
+        let Some(held) = &mut self.held else {
+            return false;
+        };
+        held.items.push(item());
+        true
     }
 
     /// Place `para` at its offset below the current position.
@@ -951,7 +1968,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.emit(Placed {
             node: para.node,
             page: self.page,
-            y: self.y + para.offset,
+            y: self.y + para.offset + para.down,
             row_end: para.row_end,
         })
     }
@@ -969,54 +1986,70 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         page.left + page.gutter
     }
 
-    fn line(&mut self, at: Point, para: &Para, line: &Line) -> Result<()> {
+    fn table_left(&self, table: &Table) -> f64 {
+        self.column_left() + table.left(self.text_width())
+    }
+
+    fn line(&mut self, at: Point, para: &'m Para, line: &Line) -> Result<()> {
         self.charge(1)?;
+        let at = at.moved_down(self.shift);
+        if self.hold(|| HeldItem::Line(at, para, line.clone())) {
+            return Ok(());
+        }
         self.sink.line(at, para, line)
     }
 
-    fn row(&mut self, origin: Point, table: &Table, row: usize, slice: &RowSlice) -> Result<()> {
+    fn row(&mut self, origin: Point, table: &'m Table, row: usize, slice: &RowSlice) -> Result<()> {
         self.charge(1)?;
+        self.watch_merges(table, slice);
+        let origin = origin.moved_down(self.shift);
+        if self.hold(|| HeldItem::Row(origin, table, row, slice.clone())) {
+            return Ok(());
+        }
         self.sink.row(origin, table, row, slice)
     }
 
-    /// Draw a slice of `table`'s row `row` with its top at `y`, and the
-    /// cell items `top` gives a top within the slice. Word cuts a header or
-    /// can't-split row that runs off the paper: lines whose baseline is past
-    /// its edge are not drawn.
-    fn draw_slice(
+    /// Note the pages of each aligned merge of `slice`. Repeated header
+    /// rows are drawn on many.
+    fn watch_merges(&mut self, table: &Table, slice: &RowSlice) {
+        if self.repeating {
+            return;
+        }
+        for merge in &slice.aligned {
+            let key = (std::ptr::from_ref(table), merge.at);
+            let page = self.page;
+            let placement = self.merges.entry(key).or_insert(Placement::on(page));
+            placement.row(page, merge.room, slice.last);
+        }
+    }
+
+    /// Draw `table`'s row `row` whole with its top at `y`. Word cuts a
+    /// header or can't-split row that runs off the paper: lines whose top
+    /// is past its edge are not drawn.
+    fn draw_row(
         &mut self,
         (table, row): (&'m Table, usize),
         layout: &RowLayout<'m>,
         y: f64,
         slice: RowSlice,
-        top: impl Fn(usize, &CellPart<'m>, &Drawn<'m>) -> Option<f64>,
     ) -> Result<()> {
-        let left = self.column_left();
+        let left = self.table_left(table);
         let paper = if table.rows[row].header || table.rows[row].cant_split {
             self.model.sections[self.section()].page.height
         } else {
             f64::INFINITY
         };
-        let slice = RowSlice {
-            height: slice.height.min(paper - y),
-            ..slice
-        };
-        self.row(Point { x: left, y }, table, row, &slice)?;
-        for (cell, part) in layout.cells.iter().enumerate() {
+        self.row(Point { x: left, y }, table, row, &slice.cut_at(paper - y))?;
+        for part in &layout.cells {
             for drawn in &part.layout.drawn {
-                let Some(top) = top(cell, part, drawn) else {
-                    continue;
-                };
                 let at = Point {
                     x: left + part.x + drawn.x,
-                    y: y + top,
+                    y: y + part.top + part.shift + drawn.offset + drawn.down,
                 };
                 match &drawn.item {
-                    Item::Line(para, line) if at.y + line.baseline <= paper + EPSILON => {
-                        self.line(at, para, line)?
-                    }
-                    Item::Row(table, row, height) if at.y < paper => {
-                        self.row(at, table, *row, &RowSlice::whole(height.min(paper - at.y)))?
+                    Item::Line(para, line) if at.y < paper => self.line(at, para, line)?,
+                    Item::Row(table, row, slice) if at.y < paper => {
+                        self.row(at, table, *row, &slice.clone().cut_at(paper - at.y))?
                     }
                     _ => {}
                 }
@@ -1025,49 +2058,138 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    fn draw_row(
+    /// Draws the headers again atop a page the table continues on; false
+    /// when they are not.
+    fn repeat_headers(&mut self, table: &'m Table, headers: Headers<'_, 'm>) -> Result<bool> {
+        let (layouts, height) = headers;
+        // Word repeats no header taller than the page body.
+        if height > self.body_height() + EPSILON {
+            return Ok(false);
+        }
+        let mut y = self.y;
+        let mut reach: f64 = 0.0;
+        self.repeating = true;
+        for (row, layout) in layouts.iter().enumerate() {
+            self.charge(layout.work)?;
+            let slice = RowSlice {
+                repeat: true,
+                ..RowSlice::whole(layout)
+            };
+            self.draw_row((table, row), layout, y, slice)?;
+            y += layout.height;
+            reach = reach.max(y + layout.overhang);
+        }
+        self.repeating = false;
+        // A merge running on into the body has rows of its own below the
+        // first page's header only; how Word draws it again is unmeasured.
+        if reach > y + EPSILON {
+            self.furniture.warn(LayoutWarning {
+                code: FEATURE_IGNORED,
+                subject: "header cell merged into the rows below",
+                story: table.story,
+                page: Some(self.page),
+            });
+        }
+        self.y += height;
+        Ok(true)
+    }
+
+    /// Opens the page a table goes on to before its row `row`: under its
+    /// repeated headers, else under its top border.
+    fn continue_table(
+        &mut self,
+        table: &'m Table,
+        headers: Option<Headers<'_, 'm>>,
+    ) -> Result<bool> {
+        self.new_page()?;
+        match headers {
+            Some(headers) => self.repeat_headers(table, headers),
+            None => Ok(false),
+        }
+    }
+
+    /// Whether `table`'s row `row` starts on this page at `y`, whole or in
+    /// part.
+    fn starts_at(
         &mut self,
         table: &'m Table,
         row: usize,
         layout: &RowLayout<'m>,
         y: f64,
-    ) -> Result<()> {
-        let slice = RowSlice::whole(layout.height);
-        self.draw_slice((table, row), layout, y, slice, |_, part, drawn| {
-            Some(part.top + drawn.offset)
-        })
+    ) -> Result<bool> {
+        let refs = notes::row_refs(layout, |_, _| true);
+        let reach = reach(table, row, layout, (y, self.hanging));
+        let (whole, _) = self.row_admits(&refs, y + reach)?;
+        Ok(whole
+            || splittable(&table.rows[row], layout) && self.splits_at(table, row, layout, y)?)
     }
 
-    fn repeat_headers(
-        &mut self,
-        table: &'m Table,
-        headers: &[RowLayout<'m>],
-        height: f64,
-    ) -> Result<()> {
-        // Word repeats no header taller than the page body.
-        if height > self.body_height() + EPSILON {
+    /// Start section `next` after the current paragraph: on this page when
+    /// it is continuous on paper of the same size, else on a new page, after
+    /// a blank one when an even or odd start needs it.
+    /// `empty_mark`: the top of the breaking paragraph's line when it is empty.
+    fn next_section(&mut self, next: usize, empty_mark: Option<f64>) -> Result<()> {
+        let next = next.min(self.model.sections.len() - 1);
+        let section = &self.model.sections[next];
+        if section.start == SectionStart::Continuous
+            && same_paper(section, &self.model.sections[self.section()])
+        {
+            if !self.at_top {
+                self.doubt_mid_page(section);
+            }
+            self.section = next;
+            self.section_notes();
+            if let Some(start) = section.page_start {
+                self.furniture.restart_after(start);
+            }
             return Ok(());
         }
-        let mut y = self.y;
-        for (row, layout) in headers.iter().enumerate() {
-            self.charge(layout.work)?;
-            self.draw_row(table, row, layout, y)?;
-            y += layout.height;
+        // Word gives an empty section-break paragraph ending a page no height.
+        if let (Some(held), Some(mark)) = (&mut self.held, empty_mark) {
+            held.end = Some(mark);
         }
-        self.y += height;
-        Ok(())
-    }
-
-    /// Start section `next` after the current paragraph.
-    fn next_section(&mut self, next: usize) -> Result<()> {
-        self.section = next.min(self.model.sections.len() - 1);
-        if self.model.sections[self.section].continuous {
-            return Ok(());
+        self.section_end = self.previous;
+        self.end_section_notes(self.needs_blank_page(section))?;
+        let blank = self.needs_blank_page(section);
+        self.close_page()?;
+        self.section = next;
+        self.section_notes();
+        if blank {
+            self.break_page(true)?;
         }
         self.section_first_page = self.page + 1;
         self.new_page()?;
         self.at_section_start = true;
         Ok(())
+    }
+
+    /// Word was not measured on a title page or a vertical alignment of a
+    /// section starting on a page another opened.
+    fn doubt_mid_page(&mut self, section: &Section) {
+        let own_first = |slots: crate::layout::model::Slots| slots.first != slots.default;
+        let title = section.title_page
+            && [section.headers, section.footers]
+                .into_iter()
+                .any(own_first);
+        if title || section.valign != VAlign::Top {
+            self.furniture.warn(LayoutWarning {
+                code: FEATURE_IGNORED,
+                subject: "title page or vertical alignment of a section starting mid-page",
+                story: crate::layout::StoryId::Body,
+                page: Some(self.page),
+            });
+        }
+    }
+
+    /// Word gives an even or odd start the parity of the number its first
+    /// page shows, not of the physical page.
+    fn needs_blank_page(&self, section: &Section) -> bool {
+        let odd = self.furniture.next_number(true, section).rem_euclid(2) == 1;
+        match section.start {
+            SectionStart::EvenPage => odd,
+            SectionStart::OddPage => !odd,
+            _ => false,
+        }
     }
 
     /// The space above `para` here: none at the top of a page (but the
@@ -1077,7 +2199,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             // Automatic spacing is HTML's: none at the top of the document.
             if para.before_auto { 0.0 } else { para.before }
         } else if self.at_section_start {
-            para.before_spacing()
+            space_after_break(self.section_end, para)
         } else if self.at_top {
             0.0
         } else {
@@ -1085,37 +2207,50 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    fn place_para(&mut self, para: &'m Para) -> Result<()> {
+    fn place_para(&mut self, para: &'m Para, joins: Joins) -> Result<()> {
         let lines = self.lines(para)?;
-        if para.page_break_before && !self.at_top {
+        let gap = if para.page_break_before && !self.at_top {
+            let previous = self.previous;
             self.new_page()?;
-        }
-        self.y += self.space_above(para);
-        let total: f64 = lines.iter().map(|l| l.height).sum::<f64>()
+            if self.model.page_break_keeps_space {
+                space_after_break(previous, para)
+            } else {
+                0.0
+            }
+        } else {
+            self.space_above(para)
+        };
+        let after = self
+            .previous
+            .map_or(0.0, |previous| spacing(previous, para).0)
+            .min(gap);
+        // The previous paragraph's share of the gap, and the gap.
+        let mut above = (after, gap);
+        self.y += gap;
+        let (lead, tail) = joins.extents(para);
+        let total: f64 = lead + lines.iter().map(|l| l.height).sum::<f64>()
             - lines.last().map_or(0.0, |l| l.height - l.fit);
+        // In mode 15 a line under footnotes also needs its paragraph's space
+        // after above them, which `total` does not count.
         if para.keep_lines
             && !self.at_top
-            && self.y + total > self.bottom + EPSILON
             && total <= self.body_height()
             && !lines.iter().any(|l| l.page_break)
+            && (self.y + total > self.bottom + EPSILON
+                || !self.notes.legacy && {
+                    let mut area = self.notes.area.clone();
+                    self.admitted(&mut area, para, &lines, self.y + lead)? < lines.len()
+                })
         {
             self.new_page()?;
+            above = (0.0, 0.0);
         }
         let mut first = true;
         let mut index = 0;
         while index < lines.len() {
-            let mut fit = 0;
-            let mut y = self.y;
-            for line in &lines[index..] {
-                if y + line.fit > self.bottom + EPSILON {
-                    break;
-                }
-                y += line.height;
-                fit += 1;
-                if line.page_break {
-                    break;
-                }
-            }
+            let lead = if first { lead } else { 0.0 };
+            let mut area = self.notes.area.clone();
+            let mut fit = self.admitted(&mut area, para, &lines[index..], self.y + lead)?;
             let remaining = lines.len() - index;
             let hard = lines[index..index + fit].iter().any(|l| l.page_break);
             if fit < remaining && !hard && para.widow_control && remaining >= 2 {
@@ -1131,9 +2266,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     fit = 1;
                 } else {
                     self.new_page()?;
+                    above = (0.0, 0.0);
                     continue;
                 }
             }
+            let top = self.y;
+            self.y += lead;
+            let opening = first;
             if first {
                 // Word reports an empty section-break paragraph where the
                 // paragraph before it starts.
@@ -1147,16 +2286,21 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     y,
                     row_end: false,
                 })?;
+                self.close_box(above.0, above.1, Some(para))?;
                 first = false;
             }
             let left = self.column_left();
             for line in &lines[index..index + fit] {
+                self.reserve_line(para, line, self.y)?;
                 self.line(Point { x: left, y: self.y }, para, line)?;
                 self.y += line.height;
             }
-            self.at_top = false;
-            self.at_start = false;
-            self.at_section_start = false;
+            let closing = index + fit == lines.len();
+            if closing {
+                self.y += tail;
+            }
+            self.open_box(para, joins, (top, opening, closing), above);
+            self.placed_something();
             index += fit;
             if index < lines.len() || lines[index - 1].page_break {
                 self.new_page()?;
@@ -1175,260 +2319,421 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
         self.at_start = false;
         if let Some(next) = para.section_break {
-            self.next_section(next)?;
+            let mark = lines.last().filter(|_| para.pieces.is_empty());
+            self.next_section(next, mark.map(|line| self.y - tail - line.height))?;
         }
         Ok(())
     }
 
-    fn place_table(&mut self, table: &'m Table) -> Result<()> {
-        if !self.at_top
-            && let Some(previous) = self.previous
-        {
-            self.y += previous.after_spacing();
+    /// How many of `lines` from `y` down fit on the page with their notes,
+    /// added to `area`, up to a page break.
+    fn admitted(
+        &mut self,
+        area: &mut Area,
+        para: &Para,
+        lines: &[Line],
+        mut y: f64,
+    ) -> Result<usize> {
+        let mut count = 0;
+        for line in lines {
+            if !self.admit_line(area, para, line, y + line.fit)? {
+                break;
+            }
+            y += line.height;
+            count += 1;
+            if line.page_break {
+                break;
+            }
         }
+        Ok(count)
+    }
+
+    /// The box of `para`'s lines on this page, from `top` to here; open
+    /// until the next paragraph or page. `above`: as `close_box` takes it.
+    fn open_box(
+        &mut self,
+        para: &Para,
+        joins: Joins,
+        (top, opening, closing): (f64, bool, bool),
+        (after, gap): (f64, f64),
+    ) {
+        let column = (self.column_left(), self.text_width());
+        let ends = (opening, closing);
+        self.open_box = ParaBox::new(para, column, (top, self.y), joins, ends).map(|mut boxed| {
+            if opening {
+                boxed.reach_up(gap - after, joins.previous);
+            }
+            (boxed, joins.next)
+        });
+    }
+
+    fn place_table(&mut self, table: &'m Table) -> Result<()> {
+        let after = match self.previous {
+            Some(previous) if !self.at_top => previous.after_spacing(),
+            _ => 0.0,
+        };
+        self.close_box(after, after, None)?;
+        self.y += after;
+        self.hanging = 0.0;
         let headers = table.rows.iter().take_while(|r| r.header).count();
-        let header_layouts = table.rows[..headers]
-            .iter()
-            .map(|row| self.row_layout(row))
+        let mut merges = Merges::of(table, self.metrics(), self.model.default_tab);
+        self.charge(merges.work)?;
+        let mut header_merges = merges.repeated(headers);
+        let header_layouts = (0..headers)
+            .map(|row| self.row_layout(table, row, &mut header_merges))
             .collect::<Result<Vec<_>>>()?;
         let header_height: f64 = header_layouts.iter().map(|layout| layout.height).sum();
+        let mut next = None;
         for (row_index, row) in table.rows.iter().enumerate() {
-            let layout = self.row_layout(row)?;
-            let fits = self.y + layout.height <= self.bottom + EPSILON;
-            if !fits && !self.at_top {
-                let splittable = !row.cant_split && !row.header && layout.height > 0.0;
-                let repeat = row_index >= headers && headers > 0;
-                let headers = if repeat {
-                    Some((header_layouts.as_slice(), header_height))
-                } else {
-                    None
-                };
-                if splittable && self.split_row(table, row_index, &layout, headers)? {
+            let mut layout = match next.take() {
+                Some(layout) => layout,
+                None => self.row_layout(table, row_index, &mut merges)?,
+            };
+            if row_index + 1 < table.rows.len() {
+                next = Some(self.row_layout(table, row_index + 1, &mut merges)?);
+            }
+            let headers = (row_index >= headers && headers > 0)
+                .then_some((header_layouts.as_slice(), header_height));
+            let mut top = TopEdge::Row;
+            let refs = notes::row_refs(&layout, |_, _| true);
+            let splittable = splittable(row, &layout);
+            let needed = reach(table, row_index, &layout, (self.y, self.hanging));
+            let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
+            let following = next.as_ref();
+            let own = layout.height + closing(table, row_index);
+            if !whole && self.hang_alone_breaks(&refs, needed, own)? {
+                self.doubt_table(table, HANGING_LINE);
+            }
+            if !whole || (splittable && going_on) {
+                if splittable
+                    && self.split_row(table, (row_index, &layout), top, headers, following)?
+                {
                     continue;
                 }
-                self.new_page()?;
-                if let Some((layouts, height)) = headers {
-                    self.repeat_headers(table, layouts, height)?;
+                if !whole && !self.at_top {
+                    let headed = self.continue_table(table, headers)?;
+                    if row_index > 0 && !headed {
+                        layout.lower(row.border_cut - row.border_top);
+                        top = TopEdge::Table;
+                    }
+                    let refs = notes::row_refs(&layout, |_, _| true);
+                    let needed = reach(table, row_index, &layout, (self.y, self.hanging));
+                    let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
+                    let own = layout.height + closing(table, row_index);
+                    if !whole && self.hang_alone_breaks(&refs, needed, own)? {
+                        self.doubt_table(table, HANGING_LINE);
+                    }
+                    if splittable
+                        && (!whole || going_on)
+                        && self.split_row(table, (row_index, &layout), top, headers, following)?
+                    {
+                        continue;
+                    }
                 }
             }
+            self.reserve(&refs, self.y + layout.height)?;
             for para in &layout.paras {
                 self.place(*para)?;
             }
             self.emit(Placed {
                 node: row.node,
                 page: self.page,
-                y: self.y + row.border_top + row.cells.first().map_or(0.0, |c| c.margins[0]),
+                y: self.y + layout.cells.first().map_or(row.border_top, |part| part.top),
                 row_end: true,
             })?;
-            self.draw_row(table, row_index, &layout, self.y)?;
+            self.hanging = self.hanging.max(self.y + layout.height + layout.hang);
+            let ends_page = match following {
+                Some(following) => {
+                    !self.starts_at(table, row_index + 1, following, self.y + layout.height)?
+                }
+                None => false,
+            };
+            // The page ends with a merged line below the row's own bottom.
+            if ends_page && self.hanging > self.y + layout.height + EPSILON {
+                self.doubt_table(table, HANGING_LINE);
+            }
+            if layout.overrun {
+                self.doubt_table(table, "text below an exact-height row");
+            }
+            let closing = closing(table, row_index);
+            if ends_page && closing > 0.0 {
+                layout.height = layout.height.max(self.hanging - self.y) + closing;
+            }
+            let slice = RowSlice {
+                top,
+                ends_page,
+                ..RowSlice::whole(&layout)
+            };
+            self.draw_row((table, row_index), &layout, self.y, slice)?;
             self.y += layout.height;
-            self.at_top = false;
-            self.at_start = false;
-            self.at_section_start = false;
+            self.placed_something();
         }
         self.previous = None;
         Ok(())
     }
 
-    /// Split a row across the page break between lines; false when no
-    /// line of any cell fits on this page.
-    fn split_row(
-        &mut self,
-        table: &'m Table,
-        row_index: usize,
-        layout: &RowLayout<'m>,
-        headers: Option<(&[RowLayout<'m>], f64)>,
-    ) -> Result<bool> {
-        let row = &table.rows[row_index];
-        let available = self.bottom - self.y;
-        if available <= 0.0 {
-            return Ok(false);
-        }
-        let cuts: Vec<Option<usize>> = layout
-            .cells
-            .iter()
-            .map(|part| cut(part, available))
-            .collect();
-        if cuts.iter().all(|cut| *cut == Some(0)) {
-            return Ok(false);
-        }
-        let cuts: Vec<Option<f64>> = cuts
-            .iter()
-            .zip(&layout.cells)
-            .map(|(cut, part)| cut.map(|k| part.layout.lines[k].offset))
-            .collect();
-        let mut rest = 0.0f64;
-        let mut moved: Vec<ParaOffset> = Vec::new();
-        let mut kept: Vec<ParaOffset> = Vec::new();
-        for ((cell, part), cut) in row.cells.iter().zip(&layout.cells).zip(&cuts) {
-            let Some(cut) = *cut else {
-                kept.extend(part.layout.paras.iter().map(|para| para.shifted(part.top)));
-                continue;
-            };
-            rest = rest.max(part.layout.content - cut + cell.margins[0] + cell.margins[1]);
-            for para in &part.layout.paras {
-                if para.offset >= cut - EPSILON {
-                    moved.push(ParaOffset {
-                        offset: para.offset - cut + cell.margins[0],
-                        ..*para
-                    });
-                } else {
-                    kept.push(para.shifted(part.top));
+    fn placed_something(&mut self) {
+        self.at_top = false;
+        self.at_start = false;
+        self.at_section_start = false;
+    }
+
+    fn place_blocks(&mut self, blocks: &'m [Block]) -> Result<()> {
+        let mut chain_until = 0;
+        for (index, block) in blocks.iter().enumerate() {
+            match block {
+                Block::Para(para) => {
+                    if para.keep_next && index >= chain_until {
+                        self.keep_chain(blocks, index)?;
+                        chain_until = index
+                            + blocks[index..]
+                                .iter()
+                                .take_while(|b| matches!(b, Block::Para(p) if p.keep_next))
+                                .count();
+                    }
+                    self.place_para(para, Joins::of(blocks, index))?;
                 }
+                Block::Table(table) => self.place_table(table)?,
             }
         }
-        let first = RowSlice {
-            height: available,
-            first: true,
-            last: false,
-        };
-        self.draw_slice(
-            (table, row_index),
-            layout,
-            self.y,
-            first,
-            |cell, part, drawn| {
-                cuts[cell]
-                    .is_none_or(|cut| drawn.offset < cut - EPSILON)
-                    .then_some(part.top + drawn.offset)
-            },
-        )?;
-        for para in kept {
-            self.place(para)?;
-        }
-        self.emit(Placed {
-            node: row.node,
-            page: self.page,
-            y: self.y,
-            row_end: true,
-        })?;
-        self.new_page()?;
-        if let Some((layouts, height)) = headers {
-            self.repeat_headers(table, layouts, height)?;
-        }
-        let second = RowSlice {
-            height: rest,
-            first: false,
-            last: true,
-        };
-        self.draw_slice(
-            (table, row_index),
-            layout,
-            self.y,
-            second,
-            |cell, _, drawn| {
-                let cut = cuts[cell]?;
-                (drawn.offset >= cut - EPSILON)
-                    .then(|| drawn.offset - cut + row.cells[cell].margins[0])
-            },
-        )?;
-        for para in moved {
-            self.place(para)?;
-        }
-        self.y += rest;
-        self.at_top = false;
-        Ok(true)
+        Ok(())
     }
 
     /// Before a keep-with-next chain: break the page when the chain and
-    /// the first lines of what follows it do not fit.
+    /// the first lines of what follows it, with their footnotes, do not fit.
+    /// A manual page break ends what has to fit, with its line.
     fn keep_chain(&mut self, blocks: &'m [Block], start: usize) -> Result<()> {
         let mut need = 0.0;
         let mut previous = self.previous;
         let mut at_top = self.at_top;
         let mut index = start;
+        let mut area = self.notes.area.clone();
+        let mut admitted = true;
+        let mut broken = false;
         while let Some(Block::Para(para)) = blocks.get(index) {
             let lines = self.lines(para)?;
-            let space = if at_top { 0.0 } else { gap(previous, para) };
+            let (lead, tail) = Joins::of(blocks, index).extents(para);
+            let space = lead + if at_top { 0.0 } else { gap(previous, para) };
+            let y = self.y + need + space;
+            let to_break = lines.iter().position(|l| l.page_break).map(|at| at + 1);
             if !para.keep_next {
-                let count = if para.widow_control {
-                    2.min(lines.len())
-                } else {
-                    1
-                };
-                let taken = &lines[..count.min(lines.len())];
-                // The last of them only needs its fitting height.
-                need += space + taken.iter().map(|l| l.height).sum::<f64>()
-                    - taken.last().map_or(0.0, |l| l.height - l.fit);
+                let mut count = if para.widow_control { 2 } else { 1 }.min(lines.len());
+                // A paragraph that moves whole takes all its lines along.
+                let height: f64 = lines.iter().map(|l| l.height).sum();
+                if to_break.is_none()
+                    && (para.keep_lines && height <= self.body_height()
+                        || para.widow_control && lines.len() <= 3)
+                {
+                    count = lines.len();
+                }
+                count = count.min(to_break.unwrap_or(count));
+                // In mode 15 lines under the page's footnotes need their full
+                // height above them; a paragraph that ends with these lines,
+                // or that moves whole, its space after too.
+                let under_notes = !self.notes.legacy && !self.notes.area.is_empty();
+                let whole = count == lines.len();
+                let taken = &lines[..count];
+                admitted &= self.admitted(&mut area, para, taken, y)? == count;
+                need += space + taken.iter().map(|l| l.height).sum::<f64>();
+                if !under_notes {
+                    // The last of them only needs its fitting height.
+                    need -= taken.last().map_or(0.0, |l| l.height - l.fit);
+                } else if whole {
+                    need += para.after_spacing();
+                }
                 break;
             }
-            need += space + lines.iter().map(|l| l.height).sum::<f64>();
+            let taken = &lines[..to_break.unwrap_or(lines.len())];
+            admitted &= self.admitted(&mut area, para, taken, y)? == taken.len();
+            need += space + taken.iter().map(|l| l.height).sum::<f64>();
+            if to_break.is_some() {
+                broken = true;
+                break;
+            }
+            need += tail;
             previous = Some(para);
             at_top = false;
             index += 1;
         }
         if let Some(Block::Table(table)) = blocks.get(index)
-            && let Some(row) = table.rows.first()
+            && !broken
+            && !table.rows.is_empty()
         {
             let after = previous.map_or(0.0, |p| p.after_spacing());
-            need += after + self.row_layout(row)?.height;
+            need += after + self.row_layout(table, 0, &mut Merges::default())?.height;
         }
-        if !self.at_top && self.y + need > self.bottom + EPSILON && need <= self.body_height() {
+        let fits = admitted && self.y + need <= self.bottom + EPSILON;
+        if !self.at_top && !fits && need <= self.body_height() {
             self.new_page()?;
         }
         Ok(())
     }
 }
 
-/// Paginate the model into `sink`; the page count.
-pub(super) fn paginate<S: Sink>(model: &Model, sink: &mut S) -> Result<u32> {
-    paginate_within(model, sink, layout_work())
+/// Paginate the model into `sink`, headers and footers showing `values`.
+pub(super) fn paginate<S: Sink>(model: &Model, values: &Values, sink: &mut S) -> Result<Pages> {
+    paginate_within(model, values, sink, layout_work())
 }
 
-fn paginate_within<S: Sink>(model: &Model, sink: &mut S, budget: u64) -> Result<u32> {
-    let (top, bottom) = bounds(model, 0, true);
+fn paginate_within<S: Sink>(
+    model: &Model,
+    values: &Values,
+    sink: &mut S,
+    budget: u64,
+) -> Result<Pages> {
     let mut flow = Flow {
         model,
         sink,
+        furniture: Furniture::new(model, values),
         section: 0,
         section_first_page: 1,
         page: 1,
-        y: top,
-        top,
-        bottom,
+        y: 0.0,
+        top: 0.0,
+        bottom: 0.0,
         at_top: true,
         at_start: true,
         at_section_start: true,
+        section_end: None,
+        held: None,
         previous: None,
         last: None,
+        open_box: None,
+        merges: HashMap::new(),
+        repeating: false,
+        hanging: 0.0,
         work: 0,
         budget,
+        notes: notes::Notes::new(model),
+        shift: 0.0,
     };
-    flow.charge(model.work)?;
-    flow.open_page()?;
-    let mut chain_until = 0;
-    for (index, block) in model.blocks.iter().enumerate() {
-        match block {
-            Block::Para(para) => {
-                if para.keep_next && index >= chain_until {
-                    flow.keep_chain(&model.blocks, index)?;
-                    chain_until = index
-                        + model.blocks[index..]
-                            .iter()
-                            .take_while(|b| matches!(b, Block::Para(p) if p.keep_next))
-                            .count();
-                }
-                flow.place_para(para)?;
-            }
-            Block::Table(table) => flow.place_table(table)?,
-        }
-    }
-    Ok(flow.page)
+    flow.open_page(false)?;
+    flow.open_notes()?;
+    flow.place_blocks(&model.blocks)?;
+    flow.endnotes()?;
+    flow.finish_document()?;
+    flow.merges.retain(|_, placement| placement.crosses());
+    let mut pages = flow.furniture.finish();
+    pages.warnings.append(&mut flow.notes.warnings);
+    pages.merges = flow.merges;
+    Ok(pages)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::model::{Label, Page, Section};
+    use crate::authoring::SectionStart;
+    use crate::layout::fields::NumberFormat;
+    use crate::layout::model::{Label, NoteKind, NoteSettings, Notes, Page, Section, Slots};
 
-    const METRICS: [Metric; 1] = [Metric {
+    fn spaced(style: &str, before: f64, after: f64, contextual: bool) -> Para {
+        Para {
+            style: style.into(),
+            before,
+            after,
+            contextual,
+            ..Para::default()
+        }
+    }
+
+    #[test]
+    fn a_page_break_keeps_the_space_before_less_the_previous_space_after() {
+        let next = spaced("Heading", 24.0, 0.0, false);
+        let after = |after| spaced("Body", 0.0, after, false);
+        assert_eq!(space_after_break(Some(&after(5.0)), &next), 19.0);
+        assert_eq!(space_after_break(Some(&after(30.0)), &next), 0.0);
+        assert_eq!(space_after_break(None, &next), 24.0);
+        let contextual = spaced("Spaced", 6.0, 18.0, true);
+        assert_eq!(space_after_break(Some(&contextual), &contextual), 0.0);
+    }
+
+    fn stop(pos: f64, kind: TabKind) -> TabStop {
+        TabStop {
+            pos,
+            kind,
+            leader: Leader::None,
+        }
+    }
+
+    pub(super) const METRICS: [Metric; 1] = [Metric {
         height: 10.0,
         ascent: 8.0,
     }];
 
+    #[test]
+    fn a_justified_line_spreads_its_slack_over_its_gaps() {
+        let mut p = para(12, 20.0);
+        p.align = Align::Both;
+        let lines = lines(&p, &METRICS, 100.0, 36.0);
+        assert!(lines.len() > 2);
+        for line in &lines {
+            let (origins, _) = line.origins(&p);
+            let pieces = &p.pieces[line.pieces.start as usize..line.pieces.end as usize];
+            let gaps = gap_pieces(pieces, 0).iter().filter(|gap| **gap).count();
+            assert_eq!(gaps as u32, line.gaps);
+            let last = pieces
+                .iter()
+                .rposition(|p| matches!(p, Piece::Char { ch: 'x', .. }));
+            let end = origins[last.unwrap()] + 5.0;
+            if line.last {
+                assert_eq!(end, line.start + line.width);
+            } else {
+                assert!((end - 100.0).abs() < 1e-9, "{end}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_justified_line_starting_or_ending_with_a_note_mark_widens_every_gap() {
+        let mut p = para(12, 20.0);
+        p.align = Align::Both;
+        // Four words to a line: lines end and start with a mark as wide as a word.
+        let mark = Piece::NoteRef {
+            note: NoteId {
+                kind: NoteKind::Footnote,
+                index: 0,
+            },
+            width: 20.0,
+            metric: 0,
+            look: 0,
+        };
+        for word in [11, 8, 7, 4, 3] {
+            p.pieces.splice(word * 5..word * 5 + 4, [mark.clone()]);
+        }
+        let lines = lines(&p, &METRICS, 100.0, 36.0);
+        assert!(lines.len() > 2);
+        let at_mark = |at: u32| matches!(p.pieces[at as usize], Piece::NoteRef { .. });
+        assert!(at_mark(lines[1].pieces.start));
+        for line in lines.iter().filter(|line| !line.last) {
+            let (origins, _) = line.origins(&p);
+            let pieces = &p.pieces[line.pieces.start as usize..line.pieces.end as usize];
+            let gaps = gap_pieces(pieces, 0).iter().filter(|gap| **gap).count();
+            assert_eq!(gaps as u32, line.gaps);
+            let last = pieces
+                .iter()
+                .rposition(|p| !matches!(p, Piece::Char { ch: ' ', .. }))
+                .unwrap();
+            let width = if at_mark(line.pieces.start + last as u32) {
+                20.0
+            } else {
+                5.0
+            };
+            assert!((origins[last] + width - 100.0).abs() < 1e-9, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_tab_moves_the_next_piece_to_its_stop() {
+        let mut p = para(2, 20.0);
+        p.pieces.insert(4, Piece::Tab { metric: 0, look: 0 });
+        let line = &lines(&p, &METRICS, 200.0, 36.0)[0];
+        let (origins, _) = line.origins(&p);
+        assert_eq!((origins[4], origins[5]), (20.0, 36.0));
+    }
+
     /// A paragraph of `words` words, each `width` points wide plus a
     /// 2-point space.
-    fn para(words: usize, width: f64) -> Para {
+    pub(super) fn para(words: usize, width: f64) -> Para {
         let mut pieces = Vec::new();
         for index in 0..words {
             if index > 0 {
@@ -1436,6 +2741,7 @@ mod tests {
                     ch: ' ',
                     width: 2.0,
                     metric: 0,
+                    look: 0,
                 });
             }
             for _ in 0..4 {
@@ -1443,6 +2749,7 @@ mod tests {
                     ch: 'x',
                     width: width / 4.0,
                     metric: 0,
+                    look: 0,
                 });
             }
         }
@@ -1453,7 +2760,7 @@ mod tests {
         }
     }
 
-    fn model(blocks: Vec<Block>, height: f64) -> Model {
+    pub(super) fn model(blocks: Vec<Block>, height: f64) -> Model {
         Model {
             sections: vec![Section {
                 page: Page {
@@ -1468,34 +2775,47 @@ mod tests {
                     gutter: 0.0,
                     text_width: 100.0,
                 },
-                header_height: 0.0,
-                footer_height: 0.0,
-                first_header_height: None,
-                first_footer_height: None,
+                headers: Slots::default(),
+                footers: Slots::default(),
+                title_page: false,
                 page_start: None,
-                continuous: false,
+                number_format: NumberFormat::Arabic,
+                notes: NoteSettings::default(),
+                start: SectionStart::NewPage,
+                valign: VAlign::Top,
+                number_approximated: false,
+                chapter_numbers: false,
             }],
             blocks,
+            stories: Vec::new(),
+            even_and_odd: false,
             metrics: METRICS.to_vec(),
+            looks: Vec::new(),
+            faces: Vec::new(),
+            links: Vec::new(),
+            objects: Vec::new(),
             default_tab: 36.0,
-            work: 0,
+            warnings: Vec::new(),
+            page_break_keeps_space: true,
+            notes: Notes::default(),
         }
     }
 
     fn run(model: &Model) -> (Vec<Placed>, u32) {
         let mut placed = Vec::new();
-        let pages = paginate(model, &mut placed).unwrap();
-        (placed, pages)
+        let pages = paginate(model, &Values::default(), &mut placed).unwrap();
+        (placed, pages.count)
     }
 
     fn text(text: &str, width: f64) -> Vec<Piece> {
         text.chars()
             .map(|ch| match ch {
-                '\t' => Piece::Tab { metric: 0 },
+                '\t' => Piece::Tab { metric: 0, look: 0 },
                 _ => Piece::Char {
                     ch,
                     width,
                     metric: 0,
+                    look: 0,
                 },
             })
             .collect()
@@ -1522,6 +2842,7 @@ mod tests {
             ch: 'x',
             width: 1.0,
             metric,
+            look: 0,
         };
         let mut p = Para {
             pieces: vec![char(0), char(1)],
@@ -1537,10 +2858,12 @@ mod tests {
         p.pieces = vec![char(0)];
         p.line = LineSpacing::Multiple(1.0);
         p.label = Some(crate::layout::model::Label {
+            pieces: Vec::new(),
             width: 5.0,
             space: 0.0,
             tab: false,
             metric: 1,
+            align: Align::Left,
         });
         assert_eq!(lines(&p, &metrics, 100.0, 36.0)[0].height, 10.0);
     }
@@ -1557,6 +2880,9 @@ mod tests {
         }
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 2);
         p.align = Align::Both;
+        // Below compatibility mode 15 they give up nothing.
+        assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 2);
+        p.mode_15 = true;
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 1);
         assert_eq!(lines(&p, &METRICS, 98.0, 36.0).len(), 2);
     }
@@ -1580,6 +2906,171 @@ mod tests {
         // One word of four 62.5-point characters breaks between them.
         assert_eq!(lines(&para(1, 250.0), &METRICS, 100.0, 36.0).len(), 4);
         assert_eq!(lines(&para(0, 0.0), &METRICS, 100.0, 36.0).len(), 1);
+    }
+
+    #[test]
+    fn a_space_after_a_picture_wider_than_its_line_starts_the_next_below_mode_15() {
+        let picture = |width| Piece::Object {
+            width,
+            height: 20.0,
+            object: 0,
+        };
+        let ranges = |p: &Para| -> Vec<Range<u32>> {
+            let lines = lines(p, &METRICS, 100.0, 36.0);
+            lines.into_iter().map(|line| line.pieces).collect()
+        };
+        let mut p = para(0, 0.0);
+        p.pieces = text(" abcd", 18.0);
+        p.pieces.insert(0, picture(101.0));
+        assert_eq!(ranges(&p), [0..1, 1..6]);
+        // The space stays alone when the word does not fit after it.
+        p.pieces.truncate(2);
+        p.pieces.extend(text("abcde", 18.0));
+        assert_eq!(ranges(&p), [0..1, 1..2, 2..7]);
+        // A paragraph ending in the space ends on a line of its own.
+        p.pieces.truncate(2);
+        assert_eq!(ranges(&p), [0..1, 1..2]);
+        p.pieces.extend(text("abcde", 18.0));
+        p.pieces[0] = picture(100.0);
+        assert_eq!(ranges(&p), [0..2, 2..7]);
+        p.pieces[0] = picture(101.0);
+        p.mode_15 = true;
+        assert_eq!(ranges(&p), [0..2, 2..7]);
+    }
+
+    #[test]
+    fn a_picture_or_tab_not_fitting_after_leading_spaces_starts_the_next_line_below_mode_15() {
+        // `y1-after-picture` cases F, K and L: a 36.4 pt picture on a 25.6 pt
+        // line, the default tab stop past the line.
+        let picture = |width| Piece::Object {
+            width,
+            height: 20.0,
+            object: 0,
+        };
+        let ranges = |p: &Para| -> Vec<Range<u32>> {
+            let lines = lines(p, &METRICS, 30.0, 36.0);
+            lines.into_iter().map(|line| line.pieces).collect()
+        };
+        let mut p = para(0, 0.0);
+        p.pieces = text("x x", 5.0);
+        p.pieces[0] = picture(31.0);
+        p.pieces[2] = picture(31.0);
+        assert_eq!(ranges(&p), [0..1, 1..2, 2..3]);
+        p.pieces = text(" x v", 5.0);
+        p.pieces[1] = picture(30.0);
+        let lines = lines(&p, &METRICS, 30.0, 36.0);
+        let ranges_k: Vec<_> = lines.iter().map(|line| line.pieces.clone()).collect();
+        assert_eq!(ranges_k, [0..1, 1..3, 3..4]);
+        assert!(close(lines[2].start, 0.0));
+        p.pieces = text(" \tv", 5.0);
+        p.pieces.insert(0, picture(31.0));
+        assert_eq!(ranges(&p), [0..1, 1..2, 2..3, 3..4]);
+        p.mode_15 = true;
+        assert_eq!(ranges(&p), [0..3, 3..4]);
+        // `y2-tab-after-spaces` cases N and Q: at a paragraph's start and
+        // after a line break.
+        p.mode_15 = false;
+        p.pieces = text(" \tv", 5.0);
+        assert_eq!(ranges(&p), [0..1, 1..2, 2..3]);
+        p.pieces = text("x \tv", 5.0);
+        p.pieces[0] = Piece::LineBreak { metric: 0, look: 0 };
+        assert_eq!(ranges(&p), [0..1, 1..2, 2..3, 3..4]);
+    }
+
+    #[test]
+    fn a_custom_tab_stop_past_the_right_indent_holds_below_mode_15_and_to_the_column_in_it() {
+        // `y3-tab-past-margin` and `y4-tab-past-margin-mode15`: a 30 pt
+        // column, the stop 10 pt past it.
+        let ends = |p: &Para| -> Vec<u32> {
+            let lines = lines(p, &METRICS, 30.0, 36.0);
+            lines.into_iter().map(|line| line.pieces.end).collect()
+        };
+        let tab_to = |p: &Para| lines(p, &METRICS, 30.0, 36.0)[0].tabs[0].to;
+        let mut p = para(0, 0.0);
+        p.tabs = [stop(40.0, TabKind::Left)].into();
+        p.pieces = text("x\tv v v v", 5.0);
+        assert_eq!(ends(&p), [9]);
+        assert!(close(tab_to(&p), 40.0));
+        p.pieces = text(" \tv", 5.0);
+        assert_eq!(ends(&p), [3]);
+        p.mode_15 = true;
+        assert_eq!(ends(&p), [1, 2, 3]);
+        p.pieces = text("x\tv", 5.0);
+        assert_eq!(ends(&p), [1, 2, 3]);
+        p.pieces = text("\tv", 5.0);
+        assert_eq!(ends(&p), [1, 2]);
+        // In mode 15, a left stop past the right indent up to the column's
+        // edge, and the text of a center stop ending at the margin.
+        p.right = 10.0;
+        p.tabs = [stop(25.0, TabKind::Left)].into();
+        assert_eq!(ends(&p), [2]);
+        p.right = 0.0;
+        p.tabs = [stop(40.0, TabKind::Center)].into();
+        assert_eq!(ends(&p), [2]);
+        assert!(close(tab_to(&p), 25.0));
+        p.mode_15 = false;
+        assert!(close(tab_to(&p), 37.5));
+    }
+
+    #[test]
+    fn text_after_a_tab_stop_past_the_right_indent_is_not_justified_and_a_label_keeps_its_tab() {
+        // `z1` and `z2-mode15` (pr128), a 30 pt column of 1 pt characters.
+        let mut p = para(0, 0.0);
+        p.align = Align::Both;
+        p.tabs = [stop(40.0, TabKind::Left)].into();
+        p.pieces = text("\tv v v", 1.0);
+        let one = |p: &Para| {
+            let lines = lines(p, &METRICS, 30.0, 36.0);
+            assert_eq!(lines.len(), 1);
+            lines.into_iter().next().unwrap()
+        };
+        // A, B: below mode 15 the words stay at the stop, in order.
+        assert!(!one(&p).justified);
+        // G: and wrap at 22 in.
+        p.pieces = text("\tv v", 1000.0);
+        let ends: Vec<u32> = lines(&p, &METRICS, 30.0, 36.0)
+            .into_iter()
+            .map(|line| line.pieces.end)
+            .collect();
+        assert_eq!(ends, [3, 4]);
+        // N: in mode 15, a left stop past the right indent inside the column.
+        p.mode_15 = true;
+        p.right = 10.0;
+        p.tabs = [stop(25.0, TabKind::Left)].into();
+        p.pieces = text("\tv v", 1.0);
+        let line = one(&p);
+        assert!(!line.justified && close(line.tabs[0].to, 25.0));
+        // F, K, L: a right, center or decimal stop there is kept too.
+        p.pieces = text("\t12", 1.0);
+        for (kind, to) in [
+            (TabKind::Right, 23.0),
+            (TabKind::Center, 24.0),
+            (TabKind::Decimal, 23.0),
+        ] {
+            p.tabs = [stop(25.0, kind)].into();
+            assert!(close(one(&p).tabs[0].to, to), "{kind:?}");
+        }
+        // O: in mode 15 a bullet and a tab to a stop past the column share a
+        // line, and the text takes the next.
+        p.right = 0.0;
+        p.align = Align::Left;
+        p.left = 18.0;
+        p.first = -18.0;
+        p.tabs = [stop(40.0, TabKind::Left)].into();
+        p.pieces = text("\tv", 1.0);
+        p.label = Some(Label {
+            pieces: Vec::new(),
+            width: 5.0,
+            space: 0.0,
+            tab: true,
+            metric: 0,
+            align: Align::Left,
+        });
+        let ends: Vec<u32> = lines(&p, &METRICS, 30.0, 36.0)
+            .into_iter()
+            .map(|line| line.pieces.end)
+            .collect();
+        assert_eq!(ends, [1, 2]);
     }
 
     #[test]
@@ -1648,6 +3139,101 @@ mod tests {
     }
 
     #[test]
+    fn each_line_rule_places_its_baseline() {
+        let mut p = para(2, 10.0);
+        let baseline = |p: &Para| {
+            let line = lines(p, &METRICS, 100.0, 36.0).remove(0);
+            (line.height, line.baseline)
+        };
+        p.line = LineSpacing::Multiple(1.5);
+        assert_eq!(baseline(&p), (15.0, 8.0));
+        p.line = LineSpacing::Multiple(0.8);
+        assert_eq!(baseline(&p), (8.0, 6.4));
+        p.line = LineSpacing::AtLeast(20.0);
+        assert_eq!(baseline(&p), (20.0, 18.0));
+        p.line = LineSpacing::Exact(5.0);
+        assert_eq!(baseline(&p), (5.0, 4.0));
+    }
+
+    #[test]
+    fn a_multiple_line_takes_the_largest_ascent_of_its_fonts_label_and_objects() {
+        // A: ascent 8, descent 2; B: ascent 10, descent 6; C: ascent 12.
+        let metrics = [(10.0, 8.0), (16.0, 10.0), (14.0, 12.0)]
+            .map(|(height, ascent)| Metric { height, ascent });
+        let char = |metric| Piece::Char {
+            ch: 'x',
+            width: 1.0,
+            metric,
+            look: 0,
+        };
+        let line = |p: &Para| {
+            let line = lines(p, &metrics, 100.0, 36.0).remove(0);
+            (line.height, line.baseline, line.below)
+        };
+        let mut p = Para {
+            pieces: vec![char(0), char(1)],
+            line: LineSpacing::Multiple(1.5),
+            ..Para::default()
+        };
+        // Mixed fonts: B's 10 + 8 extra above, B's descent 6.
+        assert_eq!(line(&p), (24.0, 10.0, 6.0));
+        // A label's ascent with A's extra: 12 + 5 above A's descent 2.
+        p.pieces = vec![char(0)];
+        p.label = Some(crate::layout::model::Label {
+            pieces: Vec::new(),
+            width: 5.0,
+            space: 0.0,
+            tab: false,
+            metric: 2,
+            align: Align::Left,
+        });
+        assert_eq!(line(&p), (19.0, 12.0, 2.0));
+        // An object taller than the text has its bottom on the baseline,
+        // and A's descent and extra below it.
+        p.label = None;
+        p.pieces.push(Piece::Object {
+            width: 5.0,
+            height: 30.0,
+            object: 0,
+        });
+        assert_eq!(line(&p), (37.0, 30.0, 2.0));
+    }
+
+    #[test]
+    fn an_object_with_only_spaces_on_its_line_is_alone() {
+        // A: height 10, ascent 8. A 30-point object at 1.5 spacing: alone,
+        // the line keeps the extra 5 below it but not A's descent 2, also
+        // with a space wrapped onto the line after it; a word beside it
+        // brings the descent back.
+        let metrics = [Metric {
+            height: 10.0,
+            ascent: 8.0,
+        }];
+        let object = Piece::Object {
+            width: 50.0,
+            height: 30.0,
+            object: 0,
+        };
+        let first = |pieces: Vec<Piece>| {
+            let p = Para {
+                pieces,
+                line: LineSpacing::Multiple(1.5),
+                ..Para::default()
+            };
+            let line = lines(&p, &metrics, 100.0, 36.0).remove(0);
+            (line.height, line.baseline)
+        };
+        let alone = (35.0, 30.0);
+        assert_eq!(first(vec![object.clone()]), alone);
+        let mut spaced = vec![object.clone()];
+        spaced.extend(text(" wordwordwordword", 5.0));
+        assert_eq!(first(spaced), alone);
+        let mut beside = vec![object];
+        beside.extend(text(" a", 5.0));
+        assert_eq!(first(beside), (37.0, 30.0));
+    }
+
+    #[test]
     fn a_justified_line_counts_its_gaps_and_may_overrun() {
         // Twelve 15-point words, 2.2-point spaces: six a line, 101 points
         // wide in 100, fitting only because the spaces may shrink.
@@ -1658,6 +3244,7 @@ mod tests {
             }
         }
         p.align = Align::Both;
+        p.mode_15 = true;
         let lines = lines(&p, &METRICS, 100.0, 36.0);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].pieces, 0..30);
@@ -1674,7 +3261,7 @@ mod tests {
         // 15 wide, so the tab moves from 15 to 75; one gap after the tab.
         let p = Para {
             pieces: text("a b\tc d", 5.0),
-            tabs: vec![(90.0, TabKind::Right)],
+            tabs: vec![stop(90.0, TabKind::Right)].into(),
             ..Para::default()
         };
         let lines = lines(&p, &METRICS, 100.0, 36.0);
@@ -1685,7 +3272,8 @@ mod tests {
             [TabPlace {
                 piece: 3,
                 from: 15.0,
-                to: 75.0
+                to: 75.0,
+                leader: Leader::None
             }]
         );
         assert_eq!(
@@ -1701,7 +3289,7 @@ mod tests {
         for (number, to) in [("12.50", 50.0), ("1250", 40.0)] {
             let p = Para {
                 pieces: text(&format!("a\t{number}"), 5.0),
-                tabs: vec![(60.0, TabKind::Decimal)],
+                tabs: vec![stop(60.0, TabKind::Decimal)].into(),
                 ..Para::default()
             };
             let line = lines(&p, &METRICS, 100.0, 36.0).remove(0);
@@ -1718,10 +3306,12 @@ mod tests {
             left: 18.0,
             first: -18.0,
             label: Some(Label {
+                pieces: Vec::new(),
                 width: 10.0,
                 space: 0.0,
                 tab: true,
                 metric: 0,
+                align: Align::Left,
             }),
             ..Para::default()
         };
@@ -1739,7 +3329,7 @@ mod tests {
     #[test]
     fn a_line_break_ends_a_line_as_the_paragraph_end_does() {
         let mut p = para(2, 10.0);
-        p.pieces.insert(4, Piece::LineBreak { metric: 0 });
+        p.pieces.insert(4, Piece::LineBreak { metric: 0, look: 0 });
         let lines = lines(&p, &METRICS, 100.0, 36.0);
         let ends: Vec<_> = lines.iter().map(|l| (l.pieces.clone(), l.last)).collect();
         assert_eq!(ends, [(0..5, true), (5..10, true)]);
@@ -1784,7 +3374,7 @@ mod tests {
             pages: 0,
             placed: 0,
         };
-        let error = paginate(&model, &mut sink).unwrap_err();
+        let error = paginate(&model, &Values::default(), &mut sink).unwrap_err();
         assert_eq!(error.reason(), "sink_failed");
         assert_eq!((sink.lines, sink.placed, sink.pages), (15, 15, 2));
         assert_eq!(run(&model).1, 3);
@@ -1795,9 +3385,9 @@ mod tests {
         // Ten paragraphs of 49 pieces and two lines, each line drawn: 530.
         let blocks: Vec<Block> = (0..10).map(|_| Block::Para(para(10, 18.0))).collect();
         let model = model(blocks, 120.0);
-        let error = paginate_within(&model, &mut Vec::new(), 529).unwrap_err();
+        let error = paginate_within(&model, &Values::default(), &mut Vec::new(), 529).unwrap_err();
         assert_eq!(error.reason(), "max_layout_work");
-        assert!(paginate_within(&model, &mut Vec::new(), 530).is_ok());
+        assert!(paginate_within(&model, &Values::default(), &mut Vec::new(), 530).is_ok());
     }
 
     fn header_table(header_lines: usize, rows: usize) -> Table {
@@ -1812,6 +3402,7 @@ mod tests {
                 header: true,
                 ..Row::default()
             }],
+            ..Table::default()
         };
         table.rows.extend((0..rows).map(|_| Row {
             cells: vec![cell(1)],
@@ -1828,7 +3419,9 @@ mod tests {
         let need = |table: Table| {
             let model = model(vec![Block::Table(table)], 120.0);
             (1..)
-                .find(|budget| paginate_within(&model, &mut Vec::new(), *budget).is_ok())
+                .find(|budget| {
+                    paginate_within(&model, &Values::default(), &mut Vec::new(), *budget).is_ok()
+                })
                 .unwrap()
         };
         let repeated = header_table(5, 20);
@@ -1849,7 +3442,7 @@ mod tests {
         struct Slices(Vec<RowSlice>);
         impl Sink for Slices {
             fn row(&mut self, _: Point, _: &Table, _: usize, slice: &RowSlice) -> Result<()> {
-                self.0.push(*slice);
+                self.0.push(slice.clone());
                 Ok(())
             }
         }
@@ -1869,7 +3462,13 @@ mod tests {
             ..Row::default()
         });
         let mut sink = Slices::default();
-        let pages = paginate(&model(vec![Block::Table(table)], 120.0), &mut sink).unwrap();
+        let pages = paginate(
+            &model(vec![Block::Table(table)], 120.0),
+            &Values::default(),
+            &mut sink,
+        )
+        .unwrap()
+        .count;
         assert_eq!(pages, 2);
         assert!(
             sink.0
@@ -1882,7 +3481,7 @@ mod tests {
     fn a_header_taller_than_the_page_is_not_repeated() {
         // 3,000 header lines over 3,000 rows: drawn once, not 3,000 times.
         let large = model(vec![Block::Table(header_table(3000, 3000))], 120.0);
-        assert!(paginate_within(&large, &mut Vec::new(), 100_000).is_ok());
+        assert!(paginate_within(&large, &Values::default(), &mut Vec::new(), 100_000).is_ok());
     }
 
     #[test]
@@ -1905,15 +3504,57 @@ mod tests {
     fn a_label_only_line_leaves_room_for_the_descent() {
         let p = Para {
             label: Some(Label {
+                pieces: Vec::new(),
                 width: 5.0,
                 space: 0.0,
                 tab: false,
                 metric: 0,
+                align: Align::Left,
             }),
             ..Para::default()
         };
         let line = lines(&p, &METRICS, 100.0, 36.0).remove(0);
         assert_eq!(line.baseline, line.height - 2.0);
+    }
+
+    #[test]
+    fn a_right_tab_past_the_margin_ends_its_text_at_the_margin_in_mode_15() {
+        // A right stop at 150 on a 100-wide line: "bb" ends at 100, on the
+        // line, and at the stop below mode 15.
+        let mut p = Para {
+            pieces: text("a\tbb", 5.0),
+            tabs: vec![stop(150.0, TabKind::Right)].into(),
+            mode_15: true,
+            ..Para::default()
+        };
+        let lines_to = |p: &Para| {
+            let lines = lines(p, &METRICS, 100.0, 36.0);
+            (lines.len(), lines[0].tabs[0].to)
+        };
+        assert_eq!(lines_to(&p), (1, 90.0));
+        p.mode_15 = false;
+        assert_eq!(lines_to(&p), (1, 140.0));
+    }
+
+    #[test]
+    fn a_centred_label_is_centred_with_its_suffix_space() {
+        // A 10-wide label and a 4-wide space centred on the indent at 10.
+        let p = Para {
+            pieces: text("a", 5.0),
+            left: 20.0,
+            first: -10.0,
+            label: Some(Label {
+                pieces: Vec::new(),
+                width: 10.0,
+                space: 4.0,
+                tab: false,
+                metric: 0,
+                align: Align::Center,
+            }),
+            ..Para::default()
+        };
+        let line = lines(&p, &METRICS, 100.0, 36.0).remove(0);
+        assert_eq!((line.label, line.start), (Some(3.0), 17.0));
     }
 
     #[test]
@@ -1930,7 +3571,8 @@ mod tests {
             [TabPlace {
                 piece: 4,
                 from: 96.0,
-                to: 96.0
+                to: 96.0,
+                leader: Leader::None
             }]
         );
         assert_eq!((lines[0].pieces.clone(), lines[0].width), (0..5, 96.0));
@@ -1951,6 +3593,51 @@ mod tests {
         let lines = lines(&p, &METRICS, 100.0, 36.0);
         assert_eq!(lines.len(), 2);
         assert_eq!((lines[0].pieces.clone(), lines[0].gaps), (0..3, 0));
+    }
+
+    #[test]
+    fn a_merge_leaves_its_first_row_one_line_and_grows_only_its_last() {
+        let cell = |vmerge: u8, column: usize, lines: usize| super::super::model::Cell {
+            width: 50.0,
+            blocks: (0..lines).map(|_| Block::Para(para(1, 10.0))).collect(),
+            vmerge,
+            column,
+            ..Default::default()
+        };
+        let row = |cells| Row {
+            cells,
+            ..Row::default()
+        };
+        let table = Table {
+            rows: vec![
+                row(vec![cell(1, 0, 5), cell(0, 1, 1)]),
+                row(vec![cell(2, 0, 0), cell(0, 1, 1)]),
+                row(vec![cell(2, 0, 0), cell(0, 1, 1)]),
+            ],
+            ..Table::default()
+        };
+        #[derive(Default)]
+        struct Heights(Vec<f64>);
+        impl Sink for Heights {
+            fn row(&mut self, _: Point, _: &Table, _: usize, slice: &RowSlice) -> Result<()> {
+                self.0.push(slice.height);
+                Ok(())
+            }
+        }
+        let mut sink = Heights::default();
+        paginate(
+            &model(vec![Block::Table(table)], 500.0),
+            &Values::default(),
+            &mut sink,
+        )
+        .unwrap();
+        let line = sink.0[0];
+        assert!(line > 0.0);
+        assert!(
+            close(sink.0[1], line) && close(sink.0[2], 3.0 * line),
+            "{:?}",
+            sink.0
+        );
     }
 
     #[test]
@@ -1977,7 +3664,7 @@ mod tests {
             width: 50.0,
             margins: [1.0, 1.0, 5.0, 5.0],
             blocks: vec![Block::Para(para(words, 10.0))],
-            vmerge: 0,
+            ..Default::default()
         };
         // A one-line cell beside a 12-line one, on a 100-point body after
         // 9 lines: the row splits after one line of the long cell.
@@ -1986,9 +3673,12 @@ mod tests {
             ..Row::default()
         };
         let mut blocks: Vec<Block> = (0..8).map(|_| Block::Para(para(1, 10.0))).collect();
-        blocks.push(Block::Table(Table { rows: vec![row] }));
+        blocks.push(Block::Table(Table {
+            rows: vec![row],
+            ..Table::default()
+        }));
         let mut sink = Lines::default();
-        paginate(&model(blocks, 120.0), &mut sink).unwrap();
+        paginate(&model(blocks, 120.0), &Values::default(), &mut sink).unwrap();
         let cells = &sink.0[8..];
         assert_eq!(cells.len(), 13);
         assert_eq!((cells[0].0, cells[0].1), (1, Point { x: 15.0, y: 91.0 }));

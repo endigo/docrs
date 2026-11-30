@@ -12,7 +12,7 @@ use docrs::{
 };
 use serde_json::{Value, json};
 
-use crate::{Command, ConvertArgs, paragraphs};
+use crate::{Command, ConvertArgs, FontArgs, OutputFormat, fonts, paragraphs};
 
 fn read(path: &Path) -> Result<Vec<u8>> {
     std::fs::read(path)
@@ -477,63 +477,61 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
             );
             Ok(0)
         }
-        Command::Layout { file, fonts, lines } => {
+        Command::Layout {
+            file,
+            fonts,
+            lines,
+            pdf,
+        } => {
             let (document, _) = open_reference(Some(file), limits, false)?;
-            let mut faces = Vec::new();
-            for path in fonts {
-                let data = std::fs::read(path).map_err(|err| {
-                    Error::io(
-                        "font_unreadable",
-                        format!("reading font {}: {err}", path.display()),
-                        err,
-                    )
-                })?;
-                faces.extend(docrs::layout::Face::parse_file(&data));
-            }
+            let fonts = fonts::load(fonts)?;
             let txn = docrs::txn::Txn::new(&document);
             let main = document.package().main_part_name().to_string();
             if *lines {
                 let round = |v: f64| (v * 100.0).round() / 100.0;
-                let mut out = std::io::stdout().lock();
-                let mut closed = false;
-                let result = docrs::layout::line_records(&txn, &main, faces, |line| {
-                    let written = writeln!(
-                        out,
-                        "{}",
-                        json!({
-                            "page": line.page,
-                            "story": line.story,
-                            "x": round(line.x),
-                            "y": round(line.y),
-                            "width": round(line.width),
-                            "height": round(line.height),
-                            "baseline": round(line.baseline),
-                            "tabs": line.tabs.iter().map(|(from, to)| [round(*from), round(*to)]).collect::<Vec<_>>(),
-                            "slack": round(line.slack),
-                            "gaps": line.gaps,
-                            "last": line.last,
-                            "align": line.align,
-                            "text": line.text,
-                        })
-                    );
-                    written.map_err(|err| {
-                        closed = err.kind() == std::io::ErrorKind::BrokenPipe;
+                for (path, err) in &fonts.skipped {
+                    eprintln!("docrs: font skipped: {}: {}", path.display(), err.message());
+                }
+                let closed = std::cell::Cell::new(false);
+                let out = std::cell::RefCell::new(std::io::stdout().lock());
+                let write = |value: serde_json::Value| {
+                    writeln!(out.borrow_mut(), "{value}").map_err(|err| {
+                        closed.set(err.kind() == std::io::ErrorKind::BrokenPipe);
                         Error::io("write_failed", format!("writing a line: {err}"), err)
                     })
-                });
+                };
+                let target = if *pdf {
+                    docrs::layout::LayoutTarget::Pdf {
+                        allow_unembedded: false,
+                    }
+                } else {
+                    docrs::layout::LayoutTarget::Word
+                };
+                let result = docrs::layout::records_for(
+                    &txn,
+                    &main,
+                    &fonts.set,
+                    target,
+                    |looks, links| {
+                        let looks: Vec<_> = looks.iter().map(|l| look_json(l, round)).collect();
+                        let links: Vec<_> = links.iter().map(link_json).collect();
+                        write(json!({"looks": looks, "links": links}))
+                    },
+                    |record| write(record_json(&record, round)),
+                );
                 return match result {
-                    Err(_) if closed => Ok(0),
+                    Err(_) if closed.get() => Ok(0),
                     result => result.map(|()| 0),
                 };
             }
-            let layout = docrs::layout::layout(&txn, &main, faces)?;
+            let layout = docrs::layout::layout_with(&txn, &main, &fonts.set)?;
             let tree = txn.tree(&main)?;
             let contents = tree
                 .child_elements(tree.root())
                 .find(|&n| docrs::wml::is_w(tree, n, "body"))
                 .map(|body| paragraphs::contents_paragraphs(tree, body))
                 .unwrap_or_default();
-            let value = json!({
+            let mut value = json!({
                 "schema": "docrs_layout",
                 "version": 1,
                 "pages": layout.pages,
@@ -548,8 +546,76 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                     "heading": p.node.filter(|_| !p.row_end).is_some_and(|n| tree.child_elements(n).any(|c| tree.local_name(c) == Some("bookmarkStart"))),
                 })).collect::<Vec<_>>(),
             });
+            fonts.report_skipped(&mut value);
             let text = serde_json::to_string_pretty(&value).unwrap_or_default();
             emit(json_mode, value, || text);
+            Ok(0)
+        }
+        Command::Fonts { files, font_dirs } => {
+            let loaded = fonts::load(&FontArgs {
+                fonts: files.clone(),
+                font_dirs: font_dirs.clone(),
+                fallbacks: Vec::new(),
+                metric_aliases: false,
+            })?;
+            let value = json!({
+                "schema": "docrs_fonts",
+                "version": 1,
+                "files": loaded.files.iter().map(|(path, faces)| json!({
+                    "path": path,
+                    "faces": faces.iter().map(|face| json!({
+                        "family": face.family,
+                        "bold": face.bold,
+                        "italic": face.italic,
+                        "style": fonts::style(face),
+                        "variable": face.variable,
+                        "word_family": face.word_family,
+                        "cff": face.cff,
+                        "embeddable": face.embeddable,
+                        "subsettable": face.subsettable,
+                    })).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+                "skipped": loaded.skipped_json(),
+            });
+            emit(json_mode, value, || fonts_text(&loaded));
+            Ok(0)
+        }
+        Command::Pdf {
+            input,
+            out,
+            preflight,
+            strict,
+            allow_unembedded,
+            navigation,
+            fonts,
+        } => {
+            let (document, set_aside) = open_reference(Some(input), limits, false)?;
+            let out = match out {
+                Some(out) if !preflight => out,
+                _ => {
+                    let report = docrs::pdf::preflight(&document)?;
+                    let mut value = report.to_json();
+                    value["set_aside"] = json!(set_aside);
+                    emit(json_mode, value, || preflight_text(&report, &set_aside));
+                    return Ok(0);
+                }
+            };
+            refuse_overwriting(out, &[input])?;
+            let fonts = fonts::load(fonts)?;
+            let pdf = PdfFlags {
+                strict: *strict,
+                allow_unembedded: *allow_unembedded,
+                outline: !navigation.no_outline,
+                links: !navigation.no_links,
+            };
+            let report = write_pdf(&document, &fonts, pdf, limits, out)?;
+            let mut value = json!({"schema": "docrs_pdf", "version": 1, "pdf": report.to_json(), "set_aside": set_aside, "out": out});
+            fonts.report_skipped(&mut value);
+            emit(json_mode, value, || {
+                let mut text = pdf_text(&report, out);
+                text.push_str(&fonts.skipped_text());
+                text
+            });
             Ok(0)
         }
         Command::MarkdownInspect {
@@ -629,6 +695,124 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PdfFlags {
+    strict: bool,
+    allow_unembedded: bool,
+    outline: bool,
+    links: bool,
+}
+
+/// Renders `document` as PDF with `fonts` and writes it to `out` atomically.
+fn write_pdf(
+    document: &Document,
+    fonts: &fonts::Loaded,
+    flags: PdfFlags,
+    limits: &Limits,
+    out: &Path,
+) -> Result<docrs::pdf::PdfReport> {
+    let mut options = docrs::pdf::PdfOptions::default();
+    options.fonts = fonts.set.clone();
+    options.strict = flags.strict;
+    options.allow_unembedded = flags.allow_unembedded;
+    options.outline = flags.outline;
+    options.links = flags.links;
+    if *limits == Limits::trusted() {
+        options.limits = docrs::pdf::PdfLimits::trusted();
+    }
+    let (bytes, report) = docrs::pdf::render(document, &options)?;
+    docrs::package::save::write_atomic(out, &bytes, None)?;
+    Ok(report)
+}
+
+/// Refuses an output that is one of `inputs`, through a symbolic or hard
+/// link, or a directory the write would create, too. Creates nothing.
+fn refuse_overwriting(out: &Path, inputs: &[&Path]) -> Result<()> {
+    let destination = docrs::package::save::destination(out)?;
+    // `is_same_file` opens both paths, which blocks on a named pipe.
+    let Some(target) = landing(&destination).filter(|path| is_regular(path)) else {
+        return Ok(());
+    };
+    for input in inputs {
+        if is_regular(input) && same_file::is_same_file(input, &target).unwrap_or(false) {
+            return Err(Error::invalid_argument(
+                "output_is_input",
+                format!(
+                    "{} is {}; write the PDF elsewhere",
+                    out.display(),
+                    input.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_regular(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+/// Where a write to `path` lands once it has created the directories it
+/// needs: its longest existing ancestor resolved, then the rest applied
+/// as names, since a directory the write creates is no symbolic link.
+fn landing(path: &Path) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    let absolute = std::path::absolute(path).ok()?;
+    let mut components = absolute.components();
+    let mut existing = std::path::PathBuf::new();
+    let mut missing = None;
+    for component in components.by_ref() {
+        let next = existing.join(component);
+        if std::fs::metadata(&next).is_err() {
+            missing = Some(component);
+            break;
+        }
+        existing = next;
+    }
+    let mut out = existing.canonicalize().ok()?;
+    for component in missing.into_iter().chain(components) {
+        match component {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(name) => out.push(name),
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
+fn pdf_text(report: &docrs::pdf::PdfReport, out: &Path) -> String {
+    let mut text = format!(
+        "wrote {} ({} pages, experimental)",
+        out.display(),
+        report.pages.unwrap_or(0)
+    );
+    text.push_str(&pdf_warnings_text(report));
+    text
+}
+
+fn pdf_warnings_text(report: &docrs::pdf::PdfReport) -> String {
+    report
+        .warnings
+        .iter()
+        .map(|warning| format!("\n  warning: {}: {}", warning.code, warning.message))
+        .collect()
+}
+
+fn preflight_text(report: &docrs::pdf::PdfReport, set_aside: &[String]) -> String {
+    let mut lines: Vec<String> = report
+        .warnings
+        .iter()
+        .map(|warning| format!("{}: {}", warning.code, warning.message))
+        .collect();
+    if lines.is_empty() {
+        lines.push("nothing a PDF would leave out".to_string());
+    }
+    lines.extend(set_aside.iter().map(|item| format!("  package: {item}")));
+    lines.join("\n")
+}
+
 /// The refusal for a `replace --all` that replaced nothing: no match, or
 /// every match refused (the first refusal's kind and reason).
 /// The format `from-markdown` reads: what the hidden `--from` names, else
@@ -668,11 +852,13 @@ fn convert(
         input,
         reference,
         out,
+        format: output_format,
         placeholder,
         append,
         styles,
         strict_styles,
         strict,
+        allow_unembedded,
         resource_path,
         toc,
         no_toc,
@@ -691,7 +877,10 @@ fn convert(
         no_cover_page,
         acknowledge_protection,
         strict_package,
+        navigation,
+        fonts,
     } = source;
+    let fonts = fonts::load(fonts)?;
     let text = if input.as_os_str() == "-" {
         let mut text = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
@@ -755,14 +944,41 @@ fn convert(
     if *acknowledge_protection {
         document.acknowledge_protection()?;
     }
-    let report = docrs::markdown::insert_source(&mut document, &text, format, &options)?;
-    let patch = document.save(out)?;
-    let value = json!({"schema": schema, "version": 1, "markdown": report.to_json(), "reference_set_aside": set_aside, "save": patch.to_json(), "out": out});
+    let report =
+        docrs::markdown::insert_source_with(&mut document, &text, format, &options, &fonts.set)?;
+    let mut value = json!({"schema": schema, "version": 1, "markdown": report.to_json(), "reference_set_aside": set_aside, "out": out});
+    let pdf = match output_format {
+        OutputFormat::Docx => {
+            value["save"] = document.save(out)?.to_json();
+            None
+        }
+        OutputFormat::Pdf => {
+            let inputs: Vec<&Path> = [Some(input.as_path()), reference.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            refuse_overwriting(out, &inputs)?;
+            let flags = PdfFlags {
+                strict: *strict,
+                allow_unembedded: *allow_unembedded,
+                outline: !navigation.no_outline,
+                links: !navigation.no_links,
+            };
+            let pdf = write_pdf(&document, &fonts, flags, limits, out)?;
+            value["pdf"] = pdf.to_json();
+            Some(pdf)
+        }
+    };
+    fonts.report_skipped(&mut value);
     emit(json_mode, value, || {
         let c = &report.counts;
         let mut text = format!(
-            "wrote {} ({} headings, {} paragraphs, {} list items, {} tables, {} images, {} footnotes, {} links)",
+            "wrote {}{} ({} headings, {} paragraphs, {} list items, {} tables, {} images, {} footnotes, {} links)",
             out.display(),
+            pdf.as_ref().map_or(String::new(), |pdf| format!(
+                " as PDF ({} pages, experimental)",
+                pdf.pages.unwrap_or(0)
+            )),
             c.headings,
             c.paragraphs,
             c.list_items,
@@ -773,6 +989,10 @@ fn convert(
         );
         for item in &set_aside {
             text.push_str(&format!("\n  reference package: {item}"));
+        }
+        text.push_str(&fonts.skipped_text());
+        if let Some(pdf) = &pdf {
+            text.push_str(&pdf_warnings_text(pdf));
         }
         if !report.created_styles.is_empty() {
             text.push_str(&format!(
@@ -791,6 +1011,47 @@ fn convert(
         text
     });
     Ok(0)
+}
+
+/// Each file's faces, a line each, then the files skipped.
+fn fonts_text(loaded: &fonts::Loaded) -> String {
+    let mut text = String::new();
+    for (path, faces) in &loaded.files {
+        text.push_str(&format!("{}\n", path.display()));
+        for face in faces {
+            let word = face
+                .word_family
+                .as_ref()
+                .map(|name| format!("Word for Mac names it {name}"));
+            let mut notes = Vec::new();
+            if face.cff {
+                notes.push("CFF outlines");
+            }
+            if face.variable {
+                notes.push("variable: measured at its default instance");
+            }
+            if !face.embeddable {
+                notes.push("its licence forbids embedding");
+            } else if !face.subsettable {
+                notes.push("its licence forbids subsetting");
+            }
+            notes.extend(word.as_deref());
+            let notes = if notes.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", notes.join("; "))
+            };
+            text.push_str(&format!(
+                "  {:<28} {}{notes}\n",
+                face.family,
+                fonts::style(face)
+            ));
+        }
+    }
+    for (path, err) in &loaded.skipped {
+        text.push_str(&format!("skipped {}: {}\n", path.display(), err.message()));
+    }
+    text.trim_end().to_string()
 }
 
 fn nothing_replaced(find: &str, refused: &[docrs::replace::RefusedMatch]) -> Error {
@@ -840,6 +1101,115 @@ fn open_reference(
     };
     match path {
         Some(path) => Document::open_path_with(path, limits, tolerance),
-        None => Ok((Document::new(), Vec::new())),
+        None => Ok((Document::new_with(limits)?, Vec::new())),
+    }
+}
+
+/// A `layout --lines` line, or a row part (with a `row` key).
+fn record_json(record: &docrs::layout::Record, round: impl Fn(f64) -> f64) -> serde_json::Value {
+    match record {
+        docrs::layout::Record::Line(line) => {
+            let runs: Vec<_> = line
+                .runs
+                .iter()
+                .map(|run| json!({"text": run.text, "look": run.look}))
+                .collect();
+            json!({
+                "page": line.page,
+                "page_width": round(line.page_width),
+                "page_height": round(line.page_height),
+                "story": line.story,
+                "x": round(line.x),
+                "y": round(line.y),
+                "width": round(line.width),
+                "height": round(line.height),
+                "baseline": round(line.baseline),
+                "tabs": line.tabs.iter().map(|(from, to)| [round(*from), round(*to)]).collect::<Vec<_>>(),
+                "leaders": line.leaders.iter().map(|leader| leader.as_ref().map(|run| json!({
+                    "text": run.text.chars().next().map(String::from),
+                    "x": run.origins.first().map(|x| round(*x)),
+                    "count": run.origins.len(),
+                }))).collect::<Vec<_>>(),
+                "slack": round(line.slack),
+                "gaps": line.gaps,
+                "last": line.last,
+                "align": line.align,
+                "text": line.text,
+                "runs": runs,
+            })
+        }
+        docrs::layout::Record::Row(row) => {
+            let cells: Vec<_> = row
+                .cells
+                .iter()
+                .map(|cell| {
+                    json!({
+                        "x": round(cell.x),
+                        "width": round(cell.width),
+                        "from": round(cell.from),
+                        "to": round(cell.to),
+                        "fill": cell.fill.map(|rgb| rgb.to_string()),
+                    })
+                })
+                .collect();
+            let edges: Vec<_> = row
+                .edges
+                .iter()
+                .map(|edge| {
+                    json!({
+                        "from": [round(edge.from.0), round(edge.from.1)],
+                        "to": [round(edge.to.0), round(edge.to.1)],
+                        "style": edge.border.style.name(),
+                        "width": round(edge.border.width),
+                        "colour": edge.border.colour.to_string(),
+                    })
+                })
+                .collect();
+            json!({
+                "row": row.row,
+                "page": row.page,
+                "page_width": round(row.page_width),
+                "page_height": round(row.page_height),
+                "story": row.story,
+                "x": round(row.x),
+                "y": round(row.y),
+                "width": round(row.width),
+                "height": round(row.height),
+                "first": row.first,
+                "last": row.last,
+                "repeat": row.repeat,
+                "cells": cells,
+                "edges": edges,
+            })
+        }
+        _ => serde_json::Value::Null,
+    }
+}
+
+fn look_json(look: &docrs::layout::Appearance, round: impl Fn(f64) -> f64) -> serde_json::Value {
+    let hex = |rgb: Option<docrs::layout::Rgb>| rgb.map(|rgb| rgb.to_string());
+    json!({
+        "metric": look.metric,
+        "size": round(look.size),
+        "rise": round(look.rise),
+        "colour": look.colour.to_string(),
+        "bold": look.bold,
+        "italic": look.italic,
+        "underline": look.underline.map(|u| json!({"style": u.style.name(), "colour": u.colour.to_string()})),
+        "strike": look.strike.name(),
+        "highlight": hex(look.highlight),
+        "shade": hex(look.shade),
+        "caps": look.caps.name(),
+        "spacing": round(look.spacing),
+        "scale": round(look.scale),
+        "link": look.link,
+    })
+}
+
+fn link_json(link: &docrs::layout::Link) -> serde_json::Value {
+    match link {
+        docrs::layout::Link::Uri(uri) => json!({"uri": uri}),
+        docrs::layout::Link::Anchor(anchor) => json!({"anchor": anchor}),
+        _ => serde_json::Value::Null,
     }
 }

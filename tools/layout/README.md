@@ -48,7 +48,9 @@ Each rule below was measured with synthetic documents (the measuring scripts are
 - **Widow control:** applies unless a paragraph turns it off. When the setting is absent, Word acts as if it were on. Inside a table row that splits across pages too.
 - **Justified text:** each space may shrink by up to 0.2375 of its width for the line to fit (measured between 0.235 and 0.240). Left-aligned text gets no shrink.
 - **Table rows:** each row is taller by its top border's width (the table top border, or the inside horizontal one); the last row also by the bottom border.
-- **Contextual spacing in cells:** a cell's last paragraph with contextual spacing has no space after.
+- **Paragraph mark in cells:** the mark adds nothing to a cell's line beside text, however large.
+- **`w:hAnsi` line:** a character of the `w:hAnsi` slot takes that font's line.
+- **Contextual spacing in cells:** a cell's last paragraph drops its space after only before a paragraph of its style starting the cell to its right; the cell to the right drops its first paragraph's space before. A row's last cell keeps its space after. The paragraph to the right need not have contextual spacing.
 - **Table style order:** a table style with table properties of its own that is based on a style defined later in `styles.xml` inherits nothing from it, and its unset cell margins are 0.
 - **Kerning:** where `w:kern` turns it on at the run's size, kerning applies between neighbouring characters of a run in the same face.
 - **Unknown fonts:** a font the font table declares roman, or doesn't list, is laid out in Cambria; any other declared font in Calibri.

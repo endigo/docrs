@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use super::ast::{
-    AlertKind, Align, Block, Inline, ListItem, Parsed, RunStyle, Slot, TableLayout, VAlign,
-    inline_text, place,
+    AlertKind, Align, Block, Inline, ListItem, MAX_TABLE_COLUMNS, Parsed, RunStyle, Slot,
+    TableLayout, VAlign, inline_text, place,
 };
 use super::frontmatter::Metadata;
 use super::styles::{Resolver, Role, TBL_LOOK_FLAGS, find_style, style_by_id, style_chain};
@@ -22,6 +22,7 @@ use crate::authoring::{
 use crate::coreprops::{CoreProperty, ensure_part as ensure_core_part, write as write_core};
 use crate::fields::{fld_char_run, instr_text_run, set_update_fields_on_open};
 use crate::image::Image;
+use crate::layout::FontSet;
 use crate::numbering::{add_previous, get_or_create_numbering, import_fragment, next_free_ids};
 use crate::oxml::{add_t, append, insert_before_successors, set_w, w_el};
 use crate::package::rels::rt;
@@ -330,7 +331,10 @@ pub(crate) struct Renderer<'t, 'd, 'p> {
     txn: &'t mut Txn<'d>,
     parsed: &'p Parsed,
     options: &'p MarkdownOptions,
+    fonts: &'p FontSet,
     report: &'t mut MarkdownReport,
+    /// Table cells built so far that the source did not write.
+    unwritten_cells: u64,
     styles: &'t mut Resolver,
     main: String,
     lists: Option<Lists>,
@@ -361,12 +365,18 @@ struct TocState {
     numbers: Vec<(NodeId, String)>,
 }
 
-/// Render `parsed` into the transaction's main document.
+/// A parsed source and its front matter.
+pub(crate) struct Input<'a> {
+    pub parsed: &'a Parsed,
+    pub metadata: &'a Metadata,
+}
+
+/// Render `input` into the transaction's main document.
 pub(crate) fn render(
     txn: &mut Txn<'_>,
-    parsed: &Parsed,
-    metadata: &Metadata,
+    Input { parsed, metadata }: Input<'_>,
     options: &MarkdownOptions,
+    fonts: &FontSet,
     prefer_own_styles: bool,
     report: &mut MarkdownReport,
     styles: &mut Resolver,
@@ -401,9 +411,11 @@ pub(crate) fn render(
         (body_node, anchor, width, blank_first_page)
     };
     let mut renderer = Renderer {
+        unwritten_cells: 0,
         txn,
         parsed,
         options,
+        fonts,
         report,
         styles,
         main: main.clone(),
@@ -574,6 +586,26 @@ const COMMENT_RELATIONSHIPS: &[&str] = &[
     "commentsExtensible",
     "people",
 ];
+
+/// A lower bound of [`place`]'s column count, from the spans alone.
+fn columns_at_least(spans: &[Vec<super::ast::CellSpan>]) -> usize {
+    spans
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|span| span.colspan.clamp(1, MAX_TABLE_COLUMNS))
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or(0)
+        .min(MAX_TABLE_COLUMNS)
+}
+
+/// The cells a table of `columns` has beyond those the source wrote.
+fn unwritten_cells(rows: &[&[Vec<Block>]], columns: usize) -> u64 {
+    let written: usize = rows.iter().map(|row| row.len()).sum();
+    (rows.len() as u64 * columns as u64).saturating_sub(written as u64)
+}
 
 /// After replacing the body, nothing of the template's sample content may
 /// remain in the package: for a template made from a real client document,
@@ -1898,6 +1930,18 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(out)
     }
 
+    /// A short row or a span makes a few bytes of source ask for 63 cells.
+    /// Refuses `more` such cells when, at four nodes each, the document's
+    /// unwritten cells alone pass `max_xml_nodes`.
+    fn check_unwritten_cells(&self, more: u64) -> Result<()> {
+        let allowed = self.txn.document().package().limits().max_xml_nodes;
+        let nodes = self.unwritten_cells.saturating_add(more).saturating_mul(4);
+        if nodes > allowed {
+            return Err(Error::unwritten_cells(allowed, nodes));
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn table(
         &mut self,
@@ -1927,8 +1971,13 @@ impl<'p> Renderer<'_, '_, 'p> {
                 .map(|row| vec![super::ast::CellSpan::default(); row.len()])
                 .collect(),
         };
+        // Refused before the grid is built, where the spans already tell.
+        self.check_unwritten_cells(unwritten_cells(&all_rows, columns_at_least(&spans)))?;
         let (grid, cols) = place(&spans);
         let cols = cols.max(1);
+        let unwritten = unwritten_cells(&all_rows, cols);
+        self.check_unwritten_cells(unwritten)?;
+        self.unwritten_cells += unwritten;
         let width = ctx.max_image_width - ctx.indent.unwrap_or(0) * EMU_PER_TWIP;
         let table_style = self.style(Role::Table)?;
         let cell_style = self.style(Role::TableContents)?;
@@ -3144,36 +3193,29 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(vec![sdt])
     }
 
-    /// Write each contents entry's page number: lay the finished document
-    /// out (layout::layout, Word for Mac's line and page breaking from font
-    /// metrics), and repeat while the numbers change the contents' own
-    /// length.
+    /// Write each contents entry's page number: settle the finished
+    /// document's layout (Word for Mac's line and page breaking from font
+    /// metrics), the numbers included, then write them. When the layout
+    /// does not settle within its bounds, Word is asked to number them.
     fn toc_page_numbers(&mut self, main: &str) -> Result<()> {
-        let unwritten: Vec<String> = {
-            let tree = self.txn.tree(main)?;
-            self.toc
-                .numbers
-                .iter()
-                .map(|(number, _)| tree.text_content(*number))
-                .collect()
+        let layout = match crate::layout::write_page_numbers(
+            self.txn,
+            main,
+            &self.toc.numbers,
+            true,
+            self.fonts,
+        ) {
+            Err(error) if crate::layout::leaves_toc_to_word(&error) => {
+                set_update_fields_on_open(self.txn)?;
+                self.warn(
+                    "toc_page_numbers_skipped",
+                    super::TOC_PAGE_NUMBERS_SKIPPED.to_string(),
+                    None,
+                );
+                return Ok(());
+            }
+            result => result?.1,
         };
-        let layout =
-            match crate::layout::write_page_numbers(self.txn, main, &self.toc.numbers, true) {
-                Err(error) if error.reason() == "max_layout_work" => {
-                    let tree = self.txn.tree_mut(main)?;
-                    for ((number, _), text) in self.toc.numbers.iter().zip(&unwritten) {
-                        crate::wml::set_leading_text(tree, *number, text)?;
-                    }
-                    set_update_fields_on_open(self.txn)?;
-                    self.warn(
-                        "toc_page_numbers_skipped",
-                        super::TOC_PAGE_NUMBERS_SKIPPED.to_string(),
-                        None,
-                    );
-                    return Ok(());
-                }
-                result => result?.1,
-            };
         for font in &layout.missing_fonts {
             self.warn(
                 "font_metrics_missing",

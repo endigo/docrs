@@ -1,5 +1,5 @@
 name: wasm-pack
-description: Build and test the npm package (crates/docrs-wasm/pkg).
+description: Build and test the npm packages, docrs-wasm and pdfrs-wasm.
 runs:
   using: composite
   steps:
@@ -19,5 +19,11 @@ runs:
         cargo install wasm-bindgen-cli --locked --version "$v"
     - shell: bash
       run: crates/docrs-wasm/build.sh --pack
+    # The tests check pdfrs-wasm's PDF with qpdf, and fail without it on CI.
+    - name: Install qpdf
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y qpdf
+    # Each package is tested as npm installs it from its tarball, and a
+    # TypeScript consumer compiles against its typings.
     - shell: bash
-      run: node --test crates/docrs-wasm/js/test.mjs
+      run: crates/docrs-wasm/test.sh

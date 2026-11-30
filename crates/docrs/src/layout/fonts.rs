@@ -2,17 +2,21 @@
 //! height (hhea ascender + descender + line gap) per face.
 //!
 //! Three sources, best first: fonts embedded in the document
-//! (`word/fonts/*.odttf`, read with [`Face::parse`]), fonts the caller
-//! supplies, and the bundled table `font_metrics.bin` measured from the
+//! (`word/fonts/*.odttf`, read with [`Face::parse`]), the caller's
+//! [`FontSet`], and the bundled table `font_metrics.bin` measured from the
 //! fonts Word for Mac uses (`tools/layout/make_font_metrics.py`; numbers
 //! only, no glyph data). A family found in none of them falls back to a
 //! face of the same kind (serif, sans, monospace) and is reported.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::{Arc, OnceLock};
 
+use super::model::MathScripts;
+use super::variation::{Fvar, Style, optical_label};
 use crate::error::{Error, Result};
+use crate::txn::Txn;
 
 /// One face's metrics, in font units.
 #[derive(Debug, Clone)]
@@ -23,20 +27,207 @@ pub struct Face {
     pub italic: bool,
     /// A symbol font: characters U+0020-00FF are read from U+F020-F0FF.
     symbol: bool,
+    east_asian: EastAsian,
+    /// Its `fsType` allows embedding its outlines.
+    embeddable: bool,
     units_per_em: f64,
     ascender: f64,
     descender: f64,
     line_gap: f64,
+    /// The ascender plus the gap `hhea` itself gives; `line_gap` may be
+    /// Word's instead.
+    hhea_ascent: f64,
     average_width: f64,
+    /// OS/2 `ySuperscriptYSize` and `ySubscriptYSize`, in ems.
+    script_sizes: [f64; 2],
+    /// OS/2 `ySuperscriptYOffset` and `ySubscriptYOffset`, in ems.
+    script_offsets: [f64; 2],
     codepoints: Arc<[u32]>,
     widths: Arc<[u16]>,
+    /// Each code point's glyph; empty for the bundled table.
+    glyphs: Arc<[u16]>,
     /// Pair kerning between `KERN_CODEPOINTS`, in font units, sorted.
     kerning: Arc<[KernPair]>,
+    /// `post`'s underline and `OS/2`'s strikeout; `None` when the face
+    /// gives none.
+    underline: Option<Stroke>,
+    strikeout: Option<Stroke>,
+    /// Its MATH table's script geometry, for a math font read from a file.
+    math: Option<MathScripts>,
+    file: Option<Arc<FontFile>>,
+    /// The style a variable face was instanced at; `None`: its default.
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF painter reads it")
+    )]
+    instance: Option<Style>,
+}
+
+/// A decoration line in ems: its centre above the baseline (negative:
+/// below) and its thickness.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Stroke {
+    pub offset: f64,
+    pub thickness: f64,
+}
+
+/// The thickest decoration line a face may ask for, in ems.
+const MAX_STROKE: f64 = 0.2;
+
+impl Stroke {
+    /// `top` of a line `thickness` thick, in font units, as `post` and
+    /// `OS/2` give them; `None` for a missing or empty line, one thicker
+    /// than [`MAX_STROKE`], or one whose top is outside `tops` (ems). The
+    /// default instance's values: `MVAR` deltas are not applied.
+    fn read(
+        top: Option<u16>,
+        thickness: Option<u16>,
+        units_per_em: f64,
+        tops: std::ops::RangeInclusive<f64>,
+    ) -> Option<Stroke> {
+        let top = f64::from(top? as i16) / units_per_em;
+        let thickness = f64::from(thickness? as i16) / units_per_em;
+        (thickness > 0.0 && thickness <= MAX_STROKE && tops.contains(&top)).then(|| Stroke {
+            offset: top - thickness / 2.0,
+            thickness,
+        })
+    }
+}
+
+/// The line Word for Mac gives a face, as an East Asian one or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EastAsian {
+    /// The ordinary line.
+    No,
+    /// A taller one: its `OS/2` claims a Japanese, Chinese or Korean code
+    /// page, or it has no `OS/2` and maps Han, kana or Hangul (measured).
+    Tall,
+    /// The same, for PingFang and for a font with CFF outlines and such
+    /// characters, which Word was not measured on.
+    TallUnmeasured,
+    /// Its `OS/2` claims none of them but it maps such characters, which
+    /// Word was not measured on: the ordinary line.
+    Unmeasured,
+}
+
+impl EastAsian {
+    fn read(os2: Option<&[u8]>, mapping: &[(u32, u16)], family: &str, cff: bool) -> EastAsian {
+        // Bits 17-21 of `ulCodePageRange1`.
+        let claims = os2
+            .and_then(|os2| be16(os2, 78))
+            .is_some_and(|high| high & 0x003E != 0);
+        // U+4E00, U+3042 and U+AC00 stand for the three scripts.
+        let maps = [0x4E00, 0x3042, 0xAC00]
+            .iter()
+            .any(|code| mapping.binary_search_by_key(code, |(c, _)| *c).is_ok());
+        let unmeasured = cff && maps || family.starts_with("PingFang");
+        match os2 {
+            _ if unmeasured && (claims || os2.is_none() && maps) => EastAsian::TallUnmeasured,
+            _ if claims => EastAsian::Tall,
+            None if maps => EastAsian::Tall,
+            Some(_) if maps => EastAsian::Unmeasured,
+            _ => EastAsian::No,
+        }
+    }
+
+    fn of_builtin(family: &str) -> EastAsian {
+        if EAST_ASIAN_BUILTINS.contains(&family) {
+            EastAsian::Tall
+        } else {
+            EastAsian::No
+        }
+    }
+}
+
+/// The bundled table's families whose fonts claim an East Asian code page,
+/// which the table does not record.
+const EAST_ASIAN_BUILTINS: [&str; 2] = ["Brush Script MT", "MS Gothic"];
+
+/// Arial's lines, for faces that give none (Word check pending).
+const UNDERLINE: Stroke = Stroke {
+    offset: -0.142_578,
+    thickness: 0.073_242,
+};
+const STRIKEOUT: Stroke = Stroke {
+    offset: 0.233_887,
+    thickness: 0.049_805,
+};
+
+/// The font program a face was read from, and where the face's table
+/// directory starts in it.
+pub struct FontFile {
+    source: FileSource,
+    offset: usize,
+    index: u32,
+}
+
+enum FileSource {
+    Bytes(Arc<[u8]>),
+    /// A font the document embeds, read again from its part when needed.
+    Part {
+        name: String,
+        key: Option<[u8; 16]>,
+    },
+}
+
+impl FontFile {
+    /// The font file. An embedded font is read from its part through `txn`,
+    /// which must be over the document the face was laid out from. A keyed
+    /// font is deobfuscated into a copy of the part on every call, so a
+    /// writer reads each (part, key) once.
+    #[cfg_attr(not(feature = "pdf"), allow(dead_code))]
+    pub(crate) fn read<'a>(&'a self, txn: &'a Txn<'_>) -> Option<Cow<'a, [u8]>> {
+        match &self.source {
+            FileSource::Bytes(bytes) => Some(Cow::Borrowed(bytes)),
+            FileSource::Part { name, key: None } => txn.binary(name),
+            FileSource::Part {
+                name,
+                key: Some(key),
+            } => {
+                let mut bytes = txn.binary(name)?.into_owned();
+                xor_font_key(&mut bytes, key);
+                Some(Cow::Owned(bytes))
+            }
+        }
+    }
+
+    /// Offset of the face's table directory (0 outside a collection).
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// The face's index in its collection (0 outside one).
+    pub fn index(&self) -> u32 {
+        self.index
+    }
+
+    /// The file's bytes, unless it is a part of the document.
+    pub(crate) fn bytes(&self) -> Option<&Arc<[u8]>> {
+        match &self.source {
+            FileSource::Bytes(bytes) => Some(bytes),
+            FileSource::Part { .. } => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for FontFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut out = f.debug_struct("FontFile");
+        match &self.source {
+            FileSource::Bytes(bytes) => out.field("bytes", &bytes.len()),
+            FileSource::Part { name, key } => {
+                out.field("part", name).field("keyed", &key.is_some())
+            }
+        };
+        out.field("offset", &self.offset).finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FontError {
     Malformed(&'static str),
+    Unnamed,
+    Unsupported(&'static str),
     CmapUnsorted,
     CmapReversedRange,
     CmapOutOfRange,
@@ -44,12 +235,17 @@ pub(crate) enum FontError {
 }
 
 impl FontError {
-    fn into_error(self) -> Error {
+    pub(crate) fn into_error(self) -> Error {
         let (reason, message) = match self {
             FontError::Malformed(table) => (
                 "font_malformed",
                 format!("font table {table} is missing or malformed"),
             ),
+            FontError::Unnamed => (
+                "font_malformed",
+                "the font names no family or style (name ids 1 and 2)".into(),
+            ),
+            FontError::Unsupported(message) => ("font_format_unsupported", message.to_string()),
             FontError::CmapUnsorted => (
                 "font_cmap_invalid",
                 "cmap ranges are unsorted or overlap".into(),
@@ -104,15 +300,105 @@ impl Face {
     /// Advance width of `ch` in ems (the average width when the face has
     /// no glyph for it).
     pub fn advance(&self, ch: char) -> f64 {
+        let width = match self.mapped(ch) {
+            Some(index) if self.widths[index] != u16::MAX => f64::from(self.widths[index]),
+            _ => self.average_width,
+        };
+        width / self.units_per_em
+    }
+
+    /// The glyph `ch` maps to, when the face was read from a font file.
+    pub fn glyph(&self, ch: char) -> Option<u16> {
+        self.glyphs.get(self.mapped(ch)?).copied()
+    }
+
+    /// The character whose glyph shows `ch`: a hyphen-minus for a literal
+    /// U+00AD, which Word for Mac draws as one (measured), but in a symbol
+    /// font, and for a no-break hyphen the face lacks. Word's own symbol
+    /// font files map Unicode too, so they are known by their names.
+    pub(crate) fn shown_as(&self, ch: char) -> char {
+        let soft = ch == '\u{AD}' && !self.symbol && !symbol_encoded(&self.family);
+        if soft || ch == '\u{2011}' && self.glyph(ch).is_none() {
+            '-'
+        } else {
+            ch
+        }
+    }
+
+    /// Its MATH table's script geometry, if it has one.
+    pub(crate) fn math_scripts(&self) -> Option<MathScripts> {
+        self.math
+    }
+
+    /// The font file the face was read from, for subsetting.
+    pub fn file(&self) -> Option<&FontFile> {
+        self.file.as_deref()
+    }
+
+    /// Read from a font file whose licence allows embedding its outlines.
+    pub(crate) fn embeddable(&self) -> bool {
+        self.file.is_some() && self.embeddable
+    }
+
+    /// Draws `ch` from a program a PDF may embed.
+    pub(crate) fn draws(&self, ch: char) -> bool {
+        self.embeddable() && self.glyph(ch).is_some()
+    }
+
+    /// The style a variable face's advances were measured at, which the
+    /// PDF embeds; `None`: the font's default instance.
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF painter reads it")
+    )]
+    pub(crate) fn instance(&self) -> Option<Style> {
+        self.instance
+    }
+
+    /// This face at the instance `style` selects ([`Fvar::variation`]),
+    /// with the advances `subsetter` writes for it; `None` for a static
+    /// face, a document's own font, or the default instance.
+    fn instanced(&self, style: Style) -> Option<Face> {
+        use skrifa::{GlyphId, MetadataProvider, instance::Size};
+        let file = self.file.as_deref()?;
+        let data = file.bytes()?;
+        let fvar = Ttf::new_at(data, file.offset).ok()?.table(b"fvar")?;
+        let variation = Fvar::read(fvar).variation(style);
+        if variation.is_empty() {
+            return None;
+        }
+        let font = skrifa::FontRef::from_index(data, file.index).ok()?;
+        let location = font.axes().location(
+            variation
+                .iter()
+                .map(|(tag, value)| (skrifa::Tag::new(tag), *value)),
+        );
+        let metrics = font.glyph_metrics(Size::unscaled(), &location);
+        let widths = self
+            .glyphs
+            .iter()
+            .map(|glyph| {
+                metrics
+                    .advance_width(GlyphId::new(u32::from(*glyph)))
+                    .map_or(0, |width| (width.round() as u16).min(u16::MAX - 1))
+            })
+            .collect();
+        let axis = |tag: &[u8; 4]| variation.iter().find(|(t, _)| t == tag).map(|(_, v)| *v);
+        Some(Face {
+            bold: self.bold || axis(b"wght").is_some_and(|weight| weight >= 600.0),
+            italic: self.italic || axis(b"ital").is_some() || axis(b"slnt").is_some(),
+            widths,
+            instance: Some(style),
+            ..self.clone()
+        })
+    }
+
+    fn mapped(&self, ch: char) -> Option<usize> {
         let mut code = ch as u32;
         if self.symbol && (0x20..0x100).contains(&code) {
             code |= 0xF000;
         }
-        let width = match self.codepoints.binary_search(&code) {
-            Ok(index) if self.widths[index] != u16::MAX => f64::from(self.widths[index]),
-            _ => self.average_width,
-        };
-        width / self.units_per_em
+        self.codepoints.binary_search(&code).ok()
     }
 
     /// Kerning between `left` and `right` in ems (0 when the face has no
@@ -127,16 +413,98 @@ impl Face {
         }
     }
 
+    /// The underline of this face.
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF painter reads it")
+    )]
+    pub(crate) fn underline(&self) -> Stroke {
+        self.underline.unwrap_or(UNDERLINE)
+    }
+
+    /// The strikethrough line of this face.
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF painter reads it")
+    )]
+    pub(crate) fn strikeout(&self) -> Stroke {
+        self.strikeout.unwrap_or(STRIKEOUT)
+    }
+
     /// Single line height in ems (Word for Mac: hhea ascender + descender
     /// + line gap).
     pub fn line_height(&self) -> f64 {
         (self.ascender + self.descender + self.line_gap) / self.units_per_em
     }
 
+    /// Whether Word may give this face a taller line than it takes here.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn line_box_unmeasured(&self) -> bool {
+        matches!(
+            self.east_asian,
+            EastAsian::Unmeasured | EastAsian::TallUnmeasured
+        )
+    }
+
+    /// The height and ascent a run's line takes, in ems. For an East Asian
+    /// font, Word for Mac drops the line gap and adds 0.3 of the remaining
+    /// height, half above and half below.
+    pub(crate) fn line_box(&self) -> (f64, f64) {
+        if !matches!(self.east_asian, EastAsian::Tall | EastAsian::TallUnmeasured) {
+            return (self.line_height(), self.ascent());
+        }
+        let height = (self.ascender + self.descender) / self.units_per_em;
+        (1.3 * height, self.ascender() + 0.15 * height)
+    }
+
+    /// A `family` face with these metrics in 2048 units: hhea ascender, descender and
+    /// line gap; OS/2 script size, superscript and subscript offsets.
+    #[cfg(test)]
+    pub(crate) fn with_script_metrics(family: &str, metrics: [u16; 6]) -> Face {
+        let [ascender, descender, line_gap, size, sup, sub] = metrics.map(f64::from);
+        Face {
+            family: family.to_string(),
+            units_per_em: 2048.0,
+            ascender,
+            descender,
+            line_gap,
+            hhea_ascent: ascender + line_gap,
+            script_sizes: [size / 2048.0; 2],
+            script_offsets: [sup / 2048.0, sub / 2048.0],
+            ..(*builtin()[0]).clone()
+        }
+    }
+
+    /// Superscript (`true`) or subscript size in ems.
+    pub(crate) fn script_size(&self, superscript: bool) -> f64 {
+        self.script_sizes[usize::from(!superscript)]
+    }
+
+    /// How far OS/2 raises a superscript (`true`) or lowers a subscript,
+    /// in ems.
+    pub(crate) fn script_offset(&self, superscript: bool) -> f64 {
+        self.script_offsets[usize::from(!superscript)]
+    }
+
+    /// The hhea ascender in ems, without the line gap.
+    pub(crate) fn ascender(&self) -> f64 {
+        self.ascender / self.units_per_em
+    }
+
+    /// The ascender plus the line gap `hhea` gives, in ems.
+    pub(crate) fn hhea_ascent(&self) -> f64 {
+        self.hhea_ascent / self.units_per_em
+    }
+
     /// Ascent plus line gap in ems: Word for Mac sets the gap above the
     /// text, so on a line mixing fonts it adds to the ascent.
     pub fn ascent(&self) -> f64 {
         (self.ascender + self.line_gap) / self.units_per_em
+    }
+
+    /// The hhea descender in ems, positive below the baseline.
+    pub(crate) fn descent(&self) -> f64 {
+        self.descender / self.units_per_em
     }
 
     /// Metrics read from a TrueType/OpenType font file (one face of a
@@ -146,23 +514,50 @@ impl Face {
     }
 
     /// [`Face::parse`], saying why a face could not be read
-    /// (`invalid_argument`: `font_malformed`, `font_cmap_invalid` or
-    /// `font_too_large`).
+    /// (`invalid_argument`: `font_malformed`, `font_cmap_invalid`,
+    /// `font_too_large`, or `font_format_unsupported` for a cmap without
+    /// format 4 or 12).
     pub fn try_parse(data: &[u8], family: &str, bold: bool, italic: bool) -> Result<Face> {
         let mut budget = FILE_BUDGET;
-        Ttf::new(data)
+        Ttf::face(data, 0)
             .and_then(|ttf| Face::from_ttf(&ttf, family, bold, italic, &mut budget))
             .map_err(FontError::into_error)
     }
 
-    pub(crate) fn parse_within(
-        data: &[u8],
+    /// The first face of an embedded font, read from `plain` (part `part`
+    /// deobfuscated with `key`).
+    pub(crate) fn parse_embedded(
+        plain: &[u8],
+        part: &str,
+        key: Option<[u8; 16]>,
         family: &str,
-        bold: bool,
-        italic: bool,
         budget: &mut usize,
     ) -> Parsed<Face> {
-        Face::from_ttf(&Ttf::new(data)?, family, bold, italic, budget)
+        let offset = face_view(plain, 0).ok_or(FontError::Malformed("ttcf"))?;
+        let face = Face::from_ttf(&Ttf::new_at(plain, offset)?, family, false, false, budget)?;
+        let name = part.to_string();
+        Ok(face.with_file(FontFile {
+            source: FileSource::Part { name, key },
+            offset,
+            index: 0,
+        }))
+    }
+
+    /// Face `index` of a font file, read as a font set reads it, within
+    /// one file's parse budget.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn read_at(data: &Arc<[u8]>, index: usize) -> Result<Face> {
+        let mut budget = FILE_BUDGET;
+        read_face(data, index, &mut budget)
+            .map(|named| named.face)
+            .map_err(FontError::into_error)
+    }
+
+    fn with_file(self, file: FontFile) -> Face {
+        Face {
+            file: Some(Arc::new(file)),
+            ..self
+        }
     }
 
     pub(crate) fn restyled(&self, family: &str, bold: bool, italic: bool) -> Face {
@@ -191,15 +586,28 @@ impl Face {
         let ascender = f64::from(field(4)? as i16);
         let descender = -f64::from(field(6)? as i16);
         let line_gap = f64::from(field(8)? as i16);
+        let hhea_ascent = ascender + line_gap;
+        let line_gap = word_line_gap(
+            family,
+            (bold, italic),
+            [units_per_em, ascender, descender, line_gap],
+        );
         let metrics = usize::from(field(34)?);
         let hmtx = ttf
             .table(b"hmtx")
             .filter(|hmtx| metrics != 0 && hmtx.len() / 4 >= metrics)
             .ok_or(FontError::Malformed("hmtx"))?;
-        let average_width = ttf
-            .table(b"OS/2")
+        let os2 = ttf.table(b"OS/2");
+        let post = ttf.table(b"post");
+        let average_width = os2
             .and_then(|os2| be16(os2, 2))
             .map_or(units_per_em / 2.0, |w| f64::from(w as i16).max(1.0));
+        let script = |at, fallback| {
+            os2.and_then(|os2| be16(os2, at))
+                .map(|value| f64::from(value as i16) / units_per_em)
+                .filter(|ems| *ems > 0.0 && *ems <= 1.0)
+                .unwrap_or(fallback)
+        };
         let glyphs = ttf
             .table(b"maxp")
             .and_then(|maxp| be16(maxp, 4))
@@ -221,22 +629,36 @@ impl Face {
             Some(table) => kern_pairs(table, &mapping, budget)?,
             None => Vec::new(),
         };
-        let codepoints: Arc<[u32]> = mapping.iter().map(|(c, _)| *c).collect();
-        let widths: Arc<[u16]> = mapping.iter().map(|(_, glyph)| advance(*glyph)).collect();
-        let symbol = mapping_is_symbol;
         Ok(Face {
             family: family.to_string(),
             bold,
             italic,
-            symbol,
+            symbol: mapping_is_symbol,
+            east_asian: EastAsian::read(os2, &mapping, family, ttf.table(b"CFF ").is_some()),
+            embeddable: licence(ttf).0,
             units_per_em,
             ascender,
             descender,
             line_gap,
+            hhea_ascent,
             average_width,
-            codepoints,
-            widths,
+            script_sizes: [script(20, SCRIPT_SIZE), script(12, SCRIPT_SIZE)],
+            script_offsets: [script(24, SCRIPT_OFFSETS[0]), script(16, SCRIPT_OFFSETS[1])],
+            codepoints: mapping.iter().map(|(c, _)| *c).collect(),
+            widths: mapping.iter().map(|(_, glyph)| advance(*glyph)).collect(),
+            glyphs: mapping.iter().map(|(_, glyph)| *glyph).collect(),
             kerning: kerning.into(),
+            underline: post.and_then(|post| {
+                Stroke::read(be16(post, 8), be16(post, 10), units_per_em, -0.5..=0.0)
+            }),
+            strikeout: os2.and_then(|os2| {
+                Stroke::read(be16(os2, 28), be16(os2, 26), units_per_em, 0.0..=1.0)
+            }),
+            math: ttf
+                .table(b"MATH")
+                .and_then(|table| MathScripts::read(table, units_per_em)),
+            file: None,
+            instance: None,
         })
     }
 }
@@ -323,55 +745,161 @@ fn kern_pairs(table: &[u8], mapping: &[(u32, u16)], budget: &mut usize) -> Parse
 }
 
 impl Face {
-    /// Every face of a font file (one, or each of a collection), named and
-    /// styled the way documents name fonts: the family, with a style other
-    /// than regular, bold, italic or bold italic appended.
+    /// Every face of a font file (one, or each of the first 64 of a
+    /// collection), named and styled the way documents name fonts: the
+    /// family, with a style other than regular, bold, italic or bold italic
+    /// appended. Faces that cannot be read are skipped.
     pub fn parse_file(data: &[u8]) -> Vec<Face> {
-        let count = if data.get(..4) == Some(b"ttcf") {
-            be32(data, 8).unwrap_or(0) as usize
-        } else {
-            1
-        };
-        let mut out = Vec::new();
         let mut budget = FILE_BUDGET;
-        for index in 0..count.min(64) {
-            let Some(view) = face_view(data, index) else {
-                continue;
-            };
-            let Some(names) = Ttf::new_at(data, view)
-                .ok()
-                .and_then(|t| t.table(b"name").map(names))
-            else {
-                continue;
-            };
-            let (Some(family), Some(subfamily)) = (names.0, names.1) else {
-                continue;
-            };
-            let words: Vec<&str> = subfamily
-                .split_whitespace()
-                .map(|w| if w == "Oblique" { "Italic" } else { w })
-                .collect();
-            let italic = words.contains(&"Italic");
-            let rest: Vec<&str> = words.into_iter().filter(|w| *w != "Italic").collect();
-            let bold = rest == ["Bold"];
-            let plain = matches!(
-                rest.as_slice(),
-                [] | ["Regular"] | ["Roman"] | ["Plain"] | ["Book"] | ["Normal"] | ["Bold"]
-            );
-            let extra = rest.join(" ");
-            let family = if plain || family.ends_with(&extra) {
-                family
-            } else {
-                format!("{family} {extra}")
-            };
-            if let Ok(face) = Ttf::new_at(data, view)
-                .and_then(|t| Face::from_ttf(&t, &family, bold, italic, &mut budget))
-            {
-                out.push(face);
-            }
-        }
-        out
+        read_faces(&Arc::from(data), &mut budget)
+            .into_iter()
+            .filter_map(|read| read.ok().map(|named| named.face))
+            .collect()
     }
+}
+
+/// The script size of Arial, Times New Roman, Georgia and Courier New
+/// (1331/2048 em), for a face whose OS/2 table gives none.
+const SCRIPT_SIZE: f64 = 1331.0 / 2048.0;
+
+/// Arial's superscript and subscript offsets, for a face without its own and
+/// the bundled metrics.
+const SCRIPT_OFFSETS: [f64; 2] = [977.0 / 2048.0, 283.0 / 2048.0];
+
+/// Faces read from one collection; the rest are left unread.
+const MAX_COLLECTION_FACES: usize = 64;
+
+/// A face read from a font file, with the other names it answers to.
+struct Named {
+    face: Face,
+    info: FontInfo,
+    /// Full name (name id 4), PostScript name (id 6), and the name Word
+    /// for Mac gives a variable font.
+    names: [Option<String>; 3],
+    /// Why a font set refuses the face, though its metrics read.
+    unsupported: Option<&'static str>,
+}
+
+fn read_faces(data: &Arc<[u8]>, budget: &mut usize) -> Vec<Parsed<Named>> {
+    let count = match data.get(..4) {
+        Some(b"ttcf") => be32(data, 8).unwrap_or(0) as usize,
+        Some(b"true" | b"OTTO" | [0, 1, 0, 0]) => 1,
+        Some(b"wOFF" | b"wOF2") => {
+            return vec![Err(FontError::Unsupported(
+                "WOFF and WOFF2 fonts are not supported; supply the TTF or OTF file",
+            ))];
+        }
+        Some(b"typ1" | b"%!PS" | b"%!Fo" | [0x80, 0x01, ..]) => {
+            return vec![Err(FontError::Unsupported(
+                "Type 1 fonts are not supported",
+            ))];
+        }
+        _ => {
+            return vec![Err(FontError::Unsupported(
+                "not a TrueType or OpenType font (TTF, OTF, TTC or OTC)",
+            ))];
+        }
+    };
+    (0..count.min(MAX_COLLECTION_FACES))
+        .map(|index| read_face(data, index, budget))
+        .collect()
+}
+
+fn read_face(data: &Arc<[u8]>, index: usize, budget: &mut usize) -> Parsed<Named> {
+    let offset = face_view(data, index).ok_or(FontError::Malformed("ttcf"))?;
+    if !matches!(
+        be32(data, offset),
+        Some(0x0001_0000 | 0x7472_7565 | 0x4F54_544F)
+    ) {
+        return Err(FontError::Malformed("table directory"));
+    }
+    let ttf = Ttf::new_at(data, offset)?;
+    let [Some(family), Some(subfamily), full, postscript] = ttf
+        .table(b"name")
+        .map(|table| names(table, [1, 2, 4, 6]))
+        .unwrap_or_default()
+    else {
+        return Err(FontError::Unnamed);
+    };
+    let cff = ttf.table(b"CFF ").is_some();
+    let unsupported = if ttf.table(b"CFF2").is_some() {
+        Some("CFF2 fonts are not supported")
+    } else if ttf.table(b"glyf").is_none() && !cff {
+        Some("bitmap-only fonts are not supported")
+    } else {
+        None
+    };
+    let (family, bold, italic) = document_style(family, &subfamily);
+    let word_family = word_family(&ttf, &family);
+    let face = Face::from_ttf(&ttf, &family, bold, italic, budget)
+        .map_err(|error| unsupported.map_or(error, FontError::Unsupported))?;
+    let (embeddable, subsettable) = licence(&ttf);
+    let info = FontInfo {
+        family,
+        bold,
+        italic,
+        variable: ttf.table(b"fvar").is_some(),
+        cff,
+        embeddable,
+        subsettable,
+        word_family: word_family.clone(),
+    };
+    Ok(Named {
+        face: face.with_file(FontFile {
+            source: FileSource::Bytes(data.clone()),
+            offset,
+            index: index as u32,
+        }),
+        info,
+        names: [full, postscript, word_family],
+        unsupported,
+    })
+}
+
+/// The family Word for Mac lists a variable font under, when it is not the
+/// family: the family and the default optical size's label.
+fn word_family(ttf: &Ttf<'_>, family: &str) -> Option<String> {
+    let fvar = Fvar::read(ttf.table(b"fvar")?);
+    let label = optical_label(&fvar, ttf.table(b"STAT")?)?;
+    let [label] = names(ttf.table(b"name")?, [label]);
+    Some(format!("{family} {}", label?))
+}
+
+/// The family and style a document names a face by, from its name table's
+/// family and subfamily.
+fn document_style(family: String, subfamily: &str) -> (String, bool, bool) {
+    let words: Vec<&str> = subfamily
+        .split_whitespace()
+        .map(|w| if w == "Oblique" { "Italic" } else { w })
+        .collect();
+    let italic = words.contains(&"Italic");
+    let rest: Vec<&str> = words.into_iter().filter(|w| *w != "Italic").collect();
+    let bold = rest == ["Bold"];
+    let plain = matches!(
+        rest.as_slice(),
+        [] | ["Regular"] | ["Roman"] | ["Plain"] | ["Book"] | ["Normal"] | ["Bold"]
+    );
+    let extra = rest.join(" ");
+    let family = if plain || family.ends_with(&extra) {
+        family
+    } else {
+        format!("{family} {extra}")
+    };
+    (family, bold, italic)
+}
+
+/// OS/2 `fsType` as (embeddable, subsettable). Restricted licence (bit 1)
+/// yields to editable or preview and print (bits 2, 3), as versions before
+/// 3 allow; bitmap only (bit 9) and no subsetting (bit 8) exist from
+/// version 2.
+pub(crate) fn licence(ttf: &Ttf<'_>) -> (bool, bool) {
+    let Some(os2) = ttf.table(b"OS/2") else {
+        return (true, true);
+    };
+    let fs_type = be16(os2, 8).unwrap_or(0);
+    let defined = |bit: u16| be16(os2, 0).is_some_and(|version| version >= 2) && fs_type & bit != 0;
+    let restricted = fs_type & 0x000E == 0x0002;
+    (!restricted && !defined(0x0200), !defined(0x0100))
 }
 
 /// Offset of face `index`'s table directory.
@@ -383,16 +911,12 @@ fn face_view(data: &[u8], index: usize) -> Option<usize> {
     }
 }
 
-/// (family, subfamily) from a name table (ids 1 and 2; Windows English,
-/// else Macintosh Roman).
-fn names(table: &[u8]) -> (Option<String>, Option<String>) {
-    let mut out: [Option<String>; 2] = [None, None];
-    let mut mac: [Option<String>; 2] = [None, None];
-    let Some(count) = be16(table, 2) else {
-        return (None, None);
-    };
-    let Some(strings) = be16(table, 4) else {
-        return (None, None);
+/// Names `ids` from a name table: Windows English, else Unicode, else
+/// Macintosh Roman.
+pub(crate) fn names<const N: usize>(table: &[u8], ids: [u16; N]) -> [Option<String>; N] {
+    let mut best: [Option<(u8, String)>; N] = std::array::from_fn(|_| None);
+    let (Some(count), Some(strings)) = (be16(table, 2), be16(table, 4)) else {
+        return std::array::from_fn(|_| None);
     };
     for index in 0..usize::from(count) {
         let at = 6 + 12 * index;
@@ -405,55 +929,61 @@ fn names(table: &[u8]) -> (Option<String>, Option<String>) {
         ) else {
             continue;
         };
-        if !(1..=2).contains(&id) {
+        let rank = match (platform, language) {
+            (3, 0x409 | 0) => 3,
+            (0, _) => 2,
+            (1, 0) => 1,
+            _ => continue,
+        };
+        let Some(slot) = ids.iter().position(|wanted| *wanted == id) else {
+            continue;
+        };
+        if best[slot].as_ref().is_some_and(|(kept, _)| *kept >= rank) {
             continue;
         }
         let start = usize::from(strings) + usize::from(offset);
         let Some(raw) = table.get(start..start + usize::from(length)) else {
             continue;
         };
-        let slot = usize::from(id - 1);
-        if platform == 3 && (language == 0x409 || language == 0) && out[slot].is_none() {
+        let text = if platform == 1 {
+            raw.iter().map(|b| char::from(*b)).collect()
+        } else {
             let units: Vec<u16> = raw
                 .as_chunks::<2>()
                 .0
                 .iter()
                 .map(|c| u16::from_be_bytes(*c))
                 .collect();
-            out[slot] = Some(String::from_utf16_lossy(&units));
-        } else if platform == 1 && language == 0 && mac[slot].is_none() {
-            mac[slot] = Some(raw.iter().map(|b| char::from(*b)).collect());
-        }
+            String::from_utf16_lossy(&units)
+        };
+        best[slot] = Some((rank, text));
     }
-    let [family, subfamily] = out;
-    let [mac_family, mac_subfamily] = mac;
-    (family.or(mac_family), subfamily.or(mac_subfamily))
+    best.map(|name| name.map(|(_, text)| text))
 }
 
-fn be16(data: &[u8], at: usize) -> Option<u16> {
+pub(crate) fn be16(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(
         data.get(at..at.checked_add(2)?)?.try_into().ok()?,
     ))
 }
 
-fn be32(data: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn be32(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(
         data.get(at..at.checked_add(4)?)?.try_into().ok()?,
     ))
 }
 
-/// The table directory of the first face of a font file.
-struct Ttf<'a> {
+/// The table directory of one face of a font file.
+pub(crate) struct Ttf<'a> {
     data: &'a [u8],
     tables: Vec<([u8; 4], usize, usize)>,
 }
 
 impl<'a> Ttf<'a> {
-    fn new(data: &'a [u8]) -> Parsed<Ttf<'a>> {
-        Ttf::new_at(
-            data,
-            face_view(data, 0).ok_or(FontError::Malformed("ttcf"))?,
-        )
+    /// Face `index` of a font file or collection.
+    pub(crate) fn face(data: &'a [u8], index: u32) -> Parsed<Ttf<'a>> {
+        let view = face_view(data, index as usize).ok_or(FontError::Malformed("ttcf"))?;
+        Ttf::new_at(data, view)
     }
 
     fn new_at(data: &'a [u8], offset: usize) -> Parsed<Ttf<'a>> {
@@ -478,9 +1008,17 @@ impl<'a> Ttf<'a> {
         Ok(Ttf { data, tables })
     }
 
-    fn table(&self, tag: &[u8; 4]) -> Option<&'a [u8]> {
+    pub(crate) fn table(&self, tag: &[u8; 4]) -> Option<&'a [u8]> {
         let (_, start, length) = self.tables.iter().find(|(t, _, _)| t == tag)?;
         self.data.get(*start..start + length)
+    }
+
+    /// The tables in directory order, as `(tag, data)`.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn tables(&self) -> impl Iterator<Item = ([u8; 4], &'a [u8])> + '_ {
+        self.tables
+            .iter()
+            .map(|&(tag, start, length)| (tag, &self.data[start..start + length]))
     }
 }
 
@@ -506,7 +1044,10 @@ fn cmap(table: &[u8], glyphs: u32, budget: &mut usize) -> Parsed<Vec<(u32, u16)>
             best = Some((rank, offset, format));
         }
     }
-    let (_, offset, format) = best.ok_or(malformed)?;
+    let (_, offset, format) = best.ok_or(match count {
+        0 => malformed,
+        _ => FontError::Unsupported("the font has no Unicode cmap (format 4 or 12)"),
+    })?;
     let mut out = Vec::new();
     let mut charge = || -> Parsed<()> {
         *budget = budget.checked_sub(1).ok_or(FontError::TooLarge)?;
@@ -656,6 +1197,14 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
         let line_gap = f64::from(le16(at + 6)? as i16);
         let average_width = f64::from(le16(at + 8)?).max(1.0);
         at += 10;
+        // The table's gap for the one-em Helvetica is Word's measured one,
+        // which `hhea` does not give. Other one-em faces' (Consolas, say)
+        // are `hhea`'s own.
+        let hhea_gap = if family == "Helvetica" && ascender + descender == units_per_em {
+            0.0
+        } else {
+            line_gap
+        };
         let mut widths = Vec::with_capacity(codepoints.len());
         for _ in 0..codepoints.len() {
             widths.push(le16(at)?);
@@ -672,18 +1221,31 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
         }
         kerning.sort_unstable_by_key(|(key, _)| *key);
         out.push(Arc::new(Face {
+            east_asian: EastAsian::of_builtin(&family),
             family,
             bold: flags & 1 != 0,
             italic: flags & 2 != 0,
             symbol: flags & 4 != 0,
+            embeddable: false,
             units_per_em,
             ascender,
             descender,
             line_gap,
+            hhea_ascent: ascender + hhea_gap,
             average_width,
+            // The table has no OS/2 script metrics; every measured Microsoft font's
+            // size is this.
+            script_sizes: [SCRIPT_SIZE; 2],
+            script_offsets: SCRIPT_OFFSETS,
             codepoints,
             widths: widths.into(),
+            glyphs: Arc::new([]),
             kerning: kerning.into(),
+            underline: None,
+            strikeout: None,
+            math: None,
+            file: None,
+            instance: None,
         }));
     }
     Some(out)
@@ -692,7 +1254,7 @@ fn read_table(packed: &[u8]) -> Option<Vec<Arc<Face>>> {
 /// How Word for Mac substitutes a font it does not have (measured): a font
 /// the font table declares roman, or does not declare at all, is laid out
 /// in Cambria; any other declared font in Calibri.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontKind {
     /// Declared `w:family="roman"`, or not in the font table.
     Serif,
@@ -702,28 +1264,308 @@ pub enum FontKind {
     Mono,
 }
 
-/// Faces by family for one layout: the document's embedded and the
-/// caller's fonts first, then the bundled table.
+/// One face a [`FontSet`] provides, named as a document names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FontInfo {
+    pub family: String,
+    pub bold: bool,
+    pub italic: bool,
+    /// Has variation axes; layout measures its default instance.
+    pub variable: bool,
+    /// Has CFF outlines (an OpenType `.otf`), not TrueType ones.
+    pub cff: bool,
+    /// The font's `fsType` allows embedding its outlines.
+    pub embeddable: bool,
+    /// The font's `fsType` allows embedding a subset.
+    pub subsettable: bool,
+    /// The name Word for Mac gives a variable font, when it is not
+    /// `family` ("Fraunces 9pt"); the face answers to both.
+    pub word_family: Option<String>,
+}
+
+/// Font files the caller supplies to lay out with. Immutable and cheap to
+/// clone; build one with [`FontSet::builder`].
+#[derive(Debug, Clone, Default)]
+pub struct FontSet(Arc<FontSetInner>);
+
+#[derive(Debug, Default)]
+struct FontSetInner {
+    faces: Vec<Arc<Face>>,
+    infos: Vec<FontInfo>,
+    index: HashMap<String, [Option<usize>; 4]>,
+    aliases: HashMap<String, Alias>,
+    /// Lower-cased family per [`FontKind`].
+    fallbacks: [Option<String>; 3],
+}
+
+#[derive(Debug, Clone)]
+struct Alias {
+    to: String,
+    /// One of [`METRIC_ALIASES`].
+    tested: bool,
+}
+
+/// Families whose advances equal those of Word's font over every code point
+/// both map but U+2010 (`metric_aliases_match_words_fonts`).
+const METRIC_ALIASES: &[(&str, &str)] = &[
+    ("arial", "liberation sans"),
+    ("times new roman", "liberation serif"),
+    ("times", "liberation serif"),
+    ("courier new", "liberation mono"),
+];
+
+/// The code points where a metric alias's advance differs from Word's
+/// font: Word's Arial and Times New Roman draw U+2010 HYPHEN wider than
+/// their hyphen-minus; the Liberation fonts do not.
+#[cfg_attr(
+    not(feature = "pdf"),
+    allow(dead_code, reason = "the PDF painter calls it")
+)]
+const METRIC_ALIAS_DIFFERENCES: &[(&str, char)] = &[
+    ("arial", '\u{2010}'),
+    ("times new roman", '\u{2010}'),
+    ("times", '\u{2010}'),
+];
+
+/// Whether a metric alias of `family` draws `ch` at another advance than
+/// Word's font does, so a PDF drawn through it reports that character.
+#[cfg_attr(
+    not(feature = "pdf"),
+    allow(dead_code, reason = "the PDF painter calls it")
+)]
+pub(crate) fn metric_alias_differs(family: &str, ch: char) -> bool {
+    let family = family.trim().to_lowercase();
+    METRIC_ALIAS_DIFFERENCES.contains(&(family.as_str(), ch))
+}
+
+impl FontSet {
+    pub fn builder() -> FontSetBuilder {
+        FontSetBuilder {
+            faces: Vec::new(),
+            infos: Vec::new(),
+            names: Vec::new(),
+            aliases: HashMap::new(),
+            fallbacks: Default::default(),
+            budget: FILE_BUDGET,
+        }
+    }
+
+    /// Every face, in the order added.
+    pub fn faces(&self) -> &[FontInfo] {
+        &self.0.infos
+    }
+
+    /// Whether a face answers to `name` (family, full, PostScript or Word's
+    /// name), ignoring case.
+    pub fn provides(&self, name: &str) -> bool {
+        self.0.index.contains_key(&name.trim().to_lowercase())
+    }
+
+    /// A set of already measured faces, found by family only.
+    pub(crate) fn from_faces(faces: Vec<Face>) -> FontSet {
+        let infos = faces
+            .iter()
+            .map(|face| FontInfo {
+                family: face.family.clone(),
+                bold: face.bold,
+                italic: face.italic,
+                variable: false,
+                cff: false,
+                embeddable: false,
+                subsettable: false,
+                word_family: None,
+            })
+            .collect();
+        let faces: Vec<Arc<Face>> = faces.into_iter().map(Arc::new).collect();
+        FontSet(Arc::new(FontSetInner {
+            index: index(&faces),
+            faces,
+            infos,
+            ..FontSetInner::default()
+        }))
+    }
+}
+
+/// Collects font files for a [`FontSet`].
+#[derive(Debug)]
+pub struct FontSetBuilder {
+    faces: Vec<Arc<Face>>,
+    infos: Vec<FontInfo>,
+    /// Each face's other names ([`Named::names`]).
+    names: Vec<[Option<String>; 3]>,
+    aliases: HashMap<String, Alias>,
+    fallbacks: [Option<String>; 3],
+    budget: usize,
+}
+
+impl FontSetBuilder {
+    /// Adds every face of a TTF, OTF, TTC or OTC file (the first 64 of a
+    /// collection). Refuses the whole file, adding nothing, when a face
+    /// cannot be read (`invalid_argument`: `font_format_unsupported`,
+    /// `font_malformed`, `font_cmap_invalid` or `font_too_large`). The
+    /// files added share one parse budget, which a refused file spends too.
+    pub fn add(&mut self, bytes: impl Into<Arc<[u8]>>) -> Result<Vec<FontInfo>> {
+        let faces = read_faces(&bytes.into(), &mut self.budget)
+            .into_iter()
+            .map(|read| read.and_then(supported))
+            .collect::<Parsed<Vec<Named>>>()
+            .and_then(|faces| {
+                if faces.is_empty() {
+                    Err(FontError::Malformed("ttcf"))
+                } else {
+                    Ok(faces)
+                }
+            })
+            .map_err(FontError::into_error)?;
+        let infos: Vec<FontInfo> = faces.iter().map(|named| named.info.clone()).collect();
+        for named in faces {
+            self.faces.push(Arc::new(named.face));
+            self.infos.push(named.info);
+            self.names.push(named.names);
+        }
+        Ok(infos)
+    }
+
+    /// Lays out `family` with `to`'s faces (from this set, else the bundled
+    /// table) when neither the document nor this set has faces of
+    /// `family`. Aliases are single-hop: `to` is not itself aliased. An
+    /// alias to a family found nowhere is ignored. A PDF drawn through one
+    /// reports it (`pdf_font_substituted`), unless it is one of the pairs
+    /// [`metric_aliases`](Self::metric_aliases) adds: those are tested, so
+    /// only a character where the pair differs from Word's font is reported.
+    pub fn alias(&mut self, family: &str, to: &str) -> &mut Self {
+        let (family, to) = (family.trim().to_lowercase(), to.trim().to_lowercase());
+        let tested = METRIC_ALIASES.contains(&(family.as_str(), to.as_str()));
+        self.aliases.insert(family, Alias { to, tested });
+        self
+    }
+
+    /// Adds the aliases whose advances equal those of Word's font, so a
+    /// PDF drawn through them breaks lines as Word does: Arial to
+    /// Liberation Sans, Times New Roman and Times to Liberation Serif,
+    /// Courier New to Liberation Mono. Off by default; aliases already set
+    /// are kept. One exception: Word's Arial and Times New Roman draw
+    /// U+2010 HYPHEN wider than the Liberation fonts do, so a PDF reports
+    /// each one drawn through them (`pdf_font_substituted`).
+    pub fn metric_aliases(&mut self) -> &mut Self {
+        for (family, to) in METRIC_ALIASES {
+            self.aliases.entry(family.to_string()).or_insert(Alias {
+                to: to.to_string(),
+                tested: true,
+            });
+        }
+        self
+    }
+
+    /// For a PDF ([`LayoutTarget::Pdf`]), lays out and draws in `family`'s
+    /// faces from this set a family of `kind` that neither the document
+    /// nor this set provides (nor an alias), and draws in it a character
+    /// the run's face lacks; the PDF reports it (`pdf_font_substituted`).
+    /// Word's layout ignores it, so a .docx's contents page numbers keep
+    /// the metrics of the fonts Word has. Symbol fonts never fall back:
+    /// their characters stand for others.
+    pub fn fallback(&mut self, kind: FontKind, family: &str) -> &mut Self {
+        self.fallbacks[kind as usize] = Some(family.trim().to_lowercase());
+        self
+    }
+
+    pub fn build(&self) -> FontSet {
+        let mut index = index(&self.faces);
+        let families: HashSet<String> = index.keys().cloned().collect();
+        for (at, names) in self.names.iter().enumerate() {
+            for key in names.iter().flatten().map(|name| name.to_lowercase()) {
+                if !families.contains(&key) {
+                    index.entry(key).or_default()[slot(&self.faces[at])].get_or_insert(at);
+                }
+            }
+        }
+        FontSet(Arc::new(FontSetInner {
+            faces: self.faces.clone(),
+            infos: self.infos.clone(),
+            index,
+            aliases: self.aliases.clone(),
+            fallbacks: self.fallbacks.clone(),
+        }))
+    }
+}
+
+fn supported(named: Named) -> Parsed<Named> {
+    match named.unsupported {
+        Some(message) => Err(FontError::Unsupported(message)),
+        None => Ok(named),
+    }
+}
+
+/// What a layout measures for. Experimental.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum LayoutTarget {
+    /// Word's pages (the contents page numbers of a .docx): a family Word
+    /// has keeps the bundled table's metrics, and declared fallbacks are
+    /// ignored.
+    #[default]
+    Word,
+    /// A PDF, which draws with the faces that measure it: declared
+    /// fallbacks apply, and a face whose licence forbids embedding counts
+    /// as missing unless it is referenced by name (`allow_unembedded`).
+    Pdf { allow_unembedded: bool },
+}
+
+/// Faces by family for one layout: the document's embedded fonts first,
+/// then the caller's [`FontSet`] (the family's own faces, an alias, and
+/// for a PDF the declared fallback for its kind), then the bundled table.
 #[derive(Default)]
 pub struct FontBook {
     own: Vec<Arc<Face>>,
     own_index: HashMap<String, [Option<usize>; 4]>,
-    /// Lower-cased family → indices into `own` (negative-free) or the
-    /// bundled table, per (bold, italic).
-    cache: HashMap<String, Option<FaceSet>>,
+    fonts: FontSet,
+    target: LayoutTarget,
+    /// Lower-cased family and kind → how its faces were found.
+    cache: HashMap<(String, FontKind), Option<(Found, Slots)>>,
     /// Families that had to be substituted, as the document names them.
     pub missing: Vec<String>,
     missing_seen: HashSet<String>,
+    /// Variable faces by address, at each style asked of them.
+    instances: HashMap<(usize, Style), Arc<Face>>,
+}
+
+fn slot(face: &Face) -> usize {
+    usize::from(face.bold) | (usize::from(face.italic) << 1)
 }
 
 /// Lower-cased family → the first face of each (bold, italic) slot.
 fn index(faces: &[Arc<Face>]) -> HashMap<String, [Option<usize>; 4]> {
     let mut out: HashMap<String, [Option<usize>; 4]> = HashMap::new();
-    for (index, face) in faces.iter().enumerate() {
-        let slot = usize::from(face.bold) | (usize::from(face.italic) << 1);
-        out.entry(face.family.to_lowercase()).or_default()[slot].get_or_insert(index);
+    for (at, face) in faces.iter().enumerate() {
+        out.entry(face.family.to_lowercase()).or_default()[slot(face)].get_or_insert(at);
     }
     out
+}
+
+/// The gap Word for Mac leads a font file with whose `hhea` gives exactly one
+/// em: Helvetica measures 1.2007 em. The bundled table has the measured gap
+/// of the same design (tools/layout/README.md).
+fn word_line_gap(
+    family: &str,
+    (bold, italic): (bool, bool),
+    [units_per_em, ascender, descender, line_gap]: [f64; 4],
+) -> f64 {
+    if line_gap != 0.0 || ascender + descender != units_per_em {
+        return line_gap;
+    }
+    builtin_index()
+        .get(&family.to_lowercase())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|&at| builtin().get(at))
+        .find(|face| {
+            (face.bold, face.italic) == (bold, italic)
+                && [face.units_per_em, face.ascender, face.descender]
+                    == [units_per_em, ascender, descender]
+        })
+        .map_or(line_gap, |face| face.line_gap)
 }
 
 fn builtin_index() -> &'static HashMap<String, [Option<usize>; 4]> {
@@ -731,82 +1573,395 @@ fn builtin_index() -> &'static HashMap<String, [Option<usize>; 4]> {
     INDEX.get_or_init(|| index(builtin()))
 }
 
+/// Whether the bundled table measures `family` (its names are public).
+#[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "PDF reports redact"))]
+pub(crate) fn bundled(family: &str) -> bool {
+    builtin_index().contains_key(canonical(&family.trim().to_lowercase()))
+}
+
+/// Fonts whose characters stand for others, so no other font draws them
+/// as they are.
+pub(crate) fn symbol_font(family: &str) -> bool {
+    matches!(
+        family.trim().to_lowercase().as_str(),
+        "symbol" | "wingdings" | "wingdings 2" | "wingdings 3" | "webdings" | "ms gothic"
+    )
+}
+
+/// A [`symbol_font`] whose codes are its own glyphs: all but MS Gothic.
+pub(crate) fn symbol_encoded(family: &str) -> bool {
+    symbol_font(family) && !unicode_symbol_font(family)
+}
+
+/// MS Gothic: a [`symbol_font`] for the ballot boxes the converter sets in
+/// it, but a Unicode font, so its other text is drawn as any family's is.
+pub(crate) fn unicode_symbol_font(family: &str) -> bool {
+    family.trim().eq_ignore_ascii_case("ms gothic")
+}
+
+/// Whether `ch` has no ink. U+1680, white space to Unicode, has.
+pub(crate) fn blank_in_symbol_font(ch: char) -> bool {
+    ch.is_whitespace() && ch != '\u{1680}'
+}
+
 #[derive(Clone, Copy)]
-struct FaceSet {
-    own: bool,
-    faces: [Option<usize>; 4],
+enum Source {
+    Own,
+    Fonts,
+    Builtin,
+}
+
+/// A family's face per (bold, italic) slot, and where each comes from.
+type Slots = [Option<(Source, usize)>; 4];
+
+fn tagged(source: Source, faces: Option<&[Option<usize>; 4]>) -> Option<Slots> {
+    faces.map(|faces| faces.map(|face| face.map(|at| (source, at))))
+}
+
+/// How a family's faces were found.
+#[derive(Clone, Copy)]
+enum Found {
+    Direct,
+    Alias { tested: bool },
+    Fallback,
+    Builtin,
+    Substitute,
+}
+
+/// Where the face that measures a run comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "pdf"),
+    allow(dead_code, reason = "the PDF painter reads it")
+)]
+pub(crate) enum FaceSource {
+    /// A font the document embeds.
+    Document,
+    /// The caller's face of the family.
+    Supplied,
+    /// An alias's face; `tested`: one of the metric aliases.
+    Alias { tested: bool },
+    /// The declared fallback for the family's kind.
+    Fallback,
+    /// A face of another family, for a character the run's face lacks.
+    Glyph,
+    /// The bundled table: metrics without a font program.
+    Measured,
+    /// Word's substitute for a family found nowhere.
+    Substitute,
+}
+
+/// A run's face and where it comes from.
+#[derive(Clone)]
+pub(crate) struct Resolved {
+    pub face: Arc<Face>,
+    pub source: FaceSource,
+    /// Drawn in another style of the family, though Word's fonts have this
+    /// one (the bundled table).
+    pub style_missing: bool,
+    /// The family's own face was passed over: its licence forbids
+    /// embedding it in a PDF.
+    pub restricted: bool,
+}
+
+/// Names Word resolves to another font.
+fn canonical(key: &str) -> &str {
+    match key {
+        "times" => "times new roman",
+        _ => key,
+    }
+}
+
+fn builtin_slots(key: &str) -> Option<Slots> {
+    tagged(Source::Builtin, builtin_index().get(canonical(key)))
+}
+
+/// The document's faces, with the styles they lack filled from the
+/// supplied ones.
+fn merged(own: Option<Slots>, supplied: Option<Slots>) -> Option<Slots> {
+    match (own, supplied) {
+        (Some(own), Some(supplied)) => Some(std::array::from_fn(|at| own[at].or(supplied[at]))),
+        (own, supplied) => own.or(supplied),
+    }
+}
+
+/// The slot to draw `wanted` from: it, else the nearest style the family
+/// has (Word synthesizes the rest).
+fn pick(set: &Slots, wanted: usize) -> (Source, usize) {
+    [wanted, wanted & 1, wanted & 2, 0, 1, 2, 3]
+        .iter()
+        .find_map(|slot| set[*slot])
+        .expect("a face set has a face")
+}
+
+fn wanted(style: Style) -> usize {
+    usize::from(style.weight >= 600) | (usize::from(style.italic) << 1)
 }
 
 impl FontBook {
     /// A font book with `own` faces taking precedence over the table.
     pub fn new(own: Vec<Face>) -> FontBook {
+        FontBook::with_fonts(own, &FontSet::default())
+    }
+
+    /// A font book with `own` faces first, then `fonts`, then the table.
+    pub(crate) fn with_fonts(own: Vec<Face>, fonts: &FontSet) -> FontBook {
         let own: Vec<Arc<Face>> = own.into_iter().map(Arc::new).collect();
         FontBook {
             own_index: index(&own),
             own,
+            fonts: fonts.clone(),
             ..FontBook::default()
         }
     }
 
-    fn set(&mut self, family: &str) -> Option<FaceSet> {
-        let mut key = family.trim().to_lowercase();
-        // Names Word resolves to another font.
-        if key == "times" {
-            key = "times new roman".to_string();
+    pub(crate) fn draws_pdf(&self) -> bool {
+        self.target != LayoutTarget::Word
+    }
+
+    /// This book laying out for `target`.
+    pub(crate) fn with_target(self, target: LayoutTarget) -> FontBook {
+        FontBook { target, ..self }
+    }
+
+    /// The faces of `key` itself: the document's, with the styles it lacks
+    /// filled from the supplied ones.
+    fn direct(&self, key: &str) -> Option<Slots> {
+        merged(self.drawable(self.own_slots(key)), self.supplied(key))
+    }
+
+    fn own_slots(&self, key: &str) -> Option<Slots> {
+        tagged(Source::Own, self.own_index.get(canonical(key)))
+    }
+
+    fn supplied_slots(&self, key: &str) -> Option<Slots> {
+        tagged(Source::Fonts, self.fonts.0.index.get(canonical(key)))
+    }
+
+    fn supplied(&self, key: &str) -> Option<Slots> {
+        self.drawable(self.supplied_slots(key))
+    }
+
+    /// For a PDF that embeds every font, `slots` without the faces whose
+    /// licence forbids it; `None` when none is left.
+    fn drawable(&self, slots: Option<Slots>) -> Option<Slots> {
+        let mut slots = slots?;
+        if self.target
+            == (LayoutTarget::Pdf {
+                allow_unembedded: false,
+            })
+        {
+            for slot in &mut slots {
+                if slot.is_some_and(|(from, at)| self.forbids_embedding(from, at)) {
+                    *slot = None;
+                }
+            }
         }
-        if let Some(found) = self.cache.get(&key) {
+        slots.iter().any(Option::is_some).then_some(slots)
+    }
+
+    fn forbids_embedding(&self, from: Source, at: usize) -> bool {
+        let face = self.face_at(from, at);
+        face.file().is_some() && !face.embeddable()
+    }
+
+    /// The face of `key` Word's layout takes for `wanted` is one
+    /// [`FontBook::drawable`] passes over.
+    fn restricted(&self, key: &str, wanted: usize) -> bool {
+        let own = merged(self.own_slots(key), self.supplied_slots(key));
+        self.target
+            == (LayoutTarget::Pdf {
+                allow_unembedded: false,
+            })
+            && own.is_some_and(|slots| {
+                let (from, at) = pick(&slots, wanted);
+                self.forbids_embedding(from, at)
+            })
+    }
+
+    /// An alias's faces: supplied ones, else (an alias the caller set) the
+    /// table's.
+    fn alias(&self, key: &str) -> Option<(Found, Slots)> {
+        let alias = self.fonts.0.aliases.get(key)?;
+        let measured = || builtin_slots(&alias.to).filter(|_| !alias.tested);
+        let slots = self.supplied(&alias.to).or_else(measured)?;
+        Some((
+            Found::Alias {
+                tested: alias.tested,
+            },
+            slots,
+        ))
+    }
+
+    /// For a PDF, the declared fallbacks, `kind`'s first; none for a
+    /// symbol font.
+    fn fallbacks(&self, key: &str, kind: FontKind) -> Vec<Slots> {
+        if self.target == LayoutTarget::Word || symbol_font(key) {
+            return Vec::new();
+        }
+        let declared = &self.fonts.0.fallbacks;
+        std::iter::once(kind as usize)
+            .chain(0..declared.len())
+            .filter_map(|at| declared[at].as_deref())
+            .filter_map(|family| self.supplied(family))
+            .collect()
+    }
+
+    fn found(&mut self, family: &str, kind: FontKind) -> Option<(Found, Slots)> {
+        let key = family.trim().to_lowercase();
+        if let Some(found) = self.cache.get(&(key.clone(), kind)) {
             return *found;
         }
+        let declared = self.fonts.0.fallbacks[kind as usize].as_deref();
+        let for_pdf = self.target != LayoutTarget::Word;
         let found = self
-            .own_index
-            .get(&key)
-            .map(|faces| FaceSet {
-                own: true,
-                faces: *faces,
-            })
+            .direct(&key)
+            .map(|slots| (Found::Direct, slots))
+            .or_else(|| self.alias(&key))
             .or_else(|| {
-                builtin_index().get(&key).map(|faces| FaceSet {
-                    own: false,
-                    faces: *faces,
-                })
-            });
-        self.cache.insert(key, found);
+                let fallback = declared.filter(|_| for_pdf && !symbol_font(&key))?;
+                Some((Found::Fallback, self.supplied(fallback)?))
+            })
+            .or_else(|| builtin_slots(&key).map(|slots| (Found::Builtin, slots)));
+        self.cache.insert((key, kind), found);
         found
     }
 
-    /// Whether metrics exist for `family`.
+    /// Whether metrics exist for `family` (a declared fallback aside).
     pub fn knows(&mut self, family: &str) -> bool {
-        self.set(family).is_some()
+        let key = family.trim().to_lowercase();
+        self.direct(&key).is_some() || self.alias(&key).is_some() || builtin_slots(&key).is_some()
+    }
+
+    /// Whether the document embeds `family` or the caller supplied it.
+    pub(crate) fn supplies(&mut self, family: &str) -> bool {
+        let key = family.trim().to_lowercase();
+        let slots = self
+            .direct(&key)
+            .or_else(|| self.alias(&key).map(|(_, slots)| slots));
+        slots.is_some_and(|slots| {
+            slots
+                .iter()
+                .flatten()
+                .any(|(source, _)| !matches!(source, Source::Builtin))
+        })
     }
 
     /// The face for `family` in a style: the exact style, else the nearest
     /// one the family has (Word synthesizes the rest); a family with no
     /// metrics takes `kind`'s substitute and is recorded in `missing`.
     pub fn face(&mut self, family: &str, bold: bool, italic: bool, kind: FontKind) -> Arc<Face> {
-        let set = match self.set(family) {
-            Some(set) => set,
-            None => {
-                if !family.is_empty() && self.missing_seen.insert(family.to_ascii_lowercase()) {
-                    self.missing.push(family.to_string());
-                }
-                let substitute = match kind {
-                    FontKind::Serif => "Cambria",
-                    FontKind::Sans | FontKind::Mono => "Calibri",
-                };
-                self.set(substitute).expect("bundled substitute fonts")
-            }
+        self.resolve(family, Style::of(bold, italic), kind).face
+    }
+
+    /// [`FontBook::face`] for a run drawn at `style.size`, which picks a
+    /// variable face's optical size, with where the face comes from.
+    pub(crate) fn resolve(&mut self, family: &str, style: Style, kind: FontKind) -> Resolved {
+        let wanted = wanted(style);
+        let (found, set) = match self.found(family, kind) {
+            Some(found) => found,
+            None => (Found::Substitute, self.substitute(family, kind)),
         };
-        let wanted = usize::from(bold) | (usize::from(italic) << 1);
-        let order = [wanted, wanted & 1, wanted & 2, 0, 1, 2, 3];
-        let index = order
-            .iter()
-            .find_map(|slot| set.faces[*slot])
-            .expect("a face set has a face");
-        if set.own {
-            self.own[index].clone()
-        } else {
-            builtin()[index].clone()
+        let (from, at) = pick(&set, wanted);
+        let face = self.styled(self.face_at(from, at), style);
+        let source = match found {
+            Found::Direct if matches!(from, Source::Own) => FaceSource::Document,
+            Found::Direct => FaceSource::Supplied,
+            Found::Alias { tested } => FaceSource::Alias { tested },
+            Found::Fallback => FaceSource::Fallback,
+            Found::Builtin => FaceSource::Measured,
+            Found::Substitute => FaceSource::Substitute,
+        };
+        let synthesized = slot(&face) != wanted;
+        let key = family.trim().to_lowercase();
+        let restricted = self.restricted(&key, wanted);
+        let style_missing = synthesized
+            && matches!(found, Found::Direct | Found::Alias { .. })
+            && (restricted || builtin_slots(&key).is_some_and(|slots| slots[wanted].is_some()));
+        Resolved {
+            face,
+            source,
+            style_missing,
+            restricted,
         }
+    }
+
+    /// `kind`'s substitute for `family`, which is recorded as missing.
+    fn substitute(&mut self, family: &str, kind: FontKind) -> Slots {
+        if !family.is_empty() && self.missing_seen.insert(family.to_ascii_lowercase()) {
+            self.missing.push(family.to_string());
+        }
+        let substitute = match kind {
+            FontKind::Serif => "cambria",
+            FontKind::Sans | FontKind::Mono => "calibri",
+        };
+        self.direct(substitute)
+            .or_else(|| builtin_slots(substitute))
+            .expect("bundled substitute fonts")
+    }
+
+    fn face_at(&self, source: Source, at: usize) -> Arc<Face> {
+        match source {
+            Source::Own => self.own[at].clone(),
+            Source::Fonts => self.fonts.0.faces[at].clone(),
+            Source::Builtin => builtin()[at].clone(),
+        }
+    }
+
+    /// The first face after `family`'s own that draws `ch` from a program
+    /// a PDF may embed: a supplied face of the family, its alias's, then
+    /// the declared fallbacks, `kind`'s first.
+    pub(crate) fn glyph_fallback(
+        &mut self,
+        family: &str,
+        style: Style,
+        kind: FontKind,
+        ch: char,
+    ) -> Option<Arc<Face>> {
+        let key = family.trim().to_lowercase();
+        let sets: Vec<Slots> = [
+            self.supplied(&key),
+            self.alias(&key).map(|(_, slots)| slots),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.fallbacks(&key, kind))
+        .collect();
+        self.first_drawing(&sets, style, ch)
+    }
+
+    /// The first declared fallback, `kind`'s first, that draws `ch`.
+    pub(crate) fn declared_drawing(
+        &mut self,
+        style: Style,
+        kind: FontKind,
+        ch: char,
+    ) -> Option<Arc<Face>> {
+        let sets = self.fallbacks("", kind);
+        self.first_drawing(&sets, style, ch)
+    }
+
+    fn first_drawing(&mut self, sets: &[Slots], style: Style, ch: char) -> Option<Arc<Face>> {
+        for set in sets {
+            let (from, at) = pick(set, wanted(style));
+            let face = self.styled(self.face_at(from, at), style);
+            if face.draws(ch) {
+                return Some(face);
+            }
+        }
+        None
+    }
+
+    /// A variable face at the instance `style` selects, so a run is
+    /// measured with the advances the PDF embeds for it.
+    fn styled(&mut self, face: Arc<Face>, style: Style) -> Arc<Face> {
+        let key = (Arc::as_ptr(&face) as usize, style);
+        if let Some(instance) = self.instances.get(&key) {
+            return instance.clone();
+        }
+        let instance = face.instanced(style).map_or(face, Arc::new);
+        self.instances.insert(key, instance.clone());
+        instance
     }
 }
 
@@ -843,6 +1998,24 @@ pub(crate) fn xor_font_key(data: &mut [u8], key: &[u8; 16]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_decoration_line_out_of_bounds_is_left_to_the_default() {
+        let read = |top: i16, thickness: i16| {
+            Stroke::read(Some(top as u16), Some(thickness as u16), 1000.0, -0.5..=0.0)
+        };
+        assert_eq!(
+            read(-100, 50),
+            Some(Stroke {
+                offset: -0.125,
+                thickness: 0.05
+            })
+        );
+        assert_eq!(read(-100, 0), None);
+        assert_eq!(read(-100, 900), None);
+        assert_eq!(read(-2000, 50), None);
+        assert_eq!(read(300, 50), None);
+    }
 
     #[test]
     fn the_bundled_table_reads() {
@@ -914,6 +2087,116 @@ mod coverage {
         assert!(symbol.advance('\u{F0B7}') > 0.2);
         assert!((symbol.advance('\u{B7}') - symbol.advance('\u{F0B7}')).abs() < 1e-9);
     }
+
+    /// `hhea` ascender, descender and line gap of fonts Word ships, and the
+    /// line Word for Mac 16.115 gives each at 11 pt.
+    #[test]
+    fn an_east_asian_line_is_words() {
+        for (family, [upm, ascender, descender, line_gap], word) in [
+            ("MS Mincho", [256, 220, 36, 0], 14.23),
+            ("SimSun", [256, 220, 36, 36], 14.23),
+            ("PMingLiU", [1024, 820, 204, 204], 14.23),
+            ("Batang", [1024, 879, 145, 152], 14.23),
+            ("Yu Gothic", [2048, 1802, 455, 1024], 15.91),
+            ("DengXian", [2048, 1659, 475, 0], 14.95),
+            ("Meiryo", [2048, 2171, 901, 0], 21.43),
+            ("Microsoft YaHei", [2048, 2167, 536, 0], 19.03),
+            ("Arial Unicode MS", [2048, 2189, 555, 0], 19.27),
+            ("Brush Script MT", [2048, 1820, 692, 0], 17.35),
+        ] {
+            let [upm, ascender, descender, line_gap] =
+                [upm, ascender, descender, line_gap].map(f64::from);
+            let face = Face {
+                east_asian: EastAsian::Tall,
+                units_per_em: upm,
+                ascender,
+                descender,
+                line_gap,
+                ..(*builtin()[0]).clone()
+            };
+            let (height, ascent) = face.line_box();
+            assert!((11.0 * height - word).abs() <= 0.25, "{family}");
+            let above = 11.0 * (ascender + 0.15 * (ascender + descender)) / upm;
+            assert!((11.0 * ascent - above).abs() < 1e-9, "{family}");
+
+            let latin = Face {
+                east_asian: EastAsian::No,
+                ..face
+            };
+            assert_eq!(latin.line_box(), (latin.line_height(), latin.ascent()));
+        }
+    }
+
+    #[test]
+    fn east_asian_glyphs_without_an_os2_table_take_the_taller_line() {
+        let os2 = |page: u8| {
+            let mut table = vec![0; 86];
+            table[1] = 1;
+            table[79] = page;
+            table
+        };
+        let (claims, silent) = (os2(0x02), os2(0x01));
+        let latin = [(0x41, 1)];
+        // AppleGothic and AppleMyungjo have Han and Hangul and no `OS/2`.
+        for (table, code, east_asian) in [
+            (None, 0x4E00, EastAsian::Tall),
+            (None, 0x3042, EastAsian::Tall),
+            (None, 0xAC00, EastAsian::Tall),
+            (None, 0x0410, EastAsian::No),
+            (Some(&silent), 0xAC00, EastAsian::Unmeasured),
+            (Some(&claims), 0x0410, EastAsian::Tall),
+        ] {
+            let mapping = [latin[0], (code, 2)];
+            assert_eq!(
+                EastAsian::read(table.map(Vec::as_slice), &mapping, "Gothic", false),
+                east_asian,
+                "{code:#x}"
+            );
+        }
+        assert_eq!(
+            EastAsian::read(Some(&silent), &latin, "Latin", true),
+            EastAsian::No
+        );
+        let han = [latin[0], (0x4E00, 2)];
+        for (family, cff, mapping, east_asian) in [
+            ("Hiragino", true, &han, EastAsian::TallUnmeasured),
+            ("PingFang SC", false, &han, EastAsian::TallUnmeasured),
+            ("Latin", true, &[latin[0], (0x42, 2)], EastAsian::Tall),
+        ] {
+            let found = EastAsian::read(Some(&claims), mapping, family, cff);
+            assert_eq!(found, east_asian, "{family}");
+        }
+    }
+
+    #[test]
+    fn the_bundled_east_asian_faces_take_the_taller_line() {
+        let mut book = FontBook::default();
+        for (family, height) in [
+            ("MS Gothic", 1.3),
+            ("Brush Script MT", 1.3 * 2512.0 / 2048.0),
+            ("Arial", 2355.0 / 2048.0),
+        ] {
+            let face = book.face(family, false, false, FontKind::Sans);
+            assert!((face.line_box().0 - height).abs() < 1e-9, "{family}");
+        }
+    }
+
+    /// Word's own symbol font files map Unicode too, so they are not marked
+    /// as symbol fonts by their tables.
+    #[test]
+    fn a_literal_u00ad_stays_its_own_code_in_a_symbol_font() {
+        let mut book = FontBook::new(Vec::new());
+        let mut face = Face::clone(&book.face("Arial", false, false, FontKind::Sans));
+        face.symbol = false;
+        for family in ["Symbol", "Wingdings", "Wingdings 2", "Webdings"] {
+            face.family = family.to_string();
+            assert_eq!(face.shown_as('\u{AD}'), '\u{AD}', "{family}");
+        }
+        for family in ["Arial", "MS Gothic"] {
+            face.family = family.to_string();
+            assert_eq!(face.shown_as('\u{AD}'), '-', "{family}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -922,14 +2205,16 @@ mod hostile {
     use proptest::prelude::*;
     use std::time::{Duration, Instant};
 
-    fn sfnt(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    pub(super) type Tables = Vec<([u8; 4], Vec<u8>)>;
+
+    pub(super) fn sfnt(tables: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
         let mut out = vec![0, 1, 0, 0];
         out.extend((tables.len() as u16).to_be_bytes());
         out.extend([0; 6]);
         let mut at = 12 + 16 * tables.len();
         let mut body = Vec::new();
         for (tag, data) in tables {
-            out.extend(*tag);
+            out.extend(tag);
             out.extend([0; 4]);
             out.extend((at as u32).to_be_bytes());
             out.extend((data.len() as u32).to_be_bytes());
@@ -943,8 +2228,24 @@ mod hostile {
         out
     }
 
-    fn be(values: &[u16]) -> Vec<u8> {
+    pub(super) fn be(values: &[u16]) -> Vec<u8> {
         values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+
+    /// A Windows English name table holding `records` (name id, text).
+    pub(super) fn name_table(records: &[(u16, &str)]) -> Vec<u8> {
+        let texts: Vec<Vec<u8>> = records
+            .iter()
+            .map(|(_, text)| text.encode_utf16().flat_map(u16::to_be_bytes).collect())
+            .collect();
+        let mut out = be(&[0, records.len() as u16, 6 + 12 * records.len() as u16]);
+        let mut offset = 0;
+        for ((id, _), text) in records.iter().zip(&texts) {
+            out.extend(be(&[3, 1, 0x409, *id, text.len() as u16, offset]));
+            offset += text.len() as u16;
+        }
+        out.extend(texts.concat());
+        out
     }
 
     fn face_tables(glyphs: u16, cmap: Vec<u8>, kern: Option<Vec<u8>>) -> Vec<u8> {
@@ -957,6 +2258,16 @@ mod hostile {
         kern: Option<Vec<u8>>,
         metrics: u16,
     ) -> Vec<u8> {
+        let mut tables = base_tables(glyphs, cmap, metrics);
+        tables.push((*b"name", name_table(&[(1, "Test"), (2, "Regular")])));
+        if let Some(kern) = kern {
+            tables.push((*b"kern", kern));
+        }
+        sfnt(&tables)
+    }
+
+    /// Every table but `name`: glyph g advances 500 + 100 g of 1000 units.
+    pub(super) fn base_tables(glyphs: u16, cmap: Vec<u8>, metrics: u16) -> Tables {
         let mut head = vec![0; 54];
         head[18..20].copy_from_slice(&1000u16.to_be_bytes());
         let mut hhea = vec![0; 36];
@@ -966,42 +2277,43 @@ mod hostile {
         let mut maxp = vec![0, 0, 0x50, 0];
         maxp.extend(glyphs.to_be_bytes());
         let hmtx: Vec<u8> = (0..metrics).flat_map(|g| be(&[500 + 100 * g, 0])).collect();
-        let utf16 =
-            |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_be_bytes).collect() };
-        let (family, style) = (utf16("Test"), utf16("Regular"));
-        let mut name = be(&[0, 2, 6 + 24]);
-        name.extend(be(&[3, 1, 0x409, 1, family.len() as u16, 0]));
-        name.extend(be(&[
-            3,
-            1,
-            0x409,
-            2,
-            style.len() as u16,
-            family.len() as u16,
-        ]));
-        name.extend(family);
-        name.extend(style);
-        let mut tables = vec![
-            (b"head", head),
-            (b"hhea", hhea),
-            (b"maxp", maxp),
-            (b"hmtx", hmtx),
-            (b"cmap", cmap),
-            (b"name", name),
-        ];
-        if let Some(kern) = kern {
-            tables.push((b"kern", kern));
-        }
-        sfnt(&tables)
+        vec![
+            (*b"head", head),
+            (*b"hhea", hhea),
+            (*b"maxp", maxp),
+            (*b"hmtx", hmtx),
+            (*b"cmap", cmap),
+            (*b"glyf", Vec::new()),
+        ]
     }
 
-    fn format4(segments: &[(u16, u16, u16)]) -> Vec<u8> {
+    #[test]
+    fn a_one_em_file_of_a_font_word_measures_taller_takes_the_measured_line() {
+        let face = |family, ascender: u16| {
+            let mut tables = base_tables(
+                2,
+                format4(&[(65, 65, 1u16.wrapping_sub(65)), (0xFFFF, 0xFFFF, 1)]),
+                2,
+            );
+            tables[0].1[18..20].copy_from_slice(&2048u16.to_be_bytes());
+            tables[1].1[4..6].copy_from_slice(&ascender.to_be_bytes());
+            tables[1].1[6..8].copy_from_slice(&(ascender as i16 - 2048).to_be_bytes());
+            Face::try_parse(&sfnt(&tables), family, false, false).unwrap()
+        };
+        let line = |family, ascender| face(family, ascender).line_height();
+        assert!((line("Helvetica", 1577) - 1.2007).abs() < 0.001);
+        assert_eq!(face("Helvetica", 1577).hhea_ascent(), 1577.0 / 2048.0);
+        assert_eq!(line("Helvetica", 1600), 1.0, "another design");
+        assert_eq!(line("Test", 1577), 1.0, "a font Word did not measure");
+    }
+
+    pub(super) fn format4(segments: &[(u16, u16, u16)]) -> Vec<u8> {
         let segments: Vec<_> = segments.iter().map(|&(s, e, d)| (s, e, d, 0)).collect();
         format4_with(&segments, &[])
     }
 
     /// Segments are (start, end, delta, idRangeOffset).
-    fn format4_with(segments: &[(u16, u16, u16, u16)], glyph_ids: &[u16]) -> Vec<u8> {
+    pub(super) fn format4_with(segments: &[(u16, u16, u16, u16)], glyph_ids: &[u16]) -> Vec<u8> {
         let n = segments.len();
         let length = (16 + 8 * n + 2 * glyph_ids.len()) as u16;
         let mut out = be(&[0, 1, 3, 1, 0, 12, 4, length, 0, 2 * n as u16, 0, 0, 0]);
@@ -1014,7 +2326,7 @@ mod hostile {
         out
     }
 
-    fn format12(groups: impl ExactSizeIterator<Item = (u32, u32, u32)>) -> Vec<u8> {
+    pub(super) fn format12(groups: impl ExactSizeIterator<Item = (u32, u32, u32)>) -> Vec<u8> {
         let mut out = be(&[0, 1, 3, 10, 0, 12, 12, 0]);
         out.extend((16 + 12 * groups.len() as u32).to_be_bytes());
         out.extend([0; 4]);
@@ -1035,7 +2347,7 @@ mod hostile {
         )
     }
 
-    fn rebase(font: &[u8], base: usize) -> Vec<u8> {
+    pub(super) fn rebase(font: &[u8], base: usize) -> Vec<u8> {
         let mut font = font.to_vec();
         for index in 0..usize::from(be16(&font, 4).unwrap()) {
             let at = 12 + 16 * index + 8;
@@ -1047,7 +2359,7 @@ mod hostile {
 
     /// A collection of `count` directory entries, entry `i` pointing at
     /// `faces[i % faces.len()]`.
-    fn collection(faces: &[Vec<u8>], count: usize) -> Vec<u8> {
+    pub(super) fn collection(faces: &[Vec<u8>], count: usize) -> Vec<u8> {
         let mut out = b"ttcf".to_vec();
         out.extend(be(&[1, 0]));
         out.extend((count as u32).to_be_bytes());
@@ -1067,7 +2379,7 @@ mod hostile {
     }
 
     fn read(font: &[u8], budget: &mut usize) -> Parsed<Face> {
-        Face::from_ttf(&Ttf::new(font)?, "Test", false, false, budget)
+        Face::from_ttf(&Ttf::face(font, 0)?, "Test", false, false, budget)
     }
 
     fn refusal(font: &[u8]) -> Option<FontError> {
@@ -1075,7 +2387,7 @@ mod hostile {
         read(font, &mut budget).err()
     }
 
-    fn ab_cmap() -> Vec<u8> {
+    pub(super) fn ab_cmap() -> Vec<u8> {
         format4(&[(0x41, 0x42, 1u16.wrapping_sub(0x41)), (0xFFFF, 0xFFFF, 1)])
     }
 
@@ -1338,5 +2650,612 @@ mod hostile {
             let _ = Face::try_parse(&font, "Test", false, false);
             let _ = Face::parse_file(&font);
         }
+    }
+}
+
+#[cfg(test)]
+mod font_set {
+    use super::hostile::{
+        Tables, ab_cmap, base_tables, be, collection, format12, name_table, sfnt,
+    };
+    use super::*;
+
+    fn font(style: &str, extra: Tables) -> Vec<u8> {
+        family_font("Brand", style, extra)
+    }
+
+    fn family_font(family: &str, style: &str, extra: Tables) -> Vec<u8> {
+        let mut tables = base_tables(3, ab_cmap(), 3);
+        let (full, postscript) = (format!("{family} {style}"), format!("{family}-{style}"));
+        tables.push((
+            *b"name",
+            name_table(&[(1, family), (2, style), (4, &full), (6, &postscript)]),
+        ));
+        tables.extend(extra);
+        sfnt(&tables)
+    }
+
+    fn os2(version: u16, fs_type: u16) -> ([u8; 4], Vec<u8>) {
+        let mut table = vec![0; 96];
+        table[0..2].copy_from_slice(&version.to_be_bytes());
+        table[2..4].copy_from_slice(&550u16.to_be_bytes());
+        table[8..10].copy_from_slice(&fs_type.to_be_bytes());
+        (*b"OS/2", table)
+    }
+
+    fn set_of(files: &[Vec<u8>]) -> FontSet {
+        let mut builder = FontSet::builder();
+        for file in files {
+            builder.add(file.clone()).unwrap();
+        }
+        builder.build()
+    }
+
+    fn refusal(file: Vec<u8>) -> (&'static str, &'static str) {
+        let error = FontSet::builder().add(file).unwrap_err();
+        (error.code(), error.reason())
+    }
+
+    #[test]
+    fn faces_are_found_by_family_full_and_postscript_name() {
+        let fonts = set_of(&[font("Regular", vec![]), font("Bold", vec![])]);
+        let styles: Vec<_> = fonts.faces().iter().map(|f| (&*f.family, f.bold)).collect();
+        assert_eq!(styles, [("Brand", false), ("Brand", true)]);
+        let mut book = FontBook::with_fonts(Vec::new(), &fonts);
+        for name in ["brand", "Brand Bold", "BRAND-BOLD", "Brand-Regular"] {
+            assert!(book.knows(name), "{name}");
+        }
+        let bold = book.face("Brand", true, false, FontKind::Sans);
+        assert!(bold.bold && (bold.advance('A') - 0.6).abs() < 1e-9);
+        assert!(book.face("Brand Bold", false, false, FontKind::Sans).bold);
+        assert!(!book.face("Brand", false, false, FontKind::Sans).bold);
+        assert!(book.missing.is_empty());
+    }
+
+    #[test]
+    fn a_face_keeps_its_glyphs_and_file() {
+        let regular = font("Regular", vec![]);
+        let bold = font("Bold", vec![]);
+        let ttc = collection(&[regular.clone(), bold], 2);
+        let mut builder = FontSet::builder();
+        let added = builder.add(ttc.clone()).unwrap();
+        assert_eq!(added.len(), 2);
+        let mut book = FontBook::with_fonts(Vec::new(), &builder.build());
+        let face = book.face("Brand", true, false, FontKind::Sans);
+        assert_eq!(
+            (face.glyph('A'), face.glyph('B'), face.glyph('C')),
+            (Some(1), Some(2), None)
+        );
+        let file = face.file().unwrap();
+        let document = crate::Document::new();
+        let txn = Txn::new(&document);
+        assert_eq!(*file.read(&txn).unwrap(), *ttc);
+        assert_eq!(file.offset(), 20 + regular.len());
+        let regular_face = book.face("Brand", false, false, FontKind::Sans);
+        assert_eq!(regular_face.file().unwrap().offset(), 20);
+    }
+
+    #[test]
+    fn only_the_bundled_helvetica_leaves_its_gap_out_of_the_hhea_ascent() {
+        let mut left_out = 0;
+        for face in builtin() {
+            if face.hhea_ascent() == face.ascent() {
+                continue;
+            }
+            assert_eq!(face.family, "Helvetica");
+            assert_eq!(face.hhea_ascent(), face.ascender());
+            left_out += 1;
+        }
+        assert_eq!(left_out, 4);
+    }
+
+    #[test]
+    fn script_offsets_are_read_from_os2_or_fall_back_to_arial_s() {
+        let face = |offsets: Option<(i16, i16)>| {
+            let extra = offsets.map(|(sup, sub)| {
+                let (tag, mut table) = os2(4, 0);
+                table[16..18].copy_from_slice(&sub.to_be_bytes());
+                table[24..26].copy_from_slice(&sup.to_be_bytes());
+                (tag, table)
+            });
+            let face = &Face::parse_file(&font("Regular", extra.into_iter().collect()))[0];
+            [face.script_offset(true), face.script_offset(false)]
+        };
+        assert_eq!(face(Some((350, 75))), [0.35, 0.075]);
+        for absurd in [None, Some((0, -300)), Some((1001, i16::MIN))] {
+            assert_eq!(face(absurd), SCRIPT_OFFSETS, "{absurd:?}");
+        }
+    }
+
+    #[test]
+    fn script_sizes_are_read_from_os2_or_fall_back_to_1331_of_2048() {
+        let face = |sizes: Option<(i16, i16)>| {
+            let extra = sizes.map(|(sup, sub)| {
+                let (tag, mut table) = os2(4, 0);
+                table[12..14].copy_from_slice(&sub.to_be_bytes());
+                table[20..22].copy_from_slice(&sup.to_be_bytes());
+                (tag, table)
+            });
+            let face = &Face::parse_file(&font("Regular", extra.into_iter().collect()))[0];
+            [face.script_size(true), face.script_size(false)]
+        };
+        assert_eq!(face(Some((600, 550))), [0.6, 0.55]);
+        for absurd in [None, Some((0, -300)), Some((1001, i16::MIN))] {
+            assert_eq!(face(absurd), [SCRIPT_SIZE; 2], "{absurd:?}");
+        }
+        let arial = FontBook::default().face("Arial", false, false, FontKind::Sans);
+        assert_eq!(arial.script_size(true), 1331.0 / 2048.0);
+    }
+
+    #[test]
+    fn a_variable_font_is_accepted_and_flagged() {
+        let fonts = set_of(&[font("Regular", vec![(*b"fvar", vec![0; 16])])]);
+        assert!(fonts.faces()[0].variable);
+        assert!(!set_of(&[font("Regular", vec![])]).faces()[0].variable);
+    }
+
+    #[test]
+    fn fs_type_is_read_per_os2_version() {
+        for (version, fs_type, embeddable, subsettable) in [
+            (4, 0x0000, true, true),
+            (4, 0x0002, false, true),
+            (4, 0x0003, false, true),
+            (4, 0x0004, true, true),
+            (4, 0x0008, true, true),
+            (1, 0x000A, true, true),
+            (4, 0x0100, true, false),
+            (4, 0x0200, false, true),
+            (2, 0x0308, false, false),
+            (1, 0x0300, true, true),
+        ] {
+            let fonts = set_of(&[font("Regular", vec![os2(version, fs_type)])]);
+            let face = &fonts.faces()[0];
+            assert_eq!(
+                (face.embeddable, face.subsettable),
+                (embeddable, subsettable),
+                "version {version}, {fs_type:#06x}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_alias_lays_a_family_out_in_another() {
+        let mut builder = FontSet::builder();
+        builder.add(font("Regular", vec![])).unwrap();
+        let fonts = builder
+            .alias("Calibri", "Brand")
+            .alias("Helvetica", "Arial")
+            .build();
+        let mut book = FontBook::with_fonts(Vec::new(), &fonts);
+        assert_eq!(
+            book.face("calibri", false, false, FontKind::Sans).family,
+            "Brand"
+        );
+        assert_eq!(
+            book.face("Helvetica", false, false, FontKind::Sans).family,
+            "Arial"
+        );
+        let embedded = Face::try_parse(&font("Regular", vec![]), "Calibri", false, false).unwrap();
+        let mut book = FontBook::with_fonts(vec![embedded], &fonts);
+        assert_eq!(
+            book.face("Calibri", false, false, FontKind::Sans).family,
+            "Calibri"
+        );
+    }
+
+    #[test]
+    fn an_alias_to_a_family_found_nowhere_is_ignored() {
+        let fonts = FontSet::builder()
+            .alias("Calibri", "Not Loaded")
+            .alias("Arial", "Not Loaded")
+            .alias("Cambria", "Not Loaded")
+            .build();
+        let mut book = FontBook::with_fonts(Vec::new(), &fonts);
+        assert!(book.knows("Arial") && book.knows("Calibri"));
+        let arial = book.face("Arial", false, false, FontKind::Sans);
+        assert_eq!(arial.family, "Arial");
+        assert_eq!(
+            book.face("No Such Font", false, false, FontKind::Sans)
+                .family,
+            "Calibri"
+        );
+        assert_eq!(
+            book.face("No Such Serif", false, false, FontKind::Serif)
+                .family,
+            "Cambria"
+        );
+        assert_eq!(book.missing, ["No Such Font", "No Such Serif"]);
+    }
+
+    #[test]
+    fn a_substitute_ignores_aliases() {
+        let mut builder = FontSet::builder();
+        builder.add(font("Regular", vec![])).unwrap();
+        let fonts = builder.alias("Calibri", "Brand").build();
+        let mut book = FontBook::with_fonts(Vec::new(), &fonts);
+        assert_eq!(
+            book.face("No Such Font", false, false, FontKind::Sans)
+                .family,
+            "Calibri"
+        );
+    }
+
+    #[test]
+    fn aliases_apply_before_times_is_read_as_times_new_roman() {
+        let mut builder = FontSet::builder();
+        builder.add(font("Regular", vec![])).unwrap();
+        let fonts = builder
+            .alias("Times", "Brand")
+            .alias("Foo", "Times")
+            .build();
+        let mut book = FontBook::with_fonts(Vec::new(), &fonts);
+        assert_eq!(
+            book.face("Times", false, false, FontKind::Serif).family,
+            "Brand"
+        );
+        assert_eq!(
+            book.face("Foo", false, false, FontKind::Serif).family,
+            "Times New Roman"
+        );
+        assert!(book.missing.is_empty());
+        let mut plain = FontBook::default();
+        assert_eq!(
+            plain.face("Times", false, false, FontKind::Serif).family,
+            "Times New Roman"
+        );
+    }
+
+    #[test]
+    fn embedded_and_supplied_faces_merge_per_style() {
+        let regular = Face::try_parse(&font("Regular", vec![]), "Brand", false, false).unwrap();
+        let bold = Face::try_parse(&font("Bold", vec![]), "Brand", true, false).unwrap();
+        let mut book = FontBook::with_fonts(vec![regular], &FontSet::from_faces(vec![bold]));
+        assert!(book.face("Brand", true, false, FontKind::Sans).bold);
+        assert!(!book.face("Brand", false, false, FontKind::Sans).bold);
+        assert!(!book.face("Brand", false, true, FontKind::Sans).bold);
+    }
+
+    #[test]
+    fn unicode_platform_names_are_read() {
+        let mut tables = base_tables(3, ab_cmap(), 3);
+        let mut name = name_table(&[(1, "Brand"), (2, "Bold")]);
+        for record in [6, 18] {
+            name[record..record + 2].copy_from_slice(&0u16.to_be_bytes());
+            name[record + 2..record + 4].copy_from_slice(&3u16.to_be_bytes());
+        }
+        tables.push((*b"name", name));
+        let fonts = set_of(&[sfnt(&tables)]);
+        assert_eq!(
+            (&*fonts.faces()[0].family, fonts.faces()[0].bold),
+            ("Brand", true)
+        );
+    }
+
+    #[test]
+    fn parse_file_keeps_faces_a_font_set_refuses() {
+        let cff2 = font("Regular", vec![(*b"CFF2", vec![0; 8])]);
+        let mut bitmap = font("Regular", vec![]);
+        let glyf = bitmap.windows(4).position(|w| w == b"glyf").unwrap();
+        bitmap[glyf..glyf + 4].copy_from_slice(b"EBDT");
+        for file in [cff2, bitmap.clone()] {
+            assert_eq!(Face::parse_file(&file).len(), 1);
+            assert_eq!(refusal(file).1, "font_format_unsupported");
+        }
+        let head = bitmap.windows(4).position(|w| w == b"head").unwrap();
+        bitmap[head..head + 4].copy_from_slice(b"bhed");
+        assert!(Face::parse_file(&bitmap).is_empty());
+        let error = FontSet::builder().add(bitmap).unwrap_err();
+        assert_eq!(error.reason(), "font_format_unsupported");
+        assert!(error.message().contains("bitmap-only"), "{error}");
+    }
+
+    #[test]
+    fn invalid_bytes_are_refused_and_add_nothing() {
+        let bad = sfnt(&{
+            let mut tables = base_tables(3, format12([(0x42, 0x41, 1)].into_iter()), 3);
+            tables.push((*b"name", name_table(&[(1, "Bad"), (2, "Regular")])));
+            tables
+        });
+        let mut builder = FontSet::builder();
+        let error = builder
+            .add(collection(&[font("Regular", vec![]), bad], 2))
+            .unwrap_err();
+        assert_eq!(error.reason(), "font_cmap_invalid");
+        builder.add(font("Bold", vec![])).unwrap();
+        let fonts = builder.build();
+        assert_eq!(fonts.faces().len(), 1);
+        assert!(fonts.faces()[0].bold);
+
+        let unsupported = ("invalid_argument", "font_format_unsupported");
+        let malformed = ("invalid_argument", "font_malformed");
+        let mut woff = font("Regular", vec![]);
+        woff[..4].copy_from_slice(b"wOF2");
+        assert_eq!(refusal(woff), unsupported);
+        assert_eq!(refusal(b"%!PS-AdobeFont-1.0: Brand".to_vec()), unsupported);
+        assert_eq!(refusal(vec![0x80, 0x01, 0, 0, 0, 0]), unsupported);
+        assert_eq!(refusal(b"plain text".to_vec()), unsupported);
+        assert_eq!(
+            refusal(font("Regular", vec![(*b"CFF2", vec![0; 8])])),
+            unsupported
+        );
+        let mut bitmap = font("Regular", vec![]);
+        let glyf = bitmap.windows(4).position(|w| w == b"glyf").unwrap();
+        bitmap[glyf..glyf + 4].copy_from_slice(b"EBDT");
+        assert_eq!(refusal(bitmap), unsupported);
+        assert_eq!(refusal(font("Regular", vec![])[..40].to_vec()), malformed);
+        assert_eq!(refusal(collection(&[], 0)), malformed);
+        let mut nameless = font("Regular", vec![]);
+        let name = nameless.windows(4).position(|w| w == b"name").unwrap();
+        nameless[name..name + 4].copy_from_slice(b"xxxx");
+        let error = FontSet::builder().add(nameless).unwrap_err();
+        assert_eq!(error.reason(), "font_malformed");
+        assert!(error.message().contains("names no family"), "{error}");
+        let mut format13 = base_tables(3, Vec::new(), 3);
+        format13[4].1 = be(&[0, 1, 3, 10, 0, 12, 13, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 1]);
+        format13.push((*b"name", name_table(&[(1, "Brand"), (2, "Regular")])));
+        assert_eq!(refusal(sfnt(&format13)), unsupported);
+    }
+
+    #[test]
+    fn otf_outlines_are_measured() {
+        let mut tables = base_tables(3, ab_cmap(), 3);
+        tables.retain(|(tag, _)| tag != b"glyf");
+        tables.push((*b"CFF ", vec![1, 0, 4, 1]));
+        tables.push((*b"name", name_table(&[(1, "Brand"), (2, "Regular")])));
+        let mut otf = sfnt(&tables);
+        otf[..4].copy_from_slice(b"OTTO");
+        let mut book = FontBook::with_fonts(Vec::new(), &set_of(&[otf]));
+        assert!(
+            (book
+                .face("Brand", false, false, FontKind::Sans)
+                .advance('B')
+                - 0.7)
+                .abs()
+                < 1e-9
+        );
+    }
+
+    fn resolve(book: &mut FontBook, family: &str, bold: bool, kind: FontKind) -> Resolved {
+        book.resolve(family, Style::of(bold, false), kind)
+    }
+
+    #[test]
+    fn a_declared_fallback_stands_in_for_a_family_found_nowhere() {
+        let mut builder = FontSet::builder();
+        builder.add(font("Regular", vec![])).unwrap();
+        let fonts = builder.fallback(FontKind::Sans, "brand ").build();
+        let mut word = FontBook::with_fonts(Vec::new(), &fonts);
+        let calibri = resolve(&mut word, "Calibri", false, FontKind::Sans);
+        assert_eq!(
+            (calibri.face.family.as_str(), calibri.source),
+            ("Calibri", FaceSource::Measured),
+            "Word's pages keep Word's metrics"
+        );
+        let mut book = FontBook::with_fonts(Vec::new(), &fonts).with_target(PDF);
+        let calibri = resolve(&mut book, "Calibri", false, FontKind::Sans);
+        assert_eq!(
+            (calibri.face.family.as_str(), calibri.source),
+            ("Brand", FaceSource::Fallback)
+        );
+        let serif = resolve(&mut book, "Calibri", false, FontKind::Serif);
+        assert_eq!(
+            (serif.face.family.as_str(), serif.source),
+            ("Calibri", FaceSource::Measured)
+        );
+        let symbol = resolve(&mut book, "Symbol", false, FontKind::Sans);
+        assert_eq!(
+            symbol.source,
+            FaceSource::Measured,
+            "symbol fonts never fall back"
+        );
+        assert!(!book.knows("No Such Font"));
+        let nowhere = resolve(&mut book, "No Such Font", false, FontKind::Serif);
+        assert_eq!(nowhere.source, FaceSource::Substitute);
+        assert_eq!(book.missing, ["No Such Font"]);
+    }
+
+    const PDF: LayoutTarget = LayoutTarget::Pdf {
+        allow_unembedded: false,
+    };
+
+    #[test]
+    fn a_face_whose_licence_forbids_embedding_is_passed_over_for_a_pdf() {
+        let restricted = font("Regular", vec![os2(4, 0x0002)]);
+        let fonts = {
+            let mut builder = FontSet::builder();
+            builder.add(restricted).unwrap();
+            builder
+                .add(family_font("Other", "Regular", vec![]))
+                .unwrap();
+            builder.fallback(FontKind::Sans, "Other").build()
+        };
+        let mut word = FontBook::with_fonts(Vec::new(), &fonts);
+        let brand = resolve(&mut word, "Brand", false, FontKind::Sans);
+        assert_eq!(
+            (brand.face.family.as_str(), brand.restricted),
+            ("Brand", false)
+        );
+        let mut pdf = FontBook::with_fonts(Vec::new(), &fonts).with_target(PDF);
+        let brand = resolve(&mut pdf, "Brand", false, FontKind::Sans);
+        assert_eq!(
+            (brand.face.family.as_str(), brand.source, brand.restricted),
+            ("Other", FaceSource::Fallback, true)
+        );
+        let unembedded = LayoutTarget::Pdf {
+            allow_unembedded: true,
+        };
+        let mut named = FontBook::with_fonts(Vec::new(), &fonts).with_target(unembedded);
+        let brand = resolve(&mut named, "Brand", false, FontKind::Sans);
+        assert_eq!(
+            (brand.face.family.as_str(), brand.source),
+            ("Brand", FaceSource::Supplied)
+        );
+    }
+
+    #[test]
+    fn a_style_passed_over_for_its_licence_is_drawn_from_another_and_noted() {
+        let fonts = set_of(&[font("Regular", vec![]), font("Bold", vec![os2(4, 0x0002)])]);
+        let mut word = FontBook::with_fonts(Vec::new(), &fonts);
+        let bold = resolve(&mut word, "Brand", true, FontKind::Sans);
+        assert!(bold.face.bold && !bold.style_missing && !bold.restricted);
+        let mut pdf = FontBook::with_fonts(Vec::new(), &fonts).with_target(PDF);
+        let bold = resolve(&mut pdf, "Brand", true, FontKind::Sans);
+        assert_eq!(
+            (
+                bold.face.bold,
+                bold.source,
+                bold.style_missing,
+                bold.restricted
+            ),
+            (false, FaceSource::Supplied, true, true)
+        );
+        let regular = resolve(&mut pdf, "Brand", false, FontKind::Sans);
+        assert!(!regular.style_missing && !regular.restricted);
+    }
+
+    #[test]
+    fn a_supplied_family_comes_before_its_alias_and_metric_aliases_need_their_fonts() {
+        let mut builder = FontSet::builder();
+        builder.add(font("Regular", vec![])).unwrap();
+        let fonts = builder.alias("Brand", "Arial").metric_aliases().build();
+        let mut book = FontBook::with_fonts(Vec::new(), &fonts);
+        assert_eq!(
+            resolve(&mut book, "Brand", false, FontKind::Sans).source,
+            FaceSource::Supplied
+        );
+        let arial = resolve(&mut book, "Arial", false, FontKind::Sans);
+        assert_eq!(
+            (arial.face.family.as_str(), arial.source),
+            ("Arial", FaceSource::Measured)
+        );
+        let mut builder = FontSet::builder();
+        builder
+            .add(family_font("Liberation Sans", "Regular", vec![]))
+            .unwrap();
+        let fonts = builder
+            .metric_aliases()
+            .alias("Courier New", "Liberation Sans")
+            .build();
+        let mut book = FontBook::with_fonts(Vec::new(), &fonts);
+        let arial = resolve(&mut book, "Arial", false, FontKind::Sans);
+        assert_eq!(
+            (arial.face.family.as_str(), arial.source),
+            ("Liberation Sans", FaceSource::Alias { tested: true })
+        );
+        let courier = resolve(&mut book, "Courier New", false, FontKind::Mono);
+        assert_eq!(
+            courier.source,
+            FaceSource::Alias { tested: false },
+            "set before"
+        );
+        let fonts = builder.alias("Arial", " Liberation Sans ").build();
+        let mut book = FontBook::with_fonts(Vec::new(), &fonts);
+        let arial = resolve(&mut book, "Arial", false, FontKind::Sans);
+        assert_eq!(
+            arial.source,
+            FaceSource::Alias { tested: true },
+            "a tested pair declared with alias()"
+        );
+    }
+
+    #[test]
+    fn a_style_words_fonts_have_but_the_set_lacks_is_noted() {
+        let fonts = set_of(&[
+            family_font("Arial", "Regular", vec![]),
+            family_font("Brand", "Regular", vec![]),
+        ]);
+        let mut book = FontBook::with_fonts(Vec::new(), &fonts);
+        let arial = resolve(&mut book, "Arial", true, FontKind::Sans);
+        assert!(arial.style_missing && !arial.face.bold);
+        assert!(!resolve(&mut book, "Arial", false, FontKind::Sans).style_missing);
+        let brand = resolve(&mut book, "Brand", true, FontKind::Sans);
+        assert!(
+            !brand.style_missing,
+            "Word synthesizes a style the family lacks"
+        );
+    }
+
+    fn inter() -> Vec<u8> {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/fonts/inter/Inter[opsz,wght].ttf"
+        );
+        std::fs::read(path).unwrap()
+    }
+
+    /// `font` with the elidable flag of its default `opsz` label (format
+    /// 1, on axis 0, at 14) cleared.
+    fn default_opsz_not_elidable(font: &[u8]) -> Vec<u8> {
+        let stat = Ttf::face(font, 0).unwrap().table(b"STAT").unwrap();
+        let start = stat.as_ptr() as usize - font.as_ptr() as usize;
+        let offsets = be32(stat, 14).unwrap() as usize;
+        let mut out = font.to_vec();
+        for index in 0..usize::from(be16(stat, 12).unwrap()) {
+            let at = offsets + usize::from(be16(stat, offsets + 2 * index).unwrap());
+            let record = (be16(stat, at), be16(stat, at + 2), be32(stat, at + 8));
+            if record == (Some(1), Some(0), Some(14 << 16)) {
+                out[start + at + 5] &= !0x02;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_variable_font_answers_to_the_name_word_gives_it() {
+        let inter = inter();
+        let plain = set_of(std::slice::from_ref(&inter));
+        assert_eq!(
+            plain.faces()[0].word_family,
+            None,
+            "Inter's 14pt is elidable"
+        );
+        let fonts = set_of(&[default_opsz_not_elidable(&inter)]);
+        assert_eq!(fonts.faces()[0].word_family.as_deref(), Some("Inter 14pt"));
+        let mut book = FontBook::with_fonts(Vec::new(), &fonts);
+        for name in ["Inter 14pt", "inter 14PT", "Inter"] {
+            let found = resolve(&mut book, name, false, FontKind::Sans);
+            assert_eq!(
+                (found.face.family.as_str(), found.source),
+                ("Inter", FaceSource::Supplied),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn metric_aliases_match_words_fonts() {
+        let mut differ = Vec::new();
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/fonts/liberation"
+        );
+        for (family, to) in METRIC_ALIASES {
+            let style = to.trim_start_matches("liberation ");
+            let file = format!(
+                "{dir}/Liberation{}{}-Regular.ttf",
+                style[..1].to_uppercase(),
+                &style[1..]
+            );
+            let alias = Face::parse_file(&std::fs::read(&file).unwrap()).remove(0);
+            let slots = builtin_slots(family).unwrap_or_else(|| panic!("{family}"));
+            let word = &builtin()[slots[0].unwrap().1];
+            let mut compared = 0;
+            for code in word.codepoints.iter() {
+                let Some(ch) = char::from_u32(*code).filter(|ch| alias.glyph(*ch).is_some()) else {
+                    continue;
+                };
+                let expected = word.advance(ch);
+                if (alias.advance(ch) - expected).abs() >= 1e-9 {
+                    differ.push((*family, *code));
+                }
+                compared += 1;
+            }
+            assert!(compared > 200, "{family}: {compared} code points");
+        }
+        let known: Vec<(&str, u32)> = METRIC_ALIAS_DIFFERENCES
+            .iter()
+            .map(|(family, ch)| (*family, *ch as u32))
+            .collect();
+        assert_eq!(differ, known);
     }
 }

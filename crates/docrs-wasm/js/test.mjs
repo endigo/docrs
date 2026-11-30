@@ -1,35 +1,20 @@
-// Node tests of the built package (crates/docrs-wasm/pkg):
-//   node --test crates/docrs-wasm/js/test.mjs
-// Fixtures are the synthetic templates and sample Markdown in
-// tests/fixtures/markdown/templates.
+// Node tests both packages pass: the conversions of the 1.0 line and panic
+// recovery. Run crates/docrs-wasm/build.sh first; DOCRS_WASM_PKG names the
+// package (default: docrs-wasm). test.sh tests both from their tarballs.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 import timers from "node:timers/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import v8 from "node:v8";
-import vm from "node:vm";
+import { pathToFileURL } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, "..", "..", "..");
-const pkg = process.env.DOCRS_WASM_PKG ?? join(here, "..", "pkg");
-const require = createRequire(import.meta.url);
-const lib = require(pkg);
+import {
+  EDITOR_HTML, LOGO, OVER_BUDGET, PNG, collect, documentXml, isZip, load, readBytes, require, root,
+  templates, trappingFor,
+} from "./test-support.mjs";
+
+const { pkg, lib } = load("pkg");
 const freshSize = lib.__wasm.memory.buffer.byteLength;
-const templates = join(root, "tests", "fixtures", "markdown", "templates");
-const readBytes = (path) => new Uint8Array(readFileSync(path));
-
-const isZip = (bytes) => bytes[0] === 0x50 && bytes[1] === 0x4b;
-
-// A 3×2 PNG at 150 dpi.
-const PNG = Uint8Array.from(
-  Buffer.from(
-    "89504e470d0a1a0a0000000d49484452000000030000000208020000001216f14d0000000970485973000017120000171201679fd2520000000b49444154789c6360800100000a00017f80745e0000000049454e44ae426082",
-    "hex",
-  ),
-);
 
 test("every synthetic template converts the sample record of advice", () => {
   const markdown = readFileSync(join(templates, "record-of-advice.md"), "utf8");
@@ -129,46 +114,6 @@ test("the starter reference document round-trips", () => {
   assert.equal(report.styles.code_block.name, "Source Code");
   assert.match(lib.version(), /^\d+\.\d+\.\d+/);
 });
-
-const LOGO = { "https://store.example/logo.png?token=t": PNG };
-// A source one byte over the serverless budget (384 KiB).
-const OVER_BUDGET = "x".repeat((384 << 10) + 1);
-
-// The editor HTML contract (the shapes a rich-text editor emits), synthetic.
-const EDITOR_HTML =
-  '<h2 style="text-align: center;">Advice</h2>' +
-  '<p><span style="color: #dc2626;">red</span> <span style="font-family: &quot;Courier New&quot;, monospace;">mono</span> ' +
-  '<mark data-color="#bbf7d0" style="background-color: #bbf7d0; color: inherit;">green</mark></p><p></p>' +
-  '<table style="width: 520px;"><colgroup><col style="width: 240px;"><col style="width: 140px;"><col style="width: 140px;"></colgroup><tbody>' +
-  '<tr><th colwidth="240"><p>Product</p></th><th colspan="2" colwidth="140,140"><p>Both</p></th></tr>' +
-  '<tr><td rowspan="2" colwidth="240"><p>Two rows</p></td><td colwidth="140"><p style="text-align: right;">$1</p></td><td colwidth="140"><p>x</p></td></tr>' +
-  '<tr><td colwidth="140"><p>y</p></td><td colwidth="140"><p>z</p></td></tr></tbody></table>' +
-  '<div data-image-align="right" style="text-align: right;"><img src="https://store.example/logo.png?token=t" alt="Logo" width="200" height="80"></div>' +
-  '<div data-page-break="" class="rich-text-page-break not-prose"></div><h2>After</h2>';
-
-const documentXml = (docx) => {
-  const { inflateRawSync } = require("node:zlib");
-  const buf = Buffer.from(docx);
-  let at = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-  const entries = buf.readUInt16LE(at + 10);
-  let p = buf.readUInt32LE(at + 16);
-  for (let i = 0; i < entries; i++) {
-    const method = buf.readUInt16LE(p + 10);
-    const size = buf.readUInt32LE(p + 20);
-    const nameLen = buf.readUInt16LE(p + 28);
-    const extra = buf.readUInt16LE(p + 30);
-    const comment = buf.readUInt16LE(p + 32);
-    const local = buf.readUInt32LE(p + 42);
-    const name = buf.toString("utf8", p + 46, p + 46 + nameLen);
-    if (name === "word/document.xml") {
-      const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
-      const data = buf.subarray(start, start + size);
-      return (method === 8 ? inflateRawSync(data) : data).toString("utf8");
-    }
-    p += 46 + nameLen + extra + comment;
-  }
-  throw new Error("no word/document.xml");
-};
 
 test("contents page numbers and report.toc follow the fields filled in", () => {
   const filler = "Filler text that takes a full line of the page body here.\n\n".repeat(56);
@@ -346,20 +291,9 @@ test("TipTap JSON reports what has no Word equivalent and refuses what is not a 
 });
 
 
-// A trap the way a panic ends (the allocator asked for more than the address
-// space holds), raised inside a call while the conversion reads the options.
-const trapping = {
-  images: {
-    get "a.png"() {
-      lib.__wasm.__wbindgen_malloc(0xfffffff0, 1);
-      return PNG;
-    },
-  },
-};
+const trapping = trappingFor(lib);
 const trapInside = () => lib.fromHtml("<p>x</p>", trapping);
 const sample = () => lib.fromHtml(EDITOR_HTML, { images: LOGO, now: 1_700_000_000_000 }).docx;
-v8.setFlagsFromString("--expose-gc");
-const collect = vm.runInNewContext("gc");
 
 test("a trap replaces the instance and the next call runs on a fresh one", () => {
   const baseline = sample();
@@ -427,9 +361,16 @@ test("a few hundred traps leave memory flat and the replaced instances unreachab
   assert.ok(alive <= 3, `${alive} of ${replaced.length} replaced instances are still reachable`);
 });
 
+test("the WebAssembly module stays within its 3.9 MB budget", () => {
+  const wasm = readFileSync(join(pkg, "docrs_bg.wasm"));
+  const gzip = require("node:zlib").gzipSync(wasm, { level: 9 }).length;
+  assert.ok(wasm.length <= 3_900_000, `docrs_bg.wasm is ${wasm.length} bytes (${gzip} gzipped)`);
+});
+
 test("the entry point exports every function the typings declare, to ESM by name too", async () => {
   const declared = [...readFileSync(join(pkg, "docrs.d.ts"), "utf8").matchAll(/^export function (\w+)\(/gm)]
     .map((m) => m[1])
+    .filter((name, at, names) => names.indexOf(name) === at)
     .sort();
   assert.ok(declared.includes("fromHtml") && declared.includes("fromJson"));
   assert.deepEqual(Object.keys(lib).sort(), declared);

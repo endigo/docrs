@@ -5,6 +5,7 @@
 //! nothing but an image — so the whole document is collected first.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use pulldown_cmark::{
     Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, MetadataBlockKind, Options,
@@ -513,6 +514,16 @@ struct Folder {
     line_starts: Vec<usize>,
 }
 
+/// Whether `event` is of a cell the parser added to pad a short row: unlike
+/// a written empty cell, which follows its `|`, it is empty past the row's end.
+fn is_padding_cell(source: &str, event: &Event<'_>, range: &Range<usize>) -> bool {
+    matches!(
+        event,
+        Event::Start(Tag::TableCell) | Event::End(TagEnd::TableCell)
+    ) && range.is_empty()
+        && (range.start == source.len() || source[..range.start].ends_with(['\n', '\r']))
+}
+
 fn line_of(line_starts: &[usize], offset: usize) -> usize {
     match line_starts.binary_search(&offset) {
         Ok(index) => index + 1,
@@ -537,6 +548,9 @@ pub(crate) fn parse(source: &str, smart_punctuation: bool) -> Result<Parsed> {
         line_starts,
     };
     for (event, range) in Parser::new_ext(source, options(smart_punctuation)).into_offset_iter() {
+        if is_padding_cell(source, &event, &range) {
+            continue;
+        }
         let line = line_of(&folder.line_starts, range.start);
         folder.event(event, line);
         if let Some(error) = folder.error.take() {
@@ -1648,5 +1662,50 @@ mod tests {
         assert_eq!(aligns, &[Align::Left, Align::Right]);
         assert_eq!(head.len(), 2);
         assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn table_rows_keep_only_the_cells_written() {
+        for newline in ["\n", "\r\n"] {
+            let lines = [
+                "|a|b|c|",
+                "|-|-|-|",
+                "|x",
+                "||",
+                "| | |",
+                "|x|y|z|w|",
+                "y",
+                "",
+            ];
+            let quoted: Vec<_> = lines[..7].iter().map(|line| format!("> {line}")).collect();
+            for source in [lines.join(newline), lines[..7].join(newline)] {
+                assert_eq!(row_lengths(&blocks(&source)[0]), [1, 1, 2, 3, 1]);
+            }
+            let Block::Quote { blocks: inner, .. } = &blocks(&quoted.join(newline))[0] else {
+                panic!("quote")
+            };
+            assert_eq!(row_lengths(&inner[0]), [1, 1, 2, 3, 1]);
+        }
+    }
+
+    /// `is_padding_cell` rests on offsets pulldown-cmark does not document.
+    #[test]
+    fn pulldown_cmark_puts_a_padding_cell_after_its_row_s_line_end() {
+        let source = "|a|b|c|\n|-|-|-|\n||x\n";
+        let cells: Vec<_> = Parser::new_ext(source, options(false))
+            .into_offset_iter()
+            .filter(|(event, _)| matches!(event, Event::Start(Tag::TableCell)))
+            .skip(3)
+            .map(|(_, range)| range)
+            .collect();
+        let row_end = source.len();
+        assert_eq!(cells, [17..17, 18..19, row_end..row_end]);
+    }
+
+    fn row_lengths(table: &Block) -> Vec<usize> {
+        let Block::Table { rows, .. } = table else {
+            panic!("table")
+        };
+        rows.iter().map(Vec::len).collect()
     }
 }

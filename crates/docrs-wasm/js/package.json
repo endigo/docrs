@@ -12,6 +12,7 @@
   "types": "docrs.d.ts",
   "files": [
     "index.js",
+    "runtime.js",
     "docrs.js",
     "docrs.d.ts",
     "docrs_bg.wasm",

@@ -10,6 +10,7 @@
 //! only after the output file has been atomically committed.
 
 mod commands;
+mod fonts;
 mod paragraphs;
 
 use std::process::ExitCode;
@@ -259,15 +260,26 @@ enum Command {
     Layout {
         /// The .docx file.
         file: std::path::PathBuf,
-        /// A font file to measure with (repeatable), for fonts the bundled
-        /// table lacks; it is read locally and never stored.
-        #[arg(long = "font", value_name = "FILE")]
-        fonts: Vec<std::path::PathBuf>,
-        /// Print every line instead, one JSON object a line: page, story,
-        /// x, y, width, height, baseline, tabs (points from the page's top-left
-        /// corner), slack, gaps, last, align and text. Experimental.
+        #[command(flatten)]
+        fonts: FontArgs,
+        /// Print every line instead, one JSON object a line: page, its
+        /// page_width and page_height, story, x, y, width, height, baseline,
+        /// tabs (points from the page's top-left corner), each tab's leader
+        /// (its character, first x and count), slack, gaps, last, align, text
+        /// and runs (text by look), after one object with the looks and
+        /// links. Each table row part on a page is an object with `row` (its
+        /// index), page, page_width, page_height, story, x, y,
+        /// width, height, first, last, repeat (a repeated header) and cells
+        /// (x, width, and the content offsets `from` and `to` on this page).
+        /// Experimental.
         #[arg(long)]
         lines: bool,
+        /// With --lines, lay out as `docrs pdf` does: --fallback applies,
+        /// and a font whose licence forbids embedding is passed over.
+        /// Without it, the layout is Word's: a family Word has keeps its
+        /// metrics.
+        #[arg(long, requires = "lines")]
+        pdf: bool,
     },
     /// What a conversion will take from a reference document: role styles,
     /// lifted branding, the section kept, headers and footers, cover page,
@@ -291,6 +303,43 @@ enum Command {
         #[arg(long)]
         strict_package: bool,
     },
+    /// The families and styles font files provide, as a document names them.
+    Fonts {
+        /// Font files (TTF, OTF, TTC or OTC).
+        #[arg(required_unless_present = "font_dirs")]
+        files: Vec<std::path::PathBuf>,
+        /// The font files in DIR (repeatable), as `--font-dir` reads them.
+        #[arg(long = "font-dir", value_name = "DIR")]
+        font_dirs: Vec<std::path::PathBuf>,
+    },
+    /// Export a .docx as PDF (experimental). Text is drawn where the layout
+    /// estimate places it, in the document's embedded fonts or those given
+    /// with --font and --font-dir; constructs not drawn yet are refused.
+    Pdf {
+        /// The .docx file.
+        input: std::path::PathBuf,
+        /// Output path (never the input).
+        #[arg(
+            long,
+            required_unless_present = "preflight",
+            conflicts_with = "preflight"
+        )]
+        out: Option<std::path::PathBuf>,
+        /// Report what a PDF would leave out or change, without writing one.
+        #[arg(long)]
+        preflight: bool,
+        /// Refuse when the PDF would not show the document faithfully.
+        #[arg(long)]
+        strict: bool,
+        /// Reference a font with no program to embed by name instead of
+        /// refusing; viewers without it substitute another.
+        #[arg(long)]
+        allow_unembedded: bool,
+        #[command(flatten)]
+        navigation: NavigationArgs,
+        #[command(flatten)]
+        fonts: FontArgs,
+    },
     /// Open and patch-save without edits (byte-identical when unchanged).
     Roundtrip {
         /// Input package.
@@ -299,6 +348,37 @@ enum Command {
         #[arg(long)]
         out: std::path::PathBuf,
     },
+}
+
+/// Fonts to lay out with, where the document embeds none of the family.
+/// They are read locally and never stored in the output.
+#[derive(Args)]
+struct FontArgs {
+    /// A font file: TTF, OTF, TTC or OTC (repeatable). A file that cannot
+    /// be read fails the command.
+    #[arg(long = "font", value_name = "FILE")]
+    fonts: Vec<std::path::PathBuf>,
+    /// The .ttf, .otf, .ttc and .otc files in DIR (repeatable). Files that
+    /// cannot be read, are over 64 MiB or are not supported fonts are
+    /// skipped and listed in `fonts_skipped`.
+    #[arg(long = "font-dir", value_name = "DIR")]
+    font_dirs: Vec<std::path::PathBuf>,
+    /// For a PDF, lay out and draw a family of KIND (serif, sans or mono)
+    /// that no font provides in FAMILY, one of the fonts given, and draw in
+    /// it what a font lacks (repeatable); the PDF reports it. A .docx's
+    /// contents page numbers ignore it.
+    #[arg(long = "fallback", value_name = "KIND=FAMILY")]
+    fallbacks: Vec<String>,
+    /// Lay out Arial, Times New Roman, Times and Courier New in the
+    /// Liberation fonts given, whose advances equal theirs.
+    #[arg(long)]
+    metric_aliases: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum OutputFormat {
+    Docx,
+    Pdf,
 }
 
 /// The options `from-markdown`, `from-html` and `from-json` share.
@@ -313,6 +393,10 @@ struct ConvertArgs {
     /// Output path.
     #[arg(long)]
     out: std::path::PathBuf,
+    /// What to write: docx, or pdf (experimental; text drawn as `docrs pdf`
+    /// draws it). Never taken from the output's extension.
+    #[arg(long, value_enum, default_value = "docx")]
+    format: OutputFormat,
     /// Replace only the body paragraph reading exactly this text.
     #[arg(long, conflicts_with = "append")]
     placeholder: Option<String>,
@@ -325,9 +409,14 @@ struct ConvertArgs {
     /// Refuse when the reference document lacks a style (default: add it).
     #[arg(long)]
     strict_styles: bool,
-    /// Refuse instead of warning when something cannot be converted faithfully.
+    /// Refuse instead of warning when something cannot be converted (or,
+    /// with --format pdf, drawn) faithfully.
     #[arg(long)]
     strict: bool,
+    /// With --format pdf, reference a font with no program to embed by
+    /// name instead of refusing.
+    #[arg(long)]
+    allow_unembedded: bool,
     /// Directory relative image paths resolve against (default: the source file's).
     #[arg(long)]
     resource_path: Option<std::path::PathBuf>,
@@ -389,6 +478,22 @@ struct ConvertArgs {
     /// of setting them aside.
     #[arg(long)]
     strict_package: bool,
+    #[command(flatten)]
+    navigation: NavigationArgs,
+    #[command(flatten)]
+    fonts: FontArgs,
+}
+
+/// What a PDF lets readers navigate by.
+#[derive(Args)]
+struct NavigationArgs {
+    /// With PDF output: no bookmarks of the headings.
+    #[arg(long)]
+    no_outline: bool,
+    /// With PDF output: no clickable links, and no destinations for the
+    /// document's bookmarks.
+    #[arg(long)]
+    no_links: bool,
 }
 
 fn exit_code(err: &Error) -> u8 {

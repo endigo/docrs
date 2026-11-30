@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use docrs::markdown::{
-    MarkdownOptions, MarkdownReport, Placement, Role, StylePolicy, convert, reference_document,
-    role_styles,
+    InputFormat, MarkdownOptions, MarkdownReport, Placement, Role, StylePolicy, convert,
+    insert_source, reference_document, role_styles,
 };
 use docrs::{Document, ErrorKind, Limits, RefusalKind};
 use support::{part_xml, png_150dpi, repo_root};
@@ -1393,6 +1393,20 @@ fn inspection_reports_what_a_conversion_takes() {
     let problems = inspection["problems"].as_array().unwrap();
     assert!(
         problems.iter().any(|p| p["code"] == "style_added"),
+        "{problems:?}"
+    );
+    // A settings part naming no compatibility mode is Word 2007's.
+    let settings =
+        r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#;
+    let bytes = support::package_with_settings(support::DOCUMENT_XML, settings);
+    let doc = Document::open_bytes(&bytes, &Limits::default()).unwrap();
+    let inspection = docrs::markdown::inspect(&doc, &MarkdownOptions::default()).unwrap();
+    assert_eq!(inspection["compatibility"]["mode"], 12, "{inspection}");
+    let problems = inspection["problems"].as_array().unwrap();
+    assert!(
+        problems
+            .iter()
+            .any(|p| p["code"] == "old_compatibility_mode"),
         "{problems:?}"
     );
 }
@@ -4823,4 +4837,112 @@ fn refreshing_right_page_numbers_leaves_the_package_as_it_was() {
     assert_eq!(refresh(&mut doc), 0);
     let (after, _) = doc.patch_bytes().unwrap();
     assert!(before == after);
+}
+
+/// `source` converted into the reference under the serverless budgets, which
+/// allow 37,500 unwritten table cells.
+fn insert_serverless(source: &str, format: InputFormat) -> docrs::Result<Document> {
+    let bytes = reference().patch_bytes().unwrap().0;
+    let mut document = Document::open_bytes(&bytes, &Limits::serverless()).unwrap();
+    insert_source(&mut document, source, format, &MarkdownOptions::default())?;
+    Ok(document)
+}
+
+fn pipe_table(columns: usize, rows: &str) -> String {
+    let head = "h|".repeat(columns);
+    let rule = "-|".repeat(columns);
+    format!("|{head}\n|{rule}\n{rows}")
+}
+
+#[test]
+fn table_cells_the_source_did_not_write_are_bounded_by_max_xml_nodes() {
+    use InputFormat::{Html, Markdown};
+    // 62 unwritten cells a row in each, and one more row in the spanned.
+    let short = |rows: usize| pipe_table(63, &"x\n".repeat(rows));
+    let wide = |rows: usize| {
+        let row = "<tr><td colspan=\"63\">a</td></tr>";
+        format!("<table>{}</table>", row.repeat(rows))
+    };
+    let empty = |rows: usize| {
+        let head = "<tr><td colspan=\"63\">a</td></tr>";
+        format!("<table>{head}{}</table>", "<tr></tr>".repeat(rows))
+    };
+    let tall = |rows: usize| {
+        let cells = format!("<td rowspan=\"{}\">a</td>", rows + 1).repeat(62);
+        let below = "<tr><td>b</td></tr>".repeat(rows);
+        format!("<table><tr>{cells}</tr>{below}</table>")
+    };
+    for (source, format) in [
+        (short(605), Markdown),
+        (wide(605), Html),
+        (empty(595), Html),
+        (tall(605), Html),
+    ] {
+        let error = insert_serverless(&source, format).err().unwrap();
+        assert_eq!(error.reason(), "max_xml_nodes");
+        assert!(
+            error.message().contains("the source did not write"),
+            "{}",
+            error.message()
+        );
+    }
+    for (source, format) in [
+        (short(604), Markdown),
+        (wide(604), Html),
+        (empty(594), Html),
+        (tall(604), Html),
+    ] {
+        insert_serverless(&source, format).unwrap();
+    }
+}
+
+#[test]
+fn blank_table_cells_the_source_wrote_are_not_bounded() {
+    let rows = |row: String| pipe_table(10, &format!("{row}\n").repeat(3_800));
+    let html = format!(
+        "<table>{}</table>",
+        format!("<tr>{}</tr>", "<td></td>".repeat(10)).repeat(3_800)
+    );
+    for (source, format) in [
+        (rows("|".repeat(11)), InputFormat::Markdown),
+        (rows("| ".repeat(10) + "|"), InputFormat::Markdown),
+        (html, InputFormat::Html),
+    ] {
+        insert_serverless(&source, format).unwrap();
+    }
+}
+
+#[test]
+fn padding_a_short_row_writes_the_same_cells_as_writing_them_empty() {
+    let xml = |row: &str| {
+        let document = insert_serverless(&pipe_table(3, row), InputFormat::Markdown).unwrap();
+        let main = document.package().main_part_name().to_string();
+        docrs::xml::serialize(document.package().xml(&main).unwrap())
+    };
+    assert!(xml("|x\n") == xml("|x|||\n"));
+}
+
+#[test]
+fn a_blank_document_held_to_max_entries_refuses_more_pictures_than_fit() {
+    let limits = Limits {
+        max_entries: 30,
+        ..Limits::default()
+    };
+    let save = |pictures: usize| {
+        let options = MarkdownOptions {
+            images: (0..pictures)
+                .map(|n| (format!("{n}.png"), padded_png(n + 1)))
+                .collect(),
+            ..MarkdownOptions::default()
+        };
+        let markdown: String = (0..pictures)
+            .map(|n| format!("![p]({n}.png)\n\n"))
+            .collect();
+        let mut doc = Document::new_with(&limits).unwrap();
+        docrs::markdown::insert_markdown(&mut doc, &markdown, &options)
+            .and_then(|_| doc.patch_bytes())
+    };
+    save(1).unwrap();
+    let error = save(30).unwrap_err();
+    assert_eq!(error.limit_exceeded().unwrap().limit, "max_entries");
 }

@@ -1,9 +1,11 @@
 #!/bin/sh
-# Build the Node.js package into crates/docrs-wasm/pkg:
+# Build both npm packages from this crate: docrs-wasm (DOCX) into
+# crates/docrs-wasm/pkg and pdfrs-wasm (DOCX and PDF, feature `pdf`) into
+# crates/docrs-wasm/pkg-pdf:
 #   crates/docrs-wasm/build.sh [--pack]
 # Needs the wasm32-unknown-unknown target and wasm-bindgen-cli at the
-# version Cargo.lock pins. --pack also runs `npm pack`: the tarball installs
-# exactly what npm would serve.
+# version Cargo.lock pins. --pack also runs `npm pack` into
+# crates/docrs-wasm/pack: each tarball installs exactly what npm would serve.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -12,15 +14,28 @@ case "$(wasm-bindgen --version 2>/dev/null)" in
   "wasm-bindgen $bindgen"*) ;;
   *) echo "needs wasm-bindgen-cli $bindgen: cargo install wasm-bindgen-cli --version $bindgen --locked" >&2; exit 1 ;;
 esac
-cargo build --manifest-path "$root/Cargo.toml" --locked --release -p docrs-wasm --target wasm32-unknown-unknown
-rm -rf "$here/pkg"
-wasm-bindgen --target nodejs --out-dir "$here/pkg" --out-name docrs \
-  "$root/target/wasm32-unknown-unknown/release/docrs_wasm.wasm"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
-node -e 'const [src, out, version] = process.argv.slice(1); const p = require(src);
-  require("fs").writeFileSync(out, JSON.stringify({ name: p.name, version, ...p }, null, 2) + "\n");' \
-  "$here/js/package.json" "$here/pkg/package.json" "$version"
-cp "$here/js/index.js" "$here/js/README.md" "$root/LICENSE" "$root/NOTICE.md" "$here/pkg/"
-if [ "$1" = "--pack" ]; then
-  (cd "$here/pkg" && npm pack --silent)
-fi
+pack=$1
+
+# package OUT JS PROFILE CARGO_FLAGS BINDGEN_FLAGS
+package() {
+  out=$1 js=$2 profile=$3
+  cargo build --manifest-path "$root/Cargo.toml" --locked --profile "$profile" -p docrs-wasm \
+    --target wasm32-unknown-unknown $4
+  rm -rf "$out"
+  wasm-bindgen --target nodejs $5 --out-dir "$out" --out-name docrs \
+    "$root/target/wasm32-unknown-unknown/$profile/docrs_wasm.wasm"
+  node -e 'const [src, out, version] = process.argv.slice(1); const p = require(src);
+    require("fs").writeFileSync(out, JSON.stringify({ name: p.name, version, ...p }, null, 2) + "\n");' \
+    "$js/package.json" "$out/package.json" "$version"
+  cp "$here/js/runtime.js" "$js/index.js" "$js/README.md" "$root/LICENSE" "$root/NOTICE.md" "$out/"
+  if [ "$pack" = "--pack" ]; then
+    mkdir -p "$here/pack"
+    (cd "$out" && npm pack --silent --pack-destination "$here/pack")
+  fi
+}
+
+package "$here/pkg" "$here/js" wasm --no-default-features ""
+# The name section only names functions in stack traces (about 430 KB);
+# panic messages keep their text without it.
+package "$here/pkg-pdf" "$here/js/pdf" wasm-pdf "--features pdf" --remove-name-section

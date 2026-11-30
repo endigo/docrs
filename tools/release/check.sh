@@ -1,7 +1,8 @@
 #!/bin/sh
 # Everything a release needs, short of publishing:
 #   tools/release/check.sh [--allow-dirty]
-# Ends with what is still open (TODO(release) markers, npm "private");
+# Ends with what is still open (TODO(release) markers, npm "private",
+# an undated CHANGELOG section);
 # publishing itself is in RELEASING.md.
 set -e
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -14,7 +15,7 @@ step() { printf '\n== %s\n' "$1"; }
 step "version"
 version=$(tools/release/version.sh)
 echo "$version"
-grep -q "^## $version" CHANGELOG.md || { echo "CHANGELOG.md has no $version section"; exit 1; }
+tools/release/changelog.sh "$version"
 
 step "format, lint, tests"
 cargo fmt --all --check
@@ -35,12 +36,14 @@ shown=$(./target/debug/docrs --version)
 echo "$shown"
 [ "$shown" = "docrs $version" ]
 
-step "npm package"
+step "npm packages"
 crates/docrs-wasm/build.sh --pack > /dev/null
-node --test crates/docrs-wasm/js/test.mjs
-tarball="crates/docrs-wasm/pkg/docrs-wasm-$version.tgz"
-ls -l "$tarball"
-shasum -a 256 "$tarball"
+crates/docrs-wasm/test.sh
+for package in docrs-wasm pdfrs-wasm; do
+  tarball="crates/docrs-wasm/pack/$package-$version.tgz"
+  ls -l "$tarball"
+  shasum -a 256 "$tarball"
+done
 
 step "open before publishing"
 tools/release/ready.sh "$version" || true

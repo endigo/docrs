@@ -1,0 +1,28 @@
+{
+  "name": "pdfrs-wasm",
+  "description": "Markdown, editor HTML or Word (.docx) to PDF, and to Word with a reference document (experimental). WebAssembly, no native dependencies.",
+  "license": "MIT",
+  "author": "endigo",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/endigo/docrs.git",
+    "directory": "crates/docrs-wasm"
+  },
+  "main": "index.js",
+  "types": "docrs.d.ts",
+  "files": [
+    "index.js",
+    "runtime.js",
+    "docrs.js",
+    "docrs.d.ts",
+    "docrs_bg.wasm",
+    "docrs_bg.wasm.d.ts",
+    "README.md",
+    "LICENSE",
+    "NOTICE.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "sideEffects": false
+}

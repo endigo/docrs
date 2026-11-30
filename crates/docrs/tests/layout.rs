@@ -4,7 +4,7 @@
 
 mod support;
 
-use docrs::layout::{fonts::deobfuscate, layout};
+use docrs::layout::{LineRecord, Record, RowRecord, fonts::deobfuscate, layout};
 use docrs::txn::Txn;
 use docrs::{Document, Limits};
 use support::*;
@@ -63,12 +63,15 @@ fn tiny_font(ascender: i16, descender: i16) -> Vec<u8> {
 const KEY: &str = "{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}";
 
 /// Two Arial 10-point paragraphs, with `font` embedded as Arial.
+/// Single spacing for packages with no styles part, which Word spaces out.
+const SINGLE: &str = "<w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr>";
+
 fn package(font: &[u8]) -> Vec<u8> {
     let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let run = "<w:r><w:rPr><w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\"/><w:sz w:val=\"20\"/></w:rPr><w:t>Text</w:t></w:r>";
     let document = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{w}\"><w:body><w:p>{run}</w:p><w:p>{run}</w:p></w:body></w:document>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{w}\"><w:body><w:p>{SINGLE}{run}</w:p><w:p>{SINGLE}{run}</w:p></w:body></w:document>"
     );
     let font_table = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:fonts xmlns:w=\"{w}\" xmlns:r=\"{r}\"><w:font w:name=\"Arial\"><w:family w:val=\"swiss\"/><w:embedRegular r:id=\"rId1\" w:fontKey=\"{KEY}\"/></w:font></w:fonts>"
@@ -374,9 +377,127 @@ fn table_rows_add_their_borders_and_cells_drop_contextual_space_after() {
     let arial = 2355.0 / 2048.0 * 11.0;
     // A 1.5-point inside border adds 1.5 points to every row.
     assert!((row_pitch(&styles, "Lined", "Normal") - (arial + 1.5)).abs() < 0.01);
-    // 2 points before and after; contextual spacing drops the after.
+    // 2 points before and after; between cells of one style contextual
+    // spacing leaves one of them.
     assert!((row_pitch(&styles, "TableNormal", "Spaced") - (arial + 4.0)).abs() < 0.01);
     assert!((row_pitch(&styles, "TableNormal", "Context") - (arial + 2.0)).abs() < 0.01);
+}
+
+/// `p1-cell-mark-contextual` and `p5-corpus-code-cell` (Word for Mac
+/// 16.115): rows of small text under 11 pt marks are as tall as the text,
+/// and a lone contextual paragraph in a cell keeps both its spacings.
+#[test]
+fn a_cell_paragraph_s_mark_takes_no_room_and_a_lone_one_keeps_its_spacing() {
+    let arial = 2355.0 / 2048.0 * 8.0;
+    for (ppr, spacing) in [
+        ("", 0.0),
+        ("<w:contextualSpacing/>", 0.0),
+        (
+            "<w:spacing w:before=\"40\" w:after=\"40\"/><w:contextualSpacing/>",
+            4.0,
+        ),
+    ] {
+        let small = format!(
+            "<w:p><w:pPr>{ppr}</w:pPr><w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:t>code</w:t></w:r></w:p>"
+        );
+        let cell =
+            format!("<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>{small}</w:tc>");
+        let row = format!("<w:tr>{cell}</w:tr>");
+        let body = format!(
+            "<w:tbl><w:tblPr><w:tblW w:w=\"4000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid>{row}{row}</w:tbl>"
+        );
+        let placed = estimate(&body, "").placed;
+        let pitch = placed[2].y - placed[0].y;
+        assert!((pitch - arial - spacing).abs() < 0.01, "{ppr}: {pitch}");
+    }
+}
+
+/// `q1-cell-contextual-columns` (Word for Mac 16.115) and the corpus's row
+/// of inline code beside text: a cell drops its space after before its
+/// style to its right, whatever that paragraph's contextual spacing, and a
+/// row's last cell keeps its own, so the neighbour holds the code row.
+#[test]
+fn a_cell_drops_its_contextual_space_after_only_before_its_style_to_its_right() {
+    let arial = 2355.0 / 2048.0 * 11.0;
+    let pitch_of = |styles: [&str; 2], lines: [usize; 2], right: &str| {
+        let cell = |style: &str, lines: usize, ppr: &str| {
+            let text = vec!["<w:t>x</w:t>"; lines].join("<w:br/>");
+            format!(
+                "<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"{style}\"/>{ppr}</w:pPr><w:r>{text}</w:r></w:p></w:tc>"
+            )
+        };
+        let row = format!(
+            "<w:tr>{}{}</w:tr>",
+            cell(styles[0], lines[0], ""),
+            cell(styles[1], lines[1], right)
+        );
+        let body = format!(
+            "<w:tbl><w:tblPr><w:tblW w:w=\"8000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/><w:gridCol w:w=\"4000\"/></w:tblGrid>{row}{row}</w:tbl>"
+        );
+        let placed = estimate(&body, SPACING_STYLES).placed;
+        placed[3].y - placed[0].y
+    };
+    let pitch = |styles, right_lines| pitch_of(styles, [1, right_lines], "");
+    // The right cell's contextual spacing off: the left still drops its
+    // after, and the right keeps both.
+    let off = "<w:contextualSpacing w:val=\"0\"/>";
+    assert!((pitch_of(["Context"; 2], [3, 1], off) - 3.0 * arial - 2.0).abs() < 0.01);
+    assert!((pitch_of(["Context"; 2], [1, 1], off) - arial - 4.0).abs() < 0.01);
+    // Same style: the right cell drops the before and keeps the after.
+    assert!((pitch(["Context"; 2], 1) - arial - 2.0).abs() < 0.01);
+    assert!((pitch(["Context"; 2], 3) - 3.0 * arial - 2.0).abs() < 0.01);
+    // Another style to the right: neither drops.
+    assert!((pitch(["Context", "Spaced"], 1) - arial - 4.0).abs() < 0.01);
+}
+
+/// The lines of `word` in bold, in a cell `twips` wide with `margin` twips
+/// left and right, between 0.5-point side borders when `bordered`.
+fn broken_in_a_cell(
+    word: &str,
+    font: &str,
+    half_points: u32,
+    cell: (u32, u32, bool),
+) -> Vec<String> {
+    let (twips, margin, bordered) = cell;
+    let borders = if bordered {
+        "<w:tblBorders><w:left w:val=\"single\" w:sz=\"4\"/><w:right w:val=\"single\" w:sz=\"4\"/></w:tblBorders>"
+    } else {
+        ""
+    };
+    let run = format!(
+        "<w:r><w:rPr><w:rFonts w:ascii=\"{font}\" w:hAnsi=\"{font}\"/><w:b/><w:sz w:val=\"{half_points}\"/></w:rPr><w:t>{word}</w:t></w:r>"
+    );
+    let body = format!(
+        "<w:tbl><w:tblPr>{borders}<w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"{margin}\" w:type=\"dxa\"/><w:right w:w=\"{margin}\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"{twips}\"/></w:tblGrid><w:tr><w:tc><w:p>{run}</w:p></w:tc></w:tr></w:tbl>"
+    );
+    let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+    text_lines(&records_of(&doc))
+        .map(|line| line.text.clone())
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
+#[test]
+fn a_word_wider_than_its_cell_breaks_where_words_does() {
+    // Word for Mac 16.115's lines in the corpus's `nested-json` tables.
+    // "nlan" is 0.003 points wider than paragraph-style's cell, "To" 0.008
+    // wider than reference's.
+    let broken = |word, font, size, cell| broken_in_a_cell(word, font, size, cell).join("|");
+    assert_eq!(
+        broken("Mainland", "Garamond", 23, (640, 108, false)),
+        "Mai|nla|nd"
+    );
+    assert_eq!(broken("Total", "Georgia", 21, (493, 108, false)), "T|ot|al");
+    // builtin-table-style-only: "Mainla", 31.78 points, does not fit a
+    // 32-point cell with no margins between borders.
+    assert_eq!(
+        broken("Mainland", "Calibri", 22, (640, 0, true)),
+        "Mainl|and"
+    );
+    assert_eq!(
+        broken("Mainland", "Calibri", 22, (640, 0, false)),
+        "Mainla|nd"
+    );
 }
 
 #[test]
@@ -479,13 +600,14 @@ fn entry_numbers(doc: &Document) -> Vec<String> {
     xml.split("<w:hyperlink ")
         .skip(1)
         .map(|chunk| {
-            let mut chunk = &chunk[..chunk.find("</w:hyperlink>").unwrap()];
+            let entry = &chunk[..chunk.find("</w:hyperlink>").unwrap()];
+            let mut chunk = &entry[entry.find("<w:tab/>").unwrap()..];
             let mut text = String::new();
             while let Some(open) = chunk.find("<w:t>") {
                 chunk = &chunk[open + 5..];
                 text.push_str(&chunk[..chunk.find('<').unwrap()]);
             }
-            text.trim_start_matches(char::is_alphabetic).to_string()
+            text
         })
         .collect()
 }
@@ -554,7 +676,7 @@ fn refresh_leaves_page_numbers_it_cannot_read_whole() {
 }
 
 #[test]
-fn refresh_leaves_roman_and_restarted_page_numbers() {
+fn refresh_writes_roman_and_restarted_page_numbers() {
     let toc = word_toc(&[
         word_entry("_Toc1", "One", "7", "\\h"),
         word_entry("_Toc2", "Two", "9", "\\h"),
@@ -565,8 +687,9 @@ fn refresh_leaves_roman_and_restarted_page_numbers() {
         heading("_Toc2", "Two", "")
     );
     let mut doc = open(&package_with(&roman, "", None));
+    assert_eq!(refresh(&mut doc), 2);
+    assert_eq!(entry_numbers(&doc), ["ii", "iii"]);
     assert_eq!(refresh(&mut doc), 0);
-    assert_eq!(entry_numbers(&doc), ["7", "9"]);
 
     let restarted = format!(
         "{toc}{}{}<w:sectPr>{SECT_PR}<w:pgNumType w:start=\"1\"/></w:sectPr>",
@@ -574,8 +697,8 @@ fn refresh_leaves_roman_and_restarted_page_numbers() {
         heading("_Toc2", "Two", "")
     );
     let mut doc = open(&package_with(&restarted, "", None));
-    assert_eq!(refresh(&mut doc), 1);
-    assert_eq!(entry_numbers(&doc), ["2", "9"]);
+    assert_eq!(refresh(&mut doc), 2);
+    assert_eq!(entry_numbers(&doc), ["2", "1"]);
 
     let break_in_sdt = format!(
         "{toc}{}<w:sdt><w:sdtContent><w:p><w:pPr><w:sectPr>{SECT_PR}</w:sectPr></w:pPr></w:p></w:sdtContent></w:sdt>{}<w:sectPr>{SECT_PR}<w:pgNumType w:start=\"1\"/></w:sectPr>",
@@ -583,8 +706,36 @@ fn refresh_leaves_roman_and_restarted_page_numbers() {
         heading("_Toc2", "Two", "")
     );
     let mut doc = open(&package_with(&break_in_sdt, "", None));
+    assert_eq!(refresh(&mut doc), 2);
+    assert_eq!(entry_numbers(&doc), ["2", "1"]);
+
+    let decimal_zero = roman.replace("lowerRoman", "decimalZero");
+    let mut doc = open(&package_with(&decimal_zero, "", None));
+    assert_eq!(refresh(&mut doc), 2);
+    assert_eq!(entry_numbers(&doc), ["02", "03"]);
+
+    let words = roman.replace("lowerRoman", "cardinalText");
+    let mut doc = open(&package_with(&words, "", None));
+    assert_eq!(refresh(&mut doc), 0);
+    assert_eq!(entry_numbers(&doc), ["7", "9"]);
+}
+
+#[test]
+fn refresh_leaves_entries_that_do_not_show_a_page_number() {
+    let toc = word_toc(&[
+        word_entry("_Toc1", "One", "above", "\\h"),
+        word_entry("_Toc2", "Two", "Ab", "\\h"),
+        word_entry("_Toc3", "Three", "cc", "\\h"),
+    ]);
+    let body = format!(
+        "{toc}{}{}{}<w:sectPr>{SECT_PR}</w:sectPr>",
+        heading("_Toc1", "One", ""),
+        heading("_Toc2", "Two", ""),
+        heading("_Toc3", "Three", "")
+    );
+    let mut doc = open(&package_with(&body, "", None));
     assert_eq!(refresh(&mut doc), 1);
-    assert_eq!(entry_numbers(&doc), ["2", "9"]);
+    assert_eq!(entry_numbers(&doc), ["above", "Ab", "4"]);
 }
 
 #[test]
@@ -705,9 +856,14 @@ fn tables_nested_past_32_levels_keep_their_paragraphs() {
             "<w:tbl><w:tr><w:tc><w:p><w:bookmarkStart w:id=\"{level}\" w:name=\"level{level}\"/><w:r><w:t>{level}</w:t></w:r></w:p>{body}<w:p/></w:tc></w:tr></w:tbl>"
         );
     }
+    // 51 lines of 12.65 points fill the first page; the row splits there.
     let estimate = estimate(&format!("{body}{}", para("after", "")), "");
-    for level in [32, 33, 60] {
-        assert_eq!(estimate.bookmark_page(&format!("level{level}")), Some(1));
+    for (level, page) in [(32, 1), (33, 1), (51, 1), (52, 2), (60, 2)] {
+        assert_eq!(
+            estimate.bookmark_page(&format!("level{level}")),
+            Some(page),
+            "{level}"
+        );
     }
 }
 
@@ -770,7 +926,10 @@ fn out_of_range_numbers_are_clamped_to_word_s_bounds() {
 fn a_page_past_22_inches_keeps_its_size() {
     // A 30-inch page is laid out as Word's largest, 22 inches: 80 lines
     // fit on one page, as on a 30-inch one.
-    let body: String = (0..80).map(|i| para(&format!("line {i}"), "")).collect();
+    let single = r#"<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    let body: String = (0..80)
+        .map(|i| para(&format!("line {i}"), single))
+        .collect();
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"43200\" w:h=\"43200\"/></w:sectPr></w:body></w:document>"
     );
@@ -817,8 +976,9 @@ fn a_header_shared_by_many_sections_is_measured_once() {
     let doc = Document::open_bytes(&bytes, &Limits::default()).unwrap();
     let txn = Txn::new(&doc);
     let main = doc.package().main_part_name().to_string();
-    // Measuring the header once per section would take 3,000 times this.
-    docrs::layout::set_test_layout_work(Some(100_000));
+    // Each page draws the header's lines that fit, about 26; laying it out
+    // once per section would take 3,000 times its 21,000.
+    docrs::layout::set_test_layout_work(Some(200_000));
     let estimate = layout(&txn, &main, Vec::new());
     docrs::layout::set_test_layout_work(None);
     assert_eq!(estimate.unwrap().pages, 3001);
@@ -854,10 +1014,16 @@ fn header_table_lines(header: usize, rows: usize) -> (u32, Vec<docrs::layout::Li
     let main = doc.package().main_part_name().to_string();
     let pages = layout(&txn, &main, Vec::new()).unwrap().pages;
     let mut lines = Vec::new();
-    docrs::layout::line_records(&txn, &main, Vec::new(), |line| {
-        lines.push(line);
-        Ok(())
-    })
+    docrs::layout::line_records(
+        &txn,
+        &main,
+        Vec::new(),
+        |_, _| Ok(()),
+        |line| {
+            lines.push(line);
+            Ok(())
+        },
+    )
     .unwrap();
     (pages, lines)
 }
@@ -903,10 +1069,2321 @@ fn a_body_row_taller_than_the_page_keeps_all_its_lines() {
     let txn = Txn::new(&doc);
     let main = doc.package().main_part_name().to_string();
     let mut drawn = 0;
-    docrs::layout::line_records(&txn, &main, Vec::new(), |line| {
-        drawn += usize::from(line.text.starts_with("Line"));
-        Ok(())
-    })
+    docrs::layout::line_records(
+        &txn,
+        &main,
+        Vec::new(),
+        |_, _| Ok(()),
+        |line| {
+            drawn += usize::from(line.text.starts_with("Line"));
+            Ok(())
+        },
+    )
     .unwrap();
     assert_eq!(drawn, 150);
+}
+
+fn records_of(doc: &Document) -> Vec<Record> {
+    let txn = Txn::new(doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut records = Vec::new();
+    docrs::layout::records_with(
+        &txn,
+        &main,
+        &docrs::layout::FontSet::default(),
+        |_, _| Ok(()),
+        |record| {
+            records.push(record);
+            Ok(())
+        },
+    )
+    .unwrap();
+    records
+}
+
+/// Each line and row part of `tests/fixtures/layout/geometry/<name>`.
+fn geometry(name: &str) -> Vec<Record> {
+    let path = repo_root()
+        .join("tests/fixtures/layout/geometry")
+        .join(name);
+    records_of(&Document::open_path(path, &Limits::default()).unwrap())
+}
+
+fn text_lines(records: &[Record]) -> impl Iterator<Item = &LineRecord> {
+    records.iter().filter_map(|record| match record {
+        Record::Line(line) => Some(line),
+        _ => None,
+    })
+}
+
+fn row_parts(records: &[Record]) -> impl Iterator<Item = &RowRecord> {
+    records.iter().filter_map(|record| match record {
+        Record::Row(row) => Some(row),
+        _ => None,
+    })
+}
+
+fn page_of(records: &[Record], text: &str) -> u32 {
+    text_lines(records)
+        .find(|line| line.text == text)
+        .unwrap_or_else(|| panic!("{text}"))
+        .page
+}
+
+/// Each part's cells start where the part before ended.
+fn assert_continued(parts: &[&RowRecord]) {
+    for pair in parts.windows(2) {
+        for (before, after) in pair[0].cells.iter().zip(&pair[1].cells) {
+            assert_eq!(before.to, after.from, "{parts:?}");
+        }
+    }
+}
+
+#[test]
+fn a_row_over_three_pages_splits_on_each_its_cells_apart() {
+    let records = geometry("row-three-pages.docx");
+    let parts: Vec<&RowRecord> = row_parts(&records).filter(|row| row.row == 1).collect();
+    let flags: Vec<_> = parts.iter().map(|p| (p.page, p.first, p.last)).collect();
+    assert_eq!(
+        flags,
+        [(1, true, false), (2, false, false), (3, false, true)]
+    );
+    assert_continued(&parts);
+    assert!(text_lines(&records).all(|line| line.baseline <= 720.0));
+    // 80 lines beside 40: the short cell ends on page 2, empty on page 3.
+    for (text, page) in [
+        ("Line 30", 1),
+        ("Line 31", 2),
+        ("Line 62", 2),
+        ("Line 63", 3),
+        ("Note 30", 1),
+        ("Note 31", 2),
+        ("Note 40", 2),
+        ("End of table.", 3),
+    ] {
+        assert_eq!(page_of(&records, text), page, "{text}");
+    }
+    let note = &parts[2].cells[1];
+    assert_eq!(note.from, note.to);
+}
+
+#[test]
+fn two_header_rows_repeat_on_every_page_of_a_200_row_table() {
+    let records = geometry("header-rows.docx");
+    for page in 1..=7 {
+        let heads: Vec<_> = row_parts(&records)
+            .filter(|row| row.page == page && row.row < 2)
+            .map(|row| (row.row, row.repeat))
+            .collect();
+        let repeat = page > 1;
+        assert_eq!(heads, [(0, repeat), (1, repeat)], "page {page}");
+        let names = text_lines(&records).filter(|line| line.page == page && line.text == "Name");
+        assert_eq!(names.count(), 1, "page {page}");
+    }
+    let body: Vec<_> = row_parts(&records).filter(|row| row.row >= 2).collect();
+    assert_eq!(body.len(), 200);
+    assert!(body.iter().all(|row| row.first && row.last && !row.repeat));
+    // Word for Mac 16.115: Row 28 ends 0.4 points above the bottom margin
+    // and Row 29's space after does not fit, so Row 29 moves whole.
+    for (row, page) in [(28, 1), (29, 2), (57, 2), (58, 3), (145, 6), (200, 7)] {
+        assert_eq!(page_of(&records, &format!("Row {row}")), page, "Row {row}");
+    }
+    // Repeated headers are drawn, not placed: each paragraph is placed once.
+    let doc = Document::open_path(
+        repo_root().join("tests/fixtures/layout/geometry/header-rows.docx"),
+        &Limits::default(),
+    )
+    .unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let estimate = layout(&txn, &main, Vec::new()).unwrap();
+    assert_eq!(estimate.pages, 7);
+    let tree = txn.tree(&main).unwrap();
+    let names = estimate
+        .placed
+        .iter()
+        .filter(|p| !p.row_end && p.node.is_some_and(|n| tree.text_content(n) == "Name"));
+    assert_eq!(names.count(), 1);
+}
+
+#[test]
+fn cant_split_rows_move_whole_and_one_taller_than_the_page_is_cut() {
+    let records = geometry("cant-split.docx");
+    let parts = |row: usize| -> Vec<(u32, bool, bool)> {
+        row_parts(&records)
+            .filter(|part| part.row == row)
+            .map(|part| (part.page, part.first, part.last))
+            .collect()
+    };
+    assert_eq!(parts(0), [(1, true, false), (2, false, true)]);
+    assert_eq!(parts(2), [(3, true, true)]);
+    assert_eq!(parts(3), [(4, true, true)]);
+    assert_eq!(
+        (page_of(&records, "Split 6"), page_of(&records, "Split 7")),
+        (1, 2)
+    );
+    assert_eq!(
+        (page_of(&records, "Kept 1"), page_of(&records, "Kept 8")),
+        (3, 3)
+    );
+    let tall: Vec<_> = text_lines(&records)
+        .filter(|line| line.text.starts_with("Tall "))
+        .collect();
+    // Word for Mac 16.115 draws 37 of the 60 lines: line 37's top is
+    // 789.69, above the paper's edge, and its baseline below it.
+    assert!(tall.iter().all(|line| line.page == 4 && line.y < 792.0));
+    assert_eq!(tall.len(), 37);
+    let cut = row_parts(&records).find(|part| part.row == 3).unwrap();
+    assert!(cut.y + cut.height <= 792.0 + 0.01);
+    assert_eq!(page_of(&records, "After the tall row"), 5);
+}
+
+#[test]
+fn a_nested_table_splits_with_the_cell_holding_it() {
+    let records = geometry("nested-split.docx");
+    // The nested table is 4,400 twips wide.
+    let nested: Vec<&RowRecord> = row_parts(&records)
+        .filter(|row| (row.width - 220.0).abs() < 0.01)
+        .collect();
+    let flags: Vec<_> = nested.iter().map(|p| (p.page, p.first, p.last)).collect();
+    assert_eq!(flags, [(1, true, false), (2, false, true)]);
+    assert_continued(&nested);
+    let outer: Vec<&RowRecord> = row_parts(&records)
+        .filter(|row| (row.width - 468.0).abs() < 0.01)
+        .collect();
+    assert_eq!(outer.len(), 2);
+    assert_continued(&outer);
+    for (text, page) in [
+        ("Inner 1", 1),
+        ("Inner 7", 1),
+        ("Inner 8", 2),
+        ("Side 4", 1),
+        ("After the nested table", 2),
+    ] {
+        assert_eq!(page_of(&records, text), page, "{text}");
+    }
+    // The nested row's second part starts below the outer cell's top border,
+    // and its text below its own (Word for Mac 16.115: baseline 83.28).
+    assert_eq!((nested[1].y, outer[1].y), (72.5, 72.0));
+    let line = text_lines(&records).find(|l| l.text == "Inner 8").unwrap();
+    assert_eq!(line.y, 73.0);
+    // No style sets cell margins: the text starts clear of half its
+    // 0.5-point border, itself half a border past the line we draw (Word for
+    // Mac 16.115, on its 0.24-point grid: 73.2, 183.36 and 306.48).
+    let x = |text: &str| text_lines(&records).find(|l| l.text == text).unwrap().x;
+    assert_eq!(
+        (x("Inner 8"), x("Side 1"), x("Outer cell")),
+        (72.75, 182.75, 306.25)
+    );
+}
+
+#[test]
+fn a_nested_row_whose_line_moves_has_no_part_on_the_page_before() {
+    // 80 bordered one-line rows nested in one cell: each row's 0.5-point
+    // top border sits above its line, so a cut before a row's line falls
+    // just below the row's top.
+    let borders: String = ["top", "bottom", "insideH"]
+        .iter()
+        .map(|side| format!("<w:{side} w:val=\"single\" w:sz=\"4\"/>"))
+        .collect();
+    let rows: String = (1..=80)
+        .map(|i| {
+            format!(
+                "<w:tr><w:tc>{}</w:tc></w:tr>",
+                para(&format!("Nested {i}"), "")
+            )
+        })
+        .collect();
+    let body = format!(
+        "<w:tbl><w:tblGrid><w:gridCol w:w=\"9360\"/></w:tblGrid><w:tr><w:tc><w:tbl><w:tblPr><w:tblBorders>{borders}</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"4400\"/></w:tblGrid>{rows}</w:tbl>{}</w:tc></w:tr></w:tbl>{}",
+        para("", ""),
+        para("", "")
+    );
+    let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    let nested: Vec<&RowRecord> = row_parts(&records)
+        .filter(|row| (row.width - 220.0).abs() < 0.01)
+        .collect();
+    assert_eq!(nested.len(), 80);
+    for part in nested {
+        let line = page_of(&records, &format!("Nested {}", part.row + 1));
+        assert_eq!(
+            (part.page, part.first, part.last),
+            (line, true, true),
+            "{part:?}"
+        );
+        assert!(
+            part.y >= 72.0 && part.y + part.height <= 720.0 + 0.01,
+            "{part:?}"
+        );
+    }
+}
+
+/// Where a one-cell table's row and text start, with `styles` and the
+/// table's own style `own`, in compatibility mode `mode` (no settings part
+/// when `None`).
+fn table_x(styles: &str, own: &str, mode: Option<u32>) -> (f64, f64) {
+    let tbl_pr = if own.is_empty() {
+        String::new()
+    } else {
+        format!("<w:tblPr><w:tblStyle w:val=\"{own}\"/></w:tblPr>")
+    };
+    let body = format!(
+        "<w:tbl>{tbl_pr}<w:tblGrid><w:gridCol w:w=\"4680\"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>{}<w:sectPr>{SECT_PR}</w:sectPr>",
+        para("Cell", ""),
+        para("", "")
+    );
+    let settings = mode.map(|mode| {
+        format!("<w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"{mode}\"/></w:compat>")
+    });
+    let doc = Document::open_bytes(
+        &package_with(&body, styles, settings.as_deref()),
+        &Limits::default(),
+    )
+    .unwrap();
+    let records = records_of(&doc);
+    let row = row_parts(&records).next().unwrap().x;
+    let text = text_lines(&records).find(|l| l.text == "Cell").unwrap().x;
+    (round(row), round(text))
+}
+
+fn round(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
+
+#[test]
+fn cell_side_margins_and_the_table_edge_follow_word() {
+    // Word for Mac 16.115 (cell edge, text x): the text x includes the
+    // first glyph's side bearing, about 0.25 to 0.5 points.
+    let style = |id: &str, extra: &str| {
+        format!("<w:style w:type=\"table\" {extra} w:styleId=\"{id}\"><w:name w:val=\"{id}\"/>")
+    };
+    let margins = "<w:tblPr><w:tblCellMar><w:left w:w=\"108\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr></w:style>";
+    let bare_normal = format!("{}</w:style>", style("TableNormal", "w:default=\"1\""));
+    let normal = format!("{}{margins}", style("TableNormal", "w:default=\"1\""));
+    let plain = format!("{}<w:tblPr/></w:style>", style("Plain", ""));
+    let plain_based = format!(
+        "{}<w:basedOn w:val=\"TableNormal\"/><w:tblPr/></w:style>",
+        style("PlainBased", "")
+    );
+    let styles = format!("{normal}{plain}{plain_based}");
+    // No default table style: no margins (72.0, 72.48).
+    assert_eq!(table_x("", "", None), (72.0, 72.0));
+    // A default table style without margins: Word's 5.4, and before Word
+    // 2013 the table moves left by them (67.0, 72.0).
+    assert_eq!(table_x(&bare_normal, "", None), (66.6, 72.0));
+    // A style of the table's own not based on Table Normal: none (72.0, 72.24).
+    assert_eq!(table_x(&styles, "Plain", None), (72.0, 72.0));
+    // One based on it inherits its 5.4 (67.0, 72.0).
+    assert_eq!(table_x(&styles, "PlainBased", None), (66.6, 72.0));
+    // Word's 5.4 reaches it where Table Normal sets none (67.0, 72.0).
+    let styles = format!("{bare_normal}{plain_based}");
+    assert_eq!(table_x(&styles, "PlainBased", None), (66.6, 72.0));
+    // Table Normal's 108 twips: no settings and mode 14 move the table
+    // left (67.0, 72.0); mode 15 keeps its edge at the margin (72.0, 77.76).
+    assert_eq!(table_x(&normal, "", None), (66.6, 72.0));
+    assert_eq!(table_x(&normal, "", Some(14)), (66.6, 72.0));
+    assert_eq!(table_x(&normal, "", Some(15)), (72.0, 77.4));
+    // A nested table is not moved again: its text is 5.4 points inside the
+    // outer cell's content (Word: 95.28 where that content starts at 90.0).
+    let nested = format!(
+        "<w:tbl><w:tblGrid><w:gridCol w:w=\"9360\"/></w:tblGrid><w:tr><w:tc><w:tbl><w:tblGrid><w:gridCol w:w=\"4680\"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>{}</w:tc></w:tr></w:tbl>{}<w:sectPr>{SECT_PR}</w:sectPr>",
+        para("Inner", ""),
+        para("", ""),
+        para("", "")
+    );
+    let doc =
+        Document::open_bytes(&package_with(&nested, &normal, None), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    let inner = text_lines(&records).find(|l| l.text == "Inner").unwrap().x;
+    assert_eq!(round(inner), 77.4);
+}
+
+#[test]
+fn a_nested_table_of_automatic_width_shrinks_to_its_cells_content() {
+    // Two 72 point columns in a 144 point cell with 5.4 point margins. Word
+    // for Mac 16.115 draws their text at 95.28 and 162.0.
+    let path = repo_root()
+        .join("tests/fixtures/upstream/generated/feature-isolated/table-merged-nested.docx");
+    let doc = Document::open_bytes(&std::fs::read(path).unwrap(), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    for (text, x) in [("N00", 95.4), ("N01", 162.0), ("N10", 95.4), ("N11", 162.0)] {
+        let line = text_lines(&records).find(|l| l.text == text).unwrap();
+        assert_eq!(round(line.x), x, "{text}");
+    }
+}
+
+#[test]
+fn a_merge_and_a_nested_table_s_closing_paragraph_add_no_height() {
+    let path = repo_root()
+        .join("tests/fixtures/upstream/generated/feature-isolated/table-merged-nested.docx");
+    let doc = Document::open_bytes(&std::fs::read(path).unwrap(), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    // Word for Mac 16.115's line tops, 0.07 below ours on the first line.
+    for (text, y) in [
+        ("R1C2", 146.47),
+        ("R2C0", 171.43),
+        ("R2C2", 171.43),
+        ("N00", 196.15),
+        ("N10", 221.11),
+        ("Paragraph after the tables.", 245.83),
+    ] {
+        let line = text_lines(&records).find(|l| l.text == text).unwrap();
+        assert!((line.y - y + 0.07).abs() < 0.1, "{text}: {}", line.y);
+    }
+}
+
+/// `filler` lines, then a table whose first column merges `merged` down
+/// `rows + 1` rows beside one-line cells with `ppr`, and a row after it.
+fn merge_at_page_bottom(filler: usize, merged: &str, rows: usize, ppr: &str) -> Vec<Record> {
+    aligned_merge(filler, "top", merged, rows, ppr)
+}
+
+/// [`merge_at_page_bottom`], the merged cell's content aligned `valign`.
+fn aligned_merge(filler: usize, valign: &str, merged: &str, rows: usize, ppr: &str) -> Vec<Record> {
+    let cell = |merge: &str, content: String| {
+        format!(
+            "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/>{merge}</w:tcPr>{content}</w:tc>"
+        )
+    };
+    let row = |first: String, second: String| format!("<w:tr>{first}{second}</w:tr>");
+    let mut table = row(
+        cell(
+            &format!("<w:vMerge w:val=\"restart\"/><w:vAlign w:val=\"{valign}\"/>"),
+            merged.to_string(),
+        ),
+        cell("", para("A", ppr)),
+    );
+    for i in 0..rows {
+        table += &row(
+            cell("<w:vMerge/>", para("", "")),
+            cell("", para(&format!("B{i}"), ppr)),
+        );
+    }
+    table += &row(cell("", para("Left", "")), cell("", para("Right", "")));
+    let filler: String = (0..filler).map(|i| para(&format!("F{i}"), "")).collect();
+    let body = format!(
+        "{filler}<w:tbl><w:tblPr><w:tblBorders><w:insideH w:val=\"single\" w:sz=\"4\"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>{table}</w:tbl>{}",
+        para("End", "")
+    );
+    let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+    records_of(&doc)
+}
+
+/// Nothing is below the page body (to 720 points), no line is drawn over
+/// another, and no row part is shorter than a line.
+fn assert_pages_hold(records: &[Record], filler: usize) {
+    let lines: Vec<&LineRecord> = text_lines(records).filter(|l| !l.text.is_empty()).collect();
+    for (index, a) in lines.iter().enumerate() {
+        assert!(a.y + a.height < 720.05, "{filler}: {} at {}", a.text, a.y);
+        for b in &lines[index + 1..] {
+            let apart = a.page != b.page
+                || (a.x - b.x).abs() > 1.0
+                || a.y + a.height < b.y + 0.05
+                || b.y + b.height < a.y + 0.05;
+            assert!(apart, "{filler}: {} over {}", a.text, b.text);
+        }
+    }
+    for row in row_parts(records) {
+        assert!(
+            row.y + row.height < 720.05 && row.height > 5.0,
+            "{filler}: row {} on page {}, {} high at {}",
+            row.row,
+            row.page,
+            row.height,
+            row.y
+        );
+    }
+}
+
+fn merged_lines(count: usize) -> String {
+    (1..=count).map(|i| para(&format!("M{i}"), "")).collect()
+}
+
+#[test]
+fn a_merge_s_last_row_split_over_a_page_holds_its_last_line() {
+    for filler in 36..57 {
+        let records = merge_at_page_bottom(filler, &merged_lines(12), 1, "");
+        assert_pages_hold(&records, filler);
+    }
+}
+
+#[test]
+fn a_merged_line_hanging_over_a_row_at_the_page_bottom_keeps_its_height() {
+    let spaced = "<w:spacing w:after=\"100\"/>";
+    for filler in 36..57 {
+        let records = merge_at_page_bottom(filler, &merged_lines(12), 8, spaced);
+        assert_pages_hold(&records, filler);
+    }
+}
+
+fn line_at<'r>(records: &'r [Record], text: &str) -> &'r LineRecord {
+    text_lines(records).find(|l| l.text == text).unwrap()
+}
+
+#[test]
+fn a_merged_cell_aligns_its_content_in_the_whole_merged_box() {
+    let [top, centre, bottom] =
+        ["top", "center", "bottom"].map(|valign| aligned_merge(0, valign, &merged_lines(2), 4, ""));
+    let last = row_parts(&top).find(|r| r.row == 4).unwrap();
+    let ends = line_at(&top, "M2");
+    let room = last.y + last.height - (ends.y + ends.height);
+    assert!(room > 30.0, "{room}");
+    for (records, share) in [(&centre, 0.5), (&bottom, 1.0)] {
+        for text in ["M1", "M2"] {
+            let down = line_at(records, text).y - line_at(&top, text).y;
+            assert!((down - share * room).abs() < 0.01, "{text}: {down}");
+        }
+        // The rows keep their places.
+        assert!(
+            row_parts(records)
+                .map(|r| (r.y, r.height))
+                .eq(row_parts(&top).map(|r| (r.y, r.height)))
+        );
+    }
+}
+
+#[test]
+fn an_aligned_merge_taller_than_its_rows_starts_at_their_top() {
+    for valign in ["center", "bottom"] {
+        let records = aligned_merge(0, valign, &merged_lines(12), 4, "");
+        assert_eq!(line_at(&records, "M1").y, line_at(&records, "A").y);
+    }
+}
+
+/// Where every row part and line breaks.
+fn breaks(records: &[Record]) -> (Vec<String>, Vec<(String, u32)>) {
+    let rows = row_parts(records)
+        .map(|r| {
+            format!(
+                "{} {} {} {} {} {}",
+                r.row, r.page, r.y, r.height, r.first, r.last
+            )
+        })
+        .collect();
+    let mut lines: Vec<(String, u32)> = text_lines(records)
+        .map(|l| (l.text.clone(), l.page))
+        .collect();
+    lines.sort();
+    (rows, lines)
+}
+
+#[test]
+fn an_aligned_merge_across_a_page_is_aligned_in_its_first_page_s_part() {
+    let spaced = "<w:spacing w:after=\"100\"/>";
+    let (mut aligned, mut at_top) = (0, 0);
+    // A merge of 9 rows beside one-line or spaced cells, its rows met by
+    // the page break at every place.
+    for (lines, ppr) in [(1, ""), (3, ""), (3, spaced), (12, spaced)] {
+        for filler in 36..57 {
+            let make = |valign: &str| aligned_merge(filler, valign, &merged_lines(lines), 8, ppr);
+            let top = make("top");
+            let first = row_parts(&top).find(|r| r.row == 0).unwrap().page;
+            let crosses = row_parts(&top).any(|r| r.row < 9 && r.page != first);
+            // The last part of the merge on its first page, and the content.
+            let part = row_parts(&top)
+                .filter(|r| r.row < 9 && r.page == first)
+                .last()
+                .unwrap();
+            let content: Vec<&LineRecord> = text_lines(&top)
+                .filter(|l| l.text.starts_with('M'))
+                .collect();
+            let end = content.iter().map(|l| l.y + l.height).fold(0.0, f64::max);
+            let fits = part.last && content.iter().all(|l| l.page == first);
+            let room = (part.y + part.height - end).max(0.0);
+            for (valign, share) in [("center", 0.5), ("bottom", 1.0)] {
+                let records = make(valign);
+                assert_pages_hold(&records, filler);
+                assert_eq!(breaks(&records), breaks(&top), "{valign} {filler} {lines}");
+                if !crosses {
+                    continue;
+                }
+                for line in &content {
+                    let down = line_at(&records, &line.text).y - line.y;
+                    let expected = if fits { share * room } else { 0.0 };
+                    assert!(
+                        (down - expected).abs() < 0.01,
+                        "{valign} {filler} {lines} {}: {down}, not {expected}",
+                        line.text
+                    );
+                }
+                if fits && room > 1.0 {
+                    aligned += 1;
+                } else if !fits {
+                    at_top += 1;
+                }
+            }
+        }
+    }
+    assert!(aligned > 20 && at_top > 20, "{aligned} {at_top}");
+}
+
+#[test]
+fn a_merge_from_a_header_row_into_the_body_keeps_its_content_in_repeats() {
+    let make = |valign: &str| {
+        let restart = format!("<w:vMerge w:val=\"restart\"/><w:vAlign w:val=\"{valign}\"/>");
+        let cell = |pr: &str, text: &str| {
+            format!(
+                "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/>{pr}</w:tcPr>{}</w:tc>",
+                para(text, "")
+            )
+        };
+        let header = "<w:trPr><w:tblHeader/></w:trPr>";
+        // `H` stays in the header rows; `HM` goes on into the body.
+        let mut rows = format!(
+            "<w:tr>{header}{}{}{}</w:tr><w:tr>{header}{}{}{}</w:tr>",
+            cell(&restart, "H"),
+            cell("", "Head"),
+            cell("", "Head"),
+            cell("<w:vMerge/>", ""),
+            cell(&restart, "HM"),
+            cell("", "Head"),
+        );
+        for i in 0..80 {
+            let merged = if i < 3 { "<w:vMerge/>" } else { "" };
+            rows += &format!(
+                "<w:tr>{}{}{}</w:tr>",
+                cell("", "a"),
+                cell(merged, ""),
+                cell("", &format!("B{i}"))
+            );
+        }
+        let body = format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>{rows}</w:tbl>{}",
+            para("End", "")
+        );
+        let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+        records_of(&doc)
+    };
+    let top = make("top");
+    let places = |records: &[Record], text: &str| -> Vec<(u32, f64)> {
+        text_lines(records)
+            .filter(|l| l.text == text)
+            .map(|l| (l.page, l.y))
+            .collect()
+    };
+    let pages = places(&top, "HM").len();
+    assert!(pages > 1, "{pages}");
+    for valign in ["center", "bottom"] {
+        let records = make(valign);
+        assert_eq!(breaks(&records), breaks(&top), "{valign}");
+        let (repeated, drawn) = (places(&records, "HM"), places(&top, "HM"));
+        assert!(repeated[0].1 > drawn[0].1 + 5.0, "{valign}: {repeated:?}");
+        assert_eq!(repeated[1..], drawn[1..], "{valign}");
+        // A merge within the header rows is aligned on every page.
+        let (within, at_top) = (places(&records, "H"), places(&top, "H"));
+        assert_eq!(within.len(), pages);
+        for (aligned, top) in within.iter().zip(&at_top) {
+            assert!(aligned.1 > top.1 + 2.0, "{valign}: {within:?}");
+        }
+    }
+}
+
+#[test]
+fn merges_aligned_in_nested_tables_are_measured_once_a_level() {
+    let merge = |content: String| {
+        format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:vMerge w:val=\"restart\"/><w:vAlign w:val=\"bottom\"/></w:tcPr>{}</w:tc><w:tc>{content}</w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc>{}</w:tc></w:tr></w:tbl><w:p/>",
+            para("Low", ""),
+            para("Second", "")
+        )
+    };
+    // Measured anew at every level above it, the innermost table would be
+    // laid out 2^24 times, past the layout budget.
+    let body = (0..24).fold(para("Deep", ""), |inner, _| merge(inner));
+    let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    let innermost = text_lines(&records)
+        .filter(|l| l.text == "Low")
+        .last()
+        .unwrap();
+    assert!(innermost.y > line_at(&records, "Deep").y, "{}", innermost.y);
+}
+
+#[test]
+fn a_nested_table_in_a_merge_s_first_cell_breaks_with_its_lines() {
+    let cell = |content: String| {
+        format!("<w:tc><w:tcPr><w:tcW w:w=\"1200\" w:type=\"dxa\"/></w:tcPr>{content}</w:tc>")
+    };
+    let nested: String = (0..2)
+        .map(|row| {
+            let tall: String = (0..3).map(|i| para(&format!("N{row}.{i}"), "")).collect();
+            let short = para(&format!("S{row}"), "");
+            format!("<w:tr>{}{}</w:tr>", cell(tall), cell(short))
+        })
+        .collect();
+    let merged = format!(
+        "{}<w:tbl><w:tblGrid><w:gridCol w:w=\"1200\"/><w:gridCol w:w=\"1200\"/></w:tblGrid>{nested}</w:tbl>{}",
+        para("M1", ""),
+        para("Mend", "")
+    );
+    for filler in 36..57 {
+        let records = merge_at_page_bottom(filler, &merged, 2, "");
+        assert_pages_hold(&records, filler);
+        // Each nested line is inside a part of a nested row on its page.
+        for line in text_lines(&records).filter(|l| l.text.starts_with(['N', 'S'])) {
+            let held = row_parts(&records).any(|row| {
+                row.width < 130.0
+                    && row.page == line.page
+                    && row.y < line.y + 0.05
+                    && line.y + line.height < row.y + row.height + 0.05
+            });
+            assert!(held, "{filler}: {} on page {}", line.text, line.page);
+        }
+    }
+}
+
+/// A one-row table: a cell of `tall` paragraphs with exactly 800-point
+/// lines beside a cell of `lines` one-line paragraphs.
+fn tall_lines_table(tall: usize, lines: usize) -> String {
+    let cell = |paras: String| {
+        format!("<w:tc><w:tcPr><w:tcW w:w=\"4680\" w:type=\"dxa\"/></w:tcPr>{paras}</w:tc>")
+    };
+    let exact = "<w:spacing w:line=\"16000\" w:lineRule=\"exact\"/>";
+    let tall: String = (1..=tall)
+        .map(|i| para(&format!("Tall {i}"), exact))
+        .collect();
+    let short: String = (1..=lines)
+        .map(|i| para(&format!("Short {i}"), ""))
+        .collect();
+    format!(
+        "<w:tbl><w:tblGrid><w:gridCol w:w=\"4680\"/><w:gridCol w:w=\"4680\"/></w:tblGrid><w:tr>{}{}</w:tr></w:tbl>{}",
+        cell(tall),
+        cell(short),
+        para("After", "")
+    )
+}
+
+#[test]
+fn a_line_taller_than_the_page_takes_a_page_of_its_own_in_a_row() {
+    // Each page places at least one line of the row, so the split ends.
+    let doc = Document::open_bytes(
+        &styled_package(&tall_lines_table(3, 60), ""),
+        &Limits::default(),
+    )
+    .unwrap();
+    let records = records_of(&doc);
+    for (text, page) in [
+        ("Tall 1", 1),
+        ("Short 51", 1),
+        ("Tall 2", 2),
+        ("Short 52", 2),
+        ("Short 60", 2),
+        ("Tall 3", 3),
+        ("After", 4),
+    ] {
+        assert_eq!(page_of(&records, text), page, "{text}");
+    }
+}
+
+#[test]
+fn the_work_budget_bounds_a_row_split_over_many_pages() {
+    // A row of 40 cells, each of 400 lines, under a header row of 40
+    // cells, splits over eight pages. It takes 81,348 units: each part
+    // looks at its own lines only, where looking at every line on each
+    // page would take over 128,000.
+    let cell = |paras: String| {
+        format!("<w:tc><w:tcPr><w:tcW w:w=\"234\" w:type=\"dxa\"/></w:tcPr>{paras}</w:tc>")
+    };
+    let header: String = (0..40).map(|_| cell(para("H", ""))).collect();
+    let body: String = (0..40)
+        .map(|_| cell((0..400).map(|_| para("x", "")).collect()))
+        .collect();
+    let table = format!(
+        "<w:tbl><w:tr><w:trPr><w:tblHeader/></w:trPr>{header}</w:tr><w:tr>{body}</w:tr></w:tbl>{}",
+        para("", "")
+    );
+    let doc = Document::open_bytes(&styled_package(&table, ""), &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    assert_eq!(layout(&txn, &main, Vec::new()).unwrap().pages, 9);
+    docrs::layout::set_test_layout_work(Some(80_000));
+    let error = layout(&txn, &main, Vec::new()).unwrap_err();
+    docrs::layout::set_test_layout_work(Some(90_000));
+    let within = layout(&txn, &main, Vec::new());
+    docrs::layout::set_test_layout_work(None);
+    assert_eq!(error.reason(), "max_layout_work");
+    assert_eq!(within.unwrap().pages, 9);
+}
+
+fn inter() -> docrs::layout::FontSet {
+    let path = repo_root().join("tests/fixtures/fonts/inter/Inter[opsz,wght].ttf");
+    let mut builder = docrs::layout::FontSet::builder();
+    builder.add(std::fs::read(path).unwrap()).unwrap();
+    builder.build()
+}
+
+/// `tests/fixtures/pdf/sources/toc.md` converted into the Inter reference.
+fn inter_contents(fonts: &docrs::layout::FontSet) -> Document {
+    use docrs::markdown::{InputFormat, MarkdownOptions, insert_source_with};
+    let root = repo_root();
+    let source = std::fs::read_to_string(root.join("tests/fixtures/pdf/sources/toc.md")).unwrap();
+    let reference = root.join("tests/fixtures/pdf/references/inter.docx");
+    let mut doc = Document::open_path(reference, &Limits::default()).unwrap();
+    let options = MarkdownOptions::default();
+    insert_source_with(&mut doc, &source, InputFormat::Markdown, &options, fonts).unwrap();
+    doc
+}
+
+#[test]
+fn the_inter_fixture_is_one_variable_face() {
+    let fonts = inter();
+    let [face] = fonts.faces() else {
+        panic!("{:?}", fonts.faces());
+    };
+    assert_eq!(
+        (face.family.as_str(), face.bold, face.italic),
+        ("Inter", false, false)
+    );
+    assert!(face.variable && face.embeddable);
+}
+
+#[test]
+fn layout_with_an_empty_font_set_is_layout() {
+    let doc = inter_contents(&docrs::layout::FontSet::default());
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let plain = layout(&txn, &main, Vec::new()).unwrap();
+    let with = docrs::layout::layout_with(&txn, &main, &docrs::layout::FontSet::default()).unwrap();
+    assert_eq!(format!("{:?}", plain.placed), format!("{:?}", with.placed));
+    assert_eq!(
+        (plain.pages, &plain.missing_fonts, &plain.embedded_fonts),
+        (with.pages, &with.missing_fonts, &with.embedded_fonts)
+    );
+    for heading in [
+        "introduction",
+        "background",
+        "method",
+        "results",
+        "discussion",
+    ] {
+        for part in ["", "_part_1", "_part_2"] {
+            let bookmark = format!("{heading}{part}");
+            assert_eq!(
+                plain.bookmark_page(&bookmark),
+                with.bookmark_page(&bookmark)
+            );
+            assert!(plain.bookmark_page(&bookmark).is_some(), "{bookmark}");
+        }
+    }
+    assert_eq!(plain.missing_fonts, ["Inter"]);
+    let measured = docrs::layout::layout_with(&txn, &main, &inter()).unwrap();
+    assert!(measured.missing_fonts.is_empty());
+}
+
+#[test]
+fn a_supplied_font_numbers_the_contents() {
+    let fonts = inter();
+    let mut estimated = inter_contents(&docrs::layout::FontSet::default());
+    let refreshed =
+        docrs::layout::refresh_toc_page_numbers_with(&mut estimated, true, &fonts).unwrap();
+    assert!(refreshed.changed > 0);
+    let mut measured = inter_contents(&fonts);
+    let refreshed =
+        docrs::layout::refresh_toc_page_numbers_with(&mut measured, true, &fonts).unwrap();
+    assert_eq!(refreshed.changed, 0);
+    assert!(refreshed.layout.missing_fonts.is_empty());
+}
+
+fn line_widths(body: &str, styles: &str) -> Vec<f64> {
+    let doc = Document::open_bytes(&styled_package(body, styles), &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut widths = Vec::new();
+    docrs::layout::line_records(
+        &txn,
+        &main,
+        Vec::new(),
+        |_, _| Ok(()),
+        |line| {
+            widths.push(line.width);
+            Ok(())
+        },
+    )
+    .unwrap();
+    widths
+}
+
+fn style(kind: &str, id: &str, based_on: &str, rpr: &str) -> String {
+    let based_on = if based_on.is_empty() {
+        String::new()
+    } else {
+        format!("<w:basedOn w:val=\"{based_on}\"/>")
+    };
+    format!(
+        "<w:style w:type=\"{kind}\" w:styleId=\"{id}\">{based_on}<w:rPr>{rpr}</w:rPr></w:style>"
+    )
+}
+
+/// In Times New Roman, whose italic is narrower than its roman.
+fn styled_run(pstyle: &str, rpr: &str) -> String {
+    format!(
+        "<w:p><w:pPr><w:pStyle w:val=\"{pstyle}\"/></w:pPr><w:r><w:rPr>{rpr}<w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\"/></w:rPr><w:t>Toggle</w:t></w:r></w:p>"
+    )
+}
+
+#[test]
+fn toggles_take_the_nearest_style_in_a_chain_and_xor_across_levels() {
+    let styles = [
+        style("paragraph", "Plain", "", ""),
+        style("paragraph", "Bold", "", "<w:b/>"),
+        style("paragraph", "Again", "Bold", "<w:b/>"),
+        style("paragraph", "Off", "Bold", "<w:b w:val=\"0\"/>"),
+        style("paragraph", "Italic", "", "<w:i/>"),
+        style("character", "ItalicChar", "", "<w:i/>"),
+        style("character", "BoldChar", "", "<w:b/>"),
+        style("character", "BoldCharOff", "BoldChar", "<w:b w:val=\"0\"/>"),
+        style("paragraph", "Hidden", "", "<w:vanish/>"),
+        style(
+            "paragraph",
+            "HiddenOff",
+            "Hidden",
+            "<w:vanish w:val=\"0\"/>",
+        ),
+    ]
+    .concat();
+    let body = [
+        styled_run("Plain", ""),
+        styled_run("Plain", "<w:b/>"),
+        styled_run("Again", ""),
+        styled_run("Off", ""),
+        styled_run("Bold", "<w:b w:val=\"0\"/>"),
+        styled_run("Plain", "<w:i/>"),
+        styled_run("Italic", "<w:rStyle w:val=\"ItalicChar\"/>"),
+        styled_run("Plain", "<w:rStyle w:val=\"BoldCharOff\"/>"),
+        styled_run("HiddenOff", ""),
+    ]
+    .concat();
+    let widths = line_widths(&body, &styles);
+    let [
+        plain,
+        bold,
+        again,
+        off,
+        direct_off,
+        italic,
+        italic_xor,
+        char_off,
+        shown,
+    ] = widths[..]
+    else {
+        panic!("{widths:?}");
+    };
+    assert!(bold > plain, "{widths:?}");
+    // MS-OI29500 §2.1.258: a style's own value resets the toggle.
+    assert_eq!(again, bold, "bold based on bold is bold");
+    assert_eq!(off, plain, "bold off based on bold is regular");
+    assert_eq!(direct_off, plain, "direct formatting is absolute");
+    assert_ne!(italic, plain);
+    assert_eq!(italic_xor, plain, "paragraph and character italic cancel");
+    assert_eq!(char_off, plain);
+    assert_eq!(shown, plain, "hidden off based on hidden is shown");
+}
+
+#[test]
+fn each_line_rule_puts_the_baseline_where_word_does() {
+    // Word for Mac 16.115.2, Arial 11 (PR #60's spacing.docx and
+    // spacing2.docx): each paragraph's first baseline below its line top,
+    // and its line pitch. Word places lines on a 0.24-point grid.
+    let rules = [
+        ("w:line=\"276\" w:lineRule=\"auto\"", 10.32, 14.64),
+        ("w:line=\"360\" w:lineRule=\"exact\"", 14.34, 18.00),
+        ("w:line=\"360\" w:lineRule=\"atLeast\"", 15.54, 18.00),
+        ("w:line=\"200\" w:lineRule=\"exact\"", 8.10, 10.08),
+        ("w:line=\"240\" w:lineRule=\"auto\"", 10.18, 12.72),
+        // spacing2.docx: multiples below 1.
+        ("w:line=\"216\" w:lineRule=\"auto\"", 9.02, 11.52),
+        ("w:line=\"192\" w:lineRule=\"auto\"", 8.09, 10.08),
+        ("w:line=\"120\" w:lineRule=\"auto\"", 5.13, 6.24),
+    ];
+    let text = "The quick brown fox jumps over the lazy dog while the five boxing wizards \
+                jump quickly and a wary jackal watches them from the hill.";
+    let body: String = rules
+        .iter()
+        .map(|(spacing, ..)| {
+            para(
+                text,
+                &format!("<w:spacing w:before=\"0\" w:after=\"0\" {spacing}/>"),
+            )
+        })
+        .collect();
+    let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut lines = Vec::new();
+    docrs::layout::line_records(
+        &txn,
+        &main,
+        Vec::new(),
+        |_, _| Ok(()),
+        |line| {
+            lines.push(line);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(lines.len(), 2 * rules.len());
+    for ((spacing, below_top, pitch), pair) in rules.iter().zip(lines.chunks(2)) {
+        let ours = (
+            pair[0].baseline - pair[0].y,
+            pair[1].baseline - pair[0].baseline,
+        );
+        assert!(
+            (ours.0 - below_top).abs() <= 0.15 && (ours.1 - pitch).abs() <= 0.15,
+            "{spacing}: baseline {:.2} below the top and pitch {:.2}; Word {below_top} and {pitch}",
+            ours.0,
+            ours.1
+        );
+    }
+}
+
+/// The page number at the end of each contents line, as the settled
+/// layout draws it: the text after the last tab of the body's first lines
+/// with a tab.
+fn drawn_contents_numbers(
+    doc: &Document,
+    fonts: &docrs::layout::FontSet,
+    count: usize,
+) -> Vec<String> {
+    let txn = Txn::new(doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut out = Vec::new();
+    docrs::layout::records_with(
+        &txn,
+        &main,
+        fonts,
+        |_, _| Ok(()),
+        |record| {
+            if let Record::Line(line) = record
+                && line.story == "body"
+                && !line.tabs.is_empty()
+                && out.len() < count
+            {
+                out.push(line.text.rsplit('\t').next().unwrap_or("").to_string());
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    out
+}
+
+/// `reference` with its last section numbered in `format`.
+fn numbered_in(reference: &std::path::Path, format: &str) -> Document {
+    let mut doc = Document::open_path(reference, &Limits::default()).unwrap();
+    let xml = document_xml(&doc).replacen(
+        "<w:docGrid ",
+        &format!("<w:pgNumType w:fmt=\"{format}\"/><w:docGrid "),
+        1,
+    );
+    let tree = docrs::xml::parse_str(&xml).unwrap();
+    doc.package_mut_for_tests()
+        .commit_tree("word/document.xml", tree)
+        .unwrap();
+    doc
+}
+
+#[test]
+fn contents_page_numbers_are_the_layout_s_on_every_contents_fixture() {
+    use docrs::markdown::{InputFormat, MarkdownOptions, insert_source_with};
+    let root = repo_root();
+    let tsv = |path: &str| {
+        let text = std::fs::read_to_string(root.join(path)).unwrap();
+        text.lines()
+            .skip(1)
+            .map(|l| l.split('\t').map(str::to_string).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    };
+    // Reference, source, font, the last section's number format.
+    let mut cases: Vec<(String, String, Option<String>, Option<&str>)> =
+        tsv("tools/pdf/corpus.tsv")
+            .into_iter()
+            .map(|row| (row[1].clone(), row[3].clone(), None, None))
+            .collect();
+    cases.extend(
+        tsv("tests/fixtures/pdf/cases.tsv")
+            .into_iter()
+            .filter(|row| row[1].ends_with("toc.md"))
+            .map(|row| {
+                let font = Some(row[3].clone()).filter(|font| font != "-");
+                (row[2].clone(), row[1].clone(), font, None)
+            }),
+    );
+    cases.push((
+        "tests/fixtures/pdf/references/arial.docx".to_string(),
+        "tests/fixtures/pdf/sources/toc.md".to_string(),
+        None,
+        Some("lowerRoman"),
+    ));
+    let mut checked = 0;
+    for (reference, input, font, format) in &cases {
+        let fonts = match font {
+            Some(font) => {
+                let mut builder = docrs::layout::FontSet::builder();
+                builder
+                    .add(std::fs::read(root.join(font)).unwrap())
+                    .unwrap();
+                builder.build()
+            }
+            None => docrs::layout::FontSet::default(),
+        };
+        let input_format = match input.rsplit('.').next() {
+            Some("html") => InputFormat::Html,
+            Some("json") => InputFormat::Tiptap,
+            _ => InputFormat::Markdown,
+        };
+        let source = std::fs::read_to_string(root.join(input)).unwrap();
+        let mut doc = match format {
+            Some(format) => numbered_in(&root.join(reference), format),
+            None => Document::open_path(root.join(reference), &Limits::default()).unwrap(),
+        };
+        let options = MarkdownOptions {
+            toc: Some(true),
+            ..MarkdownOptions::default()
+        };
+        insert_source_with(&mut doc, &source, input_format, &options, &fonts).unwrap();
+        let entries = toc_entries(&doc);
+        let shown: Vec<String> = entries.iter().map(|(_, shown)| shown.clone()).collect();
+        let drawn = drawn_contents_numbers(&doc, &fonts, entries.len());
+        assert_eq!(shown, drawn, "{reference} {input}");
+        let txn = Txn::new(&doc);
+        let main = doc.package().main_part_name().to_string();
+        let estimate = docrs::layout::layout_with(&txn, &main, &fonts).unwrap();
+        for (bookmark, shown) in entries {
+            let page = estimate.bookmark_page(&bookmark).unwrap();
+            let arabic = estimate.page_number(page).to_string();
+            if format.is_some() {
+                assert!(
+                    !shown.is_empty() && shown.chars().all(|c| "ivxlc".contains(c)),
+                    "{shown}"
+                );
+            } else {
+                assert_eq!(shown, arabic, "{reference} {input} {bookmark}");
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 300, "{checked}");
+}
+
+/// Each line and row part of `tests/fixtures/layout/tables/<name>`.
+fn table_fixture(name: &str) -> Vec<Record> {
+    let path = repo_root().join("tests/fixtures/layout/tables").join(name);
+    records_of(&Document::open_path(path, &Limits::default()).unwrap())
+}
+
+/// The vertical edge at `x` of a row part, if any.
+fn vertical_at(row: &RowRecord, x: f64) -> Option<&docrs::layout::EdgeRecord> {
+    row.edges
+        .iter()
+        .find(|e| e.from.0 == e.to.0 && (e.from.0 - x).abs() < 0.01)
+}
+
+/// The horizontal edges of a row part at `y`, as (from x, to x, colour).
+fn horizontal_at(row: &RowRecord, y: f64) -> Vec<(f64, f64, String)> {
+    row.edges
+        .iter()
+        .filter(|e| e.from.1 == e.to.1 && (e.from.1 - y).abs() < 0.01)
+        .map(|e| (e.from.0, e.to.0, e.border.colour.to_string()))
+        .collect()
+}
+
+fn hex(fill: Option<docrs::layout::Rgb>) -> Option<String> {
+    fill.map(|rgb| rgb.to_string())
+}
+
+#[test]
+fn each_border_conflict_goes_to_word_s_ranking() {
+    use docrs::layout::BorderStyle::*;
+    let records = table_fixture("conflicts.docx");
+    let rows: Vec<&RowRecord> = row_parts(&records).collect();
+    // The shared edge is 150 points from the table's left.
+    let shared: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            vertical_at(row, row.x + 150.0)
+                .map(|e| (e.border.style, e.border.width, e.border.colour.to_string()))
+        })
+        .collect();
+    let line = |style, width: f64, colour: &str| Some((style, width, colour.to_string()));
+    // Word for Mac 16.115's PDF of the fixture, case by case.
+    assert_eq!(
+        shared,
+        [
+            line(Single, 1.5, "0070C0"),
+            line(Double, 0.5, "C00000"),
+            // The double's two lines and gap weigh 36 against the single's 12.
+            line(Double, 0.5, "C00000"),
+            line(Single, 0.25, "0070C0"),
+            line(Single, 3.0, "FF0000"),
+            line(Single, 3.0, "FF00FF"),
+            line(Thick, 3.0, "0070C0"),
+            // nil yields: the right cell's line is drawn.
+            line(Thick, 3.0, "0070C0"),
+            line(Single, 3.0, "00B050"),
+        ]
+    );
+}
+
+#[test]
+fn spans_and_merges_draw_no_inner_edges_and_tables_sit_where_aligned() {
+    let records = table_fixture("spans.docx");
+    let rows: Vec<&RowRecord> = row_parts(&records).collect();
+    let left = rows[0].x;
+    assert_eq!(left, 72.0, "compatibility mode 15: no outdent");
+    assert!(
+        vertical_at(rows[0], left + 100.0).is_none(),
+        "inside the span"
+    );
+    assert!(vertical_at(rows[0], left + 200.0).is_some());
+    // Rows 3 and 4 continue the merge in column 1: no edge above them there.
+    for row in &rows[2..4] {
+        assert_eq!(
+            horizontal_at(row, row.y).first().map(|e| e.0),
+            Some(left + 100.0)
+        );
+    }
+    assert!(
+        vertical_at(rows[3], left + 200.0).is_none(),
+        "row 4 spans columns 2-3"
+    );
+    let fills: Vec<_> = rows[1..4]
+        .iter()
+        .map(|row| hex(row.cells[0].fill))
+        .collect();
+    assert_eq!(fills, vec![Some("FFC000".to_string()); 3]);
+    // Word centres the table's 1-point border on 206 and draws it from 205.44.
+    assert_eq!(rows[5].x, 72.0 + (468.0 - 200.0) / 2.0 - 0.5, "centred");
+    assert_eq!(rows[6].x, 144.0, "indented an inch");
+    let text = text_lines(&records).find(|l| l.text == "Indented").unwrap();
+    assert_eq!(text.x, 144.0 + 0.5 + 5.4);
+}
+
+#[test]
+fn a_cut_row_closes_on_its_page_and_opens_on_the_next_and_its_merge_keeps_its_fill() {
+    let records = table_fixture("seams.docx");
+    let parts: Vec<&RowRecord> = row_parts(&records).filter(|r| r.row == 1).collect();
+    let [first, second] = parts[..2] else {
+        panic!("{parts:?}")
+    };
+    assert_eq!((first.page, first.first, first.last), (1, true, false));
+    assert_eq!((second.page, second.first, second.last), (2, false, true));
+    let line = |from: f64, to: f64, colour: &str| (from, to, colour.to_string());
+    // As Word draws the cut: the table's bottom border (green) on page 1,
+    // across the merge too, and its top border (red) on page 2.
+    assert_eq!(
+        horizontal_at(first, first.y + first.height),
+        [line(72.0, 372.0, "00B050")]
+    );
+    assert_eq!(
+        horizontal_at(second, second.y),
+        [line(72.0, 372.0, "C00000")]
+    );
+    let blue = |from: f64, to: f64| line(from, to, "0070C0");
+    // Below the part that ends the row the merge goes on: column 2 only.
+    assert_eq!(
+        horizontal_at(second, second.y + second.height),
+        [blue(222.0, 372.0)]
+    );
+    let merged = row_parts(&records).find(|r| r.row == 2).unwrap();
+    for part in [first, second, merged] {
+        assert_eq!(
+            hex(part.cells[0].fill).as_deref(),
+            Some("FFC000"),
+            "{part:?}"
+        );
+    }
+    let top = row_parts(&records).find(|r| r.row == 0).unwrap();
+    assert_eq!(horizontal_at(top, top.y)[0].2, "C00000", "the table's top");
+}
+
+#[test]
+fn a_cut_rows_top_border_takes_its_height_on_the_next_page() {
+    let records = table_fixture("seams.docx");
+    let part = row_parts(&records)
+        .find(|r| r.row == 1 && r.page == 2)
+        .unwrap();
+    let line = text_lines(&records).find(|l| l.text == "Line 9").unwrap();
+    // Word's PDF puts this baseline at 85.44: below the 3-point red border.
+    assert_eq!(line.y, part.y + 3.0);
+    assert!((line.baseline - 85.44).abs() < 0.2, "{}", line.baseline);
+    let next = row_parts(&records).find(|r| r.row == 2).unwrap();
+    assert!((next.y - (part.y + part.height)).abs() < 0.01);
+}
+
+#[test]
+fn a_merge_runs_on_across_the_page_break_into_its_last_row() {
+    let records = table_fixture("seams.docx");
+    let at = |text: &str| {
+        let line = text_lines(&records).find(|l| l.text == text).unwrap();
+        (line.page, line.y)
+    };
+    let top = at("Line 9").1;
+    // Word for Mac 16.115's line tops on page 2, from "Line 9".
+    for (text, below) in [
+        ("Line 13", 79.5),
+        ("Line 14", 99.4),
+        ("Line 16", 139.2),
+        ("Last row", 160.1),
+    ] {
+        let (page, y) = at(text);
+        assert_eq!(page, 2, "{text}");
+        assert!((y - top - below).abs() < 0.35, "{text}: {}", y - top);
+    }
+}
+
+#[test]
+fn cells_align_their_content_vertically_in_the_row() {
+    let records = table_fixture("seams.docx");
+    let row = row_parts(&records).last().unwrap();
+    let y = |text: &str| text_lines(&records).find(|l| l.text == text).unwrap().y;
+    let (top, centre, bottom) = (y("Top"), y("Centre"), y("Bottom"));
+    assert_eq!(top, row.y + 1.0, "below the 1-point top border");
+    // Centred content sits half the spare room down, bottom content all of it.
+    let spare = (centre - top) * 2.0;
+    assert!(spare > 40.0, "{top} {centre}");
+    assert!(
+        (bottom - top - spare).abs() < 0.01,
+        "{top} {centre} {bottom}"
+    );
+}
+
+#[test]
+fn the_cascade_follows_the_look_and_not_cnf_style() {
+    let records = table_fixture("cascade.docx");
+    let rows: Vec<&RowRecord> = row_parts(&records).collect();
+    let fills = |table: usize| -> Vec<Vec<Option<String>>> {
+        rows[table * 6..table * 6 + 6]
+            .iter()
+            .map(|row| row.cells.iter().map(|c| hex(c.fill)).collect())
+            .collect()
+    };
+    let f = |s: &str| Some(s.to_string());
+    let all = fills(0);
+    assert_eq!(
+        all[0],
+        [
+            f("7030A0"),
+            f("2F5496"),
+            f("2F5496"),
+            f("2F5496"),
+            f("2F5496"),
+            f("C00000")
+        ],
+        "corners over the first row"
+    );
+    // Word: column bands over row bands.
+    assert_eq!(
+        all[1],
+        [
+            f("A9D08E"),
+            f("E2EFD9"),
+            f("FBE4D5"),
+            f("E2EFD9"),
+            f("FBE4D5"),
+            f("F4B084")
+        ],
+        "column bands over the row bands"
+    );
+    assert_eq!(all[2], all[1]);
+    assert_eq!(
+        all[5],
+        [
+            f("00B0F0"),
+            f("8EA9DB"),
+            f("8EA9DB"),
+            f("8EA9DB"),
+            f("8EA9DB"),
+            f("FFC000")
+        ]
+    );
+    assert_eq!(fills(1), all, "the bitmask reads as the attributes");
+    // w:val="04A0" w:firstColumn="0": the bitmask is ignored and the
+    // attributes left out are on, so the header, the last row and column
+    // with their corners show, with no first column and no bands.
+    let header_only = fills(2);
+    let body = [None, None, None, None, None, f("F4B084")];
+    assert_eq!(
+        header_only,
+        [
+            vec![
+                f("2F5496"),
+                f("2F5496"),
+                f("2F5496"),
+                f("2F5496"),
+                f("2F5496"),
+                f("C00000")
+            ],
+            body.to_vec(),
+            body.to_vec(),
+            body.to_vec(),
+            body.to_vec(),
+            vec![
+                f("8EA9DB"),
+                f("8EA9DB"),
+                f("8EA9DB"),
+                f("8EA9DB"),
+                f("8EA9DB"),
+                f("FFC000")
+            ],
+        ]
+    );
+    // Row 3's cnfStyle claims the first row in vain, and row 5's exception
+    // draws no fill.
+    assert_eq!(fills(3), header_only);
+    let exception = rows[3 * 6 + 4];
+    let inside = vertical_at(exception, exception.x + 78.0).unwrap();
+    assert_eq!(
+        (inside.border.width, inside.border.colour.to_string()),
+        (3.0, "00B050".to_string())
+    );
+}
+
+/// A Markdown table converted into a v2 template's table style.
+fn converted_table(template: &str) -> Vec<Record> {
+    let root = repo_root();
+    let reference = root
+        .join("tests/fixtures/markdown/templates/v2")
+        .join(template);
+    let reference = Document::open_path(reference, &Limits::default()).unwrap();
+    let markdown = "| Region | Q1 | Q2 |\n| -- | --: | --: |\n| North | 1 | 2 |\n| South | 3 | 4 |\n| East | 5 | 6 |\n";
+    let options = docrs::markdown::MarkdownOptions::default();
+    let (doc, _) = docrs::markdown::convert(markdown, Some(reference), &options).unwrap();
+    records_of(&doc)
+}
+
+#[test]
+fn converted_tables_take_the_banded_template_s_header_fill_and_bands() {
+    let records = converted_table("banded-table-style.docx");
+    let rows: Vec<&RowRecord> = row_parts(&records).collect();
+    let fills: Vec<_> = rows.iter().map(|row| hex(row.cells[1].fill)).collect();
+    let f = |s: &str| Some(s.to_string());
+    assert_eq!(fills, [f("2F5496"), f("DEEAF6"), None, f("DEEAF6")]);
+    // Top, bottom and inside lines only, all BFBFBF.
+    for row in &rows {
+        assert!(row.edges.iter().all(|e| e.from.1 == e.to.1), "{row:?}");
+        assert!(
+            row.edges
+                .iter()
+                .all(|e| e.border.colour.to_string() == "BFBFBF")
+        );
+    }
+    let header = text_lines(&records).find(|l| l.text == "Region").unwrap();
+    assert_eq!(header.x, rows[0].x + 5.65, "the style's 113-twip margin");
+}
+
+#[test]
+fn converted_tables_take_the_builtin_grid_style_s_borders_and_fills() {
+    let records = converted_table("builtin-table-style-only.docx");
+    let rows: Vec<&RowRecord> = row_parts(&records).collect();
+    let fills: Vec<_> = rows.iter().map(|row| hex(row.cells[0].fill)).collect();
+    let f = |s: &str| Some(s.to_string());
+    assert_eq!(fills, [f("4472C4"), f("D9E2F3"), None, f("D9E2F3")]);
+    let row = rows[1];
+    let verticals = row.edges.iter().filter(|e| e.from.0 == e.to.0).count();
+    assert_eq!(
+        verticals,
+        row.cells.len() + 1,
+        "outer and inside vertical lines"
+    );
+    assert!(
+        row.edges
+            .iter()
+            .all(|e| e.border.colour.to_string() == "8EAADB")
+    );
+}
+
+/// Word for Mac 16.115.2's first baseline on page 2 of each document in
+/// `tests/fixtures/pdf/page-top` (Save As PDF, PR #62): 82.32 with no space
+/// above, 101.28 with 24 pt before less the previous paragraph's 5 pt after.
+/// `m14`/`m15` is the compatibility mode (none in the numbered cases),
+/// `fe` adds `useFELayout`.
+const PAGE_TOP_WORD: [(&str, f64); 14] = [
+    ("0-control-pbb-0-before", 82.32),
+    ("1-pbb-after-exceeds-before", 82.32),
+    ("2-pbb-contextual", 82.32),
+    ("3-br-page-then-24-before", 82.32),
+    ("4-section-next-page", 101.28),
+    ("5-pbb-before-exceeds-after", 101.28),
+    ("pbb-m14-fe", 101.28),
+    ("pbb-m14-nofe", 101.28),
+    ("pbb-m15-fe", 82.32),
+    ("pbb-m15-nofe", 82.32),
+    ("section-m14-fe", 101.28),
+    ("section-m14-nofe", 101.28),
+    ("section-m15-fe", 101.28),
+    ("section-m15-nofe", 101.28),
+];
+
+#[test]
+fn the_space_kept_at_the_top_of_page_2_is_word_s() {
+    for (name, word) in PAGE_TOP_WORD {
+        let path = repo_root().join(format!("tests/fixtures/pdf/page-top/{name}.docx"));
+        let doc = Document::open_path(path, &Limits::default()).unwrap();
+        let txn = Txn::new(&doc);
+        let main = doc.package().main_part_name().to_string();
+        let mut baseline = None;
+        docrs::layout::line_records(
+            &txn,
+            &main,
+            Vec::new(),
+            |_, _| Ok(()),
+            |line| {
+                if line.page == 2 && line.story == "body" && baseline.is_none() {
+                    baseline = Some(line.baseline);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        let baseline = baseline.unwrap();
+        assert!(
+            (baseline - word).abs() <= 0.1,
+            "{name}: {baseline} against Word's {word}"
+        );
+    }
+}
+
+/// Word for Mac 16.115's baselines in two corpus documents, from the item
+/// above a task list's two ballot boxes to the paragraph below them.
+const TASK_LIST_WORD: [(&str, f64); 2] = [("normal-only", 75.12), ("numbered-headings", 58.32)];
+
+#[test]
+fn a_task_list_line_is_as_tall_as_words() {
+    for (name, word) in TASK_LIST_WORD {
+        let path = repo_root().join(format!("tests/fixtures/layout/taskbox/{name}.docx"));
+        let doc = Document::open_path(path, &Limits::default()).unwrap();
+        let txn = Txn::new(&doc);
+        let main = doc.package().main_part_name().to_string();
+        let mut body = Vec::new();
+        docrs::layout::line_records(
+            &txn,
+            &main,
+            Vec::new(),
+            |_, _| Ok(()),
+            |line| {
+                body.push((line.text.clone(), line.baseline));
+                Ok(())
+            },
+        )
+        .unwrap();
+        let first = body
+            .iter()
+            .position(|(text, _)| text.contains('☒'))
+            .unwrap();
+        let span = body[first + 2].1 - body[first - 1].1;
+        assert!(
+            (span - word).abs() <= 0.25,
+            "{name}: {span} against Word's {word}"
+        );
+    }
+}
+
+/// Layout measures variable fonts with `skrifa` and the PDF writer embeds
+/// them with subsetter's: the advances agree only while both link the same
+/// copy.
+#[test]
+fn one_skrifa_measures_and_embeds() {
+    let lock =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock")).unwrap();
+    let copies = lock
+        .lines()
+        .filter(|line| *line == "name = \"skrifa\"")
+        .count();
+    assert_eq!(copies, 1, "Cargo.lock holds {copies} skrifa versions");
+}
+
+#[test]
+fn converted_math_is_laid_out_as_its_linear_text() {
+    use docrs::markdown::{MarkdownOptions, insert_markdown};
+    let mut doc = Document::new();
+    let markdown = "Inline $a^2 + b^2 = c^2$ and $\\frac{1}{2}$.\n\n$$\n\\sum_{i=1}^n i = \\frac{n(n+1)}{2}\n$$\n\nAfter.\n";
+    insert_markdown(&mut doc, markdown, &MarkdownOptions::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut lines = Vec::new();
+    docrs::layout::line_records(
+        &txn,
+        &main,
+        Vec::new(),
+        |_, _| Ok(()),
+        |line| {
+            lines.push(line);
+            Ok(())
+        },
+    )
+    .unwrap();
+    let texts: Vec<_> = lines
+        .iter()
+        .map(|line| (line.text.as_str(), line.align))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            ("Inline a2  + b2  = c2  and 1/2.", "left"),
+            ("∑_(i=1)^n i = (n(n + 1))/2", "center"),
+            ("After.", "left"),
+        ]
+    );
+    let [inline, display, after] = &lines[..] else {
+        panic!()
+    };
+    assert!(
+        (display.x - (inline.x + display.slack / 2.0)).abs() < 0.01,
+        "{} {}",
+        display.x,
+        display.slack
+    );
+    assert!(
+        inline.height > after.height,
+        "raised scripts make the line taller"
+    );
+    assert!(
+        display.height > 2.0 * after.height,
+        "the sum's limits and the fraction stack: {} against {}",
+        display.height,
+        after.height
+    );
+    let layout = layout(&txn, &main, Vec::new()).unwrap();
+    assert!(
+        layout.missing_fonts.is_empty(),
+        "{:?}",
+        layout.missing_fonts
+    );
+}
+
+/// Each page of `template` with `memo.md` appended to its sections: its
+/// label, its body's right edge, its header and footer text, and the
+/// baseline of its first body line with text.
+fn appended_pages(template: &str) -> Vec<(String, f64, String, f64)> {
+    use docrs::markdown::{InputFormat, MarkdownOptions, Placement, insert_source_with};
+    let root = repo_root();
+    let mut doc = Document::open_path(root.join(template), &Limits::default()).unwrap();
+    let source = std::fs::read_to_string(root.join("examples/markdown/memo.md")).unwrap();
+    let options = MarkdownOptions {
+        placement: Placement::Append,
+        toc: Some(true),
+        ..MarkdownOptions::default()
+    };
+    let fonts = docrs::layout::FontSet::default();
+    insert_source_with(&mut doc, &source, InputFormat::Markdown, &options, &fonts).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let layout = docrs::layout::layout_with(&txn, &main, &fonts).unwrap();
+    let mut pages: Vec<(String, f64, String, f64)> = (1..=layout.pages)
+        .map(|page| (layout.page_label(page).unwrap(), 0.0, String::new(), 0.0))
+        .collect();
+    docrs::layout::records_with(
+        &txn,
+        &main,
+        &fonts,
+        |_, _| Ok(()),
+        |record| {
+            let Record::Line(line) = record else {
+                return Ok(());
+            };
+            let page = &mut pages[line.page as usize - 1];
+            if line.story == "body" {
+                page.1 = page.1.max(line.x + line.width);
+                if page.3 == 0.0 && !line.text.is_empty() {
+                    page.3 = line.baseline;
+                }
+            } else if line.story.starts_with("header") || line.story.starts_with("footer") {
+                page.2 += &line.text;
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    pages
+}
+
+#[test]
+fn conversions_appended_to_a_template_keep_its_sections() {
+    let landscape = appended_pages(
+        "tests/fixtures/markdown/templates/v2/multi-section-portrait-then-landscape.docx",
+    );
+    assert_eq!(landscape.len(), 3);
+    // A4 with 72 pt margins: the text ends at 523.3 pt portrait, 769.9 landscape.
+    assert!(landscape[0].1 <= 523.3, "{landscape:?}");
+    assert!(
+        landscape[1..].iter().all(|p| p.1 > 523.3 && p.1 < 770.0),
+        "{landscape:?}"
+    );
+
+    let cover = appended_pages("tests/fixtures/markdown/templates/v2/cover-page-sections.docx");
+    let shown: Vec<_> = cover.iter().map(|p| (p.0.as_str(), p.2.as_str())).collect();
+    assert_eq!(
+        shown,
+        [
+            ("1", ""),
+            ("1", "Statement of Advice1"),
+            ("2", "Statement of Advice2")
+        ]
+    );
+    // The cover section is centred (`w:vAlign`): Word puts its title's
+    // baseline at 504.72.
+    assert!((cover[0].3 - 504.72).abs() < 1.0, "{}", cover[0].3);
+
+    let title =
+        appended_pages("tests/fixtures/markdown/templates/title-page-only-in-last-section.docx");
+    let stories: Vec<_> = title.iter().map(|p| p.2.as_str()).collect();
+    assert_eq!(
+        stories,
+        [
+            "PAGE 1 BANNERBody footer",
+            "Section 2 first footer",
+            "PAGE 1 BANNERBody footer"
+        ]
+    );
+}
+
+const SPACING_STYLES: &str = concat!(
+    "<w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/></w:style>",
+    "<w:style w:type=\"paragraph\" w:styleId=\"Spaced\"><w:name w:val=\"Spaced\"/><w:pPr><w:spacing w:before=\"40\" w:after=\"40\"/></w:pPr></w:style>",
+    "<w:style w:type=\"paragraph\" w:styleId=\"Context\"><w:name w:val=\"Context\"/><w:basedOn w:val=\"Spaced\"/><w:pPr><w:contextualSpacing/></w:pPr></w:style>",
+);
+
+fn styled_cell(tc_pr: &str, pstyle: &str, text: &str) -> String {
+    format!(
+        "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/>{tc_pr}</w:tcPr>{}</w:tc>",
+        para(text, &format!("<w:pStyle w:val=\"{pstyle}\"/>"))
+    )
+}
+
+fn grid_table(tbl_pr: &str, columns: usize, rows: &[String]) -> String {
+    format!(
+        "<w:tbl><w:tblPr>{tbl_pr}<w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid>{}</w:tblGrid>{}</w:tbl>{}",
+        "<w:gridCol w:w=\"3000\"/>".repeat(columns),
+        rows.concat(),
+        para("after", "")
+    )
+}
+
+#[test]
+fn a_cell_drops_its_contextual_space_before_after_its_style_in_the_cell_to_its_left() {
+    let row = |styles: [&str; 3]| {
+        let cells: String = styles
+            .iter()
+            .map(|style| styled_cell("", style, "text"))
+            .collect();
+        grid_table("", 3, &[format!("<w:tr>{cells}</w:tr>")])
+    };
+    let tops = |styles| {
+        let placed = estimate(&row(styles), SPACING_STYLES).placed;
+        [placed[0].y, placed[1].y, placed[2].y]
+    };
+    let [first, second, third] = tops(["Context"; 3]);
+    assert!((first - second - 2.0).abs() < 0.01, "{first} {second}");
+    assert!((second - third).abs() < 0.01);
+    let [first, second, third] = tops(["Spaced", "Context", "Spaced"]);
+    assert!((first - second).abs() < 0.01, "another style keeps it");
+    assert!(
+        (first - third).abs() < 0.01,
+        "so does no contextual spacing"
+    );
+}
+
+#[test]
+fn a_merged_up_cell_s_own_paragraph_holds_its_row_open() {
+    let rows = [
+        format!(
+            "<w:tr>{}{}</w:tr>",
+            styled_cell("<w:vMerge w:val=\"restart\"/>", "Context", "merged"),
+            styled_cell("", "Context", "one")
+        ),
+        format!(
+            "<w:tr>{}{}</w:tr>",
+            styled_cell("<w:vMerge/>", "Context", ""),
+            styled_cell("", "Context", "two")
+        ),
+    ];
+    let placed = estimate(&grid_table("", 2, &rows), SPACING_STYLES).placed;
+    // "two" drops its space before; row 1 is as tall as the merged-up
+    // cell's paragraph, 2 points before and its line.
+    let row_height = placed[6].y - placed[4].y;
+    let arial = 2355.0 / 2048.0 * 11.0;
+    assert!((row_height - (arial + 2.0)).abs() < 0.01, "{row_height}");
+}
+
+#[test]
+fn header_rows_share_the_first_row_s_edges_only_when_grouped() {
+    let styles = concat!(
+        "<w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/></w:style>",
+        "<w:style w:type=\"table\" w:styleId=\"Ruled\"><w:name w:val=\"Ruled\"/><w:tblPr><w:tblBorders><w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"000000\"/></w:tblBorders></w:tblPr>",
+        "<w:tblStylePr w:type=\"firstRow\"><w:tcPr><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"12\" w:space=\"0\" w:color=\"000000\"/></w:tcBorders></w:tcPr></w:tblStylePr></w:style>",
+    );
+    let rows: Vec<String> = (0..4)
+        .map(|i| {
+            let header = if i < 3 {
+                "<w:trPr><w:tblHeader/></w:trPr>"
+            } else {
+                ""
+            };
+            format!("<w:tr>{header}{}</w:tr>", styled_cell("", "Normal", "row"))
+        })
+        .collect();
+    let body = grid_table(
+        "<w:tblStyle w:val=\"Ruled\"/><w:tblLook w:val=\"04A0\"/>",
+        1,
+        &rows,
+    );
+    let pitches = |settings: &str| {
+        let package = package_with(
+            &format!("{body}<w:sectPr>{SECT_PR}</w:sectPr>"),
+            styles,
+            Some(settings),
+        );
+        let doc = Document::open_bytes(&package, &Limits::default()).unwrap();
+        let txn = Txn::new(&doc);
+        let main = doc.package().main_part_name().to_string();
+        let placed = layout(&txn, &main, Vec::new()).unwrap().placed;
+        [placed[2].y - placed[0].y, placed[4].y - placed[2].y]
+    };
+    let arial = 2355.0 / 2048.0 * 11.0;
+    let grouped = pitches(
+        "<w:compat><w:compatSetting w:name=\"differentiateMultirowTableHeaders\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"1\"/></w:compat>",
+    );
+    for pitch in grouped {
+        assert!((pitch - (arial + 0.5)).abs() < 0.01, "grouped: {grouped:?}");
+    }
+    let own = pitches("");
+    for pitch in own {
+        assert!(
+            (pitch - (arial + 1.5)).abs() < 0.01,
+            "each its own: {own:?}"
+        );
+    }
+}
+
+/// The first page's paragraph pitches of a package of `members`.
+fn pitches(members: &[RawMember]) -> Vec<f64> {
+    let doc = Document::open_bytes(&build_zip(members), &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let placed = layout(&txn, &main, Vec::new()).unwrap().placed;
+    placed.windows(2).map(|two| two[1].y - two[0].y).collect()
+}
+
+#[test]
+fn a_package_with_no_styles_part_gets_words_built_in_spacing() {
+    // Measured in Word for Mac: 12 pt Arial lines 16 pt apart and
+    // paragraphs 24 pt apart; a run with no font or size is Aptos 12 pt.
+    let arial = r#"<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="24"/></w:rPr>"#;
+    let body = format!(
+        "<w:p><w:r>{arial}<w:t>one</w:t></w:r></w:p><w:p><w:r>{arial}<w:t>two</w:t><w:br/><w:t>lines</w:t></w:r></w:p><w:p><w:r><w:t>plain</w:t></w:r></w:p><w:p/>"
+    );
+    let document = format!("<w:document xmlns:w=\"{W}\"><w:body>{body}</w:body></w:document>");
+    let found = pitches(&[
+        RawMember::new("[Content_Types].xml", CT_XML.as_bytes()),
+        RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
+        RawMember::new("word/document.xml", document.as_bytes()),
+    ]);
+    let line = |single: f64| single * 278.0 / 240.0;
+    let expected = [
+        line(13.799) + 8.0,
+        2.0 * line(13.799) + 8.0,
+        line(14.65) + 8.0,
+    ];
+    assert_eq!(found.len(), expected.len());
+    for (found, expected) in found.iter().zip(expected) {
+        assert!((found - expected).abs() < 0.05, "{found} {expected}");
+    }
+}
+
+/// `w1-tables` (Word for Mac 16.115): a table style's indent and the cell
+/// margins of its conditional formats apply.
+#[test]
+fn a_table_style_s_indent_and_conditional_margins_apply() {
+    let style = r#"<w:style w:type="table" w:styleId="Ind"><w:name w:val="Ind"/><w:tblPr><w:tblInd w:w="720" w:type="dxa"/></w:tblPr><w:tblStylePr w:type="firstRow"><w:tcPr><w:tcMar><w:top w:w="400" w:type="dxa"/></w:tcMar></w:tcPr></w:tblStylePr></w:style>"#;
+    let row = "<w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr>";
+    let body = format!(
+        r#"<w:tbl><w:tblPr><w:tblStyle w:val="Ind"/><w:tblLook w:firstRow="1"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>{row}{row}</w:tbl>"#
+    );
+    let doc = Document::open_bytes(&styled_package(&body, style), &Limits::default()).unwrap();
+    let records = records_of(&doc);
+    let lines: Vec<&LineRecord> = text_lines(&records).filter(|l| l.text == "cell").collect();
+    let plain = styled_package(&body.replace(r#"<w:tblStyle w:val="Ind"/>"#, ""), style);
+    let plain = records_of(&Document::open_bytes(&plain, &Limits::default()).unwrap());
+    let plain: Vec<&LineRecord> = text_lines(&plain).filter(|l| l.text == "cell").collect();
+    assert!((lines[0].x - plain[0].x - 36.0).abs() < 0.01);
+    assert!((lines[0].y - plain[0].y - 20.0).abs() < 0.01);
+    let pitch = |l: &[&LineRecord]| l[1].y - l[0].y;
+    assert!((pitch(&lines) - pitch(&plain)).abs() < 0.01);
+}
+
+/// `w1-tables` T8: a merge-start cell's line taller than its neighbours,
+/// space before and all, holds none of the first row.
+#[test]
+fn a_merged_cell_s_taller_first_line_does_not_hold_its_first_row() {
+    let cell = |merge: &str, content: &str| {
+        format!(r#"<w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/>{merge}</w:tcPr>{content}</w:tc>"#)
+    };
+    let tall = r#"<w:p><w:pPr><w:spacing w:before="240"/></w:pPr><w:r><w:rPr><w:sz w:val="60"/></w:rPr><w:t>tall</w:t></w:r></w:p>"#;
+    let rows = format!(
+        "<w:tr>{}{}</w:tr><w:tr>{}{}</w:tr>",
+        cell(r#"<w:vMerge w:val="restart"/>"#, tall),
+        cell("", &para("a", "")),
+        cell("<w:vMerge/>", "<w:p/>"),
+        cell("", &para("b", "")),
+    );
+    let body = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>{rows}</w:tbl>"#
+    );
+    let records =
+        records_of(&Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap());
+    let y = |text: &str| text_lines(&records).find(|l| l.text == text).unwrap().y;
+    assert!((y("b") - y("a") - 2355.0 / 2048.0 * 11.0).abs() < 0.01);
+}
+
+/// `w2-cut-height`, `v2-set-short`: a row whose set height does not fit
+/// moves; one split keeps the set height on its continued part.
+#[test]
+fn a_row_s_set_height_moves_it_or_holds_its_continued_part() {
+    let pages = |height: u32, content: usize| {
+        let cell: String = (0..content).map(|n| para(&format!("c{n}"), "")).collect();
+        let filler: String = (0..44).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="{height}"/></w:trPr><w:tc>{cell}</w:tc></w:tr></w:tbl>{}"#,
+            para("after", "")
+        );
+        let doc = Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap();
+        let records = records_of(&doc);
+        let found = |text: &str| {
+            let line = text_lines(&records).find(|l| l.text == text).unwrap();
+            (line.page, line.y)
+        };
+        (
+            found("c0"),
+            found(&format!("c{}", content - 1)),
+            found("after"),
+        )
+    };
+    // The page has room for some 7 lines below the filler.
+    let (first, last, _) = pages(4000, 8);
+    assert_eq!((first.0, last.0), (2, 2));
+    let (first, last, after) = pages(800, 10);
+    assert_eq!((first.0, last.0, after.0), (1, 2, 2));
+    assert!(after.1 - 72.0 >= 40.0 - 0.01, "{after:?}");
+}
+
+/// `w8-lines` (Word for Mac 16.115): characters of an East Asian `w:hAnsi`
+/// font take its line beside another `w:ascii` one.
+#[test]
+fn an_east_asian_h_ansi_font_heightens_its_characters_lines() {
+    let pitch = |text: &str| {
+        let run = format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="MS Gothic"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+        );
+        let placed = estimate(&format!("{run}{run}"), "").placed;
+        placed[1].y - placed[0].y
+    };
+    assert!((pitch("plain") - 2355.0 / 2048.0 * 11.0).abs() < 0.01);
+    assert!(pitch("caf\u{e9}") > 1.25 * 11.0);
+}
+
+/// `p4-hansi-line-height` (Word for Mac 16.115): any other font of the
+/// `w:hAnsi` slot gives its characters its line too.
+#[test]
+fn an_h_ansi_font_gives_its_characters_its_line() {
+    let pitch = |text: &str| {
+        let run = format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Verdana"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+        );
+        let placed = estimate(&format!("{run}{run}"), "").placed;
+        placed[1].y - placed[0].y
+    };
+    assert!((pitch("plain") - 2355.0 / 2048.0 * 11.0).abs() < 0.01);
+    // Verdana's line is 1.215 em, Arial's 1.150.
+    assert!(pitch("caf\u{e9}") > 1.2 * 11.0);
+}
+
+/// `p2-keep-next-page-break` (Word for Mac 16.115): a manual page break
+/// ends what keep-with-next has to fit.
+#[test]
+fn keep_with_next_needs_no_more_than_the_lines_up_to_a_page_break() {
+    let broken = r#"<w:r><w:t>before</w:t><w:br w:type="page"/><w:t>after</w:t></w:r>"#;
+    let heading_page = |head: &str, next: &str| {
+        // 51 lines fit the page; the heading is the 50th.
+        let filler: String = (0..49).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!("{filler}{head}{next}");
+        let placed = estimate(&body, "").placed;
+        placed[49].page
+    };
+    let head = para("HEAD", "<w:keepNext/>");
+    for ppr in ["", "<w:keepLines/>", "<w:widowControl w:val=\"0\"/>"] {
+        let next = format!("<w:p><w:pPr>{ppr}</w:pPr>{broken}</w:p>");
+        assert_eq!(heading_page(&head, &next), 1, "{ppr}");
+    }
+    let head = format!("<w:p><w:pPr><w:keepNext/></w:pPr>{broken}</w:p>");
+    assert_eq!(heading_page(&head, &para("end", "")), 1);
+}
+
+/// `r1-row-split-cells` (Word for Mac 16.115): a row splits at a page's
+/// foot only where every cell with a line places one, and no cell places a
+/// paragraph's first line alone; else the row moves whole. In mode 15.
+#[test]
+fn a_row_splits_only_where_every_cell_with_a_line_places_one() {
+    let lines = |name: &str, count: usize| -> String {
+        (0..count)
+            .map(|n| para(&format!("{name}{n}"), ""))
+            .collect()
+    };
+    let wrapped = |count: usize| {
+        let text: String = (0..count)
+            .map(|n| format!("<w:r><w:t>w{n}</w:t><w:br/></w:r>"))
+            .collect();
+        format!("<w:p>{text}<w:r><w:t>end</w:t></w:r></w:p>")
+    };
+    // The page the row's first cell starts on, with room for some lines
+    // below `filler` ones.
+    let starts = |filler: usize, other: &str| {
+        let body = format!(
+            r#"{}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{}</w:tc><w:tc>{other}</w:tc></w:tr></w:tbl>"#,
+            lines("f", filler),
+            lines("c", 6),
+        );
+        let body = format!("{body}<w:sectPr>{SECT_PR}</w:sectPr>");
+        let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+        let doc = open(&package_with(&body, "", Some(mode)));
+        let records = records_of(&doc);
+        text_lines(&records).find(|l| l.text == "c0").unwrap().page
+    };
+    // 51 lines fit the page: two below the filler.
+    let filler = 49;
+    assert_eq!(starts(filler, &lines("o", 1)), 1);
+    assert_eq!(starts(filler, &para("", "")), 1);
+    let tall = para("tall", r#"<w:spacing w:before="720"/>"#);
+    assert_eq!(starts(filler, &tall), 2);
+    // Three lines under widow control: none goes with room for two.
+    assert_eq!(starts(filler, &wrapped(2)), 2);
+    assert_eq!(starts(filler - 1, &wrapped(2)), 1);
+}
+
+/// `r2`-`r4`, `r7c`-`r7e` and `p1-docdefaults-ppr-only` (Word for Mac
+/// 16.115): each half of `w:docDefaults` left out takes Word's defaults, as
+/// a package with no styles part takes both.
+#[test]
+fn absent_or_empty_document_defaults_take_word_s() {
+    let package = |body: &str, styles: Option<&str>| {
+        let document = format!(r#"<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>"#);
+        let styles = styles.map(|inner| format!(r#"<w:styles xmlns:w="{W}">{inner}</w:styles>"#));
+        let kind = "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
+        let part =
+            format!(r#"<Override PartName="/word/styles.xml" ContentType="{kind}"/></Types>"#);
+        let ct = CT_XML.replace("</Types>", &part);
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+        let mut members = vec![
+            RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
+            RawMember::new("word/document.xml", document.as_bytes()),
+        ];
+        match &styles {
+            Some(styles) => members.extend([
+                RawMember::new("[Content_Types].xml", ct.as_bytes()),
+                RawMember::new("word/_rels/document.xml.rels", rels.as_bytes()),
+                RawMember::new("word/styles.xml", styles.as_bytes()),
+            ]),
+            None => members.push(RawMember::new("[Content_Types].xml", CT_XML.as_bytes())),
+        }
+        build_zip(&members)
+    };
+    let body = format!("{}{}", para("one", ""), para("two", ""));
+    let pitch = |styles: Option<&str>| {
+        let doc = Document::open_bytes(&package(&body, styles), &Limits::default()).unwrap();
+        let records = records_of(&doc);
+        let y = |text: &str| text_lines(&records).find(|l| l.text == text).unwrap().y;
+        y("two") - y("one")
+    };
+    let none = pitch(None);
+    assert!(none > 20.0, "{none}");
+    for styles in ["", "<w:docDefaults/>"] {
+        assert!((pitch(Some(styles)) - none).abs() < 0.01, "{styles}");
+    }
+    let halves = |inner: &str| pitch(Some(&format!("<w:docDefaults>{inner}</w:docDefaults>")));
+    // Neither: Times New Roman 10, single.
+    let neither = halves("<w:rPrDefault/><w:pPrDefault/>");
+    assert!(neither < 13.0, "{neither}");
+    // No paragraph half: 8 points after and 278/240 lines.
+    let run = halves("<w:rPrDefault/>");
+    assert!((run - neither * 278.0 / 240.0 - 8.0).abs() < 0.1, "{run}");
+    // No run half: 12 points, single, nothing after.
+    let paragraph = halves("<w:pPrDefault/>");
+    assert!(paragraph > 13.0 && paragraph < 18.0, "{paragraph}");
+}
+
+/// `s5-cellafter` (Word for Mac 16.115): a cell's last line also needs room
+/// for its space after. It moves on when that does not fit, under widow
+/// control with a line before it in mode 15, and alone below.
+#[test]
+fn a_cell_s_last_line_needs_room_for_its_space_after() {
+    let pages = |filler: usize, mode: &str| {
+        let lines: String = (1..4)
+            .map(|n| format!("<w:r><w:t>w{n}</w:t><w:br/></w:r>"))
+            .collect();
+        let cell = format!(
+            r#"<w:p><w:pPr><w:spacing w:after="400"/></w:pPr>{lines}<w:r><w:t>w4</w:t></w:r></w:p>"#
+        );
+        let filler: String = (0..filler).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl><w:sectPr>{SECT_PR}</w:sectPr>"#
+        );
+        let settings = format!(
+            r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
+        );
+        let doc = open(&package_with(&body, "", Some(&settings)));
+        let records = records_of(&doc);
+        ["w2", "w3", "w4"].map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
+    };
+    // 51 lines fit the page: the four below the filler, not the 20 points.
+    assert_eq!(pages(47, "15"), [1, 2, 2]);
+    assert_eq!(pages(47, "14"), [1, 1, 2]);
+    assert_eq!(pages(45, "15"), [1, 1, 1]);
+}
+
+/// A continued part keeps the row's set height no further than the page's
+/// bottom.
+#[test]
+fn a_continued_part_of_a_set_height_row_stays_above_the_bottom_margin() {
+    let lines: String = (0..60).map(|n| para(&format!("c{n}"), "")).collect();
+    let body = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc>{}</w:tc></w:tr><w:tr><w:trPr><w:trHeight w:val="14000"/></w:trPr><w:tc>{lines}</w:tc></w:tr></w:tbl>{}"#,
+        para("header", ""),
+        para("after", "")
+    );
+    let records =
+        records_of(&Document::open_bytes(&styled_package(&body, ""), &Limits::default()).unwrap());
+    let parts: Vec<_> = row_parts(&records).collect();
+    assert!(parts.iter().any(|part| part.row == 1 && !part.first));
+    for part in parts {
+        assert!(part.y + part.height <= 720.0 + 0.01, "{part:?}");
+    }
+}
+
+/// `q1`-`q3` (Word for Mac 16.115): a line kept at a page's foot needs the
+/// row's widest bottom margin below it, and widow control applies in mode
+/// 15 only.
+#[test]
+fn a_split_row_keeps_room_for_its_widest_bottom_margin() {
+    let pages = |filler: usize, mode: &str, margin: u32| {
+        let lines: String = (1..6)
+            .map(|n| format!("<w:r><w:t>w{n}</w:t><w:br/></w:r>"))
+            .collect();
+        let long = format!("<w:tc><w:p>{lines}<w:r><w:t>w6</w:t></w:r></w:p></w:tc>");
+        let short = format!(
+            r#"<w:tc><w:tcPr><w:tcMar><w:bottom w:w="{margin}" w:type="dxa"/></w:tcMar></w:tcPr>{}</w:tc>"#,
+            para("n", "")
+        );
+        let filler: String = (0..filler).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr>{long}{short}</w:tr></w:tbl><w:sectPr>{SECT_PR}</w:sectPr>"#
+        );
+        let settings = format!(
+            r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
+        );
+        let doc = open(&package_with(&body, "", Some(&settings)));
+        let records = records_of(&doc);
+        ["w1", "w3", "w4", "w5"]
+            .map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
+    };
+    // 51 lines fit the page: four of the six below the filler, three with
+    // the short cell's 6 points below them.
+    assert_eq!(pages(47, "15", 0), [1, 1, 1, 2]);
+    assert_eq!(pages(47, "15", 120), [1, 1, 2, 2]);
+    // Room for one line: widow control moves the row whole in mode 15.
+    assert_eq!(pages(50, "15", 0), [2, 2, 2, 2]);
+    assert_eq!(pages(50, "14", 0), [1, 2, 2, 2]);
+}
+
+/// `q6-spaceafter` (Word for Mac 16.115): in a splitting row, a kept line
+/// ending a paragraph needs its space after too.
+#[test]
+fn a_split_row_keeps_room_for_a_paragraph_s_space_after() {
+    let pages = |after: u32| {
+        let lines = |names: [&str; 3]| {
+            let [a, b, c] = names;
+            format!("<w:r><w:t>{a}</w:t><w:br/><w:t>{b}</w:t><w:br/><w:t>{c}</w:t></w:r>")
+        };
+        let cell = format!(
+            r#"<w:p><w:pPr><w:spacing w:after="{after}"/></w:pPr>{}</w:p><w:p>{}</w:p>"#,
+            lines(["w1", "w2", "w3"]),
+            lines(["w4", "w5", "w6"])
+        );
+        let filler: String = (0..48).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl><w:sectPr>{SECT_PR}</w:sectPr>"#
+        );
+        let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
+        let doc = open(&package_with(&body, "", Some(mode)));
+        let records = records_of(&doc);
+        ["w2", "w3"].map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
+    };
+    // 51 lines fit the page: three of the cell's below the filler.
+    assert_eq!(pages(0), [1, 1]);
+    assert_eq!(pages(400), [1, 2]);
+}
+
+/// `row-move/q6` group D and `q7` group S (Word for Mac 16.115): a part
+/// continuing a row and starting with a paragraph keeps its space before
+/// less the space after above it; one starting inside a paragraph, none.
+#[test]
+fn a_continued_part_keeps_its_first_paragraph_s_space_before() {
+    let top = |filler: usize, first: &str, after: u32| {
+        let lines = |names: [&str; 3]| {
+            let [a, b, c] = names;
+            format!("<w:r><w:t>{a}</w:t><w:br/><w:t>{b}</w:t><w:br/><w:t>{c}</w:t></w:r>")
+        };
+        let cell = format!(
+            r#"<w:p><w:pPr><w:spacing w:after="{after}"/></w:pPr>{}</w:p><w:p><w:pPr><w:spacing w:before="200"/></w:pPr>{}</w:p>"#,
+            lines(["w1", "w2", "w3"]),
+            lines(["w4", "w5", "w6"])
+        );
+        let filler: String = (0..filler).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl><w:sectPr>{SECT_PR}</w:sectPr>"#
+        );
+        let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
+        let doc = open(&package_with(&body, "", Some(mode)));
+        let records = records_of(&doc);
+        let line = text_lines(&records).find(|l| l.text == first).unwrap();
+        assert_eq!(line.page, 2, "{first}");
+        line.y
+    };
+    // 51 lines fit the page: three, then two, of the cell's below the filler.
+    let inside = top(49, "w3", 0);
+    for (after, kept) in [(0, 10.0), (80, 6.0), (300, 0.0)] {
+        let first = top(47, "w4", after);
+        assert!((first - inside - kept).abs() < 0.01, "{after}: {first}");
+    }
+}
+
+/// `row-move/q1` to `q3` (Word for Mac 16.115): before 2013, a margin
+/// written on a table does not hang out in a package with no table style.
+#[test]
+fn a_package_with_no_table_style_hangs_no_margin_out() {
+    let body = format!(
+        r#"<w:tbl><w:tblPr><w:tblCellMar><w:left w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4680"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>{}<w:sectPr>{SECT_PR}</w:sectPr>"#,
+        para("Cell", ""),
+        para("", "")
+    );
+    let left = |styles: &str| {
+        let doc = open(&package_with(&body, styles, None));
+        let records = records_of(&doc);
+        round(row_parts(&records).next().unwrap().x)
+    };
+    assert_eq!(left(""), 72.0);
+    let normal = r#"<w:style w:type="table" w:default="1" w:styleId="N"><w:name w:val="Normal Table"/></w:style>"#;
+    assert_eq!(left(normal), 66.6);
+}
+
+/// The page each of `texts` is on in a document of `filler` lines and
+/// `table`, in compatibility mode 14.
+fn pages_after<const N: usize>(filler: usize, table: &str, texts: [&str; N]) -> [u32; N] {
+    let filler: String = (0..filler).map(|n| para(&format!("f{n}"), "")).collect();
+    let body = format!("{filler}{table}<w:sectPr>{SECT_PR}</w:sectPr>");
+    let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
+    let doc = open(&package_with(&body, "", Some(mode)));
+    let records = records_of(&doc);
+    texts.map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
+}
+
+fn equal_columns(columns: usize, rows: &str) -> String {
+    let grid = r#"<w:gridCol w:w="4000"/>"#.repeat(columns);
+    format!("<w:tbl><w:tblPr/><w:tblGrid>{grid}</w:tblGrid>{rows}</w:tbl>")
+}
+
+fn numbered_lines(name: &str, count: usize) -> String {
+    (1..=count)
+        .map(|n| para(&format!("{name}{n}"), ""))
+        .collect()
+}
+
+/// `leftovers-t1` E and F, `row-move/q4-6` and `q7` (Word for Mac 16.115):
+/// where a row splits, a merge going on below it keeps no line below what
+/// the other cells keep; one ending in the row keeps what fits.
+#[test]
+fn a_running_merge_keeps_no_line_below_the_other_cells() {
+    let tall = r#"<w:p><w:pPr><w:spacing w:before="2000"/></w:pPr></w:p>"#;
+    let pages = |rows: usize| {
+        let cell = |properties: &str, content: &str| {
+            format!("<w:tc><w:tcPr>{properties}</w:tcPr>{content}</w:tc>")
+        };
+        let mut table = format!(
+            "<w:tr>{}{}</w:tr>",
+            cell(r#"<w:vMerge w:val="restart"/>"#, &numbered_lines("m", 8)),
+            cell("", &(para("o1", "") + tall)),
+        );
+        for _ in 1..rows {
+            table += &format!(
+                "<w:tr>{}{}</w:tr>",
+                cell("<w:vMerge/>", &para("", "")),
+                cell("", &para("next", "")),
+            );
+        }
+        pages_after(47, &equal_columns(2, &table), ["o1", "m1", "m2", "m4"])
+    };
+    // 51 lines fit the page: four of the merge's below the filler.
+    assert_eq!(pages(2), [1, 1, 2, 2]);
+    assert_eq!(pages(1), [1, 1, 1, 1]);
+}
+
+/// `leftovers-t1` H, I and K (Word for Mac 16.115): a nested line needs its
+/// own cell's bottom margin below it too, and a paragraph before a nested
+/// table its space after.
+/// `beta-docs/probe-nested-565` (Word for Mac 16.115): a row split inside a
+/// nested row goes on below the nested cell's top margin as well as the
+/// outer cell's.
+#[test]
+fn a_split_nested_row_goes_on_below_its_own_top_margin() {
+    let first_on_page_two = |margin: u32| {
+        let inner = format!(
+            r#"<w:tr><w:tc><w:tcPr><w:tcMar><w:top w:w="{margin}" w:type="dxa"/></w:tcMar></w:tcPr>{}</w:tc></w:tr>"#,
+            numbered_lines("n", 12)
+        );
+        let outer = format!(
+            "<w:tr><w:tc>{}<w:p/></w:tc></w:tr>",
+            equal_columns(1, &inner)
+        );
+        let filler: String = (0..44).map(|n| para(&format!("f{n}"), "")).collect();
+        let body = format!(
+            "{filler}{}<w:sectPr>{SECT_PR}</w:sectPr>",
+            equal_columns(1, &outer)
+        );
+        let records = records_of(&open(&package_with(&body, "", None)));
+        let line = text_lines(&records)
+            .find(|l| l.page == 2 && l.text.starts_with('n'))
+            .unwrap();
+        (line.text.clone(), line.y)
+    };
+    let (none, with) = (first_on_page_two(0), first_on_page_two(57));
+    assert!((with.1 - none.1 - 2.85).abs() < 0.01, "{none:?} {with:?}");
+}
+
+#[test]
+fn a_split_row_keeps_room_below_nested_lines_and_before_nested_tables() {
+    let nested = |margin: u32| {
+        let inner = format!(
+            r#"<w:tr><w:tc><w:tcPr><w:tcMar><w:bottom w:w="{margin}" w:type="dxa"/></w:tcMar></w:tcPr>{}</w:tc></w:tr>"#,
+            numbered_lines("n", 6)
+        );
+        let outer = format!(
+            "<w:tr><w:tc>{}<w:p/></w:tc></w:tr>",
+            equal_columns(1, &inner)
+        );
+        equal_columns(1, &outer)
+    };
+    // 51 lines fit the page: three of the cell's below the filler.
+    assert_eq!(pages_after(48, &nested(0), ["n3", "n4"]), [1, 2]);
+    assert_eq!(pages_after(48, &nested(120), ["n2", "n3"]), [1, 2]);
+    let after = |twips: u32| {
+        let inner = format!("<w:tr><w:tc>{}</w:tc></w:tr>", numbered_lines("n", 3));
+        let content = format!(
+            r#"{}<w:p><w:pPr><w:spacing w:after="{twips}"/></w:pPr><w:r><w:t>p3</w:t></w:r></w:p>{}<w:p/>"#,
+            numbered_lines("p", 2),
+            equal_columns(1, &inner)
+        );
+        let table = equal_columns(1, &format!("<w:tr><w:tc>{content}</w:tc></w:tr>"));
+        pages_after(48, &table, ["p2", "p3"])
+    };
+    assert_eq!(after(0), [1, 1]);
+    assert_eq!(after(200), [1, 2]);
 }

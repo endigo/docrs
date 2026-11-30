@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.1"
+version = "1.1.0"
 edition = "2024"
 # sha2 0.11 needs 1.88; tools/release/check.sh checks with this toolchain.
 rust-version = "1.88.0"
@@ -19,7 +19,7 @@ keywords = ["docx", "word", "ooxml", "markdown", "document"]
 
 [workspace.dependencies]
 # The library, at the workspace version (the CLI's published dependency).
-docrs = { path = "crates/docrs", version = "1.0.1" }
+docrs = { path = "crates/docrs", version = "1.1.0" }
 # Published crates take compatible updates from the versions tested here;
 # Cargo.lock pins exactly what was tested,
 # and `cargo install --locked` uses it.
@@ -29,6 +29,9 @@ sha2 = "0.11.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 clap = { version = "4.6.7", features = ["derive"] }
+# The CLI's output-is-input guard: same file by device and inode, or by
+# volume and file index on Windows, so hard links count.
+same-file = "1.0.6"
 tempfile = "=3.27.0"
 proptest = "=1.12.0"
 pulldown-cmark = { version = "0.13.4", default-features = false }
@@ -36,12 +39,29 @@ wasm-bindgen = "=0.2.129"
 js-sys = "=0.3.106"
 serde-wasm-bindgen = "=0.6.5"
 serde_bytes = "=0.11.19"
+subsetter = "0.2.6"
+# Layout measures variable fonts with it; subsetter embeds with the same
+# version, so exactly one skrifa may be in Cargo.lock (tests/layout.rs).
+skrifa = "0.42.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# The npm packages' builds (crates/docrs-wasm/build.sh). LTO needs the
+# crate to be a cdylib only. docrs-wasm builds with "wasm". pdfrs-wasm
+# builds with "wasm-pdf": opt-level "s" keeps the PDF engine under the
+# 3.9 MB budget (4.09 MB at 3) at the cost of slower conversions.
+[profile.wasm]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
+[profile.wasm-pdf]
+inherits = "wasm"
+opt-level = "s"
 
 [profile.dev]
 # The parity and property suites parse thousands of packages; unoptimized

@@ -9,15 +9,41 @@
 //! CLI's JSON. Nothing touches a file system: the reference document and
 //! images are passed in, and the time comes from JavaScript's clock.
 
+#[cfg(feature = "pdf")]
+mod fonts;
+#[cfg(feature = "pdf")]
+mod pdf;
+
 use std::collections::BTreeMap;
 
 use docrs::clock::Timestamp;
+#[cfg(not(feature = "pdf"))]
+use docrs::layout::FontSet;
 use docrs::markdown::{self, InputFormat, MarkdownOptions, Placement, Role, StylePolicy};
+#[cfg(feature = "pdf")]
+use docrs::pdf::PdfLimits;
 use docrs::replace::ReplaceAllOptions;
 use docrs::{Document, Error, Limits, Tolerance};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 use wasm_bindgen::prelude::*;
+
+#[cfg(all(test, feature = "pdf"))]
+use fonts::FontOptions;
+#[cfg(feature = "pdf")]
+use fonts::{FontLimits, LoadedFonts};
+#[cfg(feature = "pdf")]
+pub use pdf::TYPINGS as PDF_TYPINGS;
+#[cfg(feature = "pdf")]
+use pdf::{Pdf, PdfChoice};
+
+/// The npm package this build is.
+const PACKAGE: &str = if cfg!(feature = "pdf") {
+    "pdfrs-wasm"
+} else {
+    "docrs-wasm"
+};
 
 /// Options of [`from_markdown`], camelCase in JavaScript. Every field is
 /// optional; the defaults match the CLI's.
@@ -83,6 +109,17 @@ pub struct Options {
     /// blank one). A value is text within one paragraph: no line breaks,
     /// tabs or other control characters, and no `{{` or `}}`.
     pub fields: BTreeMap<String, String>,
+    /// Also draw the converted document as a PDF (experimental).
+    #[cfg(feature = "pdf")]
+    pub pdf: Option<PdfChoice>,
+    /// Return the `.docx` too (default true); `false` needs `pdf`.
+    #[cfg(feature = "pdf")]
+    pub docx: Option<bool>,
+    /// Fonts to measure and draw with, from the registry id JavaScript passes as
+    /// `fonts` (see `conversion_options`).
+    #[cfg(feature = "pdf")]
+    #[serde(skip)]
+    pub fonts: LoadedFonts,
 }
 
 /// Budgets on what the caller passes in, beyond the package budgets.
@@ -93,6 +130,10 @@ struct InputLimits {
     input: u64,
     /// Text the merge fields add, every occurrence counted, in bytes.
     fields: u64,
+    #[cfg(feature = "pdf")]
+    fonts: FontLimits,
+    #[cfg(feature = "pdf")]
+    pdf: PdfLimits,
 }
 
 fn limits_of(options: &Options) -> Result<(Limits, InputLimits), Error> {
@@ -107,6 +148,10 @@ fn profile(name: Option<&str>) -> Result<(Limits, InputLimits), Error> {
                 source: u64::MAX,
                 input: u64::MAX,
                 fields: u64::MAX,
+                #[cfg(feature = "pdf")]
+                fonts: FontLimits::DEFAULT,
+                #[cfg(feature = "pdf")]
+                pdf: PdfLimits::default(),
             },
         )),
         Some("serverless") => Ok((
@@ -118,6 +163,10 @@ fn profile(name: Option<&str>) -> Result<(Limits, InputLimits), Error> {
                 source: 384 << 10,
                 input: 12 << 20,
                 fields: 384 << 10,
+                #[cfg(feature = "pdf")]
+                fonts: FontLimits::SERVERLESS,
+                #[cfg(feature = "pdf")]
+                pdf: PdfLimits::serverless(),
             },
         )),
         Some(other) => Err(Error::invalid_argument(
@@ -179,8 +228,10 @@ pub fn timestamp_from_millis(millis: f64) -> Result<Timestamp, Error> {
 /// A finished conversion.
 #[derive(Debug)]
 pub struct Converted {
-    /// The `.docx` package.
-    pub docx: Vec<u8>,
+    /// The `.docx` package, unless `docx: false`.
+    pub docx: Option<Vec<u8>>,
+    #[cfg(feature = "pdf")]
+    pub pdf: Option<Pdf>,
     /// The conversion report (the CLI's `markdown` object).
     pub report: serde_json::Value,
     /// What was set aside to read the reference document.
@@ -206,7 +257,7 @@ fn open_reference(
     };
     match reference {
         Some(bytes) => Document::open_bytes_with(bytes, limits, tolerance),
-        None => Ok((Document::new(), Vec::new())),
+        None => Ok((Document::new_with(limits)?, Vec::new())),
     }
 }
 
@@ -249,6 +300,87 @@ fn markdown_options(
     })
 }
 
+/// A converted document, before it is written.
+pub struct Built {
+    pub document: Document,
+    pub report: markdown::MarkdownReport,
+    /// What `fields` filled in (the report's `fields`).
+    pub fields: Option<serde_json::Value>,
+    pub reference_set_aside: Vec<String>,
+}
+
+/// Convert `source` into the reference document of `options`, filling its
+/// fields; takes the template and images out of `options`.
+pub fn build(
+    source: &str,
+    format: InputFormat,
+    options: &mut Options,
+    now: Timestamp,
+) -> Result<Built, Error> {
+    let (limits, input) = limits_of(options)?;
+    check_sizes(
+        &limits,
+        &input,
+        source.len() as u64,
+        options.reference.as_ref().map_or(0, |b| b.len() as u64),
+        options.images.values().map(|b| b.len() as u64).sum(),
+    )?;
+    #[cfg(feature = "pdf")]
+    options.fonts.check(&input.fonts)?;
+    check_fields(&options.fields)?;
+    #[cfg(feature = "pdf")]
+    let fonts = &options.fonts.set;
+    #[cfg(not(feature = "pdf"))]
+    let fonts = &FontSet::default();
+    let mut markdown_options = markdown_options(options, format, now)?;
+    markdown_options.images = std::mem::take(&mut options.images)
+        .into_iter()
+        .map(|(path, bytes)| (path, bytes.into_vec()))
+        .collect();
+    let reference = options.reference.take();
+    let (mut document, reference_set_aside) = open_reference(
+        reference.as_ref().map(|b| b.as_slice()),
+        options.strict_package,
+        &limits,
+    )?;
+    drop(reference);
+    if options.acknowledge_protection {
+        document.acknowledge_protection()?;
+    }
+    let mut report =
+        markdown::insert_source_with(&mut document, source, format, &markdown_options, fonts)?;
+    drop(markdown_options);
+    let fields = fill_fields(&mut document, &options.fields, input.fields)?;
+    let filled = fields
+        .as_ref()
+        .and_then(|fields| fields["filled"].as_u64())
+        .unwrap_or(0);
+    if let (true, Some(toc)) = (filled > 0, report.toc.as_mut()) {
+        let refresh =
+            docrs::layout::refresh_toc_page_numbers_if_settled_with(&mut document, true, fonts)?;
+        match refresh {
+            Some(refresh) => {
+                toc.pages = refresh.layout.pages;
+                toc.missing_fonts = refresh.layout.missing_fonts;
+                toc.embedded_fonts = refresh.layout.embedded_fonts;
+            }
+            None if options.strict => {
+                return Err(markdown::strict_refusal(&[toc_page_numbers_skipped()]));
+            }
+            None => report.warnings.push(toc_page_numbers_skipped()),
+        }
+    }
+    if options.redact {
+        report.redact();
+    }
+    Ok(Built {
+        document,
+        report,
+        fields,
+        reference_set_aside,
+    })
+}
+
 /// Convert `source` (Markdown, editor HTML or TipTap JSON, by `format`) with `options`
 /// (see [`Options`]); `now` stamps any document property the conversion
 /// has to create. Atomic: a refusal returns the error and produces
@@ -264,57 +396,47 @@ pub fn convert(
     mut options: Options,
     now: Timestamp,
 ) -> Result<Converted, Error> {
-    let (limits, input) = limits_of(&options)?;
-    check_sizes(
-        &limits,
-        &input,
-        source.len() as u64,
-        options.reference.as_ref().map_or(0, |b| b.len() as u64),
-        options.images.values().map(|b| b.len() as u64).sum(),
-    )?;
-    check_fields(&options.fields)?;
-    let mut markdown_options = markdown_options(&options, format, now)?;
-    markdown_options.images = std::mem::take(&mut options.images)
-        .into_iter()
-        .map(|(path, bytes)| (path, bytes.into_vec()))
-        .collect();
-    let reference = options.reference.take();
-    let (mut document, reference_set_aside) = open_reference(
-        reference.as_ref().map(|b| b.as_slice()),
-        options.strict_package,
-        &limits,
-    )?;
-    drop(reference);
-    if options.acknowledge_protection {
-        document.acknowledge_protection()?;
-    }
-    let mut report = markdown::insert_source(&mut document, source, format, &markdown_options)?;
-    drop(markdown_options);
-    let fields = fill_fields(&mut document, &options.fields, input.fields)?;
-    let filled = fields
-        .as_ref()
-        .and_then(|fields| fields["filled"].as_u64())
-        .unwrap_or(0);
-    if let (true, Some(toc)) = (filled > 0, report.toc.as_mut()) {
-        let layout = docrs::layout::refresh_toc_page_numbers(&mut document, true)?.layout;
-        toc.pages = layout.pages;
-        toc.missing_fonts = layout.missing_fonts;
-        toc.embedded_fonts = layout.embedded_fonts;
-    }
-    if options.redact {
-        report.redact();
-    }
-    let (docx, _) = document.patch_bytes()?;
-    drop(document);
-    let mut report = report.to_json();
+    #[cfg(feature = "pdf")]
+    let export = pdf::Export::of(&options)?;
+    let built = build(source, format, &mut options, now)?;
+    #[cfg(feature = "pdf")]
+    let pdf = export.draw(&built.document, &options)?;
+    #[cfg(feature = "pdf")]
+    let wants_docx = export.docx;
+    #[cfg(not(feature = "pdf"))]
+    let wants_docx = true;
+    let docx = if wants_docx {
+        Some(built.document.patch_bytes()?.0)
+    } else {
+        None
+    };
+    drop(built.document);
+    let mut report = built.report.to_json();
     if let Some(object) = report.as_object_mut() {
-        object.insert("fields".into(), fields.unwrap_or_default());
+        object.insert("fields".into(), built.fields.unwrap_or_default());
     }
     Ok(Converted {
         docx,
+        #[cfg(feature = "pdf")]
+        pdf,
         report,
-        reference_set_aside,
+        reference_set_aside: built.reference_set_aside,
     })
+}
+
+/// The contents' page numbers did not settle after `fields` were filled:
+/// they keep the conversion's, and Word updates them.
+fn toc_page_numbers_skipped() -> markdown::MarkdownWarning {
+    let code = "toc_page_numbers_skipped";
+    let (_, message) = markdown::WARNING_CODES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .expect("a markdown warning code");
+    markdown::MarkdownWarning {
+        code,
+        message: message.to_string(),
+        line: None,
+    }
 }
 
 /// Refuse a field value that would not fill as text within a paragraph,
@@ -475,8 +597,9 @@ pub fn styles_of(reference: Option<&[u8]>, options: &Options) -> Result<serde_js
     ))
 }
 
-/// The package's TypeScript declarations (`docrs.d.ts`); `pub` because the
-/// custom section below only reads it on wasm32.
+/// The TypeScript declarations of both packages (`docrs.d.ts`); `pub`
+/// because the custom section below only reads it on wasm32. The `pdf`
+/// build adds `pdf::TYPINGS`, merging into these interfaces.
 pub const TYPINGS: &str = r#"
 /** Options of `fromMarkdown`; every field is optional. */
 export interface FromMarkdownOptions {
@@ -663,8 +786,68 @@ export interface DocumentCliError extends Error {
 }
 "#;
 
+/// The functions as `docrs-wasm` declares them; `pdf::TYPINGS` declares
+/// `pdfrs-wasm`'s.
+#[cfg(not(feature = "pdf"))]
+pub const DOCX_FUNCTIONS: &str = r#"
+/** Convert Markdown into a `.docx` styled by a reference document. */
+export function fromMarkdown(markdown: string, options?: FromMarkdownOptions): FromMarkdownResult;
+
+/**
+ * Convert editor HTML (TipTap's `editor.getHTML()` and similar) into a
+ * `.docx` styled by a reference document. Same options and result as
+ * `fromMarkdown`; pictures get no captions unless `captions: true`.
+ */
+export function fromHtml(html: string, options?: FromMarkdownOptions): FromMarkdownResult;
+
+/**
+ * Convert a TipTap document (`editor.getJSON()`, as the object or as JSON
+ * text) into a `.docx` styled by a reference document. Same options and
+ * result as `fromMarkdown`; pictures get no captions unless `captions: true`.
+ */
+export function fromJson(document: object | string, options?: FromMarkdownOptions): FromMarkdownResult;
+
+/**
+ * `fromJson` under the name it had in 0.3.0.
+ *
+ * @deprecated Use `fromJson`.
+ */
+export function fromTiptap(document: object | string, options?: FromMarkdownOptions): FromMarkdownResult;
+
+/**
+ * What a conversion will take from a reference document: role styles,
+ * lifted branding, the section kept, headers and footers, cover page,
+ * compatibility mode and plain-language problems. Options as for
+ * `fromMarkdown` (`styles`, `pageNumbers`, `coverPage`, `strictPackage`,
+ * `limits` matter).
+ */
+export function inspectReference(reference: Uint8Array, options?: FromMarkdownOptions): ReferenceInspection;
+
+/**
+ * Which style each Markdown role takes from `reference` (the bundled blank
+ * document when absent), with an optional role → style name map. Options as
+ * for `fromMarkdown` (`limits`, `strictPackage` and `redact` matter; `styles`
+ * there adds to the map, which wins).
+ */
+export function markdownStyles(reference?: Uint8Array, styles?: Record<string, string>, options?: FromMarkdownOptions): RoleStyle[];
+"#;
+
+#[cfg(not(feature = "pdf"))]
+#[wasm_bindgen(typescript_custom_section)]
+const FUNCTIONS: &str = DOCX_FUNCTIONS;
+
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = TYPINGS;
+
+/// The members of a thrown error, from the error's JSON.
+const ERROR_KEYS: &[&str] = &[
+    "code",
+    "reason",
+    "refusal",
+    "limit",
+    #[cfg(feature = "pdf")]
+    "details",
+];
 
 fn js_error(error: &Error) -> JsValue {
     js_error_with(error, false)
@@ -678,25 +861,27 @@ fn js_error_with(error: &Error, redact: bool) -> JsValue {
     };
     let json = error.to_json();
     let fields = &json["error"];
-    for key in ["code", "reason", "refusal", "limit"] {
+    for &key in ERROR_KEYS {
         let _ = js_sys::Reflect::set(&js, &JsValue::from_str(key), &to_js(&fields[key]));
     }
     js.into()
 }
 
-/// Option names, as JavaScript writes them (the fields of [`Options`] in
-/// camelCase, read off its serialization once).
-fn option_names() -> &'static [String] {
-    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    NAMES.get_or_init(|| {
-        let fields = serde_json::to_value(Options::default()).expect("Options serialize");
-        fields
-            .as_object()
-            .expect("Options serialize as an object")
-            .keys()
-            .cloned()
-            .collect()
-    })
+/// Option names, as JavaScript writes them (the fields of `T` in
+/// camelCase, read off its serialization).
+fn names_of<T: Serialize + Default>() -> Vec<String> {
+    let fields = serde_json::to_value(T::default()).expect("options serialize");
+    fields
+        .as_object()
+        .expect("options serialize as an object")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+fn option_names() -> Vec<String> {
+    names_of::<Options>()
 }
 
 fn to_js(value: &serde_json::Value) -> JsValue {
@@ -720,7 +905,8 @@ fn js_length(value: &JsValue) -> u64 {
 
 /// Check the budgets of the `limits` option against the sizes of the source
 /// and of the `reference` and `images` options as JavaScript holds them,
-/// before any of them is copied into WebAssembly memory. A string's UTF-8
+/// before any of them is copied into WebAssembly memory, and in the `pdf`
+/// build the `fonts` set by the sizes it was loaded with. A string's UTF-8
 /// size is at least its UTF-16 length, so the source check never refuses
 /// what fits; the exact size is checked again after the copy.
 fn check_js_sizes(
@@ -765,7 +951,15 @@ fn check_js_sizes(
         reference,
         images,
     )
-    .map_err(refuse)
+    .map_err(refuse)?;
+    #[cfg(feature = "pdf")]
+    if let Some(id) = get("fonts") {
+        fonts::id_of(&id)
+            .and_then(fonts::registered)
+            .and_then(|fonts| fonts.check(&input.fonts))
+            .map_err(refuse)?;
+    }
+    Ok(())
 }
 
 /// The source text, after its size was checked.
@@ -791,10 +985,17 @@ fn bytes_from(value: &JsValue, what: &str) -> Result<Vec<u8>, JsValue> {
         })
 }
 
-fn options_from(value: Option<js_sys::Object>) -> Result<Options, JsValue> {
+/// The options `value` gives. `extra` names options serde does not read,
+/// which `take` removes from the fields given and returns.
+fn options_with<T: DeserializeOwned + Serialize + Default, X: Default>(
+    value: Option<js_sys::Object>,
+    extra: &[&str],
+    take: impl FnOnce(&js_sys::Object, bool) -> Result<X, JsValue>,
+) -> Result<(T, X), JsValue> {
     let Some(value) = value else {
-        return Ok(Options::default());
+        return Ok((T::default(), X::default()));
     };
+    let names = names_of::<T>();
     // Option names and types are the caller's code, not input data, but a
     // value echoed in a type error could be; honour `redact` early.
     let redact = redact_of(&value);
@@ -802,26 +1003,69 @@ fn options_from(value: Option<js_sys::Object>) -> Result<Options, JsValue> {
     // option would be ignored silently; refuse it instead. An option set to
     // `undefined` or `null` counts as not set, as JavaScript callers
     // forwarding optional values expect.
-    let given = js_sys::Object::new();
     for key in js_sys::Object::keys(&value).iter() {
         let name = key.as_string().unwrap_or_default();
-        if !option_names().contains(&name) {
+        if !extra.contains(&name.as_str()) && !names.contains(&name) {
             return Err(js_error(&Error::invalid_argument(
                 "invalid_options",
                 format!("unknown option {name:?}"),
             )));
         }
-        let field = js_sys::Reflect::get(&value, &key).unwrap_or(JsValue::UNDEFINED);
-        if !field.is_undefined() && !field.is_null() {
-            let _ = js_sys::Reflect::set(&given, &key, &field);
-        }
     }
-    serde_wasm_bindgen::from_value(given.into()).map_err(|err| {
+    let given = set_fields(&value);
+    let taken = take(&given, redact)?;
+    let options = serde_wasm_bindgen::from_value(given.into()).map_err(|err| {
         js_error_with(
             &Error::invalid_argument("invalid_options", format!("options: {err}")),
             redact,
         )
+    })?;
+    Ok((options, taken))
+}
+
+#[cfg(not(feature = "pdf"))]
+fn conversion_options(value: Option<js_sys::Object>) -> Result<Options, JsValue> {
+    options_with(value, &[], |_, _| Ok(())).map(|(options, ())| options)
+}
+
+/// The conversion options `value` gives, with their font set.
+#[cfg(feature = "pdf")]
+fn conversion_options(value: Option<js_sys::Object>) -> Result<Options, JsValue> {
+    let (options, fonts) = pdf::options_from::<Options>(value)?;
+    Ok(Options {
+        fonts: fonts.unwrap_or_default(),
+        ..options
     })
+}
+
+/// The options of `inspectReference` and `markdownStyles`: a conversion's,
+/// which in the `pdf` build may hold no `pdf` or `docx`, since neither draws
+/// nor writes.
+fn reference_options(value: Option<js_sys::Object>, name: &str) -> Result<Options, JsValue> {
+    let options = conversion_options(value)?;
+    #[cfg(feature = "pdf")]
+    if options.pdf.is_some() || options.docx.is_some() {
+        return Err(js_error_with(
+            &Error::invalid_argument("invalid_options", format!("{name} takes no pdf or docx")),
+            options.redact,
+        ));
+    }
+    #[cfg(not(feature = "pdf"))]
+    let _ = name;
+    Ok(options)
+}
+
+/// The fields of `options` not set to `undefined` or `null`, which count as
+/// not set.
+fn set_fields(options: &js_sys::Object) -> js_sys::Object {
+    let given = js_sys::Object::new();
+    for key in js_sys::Object::keys(options).iter() {
+        let field = js_sys::Reflect::get(options, &key).unwrap_or(JsValue::UNDEFINED);
+        if !field.is_undefined() && !field.is_null() {
+            let _ = js_sys::Reflect::set(&given, &key, &field);
+        }
+    }
+    given
 }
 
 fn redact_of(options: &js_sys::Object) -> bool {
@@ -835,15 +1079,18 @@ fn converted_to_js(converted: Converted) -> JsValue {
     let set = |key: &str, value: &JsValue| {
         let _ = js_sys::Reflect::set(&result, &JsValue::from_str(key), value);
     };
-    set(
-        "docx",
-        &js_sys::Uint8Array::from(converted.docx.as_slice()).into(),
-    );
+    if let Some(docx) = converted.docx {
+        set("docx", &js_sys::Uint8Array::from(docx.as_slice()).into());
+    }
     set("report", &to_js(&converted.report));
     set(
         "referenceSetAside",
         &to_js(&serde_json::json!(converted.reference_set_aside)),
     );
+    #[cfg(feature = "pdf")]
+    if let Some(pdf) = converted.pdf {
+        pdf::pdf_to_js(pdf, &result);
+    }
     result.into()
 }
 
@@ -853,7 +1100,7 @@ fn run(
     options: Option<js_sys::Object>,
 ) -> Result<JsValue, JsValue> {
     check_js_sizes(Some(&source), None, options.as_ref())?;
-    let options = options_from(options)?;
+    let options = conversion_options(options)?;
     let redact = options.redact;
     let now = timestamp_from_millis(options.now.unwrap_or_else(js_sys::Date::now))
         .map_err(|err| js_error_with(&err, redact))?;
@@ -864,12 +1111,10 @@ fn run(
 }
 
 /// Convert Markdown into a `.docx` styled by a reference document.
-#[wasm_bindgen(js_name = fromMarkdown, unchecked_return_type = "FromMarkdownResult")]
+#[wasm_bindgen(js_name = fromMarkdown, skip_typescript)]
 pub fn from_markdown(
-    #[wasm_bindgen(unchecked_param_type = "string")] markdown: JsValue,
-    #[wasm_bindgen(unchecked_optional_param_type = "FromMarkdownOptions")] options: Option<
-        js_sys::Object,
-    >,
+    markdown: JsValue,
+    options: Option<js_sys::Object>,
 ) -> Result<JsValue, JsValue> {
     run(markdown, InputFormat::Markdown, options)
 }
@@ -877,26 +1122,16 @@ pub fn from_markdown(
 /// Convert editor HTML (TipTap's `editor.getHTML()` and similar) into a
 /// `.docx` styled by a reference document. Same options and result as
 /// `fromMarkdown`; pictures get no captions unless `captions: true`.
-#[wasm_bindgen(js_name = fromHtml, unchecked_return_type = "FromMarkdownResult")]
-pub fn from_html(
-    #[wasm_bindgen(unchecked_param_type = "string")] html: JsValue,
-    #[wasm_bindgen(unchecked_optional_param_type = "FromMarkdownOptions")] options: Option<
-        js_sys::Object,
-    >,
-) -> Result<JsValue, JsValue> {
+#[wasm_bindgen(js_name = fromHtml, skip_typescript)]
+pub fn from_html(html: JsValue, options: Option<js_sys::Object>) -> Result<JsValue, JsValue> {
     run(html, InputFormat::Html, options)
 }
 
 /// Convert a TipTap document (`editor.getJSON()`, as the object or as JSON
 /// text) into a `.docx` styled by a reference document. Same options and
 /// result as `fromMarkdown`; pictures get no captions unless `captions: true`.
-#[wasm_bindgen(js_name = fromJson, unchecked_return_type = "FromMarkdownResult")]
-pub fn from_json(
-    #[wasm_bindgen(unchecked_param_type = "object | string")] document: JsValue,
-    #[wasm_bindgen(unchecked_optional_param_type = "FromMarkdownOptions")] options: Option<
-        js_sys::Object,
-    >,
-) -> Result<JsValue, JsValue> {
+#[wasm_bindgen(js_name = fromJson, skip_typescript)]
+pub fn from_json(document: JsValue, options: Option<js_sys::Object>) -> Result<JsValue, JsValue> {
     let source = if document.is_string() {
         document
     } else if document.is_object() {
@@ -922,13 +1157,8 @@ pub fn from_json(
 /// `fromJson` under the name it had in 0.3.0.
 ///
 /// @deprecated Use `fromJson`.
-#[wasm_bindgen(js_name = fromTiptap, unchecked_return_type = "FromMarkdownResult")]
-pub fn from_tiptap(
-    #[wasm_bindgen(unchecked_param_type = "object | string")] document: JsValue,
-    #[wasm_bindgen(unchecked_optional_param_type = "FromMarkdownOptions")] options: Option<
-        js_sys::Object,
-    >,
-) -> Result<JsValue, JsValue> {
+#[wasm_bindgen(js_name = fromTiptap, skip_typescript)]
+pub fn from_tiptap(document: JsValue, options: Option<js_sys::Object>) -> Result<JsValue, JsValue> {
     from_json(document, options)
 }
 
@@ -937,15 +1167,13 @@ pub fn from_tiptap(
 /// compatibility mode and plain-language problems. Options as for
 /// `fromMarkdown` (`styles`, `pageNumbers`, `coverPage`, `strictPackage`,
 /// `limits` matter).
-#[wasm_bindgen(js_name = inspectReference, unchecked_return_type = "ReferenceInspection")]
+#[wasm_bindgen(js_name = inspectReference, skip_typescript)]
 pub fn inspect_reference(
-    #[wasm_bindgen(unchecked_param_type = "Uint8Array")] reference: JsValue,
-    #[wasm_bindgen(unchecked_optional_param_type = "FromMarkdownOptions")] options: Option<
-        js_sys::Object,
-    >,
+    reference: JsValue,
+    options: Option<js_sys::Object>,
 ) -> Result<JsValue, JsValue> {
     check_js_sizes(None, Some(&reference), options.as_ref())?;
-    let options = options_from(options)?;
+    let options = reference_options(options, "inspectReference")?;
     let reference = bytes_from(&reference, "reference")?;
     inspect(&reference, &options)
         .map(|value| to_js(&value))
@@ -956,20 +1184,16 @@ pub fn inspect_reference(
 /// document when absent), with an optional role → style name map. Options as
 /// for `fromMarkdown` (`limits`, `strictPackage` and `redact` matter; `styles`
 /// there adds to the map, which wins).
-#[wasm_bindgen(js_name = markdownStyles, unchecked_return_type = "RoleStyle[]")]
+#[wasm_bindgen(js_name = markdownStyles, skip_typescript)]
 pub fn markdown_styles(
-    #[wasm_bindgen(unchecked_optional_param_type = "Uint8Array")] reference: JsValue,
-    #[wasm_bindgen(unchecked_optional_param_type = "Record<string, string>")] styles: Option<
-        js_sys::Object,
-    >,
-    #[wasm_bindgen(unchecked_optional_param_type = "FromMarkdownOptions")] options: Option<
-        js_sys::Object,
-    >,
+    reference: JsValue,
+    styles: Option<js_sys::Object>,
+    options: Option<js_sys::Object>,
 ) -> Result<JsValue, JsValue> {
     let reference = Some(reference).filter(|r| !r.is_undefined() && !r.is_null());
     check_js_sizes(None, reference.as_ref(), options.as_ref())?;
     let redact = options.as_ref().is_some_and(redact_of);
-    let mut options = options_from(options)?;
+    let mut options = reference_options(options, "markdownStyles")?;
     if let Some(styles) = styles {
         let styles: BTreeMap<String, String> = serde_wasm_bindgen::from_value(styles.into())
             .map_err(|err| {
@@ -1011,7 +1235,7 @@ extern "C" {
 fn start() {
     std::panic::set_hook(Box::new(|info| {
         console_error(&format!(
-            "docrs-wasm {} {info}\nThis is a bug in docrs-wasm. The call throws \
+            "{PACKAGE} {} {info}\nThis is a bug in {PACKAGE}. The call throws \
              WebAssembly.RuntimeError; the next call runs on a fresh instance.",
             env!("CARGO_PKG_VERSION")
         ));
@@ -1058,7 +1282,7 @@ mod tests {
         .unwrap();
         assert_eq!(converted.report["counts"]["images"], 1);
         assert_eq!(converted.report["warnings"], serde_json::json!([]));
-        let document = reopen(&converted.docx);
+        let document = reopen(converted.docx.as_deref().unwrap());
         let core = String::from_utf8(docrs::xml::serialize(
             document.package().xml("docProps/core.xml").unwrap(),
         ))
@@ -1094,7 +1318,7 @@ mod tests {
             converted.report["fields"],
             serde_json::json!({ "filled": 3, "left": ["Other"], "refused": [] })
         );
-        let document = reopen(&converted.docx);
+        let document = reopen(converted.docx.as_deref().unwrap());
         let text: Vec<String> = docrs::story::iter_blocks(&document, docrs::story::View::Current)
             .unwrap()
             .into_iter()
@@ -1139,7 +1363,7 @@ mod tests {
             )
             .unwrap();
             let pages = converted.report["toc"]["pages"].as_u64().unwrap();
-            let document = reopen(&converted.docx);
+            let document = reopen(converted.docx.as_deref().unwrap());
             let xml = String::from_utf8(docrs::xml::serialize(
                 document.package().xml("word/document.xml").unwrap(),
             ))
@@ -1180,7 +1404,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(converted.report["toc"]["entries"], 1);
-        let document = reopen(&converted.docx);
+        let document = reopen(converted.docx.as_deref().unwrap());
         let xml = String::from_utf8(docrs::xml::serialize(
             document.package().xml("word/document.xml").unwrap(),
         ))
@@ -1209,11 +1433,14 @@ mod tests {
             options,
             Timestamp::from_unix(0),
         )?;
-        let text = docrs::story::iter_blocks(&reopen(&converted.docx), docrs::story::View::Current)
-            .unwrap()
-            .into_iter()
-            .map(|block| block.text)
-            .collect();
+        let text = docrs::story::iter_blocks(
+            &reopen(converted.docx.as_deref().unwrap()),
+            docrs::story::View::Current,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|block| block.text)
+        .collect();
         Ok((converted.report["fields"].clone(), text))
     }
 
@@ -1333,12 +1560,16 @@ mod tests {
     }
 
     /// The text between the braces of `export interface NAME { ... }` in
-    /// `TYPINGS`.
-    fn interface_body(name: &str) -> &'static str {
-        let start = TYPINGS
+    /// `typings`.
+    fn interface_in<'a>(typings: &'a str, name: &str) -> &'a str {
+        let start = typings
             .find(&format!("export interface {name} "))
-            .unwrap_or_else(|| panic!("TYPINGS declares {name}"));
-        brace_block(&TYPINGS[start..])
+            .unwrap_or_else(|| panic!("the typings declare {name}"));
+        brace_block(&typings[start..])
+    }
+
+    fn interface_body(name: &str) -> &'static str {
+        interface_in(TYPINGS, name)
     }
 
     /// The text inside the first `{` of `text` and its matching `}`.
@@ -1466,6 +1697,53 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn pdf_typings_name_the_keys_the_pdf_report_and_errors_carry() {
+        let declared = |name| interface_in(pdf::TYPINGS, name);
+        let converted = convert(
+            "# One\n\nCafe\u{301}\n",
+            InputFormat::Markdown,
+            pdf::tests::options(Some(PdfChoice::Wanted(true))),
+            Timestamp::from_unix(0),
+        )
+        .unwrap();
+        let report = &converted.pdf.unwrap().report;
+        assert_eq!(json_keys(report), member_names(declared("PdfReport")));
+        let warning = &report["warnings"][0];
+        assert_eq!(json_keys(warning), member_names(declared("PdfWarning")));
+        assert_eq!(
+            json_keys(&warning["locations"][0]),
+            member_names(declared("PdfLocation"))
+        );
+        assert_eq!(
+            json_keys(&report["fonts"][0]),
+            member_names(declared("PdfFontUse"))
+        );
+        assert_eq!(
+            member_names(declared("DocumentCliError")),
+            BTreeSet::from(["details".to_string()])
+        );
+    }
+
+    #[test]
+    fn serverless_limits_hold_without_a_reference() {
+        let rows = "<tr></tr>".repeat(700);
+        let html = format!("<table><tr><td colspan=\"63\">a</td></tr>{rows}</table>");
+        let converted = |limits: Option<&str>| {
+            let options = Options {
+                limits: limits.map(str::to_string),
+                ..Options::default()
+            };
+            convert(&html, InputFormat::Html, options, Timestamp::from_unix(0))
+        };
+        assert_eq!(
+            converted(Some("serverless")).unwrap_err().reason(),
+            "max_xml_nodes"
+        );
+        converted(None).unwrap();
+    }
+
     #[test]
     fn editor_html_redaction_and_serverless_limits() {
         let options = Options {
@@ -1528,7 +1806,7 @@ mod tests {
         )
         .unwrap();
         let body = String::from_utf8(docrs::xml::serialize(
-            reopen(&converted.docx)
+            reopen(converted.docx.as_deref().unwrap())
                 .package()
                 .xml("word/document.xml")
                 .unwrap(),
@@ -1623,6 +1901,82 @@ mod tests {
             styles_of(None, &bad).unwrap_err().code(),
             "invalid_argument"
         );
+    }
+
+    #[cfg(feature = "pdf")]
+    /// The page numbers the contents shows, in order.
+    fn contents_numbers(docx: &[u8]) -> Vec<String> {
+        let document = reopen(docx);
+        let xml = String::from_utf8(docrs::xml::serialize(
+            document.package().xml("word/document.xml").unwrap(),
+        ))
+        .unwrap();
+        xml.split(" PAGEREF ")
+            .skip(1)
+            .map(|rest| {
+                let number = &rest[rest.find("<w:t>").unwrap() + 5..];
+                number[..number.find('<').unwrap()].to_string()
+            })
+            .collect()
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn supplied_fonts_measure_the_contents_numbers() {
+        let paragraph = "Inter sets wider than the substitute Word uses when the font is \
+                         missing, so each of these paragraphs wraps onto more lines and the \
+                         later headings move to later pages.\n\n";
+        let markdown: String = (1..=8)
+            .map(|i| format!("# Section {i}\n\n{}", paragraph.repeat(6)))
+            .collect();
+        let markdown = format!("Dear {{{{Client}}}},\n\n{markdown}");
+        let reference = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/pdf/references/inter.docx"),
+        )
+        .unwrap();
+        // A filled field makes the contents numbers measured a second time.
+        let convert_with = |fonts: LoadedFonts, client: Option<&str>| {
+            let options = Options {
+                reference: Some(ByteBuf::from(reference.clone())),
+                toc: Some(true),
+                fields: client
+                    .map(|value| ("Client".to_string(), value.to_string()))
+                    .into_iter()
+                    .collect(),
+                fonts,
+                ..Options::default()
+            };
+            convert(
+                &markdown,
+                InputFormat::Markdown,
+                options,
+                Timestamp::from_unix(0),
+            )
+            .unwrap()
+        };
+        let inter = fonts::tests::font("inter/Inter[opsz,wght].ttf");
+        let sizes = [inter.len() as u64];
+        let (loaded, _) = fonts::load(
+            [inter].into_iter(),
+            &sizes,
+            &FontOptions::default(),
+            &FontLimits::DEFAULT,
+        )
+        .unwrap();
+        for client in [None, Some("Jo")] {
+            let without = convert_with(LoadedFonts::default(), client);
+            assert_eq!(
+                without.report["toc"]["missing_fonts"],
+                serde_json::json!(["Inter"])
+            );
+            let with = convert_with(loaded.clone(), client);
+            assert_eq!(with.report["toc"]["missing_fonts"], serde_json::json!([]));
+            assert_ne!(
+                contents_numbers(without.docx.as_deref().unwrap()),
+                contents_numbers(with.docx.as_deref().unwrap())
+            );
+        }
     }
 
     #[test]

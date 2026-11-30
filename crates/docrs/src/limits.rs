@@ -28,7 +28,11 @@ pub struct Limits {
     pub max_total_part_bytes: u64,
     /// Maximum element nesting depth of one XML part (lxml default: 256).
     pub max_xml_depth: u32,
-    /// Nodes (elements, text, comments, PIs) in one XML part.
+    /// Nodes (elements, text, comments, PIs) in one XML part. Also bounds
+    /// the table grid slots layout builds for one document: each table's
+    /// rows times its grid columns and one.
+    /// A conversion counts four for each table cell it builds beyond those
+    /// the source wrote.
     pub max_xml_nodes: u64,
     /// Attributes on one element.
     pub max_xml_attributes: u32,

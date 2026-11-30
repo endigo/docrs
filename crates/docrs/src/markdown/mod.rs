@@ -61,6 +61,7 @@ pub use ast::MAX_NESTING_DEPTH;
 pub use inspect::inspect;
 pub use styles::{Role, RoleStyle, StylePolicy};
 
+use crate::layout::FontSet;
 use crate::protection::{OperationClass, refuse_if_protected};
 use crate::txn::Txn;
 use crate::{Document, Error, RefusalKind, Result};
@@ -263,7 +264,7 @@ pub struct TocReport {
     pub embedded_fonts: Vec<String>,
 }
 
-const TOC_PAGE_NUMBERS_SKIPPED: &str = "the document is too long or complex to estimate its pages; Word is asked to update the contents page numbers when it opens the document";
+const TOC_PAGE_NUMBERS_SKIPPED: &str = "the document is too long or complex to estimate its pages, or its page numbers do not settle; Word is asked to update the contents page numbers when it opens the document";
 
 /// Every warning code, with a fixed description that quotes nothing from
 /// the input ([`MarkdownReport::redact`]).
@@ -440,7 +441,39 @@ pub fn insert_source(
     format: InputFormat,
     options: &MarkdownOptions,
 ) -> Result<MarkdownReport> {
-    insert_with(document, source, format, options, false)
+    insert_source_with(document, source, format, options, &FontSet::default())
+}
+
+/// The error a strict conversion with `warnings` gives.
+#[doc(hidden)]
+pub fn strict_refusal(warnings: &[MarkdownWarning]) -> Error {
+    let summary: Vec<String> = warnings
+        .iter()
+        .map(|w| match w.line {
+            Some(line) => format!("line {line}: {}", w.message),
+            None => w.message.clone(),
+        })
+        .collect();
+    Error::refusal(
+        RefusalKind::UnsupportedStructure,
+        "markdown_not_faithful",
+        format!(
+            "strict conversion refused; nothing was changed: {}",
+            summary.join("; ")
+        ),
+    )
+}
+
+/// [`insert_source`], estimating the contents page numbers with `fonts`
+/// in the families and styles the document embeds no font for.
+pub fn insert_source_with(
+    document: &mut Document,
+    source: &str,
+    format: InputFormat,
+    options: &MarkdownOptions,
+    fonts: &FontSet,
+) -> Result<MarkdownReport> {
+    insert_with(document, source, format, options, fonts, false)
 }
 
 fn insert_with(
@@ -448,6 +481,7 @@ fn insert_with(
     markdown: &str,
     format: InputFormat,
     options: &MarkdownOptions,
+    fonts: &FontSet,
     prefer_own_styles: bool,
 ) -> Result<MarkdownReport> {
     if let Some(depth) = options.toc_depth
@@ -503,30 +537,18 @@ fn insert_with(
         let mut resolver = styles::Resolver::new(options.style_map.clone(), options.style_policy);
         let toc_numbers = render::render(
             &mut txn,
-            &parsed,
-            &metadata,
+            render::Input {
+                parsed: &parsed,
+                metadata: &metadata,
+            },
             options,
+            fonts,
             prefer_own_styles,
             &mut report,
             &mut resolver,
         )?;
         if options.strict && !report.warnings.is_empty() {
-            let summary: Vec<String> = report
-                .warnings
-                .iter()
-                .map(|w| match w.line {
-                    Some(line) => format!("line {line}: {}", w.message),
-                    None => w.message.clone(),
-                })
-                .collect();
-            return Err(Error::refusal(
-                RefusalKind::UnsupportedStructure,
-                "markdown_not_faithful",
-                format!(
-                    "strict conversion refused; nothing was changed: {}",
-                    summary.join("; ")
-                ),
-            ));
+            return Err(strict_refusal(&report.warnings));
         }
         (txn.finish()?, toc_numbers)
     };
@@ -578,6 +600,7 @@ pub fn reference_document() -> Result<Document> {
         REFERENCE_SAMPLE,
         InputFormat::Markdown,
         &options,
+        &FontSet::default(),
         true,
     )?;
     Ok(document)

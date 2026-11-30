@@ -716,23 +716,217 @@ fn layout_lines_prints_one_json_object_a_line() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8(output.stdout).unwrap();
-    let lines: Vec<serde_json::Value> = stdout
+    let mut records = stdout
         .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+    let table = records.next().unwrap();
+    let looks = table["looks"].as_array().unwrap();
+    assert!(table["links"].is_array());
+    let lines: Vec<serde_json::Value> = records.collect();
     assert!(!lines.is_empty());
     for line in &lines {
         assert_eq!(line["page"], 1);
         assert_eq!(line["story"], "body");
-        for key in ["x", "y", "width", "baseline"] {
+        for key in ["x", "y", "width", "baseline", "page_width", "page_height"] {
             assert!(line[key].is_number(), "{key}: {line}");
         }
         assert!(line["baseline"].as_f64() > line["y"].as_f64());
+        let runs = line["runs"].as_array().unwrap();
+        let text: String = runs.iter().map(|r| r["text"].as_str().unwrap()).collect();
+        assert_eq!(text, line["text"].as_str().unwrap());
+        for run in runs {
+            let look = &looks[run["look"].as_u64().unwrap() as usize];
+            assert!(look["size"].as_f64().unwrap() > 0.0, "{look}");
+        }
     }
     assert!(
         lines
             .iter()
             .any(|l| !l["text"].as_str().unwrap().is_empty())
+    );
+}
+
+#[test]
+fn layout_lines_shows_repeated_headers_and_continued_rows() {
+    let rows = |fixture: &str| -> Vec<serde_json::Value> {
+        let output = bin()
+            .args(["layout", "--lines"])
+            .arg(repo("tests/fixtures/layout/geometry").join(fixture))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|record| record.get("row").is_some())
+            .collect()
+    };
+    let headers = rows("header-rows.docx");
+    let repeated = headers.iter().filter(|row| row["repeat"] == true);
+    assert_eq!(repeated.count(), 12);
+    let long: Vec<_> = rows("row-three-pages.docx")
+        .into_iter()
+        .filter(|row| row["row"] == 1)
+        .collect();
+    let flags: Vec<_> = long
+        .iter()
+        .map(|row| {
+            (
+                row["page"].clone(),
+                row["first"].clone(),
+                row["last"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        flags,
+        [(1, true, false), (2, false, false), (3, false, true)].map(|(page, first, last)| (
+            page.into(),
+            first.into(),
+            last.into()
+        ))
+    );
+    for row in &long {
+        let cells = row["cells"].as_array().unwrap();
+        assert_eq!(cells.len(), 2);
+        for key in ["x", "width", "from", "to"] {
+            assert!(cells[0][key].is_number(), "{key}: {row}");
+        }
+    }
+}
+
+#[test]
+fn layout_lines_puts_the_showcase_footnotes_where_word_does() {
+    let lines = lines_through_reference(&examples("showcase.md"), true);
+    let cited = lines
+        .iter()
+        .find(|l| l["text"] == "Footnotes work too.1 A second reference uses another note.2")
+        .unwrap();
+    assert_eq!(cited["page"], 2);
+    let notes: Vec<(&str, f64)> = lines
+        .iter()
+        .filter(|l| l["story"] == "footnotes" && l["text"] != "")
+        .map(|l| (l["text"].as_str().unwrap(), l["baseline"].as_f64().unwrap()))
+        .collect();
+    // Word for Mac 16.115 draws them on page 2 at these baselines
+    // (pr-proof/corpus/reference.showcase-md).
+    let word = [
+        ("1 A short footnote with formatting and a link.", 746.16),
+        ("2 A footnote with two paragraphs.", 757.44),
+        (
+            "Its second paragraph is indented in the Markdown source.",
+            768.72,
+        ),
+    ];
+    assert_eq!(notes.len(), word.len(), "{notes:?}");
+    for ((text, baseline), (word_text, word_baseline)) in notes.iter().zip(word) {
+        assert_eq!(*text, word_text);
+        assert!(near(*baseline, word_baseline), "{text}: {baseline}");
+    }
+    assert!(
+        lines
+            .iter()
+            .filter(|l| l["story"] == "footnotes")
+            .all(|l| l["page"] == 2)
+    );
+}
+
+/// `docrs layout --lines` of `source` converted through the example
+/// reference, one JSON object per line.
+fn lines_through_reference(source: &std::path::Path, toc: bool) -> Vec<serde_json::Value> {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.docx");
+    let mut convert = bin();
+    convert
+        .args(["--json", "from-markdown"])
+        .arg(source)
+        .arg("--reference")
+        .arg(examples("reference.docx"))
+        .arg("--out")
+        .arg(&out);
+    if toc {
+        convert.arg("--toc");
+    }
+    assert!(convert.output().unwrap().status.success());
+    let output = bin()
+        .args(["layout", "--lines"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The baselines of a page's note lines with text.
+fn note_baselines(lines: &[serde_json::Value], page: u64) -> Vec<f64> {
+    lines
+        .iter()
+        .filter(|l| l["story"] == "footnotes" && l["page"] == page && l["text"] != "")
+        .map(|l| l["baseline"].as_f64().unwrap())
+        .collect()
+}
+
+fn near(ours: f64, word: f64) -> bool {
+    (ours - word).abs() < 0.5
+}
+
+#[test]
+fn layout_lines_continue_a_long_note_where_word_does() {
+    let mut markdown = String::from(
+        "# A note over three pages\n\nThis paragraph cites a long note.[^long] The body goes on after it.\n",
+    );
+    for n in 1..25 {
+        markdown += &format!(
+            "\nBody paragraph {n} keeps the text flowing so that the pages fill with ordinary lines of prose around the note.\n"
+        );
+    }
+    markdown += "\n[^long]: The note starts on the page of its reference.\n";
+    for n in 1..70 {
+        markdown += &format!(
+            "\n    Note paragraph {n}: a note this long cannot fit on one page, so Word continues it under the continuation separator.\n"
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("long-note.md");
+    std::fs::write(&source, markdown).unwrap();
+    let lines = lines_through_reference(&source, false);
+    // Word for Mac 16.115's PDF of the same DOCX (pr-proof/pr68/word).
+    let cited = lines
+        .iter()
+        .find(|l| l["text"] == "This paragraph cites a long note.1 The body goes on after it.")
+        .unwrap();
+    assert!(near(cited["baseline"].as_f64().unwrap(), 127.68), "{cited}");
+    let first = note_baselines(&lines, 1);
+    assert_eq!(first.len(), 53);
+    assert!(
+        near(first[0], 178.08) && near(first[52], 768.72),
+        "{first:?}"
+    );
+    let second = note_baselines(&lines, 2);
+    assert!(near(second[0], 98.40), "{second:?}");
+    assert!(near(*second.last().unwrap(), 768.72), "{second:?}");
+    let rule = lines
+        .iter()
+        .find(|l| l["story"] == "footnotes" && l["page"] == 2)
+        .unwrap();
+    assert_eq!(
+        rule["text"], "",
+        "page 2 opens with the continuation separator"
+    );
+    assert!(near(note_baselines(&lines, 3)[0], 484.80));
+    assert!(
+        !lines.iter().any(|l| l["story"] == "body" && l["page"] == 2),
+        "the body resumes on page 3"
+    );
+    assert_eq!(
+        lines.iter().map(|l| l["page"].as_u64().unwrap()).max(),
+        Some(4)
     );
 }
 
@@ -763,4 +957,570 @@ fn layout_lines_ends_quietly_when_its_reader_stops() {
         .unwrap();
     assert!(first.starts_with('{'), "{first}");
     assert_eq!(child.wait().unwrap().code(), Some(0));
+}
+
+fn repo(rel: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel)
+}
+
+const INTER_DIR: &str = "tests/fixtures/fonts/inter";
+
+/// A font directory: Inter, a text file, a `.ttf` that is not a font and
+/// a sparse `.otf` over the size cap.
+fn font_dir() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let inter = repo(INTER_DIR).join("Inter[opsz,wght].ttf");
+    std::fs::copy(inter, dir.path().join("Inter.ttf")).unwrap();
+    std::fs::write(dir.path().join("OFL.txt"), "licence").unwrap();
+    std::fs::write(dir.path().join("broken.TTF"), "not a font").unwrap();
+    let big = std::fs::File::create(dir.path().join("huge.otf")).unwrap();
+    big.set_len(65 << 20).unwrap();
+    dir
+}
+
+fn skipped(report: &serde_json::Value, key: &str) -> Vec<(String, String)> {
+    report[key]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let path = std::path::Path::new(item["path"].as_str().unwrap());
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, item["reason"].as_str().unwrap().to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn fonts_lists_faces_and_the_directory_files_it_skips() {
+    let dir = font_dir();
+    let output = bin()
+        .args(["--json", "fonts", "--font-dir"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let report = json_of(&output);
+    assert_eq!(report["schema"], "docrs_fonts");
+    let files = report["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        files[0]["faces"],
+        serde_json::json!([{"family": "Inter", "bold": false, "italic": false, "style": "regular", "variable": true, "word_family": null, "cff": false, "embeddable": true, "subsettable": true}])
+    );
+    assert_eq!(
+        skipped(&report, "skipped"),
+        [
+            ("broken.TTF".into(), "font_format_unsupported".into()),
+            ("huge.otf".into(), "font_file_too_large".into()),
+        ]
+    );
+
+    let output = bin()
+        .args(["--json", "fonts"])
+        .arg(repo(INTER_DIR).join("OFL.txt"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        json_of(&output)["error"]["reason"],
+        "font_format_unsupported"
+    );
+}
+
+#[test]
+fn a_supplied_font_measures_the_contents_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let convert = |fonts: &[&std::ffi::OsStr]| {
+        let output = bin()
+            .args(["--json", "from-markdown"])
+            .arg(repo("tests/fixtures/pdf/sources/toc.md"))
+            .arg("--reference")
+            .arg(repo("tests/fixtures/pdf/references/inter.docx"))
+            .arg("--out")
+            .arg(dir.path().join("toc.docx"))
+            .args(fonts)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        json_of(&output)
+    };
+    let without = convert(&[]);
+    assert_eq!(
+        without["markdown"]["toc"]["missing_fonts"],
+        serde_json::json!(["Inter"])
+    );
+    assert!(without.get("fonts_skipped").is_none());
+    let fonts = font_dir();
+    let with = convert(&["--font-dir".as_ref(), fonts.path().as_os_str()]);
+    assert_eq!(
+        with["markdown"]["toc"]["missing_fonts"],
+        serde_json::json!([])
+    );
+    assert_eq!(skipped(&with, "fonts_skipped").len(), 2);
+
+    let output = bin()
+        .args(["--json", "layout"])
+        .arg(dir.path().join("toc.docx"))
+        .arg("--font")
+        .arg(repo(INTER_DIR).join("OFL.txt"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn pdf_preflight_prints_the_report() {
+    let output = bin()
+        .args(["--json", "pdf", "--preflight"])
+        .arg(fixture("generated/feature-isolated/textbox.docx"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    let codes: Vec<&str> = report["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"pdf_text_box_skipped"), "{codes:?}");
+    assert_eq!(report["set_aside"], serde_json::json!([]));
+    let help = bin().arg("--help").output().unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(
+        help.contains("pdf") && help.contains("experimental"),
+        "{help}"
+    );
+}
+
+/// The memo converted into the Inter reference, as a .docx in `dir`.
+fn inter_memo(dir: &Path) -> PathBuf {
+    let docx = dir.join("memo.docx");
+    let output = bin()
+        .arg("from-markdown")
+        .arg(repo("tests/fixtures/pdf/sources/memo.md"))
+        .arg("--reference")
+        .arg(repo("tests/fixtures/pdf/references/inter.docx"))
+        .arg("--out")
+        .arg(&docx)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    docx
+}
+
+fn is_pdf(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| bytes.starts_with(b"%PDF-1.7"))
+}
+
+#[test]
+fn pdf_writes_the_document_with_the_fonts_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let docx = inter_memo(dir.path());
+    let pdf = dir.path().join("memo.pdf");
+    let output = bin()
+        .args(["--json", "pdf"])
+        .arg(&docx)
+        .arg("--out")
+        .arg(&pdf)
+        .arg("--font-dir")
+        .arg(repo(INTER_DIR))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report = json_of(&output);
+    assert_eq!(report["schema"], "docrs_pdf");
+    assert_eq!(report["pdf"]["pages"], 2);
+    assert!(is_pdf(&pdf));
+
+    let missing = dir.path().join("missing.pdf");
+    let output = bin()
+        .args(["--json", "pdf"])
+        .arg(&docx)
+        .arg("--out")
+        .arg(&missing)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let error = &json_of(&output)["error"];
+    assert_eq!(error["reason"], "pdf_font_program_missing");
+    assert_eq!(error["details"]["missing_fonts"][0]["family"], "Inter");
+    assert!(!missing.exists());
+
+    let output = bin().arg("pdf").arg(&docx).output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "--out or --preflight");
+}
+
+#[test]
+fn pdf_falls_back_and_references_fonts_by_name_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let docx = inter_memo(dir.path());
+    let pdf = dir.path().join("memo.pdf");
+    let run = |args: &[&str]| {
+        bin()
+            .args(["--json", "pdf"])
+            .arg(&docx)
+            .arg("--out")
+            .arg(&pdf)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let serif = repo("tests/fixtures/fonts/liberation/LiberationSerif-Regular.ttf");
+    let serif = serif.to_str().unwrap();
+    let output = run(&["--font", serif, "--fallback", "serif=Liberation Serif"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report = json_of(&output);
+    assert_eq!(report["pdf"]["warnings"][0]["code"], "pdf_font_substituted");
+    let fonts = report["pdf"]["fonts"].as_array().unwrap();
+    assert!(
+        fonts.iter().any(|f| f["requested_family"] == "Inter"
+            && f["selected_family"] == "Liberation Serif"
+            && f["source"] == "fallback"),
+        "{report}"
+    );
+    let output = run(&[
+        "--font",
+        serif,
+        "--fallback",
+        "serif=Liberation Serif",
+        "--strict",
+    ]);
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(json_of(&output)["error"]["reason"], "pdf_not_faithful");
+    let output = run(&["--allow-unembedded"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        json_of(&output)["pdf"]["warnings"][0]["code"],
+        "pdf_font_not_embedded"
+    );
+    let output = run(&["--fallback", "cursive=Inter"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json_of(&output)["error"]["reason"], "fallback_invalid");
+}
+
+#[test]
+fn a_declared_fallback_leaves_words_layout_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let docx = dir.path().join("memo.docx");
+    let output = bin()
+        .arg("from-markdown")
+        .arg(repo("tests/fixtures/pdf/sources/memo.md"))
+        .arg("--reference")
+        .arg(repo("tests/fixtures/pdf/references/arial.docx"))
+        .arg("--out")
+        .arg(&docx)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let lines = |args: &[&str]| {
+        let output = bin()
+            .args(["layout", "--lines"])
+            .arg(&docx)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let inter = repo(INTER_DIR);
+    let inter = inter.to_str().unwrap();
+    let word = lines(&[]);
+    assert_eq!(word.matches("\"page\":").count(), 47);
+    assert_eq!(
+        lines(&["--font-dir", inter, "--fallback", "sans=Inter"]),
+        word
+    );
+    let pdf = lines(&["--font-dir", inter, "--fallback", "sans=Inter", "--pdf"]);
+    assert_ne!(pdf, word, "the PDF measures Arial's text in Inter");
+    let output = bin()
+        .args(["--json", "layout", "--lines"])
+        .arg(&docx)
+        .args(["--fallback", "sans=Inter"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let error = &json_of(&output)["error"];
+    assert_eq!(error["reason"], "fallback_not_supplied");
+    assert!(
+        error["message"].as_str().unwrap().contains("Inter"),
+        "{error}"
+    );
+}
+
+#[test]
+fn pdf_links_and_outline_can_be_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("linked.md");
+    std::fs::write(&source, "# Heading\n\nA [link](https://example.com).\n").unwrap();
+    let written = |flags: &[&str]| {
+        let out = dir.path().join(format!("linked{}.pdf", flags.join("")));
+        let output = bin()
+            .arg("from-markdown")
+            .arg(&source)
+            .arg("--reference")
+            .arg(repo("tests/fixtures/pdf/references/inter.docx"))
+            .args(["--format", "pdf", "--font-dir"])
+            .arg(repo(INTER_DIR))
+            .args(flags)
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{flags:?}: {output:?}");
+        let bytes = std::fs::read(&out).unwrap();
+        let has = |key: &[u8]| bytes.windows(key.len()).any(|w| w == key);
+        (has(b"/Annots"), has(b"/Outlines"))
+    };
+    assert_eq!(written(&[]), (true, true));
+    assert_eq!(written(&["--no-links"]), (false, true));
+    assert_eq!(written(&["--no-outline"]), (true, false));
+    assert_eq!(written(&["--no-links", "--no-outline"]), (false, false));
+}
+
+#[test]
+fn pdf_refuses_to_write_over_its_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let docx = inter_memo(dir.path());
+    let before = std::fs::read(&docx).unwrap();
+    let hard = dir.path().join("hard.pdf");
+    std::fs::hard_link(&docx, &hard).unwrap();
+    let through_new_directory = dir.path().join("new").join("..").join("memo.docx");
+    let outs = vec![docx.clone(), hard, through_new_directory];
+    // Symbolic links need a privilege on Windows.
+    #[cfg(unix)]
+    let outs = {
+        let mut outs = outs;
+        let soft = dir.path().join("soft.pdf");
+        std::os::unix::fs::symlink(&docx, &soft).unwrap();
+        outs.push(soft);
+        // Dangling until the write would create `nodir`.
+        let dangling = dir.path().join("dangling.pdf");
+        std::os::unix::fs::symlink("nodir/../memo.docx", &dangling).unwrap();
+        outs.push(dangling);
+        outs
+    };
+    for out in outs {
+        let output = bin()
+            .args(["--json", "pdf"])
+            .arg(&docx)
+            .arg("--out")
+            .arg(&out)
+            .arg("--font-dir")
+            .arg(repo(INTER_DIR))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{}", out.display());
+        assert_eq!(json_of(&output)["error"]["reason"], "output_is_input");
+        assert_eq!(std::fs::read(&docx).unwrap(), before);
+    }
+    let reference = dir.path().join("reference.docx");
+    std::fs::copy(repo("tests/fixtures/pdf/references/inter.docx"), &reference).unwrap();
+    let kept = std::fs::read(&reference).unwrap();
+    let output = bin()
+        .args(["--json", "from-markdown"])
+        .arg(repo("tests/fixtures/pdf/sources/memo.md"))
+        .arg("--reference")
+        .arg(&reference)
+        .args(["--format", "pdf", "--out"])
+        .arg(dir.path().join("other").join("..").join("reference.docx"))
+        .arg("--font-dir")
+        .arg(repo(INTER_DIR))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json_of(&output)["error"]["reason"], "output_is_input");
+    assert_eq!(std::fs::read(&reference).unwrap(), kept);
+    for made in ["new", "nodir", "other"] {
+        assert!(!dir.path().join(made).exists(), "a refusal left {made}/");
+    }
+}
+
+/// A named pipe as the output is replaced by the PDF, without the guard
+/// blocking on opening it.
+#[cfg(unix)]
+#[test]
+fn pdf_replaces_a_named_pipe_output_without_blocking() {
+    let dir = tempfile::tempdir().unwrap();
+    let docx = inter_memo(dir.path());
+    let fifo = dir.path().join("out.pdf");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    if !made.is_ok_and(|status| status.success()) {
+        eprintln!("skipped: mkfifo is unavailable");
+        return;
+    }
+    let mut child = bin()
+        .args(["--json", "pdf"])
+        .arg(&docx)
+        .arg("--out")
+        .arg(&fifo)
+        .arg("--font-dir")
+        .arg(repo(INTER_DIR))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > std::time::Duration::from_secs(60) {
+            child.kill().unwrap();
+            panic!("docrs pdf blocked on the named pipe");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert!(status.success());
+    assert!(std::fs::read(&fifo).unwrap().starts_with(b"%PDF-"));
+}
+
+#[test]
+fn each_convert_command_writes_pdf_with_format_pdf() {
+    let dir = tempfile::tempdir().unwrap();
+    let sources = [
+        ("from-markdown", repo("tests/fixtures/pdf/sources/memo.md")),
+        ("from-html", dir.path().join("page.html")),
+        ("from-json", dir.path().join("doc.json")),
+    ];
+    std::fs::write(
+        &sources[1].1,
+        "<h1>Title</h1><p>Some <strong>bold</strong> text.</p>",
+    )
+    .unwrap();
+    std::fs::write(
+        &sources[2].1,
+        r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello"}]}]}"#,
+    )
+    .unwrap();
+    for (command, source) in &sources {
+        let out = dir.path().join(format!("{command}.pdf"));
+        let output = bin()
+            .args(["--json", command])
+            .arg(source)
+            .arg("--reference")
+            .arg(repo("tests/fixtures/pdf/references/inter.docx"))
+            .args(["--format", "pdf", "--out"])
+            .arg(&out)
+            .arg("--font-dir")
+            .arg(repo(INTER_DIR))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{command}: {output:?}");
+        let report = json_of(&output);
+        assert!(report["pdf"]["pages"].as_u64().unwrap() >= 1, "{report}");
+        assert!(report.get("save").is_none());
+        assert!(is_pdf(&out), "{command}");
+    }
+    let docx = dir.path().join("named.pdf");
+    let output = bin()
+        .arg("from-html")
+        .arg(&sources[1].1)
+        .arg("--out")
+        .arg(&docx)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        std::fs::read(&docx).unwrap().starts_with(b"PK"),
+        "the extension never picks the format"
+    );
+    let output = bin()
+        .arg("from-html")
+        .arg(&sources[1].1)
+        .args(["--format", "pdf", "--strict", "--out"])
+        .arg(dir.path().join("strict.pdf"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "no font program for the default fonts"
+    );
+}
+
+/// A table whose middle-aligned merged cell goes on to a second page, which
+/// a PDF warns of.
+fn merge_across_pages_html() -> String {
+    let rows: String = (1..80)
+        .map(|n| format!("<tr><td>row {n}</td></tr>"))
+        .collect();
+    // More lines than the first page holds: Word was not measured there.
+    let merged = "merged<br>".repeat(60);
+    format!(
+        r#"<table><tbody><tr><td rowspan="80" style="vertical-align: middle">{merged}</td><td>row 0</td></tr>{rows}</tbody></table>"#
+    )
+}
+
+#[test]
+fn a_conversion_to_pdf_prints_the_pdf_s_warnings() {
+    let dir = tempfile::tempdir().unwrap();
+    let html = dir.path().join("merge.html");
+    std::fs::write(&html, merge_across_pages_html()).unwrap();
+    let output = bin()
+        .arg("from-html")
+        .arg(&html)
+        .arg("--reference")
+        .arg(repo("tests/fixtures/pdf/references/inter.docx"))
+        .args(["--format", "pdf", "--out"])
+        .arg(dir.path().join("merge.pdf"))
+        .arg("--font-dir")
+        .arg(repo(INTER_DIR))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("\n  warning: pdf_layout_feature_ignored: "),
+        "{text}"
+    );
+}
+
+#[test]
+fn pdf_warns_of_an_aligned_merge_across_pages_and_strict_exits_3() {
+    let dir = tempfile::tempdir().unwrap();
+    let html = dir.path().join("merge.html");
+    std::fs::write(&html, merge_across_pages_html()).unwrap();
+    let docx = dir.path().join("merge.docx");
+    let output = bin()
+        .arg("from-html")
+        .arg(&html)
+        .arg("--reference")
+        .arg(repo("tests/fixtures/pdf/references/inter.docx"))
+        .arg("--out")
+        .arg(&docx)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let pdf = dir.path().join("merge.pdf");
+    let run = |args: &[&str]| {
+        bin()
+            .args(["--json", "pdf"])
+            .arg(&docx)
+            .arg("--out")
+            .arg(&pdf)
+            .arg("--font-dir")
+            .arg(repo(INTER_DIR))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let output = run(&["--strict"]);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert_eq!(json_of(&output)["error"]["reason"], "pdf_not_faithful");
+    assert!(!pdf.exists());
+    let output = run(&[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let warnings = &json_of(&output)["pdf"]["warnings"];
+    assert!(
+        warnings.as_array().unwrap().iter().any(|w| {
+            w["code"] == "pdf_layout_feature_ignored"
+                && w["subject"] == "merged cell alignment across pages"
+        }),
+        "{warnings}"
+    );
+    assert!(is_pdf(&pdf));
 }

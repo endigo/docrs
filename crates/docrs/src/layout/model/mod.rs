@@ -5,28 +5,77 @@
 //! style (in tables), the paragraph style chain, the numbering level's
 //! paragraph properties and direct formatting; run properties likewise
 //! through the character style. Within one style chain the nearest value
-//! wins; the toggle properties (bold, italic, caps) XOR across the table,
-//! paragraph and character styles, and direct formatting is absolute.
+//! wins; the toggle properties (bold, italic, caps, small caps, strike,
+//! hidden) XOR across the document defaults and the table, paragraph and
+//! character styles, and direct formatting is absolute.
 
 mod build;
+mod cascade;
+mod colour;
+mod edges;
+mod equation;
+mod formatting;
+mod look;
+#[cfg(feature = "pdf")]
+mod marks;
+mod math;
+mod notes;
 mod numbering;
+mod object;
 mod props;
 mod styles;
 mod table;
 mod theme;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
-use super::fonts::{FontBook, FontKind};
-use crate::Result;
-use crate::package::rels::rt;
+use super::fields::{
+    Context, FieldSpan, LayoutWarning, NumberFormat, Properties, Unmeasured, Values,
+};
+use super::fonts::{Face, FaceSource, FontBook, FontKind};
+use super::variation::Style;
+use crate::authoring::SectionStart;
+use crate::package::rels::{Relationship, rt};
 use crate::txn::Txn;
 use crate::wml::{R, W, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
-use numbering::Numbering;
-use props::{on_off, twips};
-use styles::Styles;
-use theme::{Theme, read_font_kinds, read_theme};
+use crate::{Error, Result};
+pub(crate) use build::Measurer;
+#[cfg(feature = "pdf")]
+pub(crate) use build::field_link;
+#[cfg(feature = "pdf")]
+pub(crate) use cascade::Parts;
+pub use colour::{Colour, Rgb};
+pub use edges::Edges;
+#[cfg(feature = "pdf")]
+pub(crate) use edges::rank;
+pub(crate) use formatting::Formatting;
+#[cfg(feature = "pdf")]
+pub(crate) use formatting::ParaFormat;
+pub use look::{Appearance, Border, BorderStyle, Caps, Link, Strike, Underline, UnderlineStyle};
+pub(crate) use look::{ParaBorders, VAlign};
+#[cfg(feature = "pdf")]
+pub(crate) use marks::{approximated, diagonal, patterned};
+pub(crate) use math::MathScripts;
+#[cfg(feature = "pdf")]
+pub(crate) use math::{CAMBRIA_MATH, linear_text, linearize};
+#[cfg(feature = "pdf")]
+pub(crate) use notes::custom_mark_follows;
+pub use notes::{NoteCounter, NoteId, NoteKind, NoteSettings, NoteStory, Notes, SeparatorSpacing};
+#[cfg(feature = "pdf")]
+pub(crate) use notes::{NoteNumbering, NotePosition, Restart};
+pub use object::{Anchor, Object, ObjectKind};
+#[cfg(feature = "pdf")]
+pub(crate) use object::{Picture, Place, Position, Relative, is_watermark};
+pub(crate) use props::on_off;
+use props::twips;
+#[cfg(feature = "pdf")]
+pub(crate) use props::{Frame, RPr, horizontal};
+#[cfg(feature = "pdf")]
+pub(crate) use table::{TableCtx, cell_deleted, header_rows, row_deleted, unmeasured_join};
+use theme::read_font_kinds;
 
 /// Page geometry in points.
 #[derive(Debug, Clone, Copy)]
@@ -52,6 +101,21 @@ pub enum StoryId {
     Body,
     Header(u32),
     Footer(u32),
+    Footnotes,
+    Endnotes,
+}
+
+impl StoryId {
+    /// `body`, `header`, `footer`, `footnotes` or `endnotes`.
+    pub(crate) fn kind(self) -> &'static str {
+        match self {
+            StoryId::Body => "body",
+            StoryId::Header(_) => "header",
+            StoryId::Footer(_) => "footer",
+            StoryId::Footnotes => "footnotes",
+            StoryId::Endnotes => "endnotes",
+        }
+    }
 }
 
 /// Paragraph alignment (`w:jc`). Right-to-left paragraphs are not read.
@@ -130,13 +194,71 @@ impl Default for LineSpacing {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TabKind {
     Left,
     Right,
     Center,
     Decimal,
+    /// Not a stop: a vertical rule on every line.
+    Bar,
     Clear,
+}
+
+/// What fills the space a tab moves over (`w:leader`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Leader {
+    #[default]
+    None,
+    Dot,
+    Hyphen,
+    Underscore,
+    Heavy,
+    MiddleDot,
+}
+
+impl Leader {
+    fn read(value: Option<&str>) -> Leader {
+        match value {
+            Some("dot") => Leader::Dot,
+            Some("hyphen") => Leader::Hyphen,
+            Some("underscore") => Leader::Underscore,
+            Some("heavy") => Leader::Heavy,
+            Some("middleDot") => Leader::MiddleDot,
+            _ => Leader::None,
+        }
+    }
+
+    /// The character repeated: a heavy leader is the plain underscore, as in
+    /// Word for Mac.
+    pub fn char(self) -> Option<char> {
+        match self {
+            Leader::None => None,
+            Leader::Dot => Some('.'),
+            Leader::Hyphen => Some('-'),
+            Leader::Underscore | Leader::Heavy => Some('_'),
+            Leader::MiddleDot => Some('\u{B7}'),
+        }
+    }
+}
+
+/// A tab stop (`w:tab`), points from the text area's left edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TabStop {
+    pub pos: f64,
+    pub kind: TabKind,
+    pub leader: Leader,
+}
+
+/// Positions are finite.
+impl Eq for TabStop {}
+
+impl Hash for TabStop {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Adding zero makes -0.0, equal to 0.0, hash alike.
+        (self.pos + 0.0).to_bits().hash(state);
+        (self.kind, self.leader).hash(state);
+    }
 }
 
 /// Font metrics of a text piece, shared by index.
@@ -148,22 +270,126 @@ pub struct Metric {
     pub ascent: f64,
 }
 
+/// `metric` indexes `Model.metrics`, `look` `Model.looks`.
 #[derive(Debug, Clone)]
 pub enum Piece {
-    Char { ch: char, width: f64, metric: u32 },
-    Tab { metric: u32 },
-    LineBreak { metric: u32 },
+    Char {
+        ch: char,
+        width: f64,
+        metric: u32,
+        look: u32,
+    },
+    Tab {
+        metric: u32,
+        look: u32,
+    },
+    LineBreak {
+        metric: u32,
+        #[allow(dead_code, reason = "the PDF painter reads it")]
+        look: u32,
+    },
     PageBreak,
-    Object { width: f64, height: f64 },
+    /// A soft hyphen: `width` is its hyphen's, taken only where a line
+    /// breaks at it.
+    SoftHyphen {
+        width: f64,
+        metric: u32,
+        look: u32,
+    },
+    /// A note's reference, or its mark in its own text.
+    NoteRef {
+        note: NoteId,
+        width: f64,
+        metric: u32,
+        look: u32,
+    },
+    /// The rule above the notes (`w:separator`), or above a note continued
+    /// from the page before (`w:continuationSeparator`).
+    Separator {
+        /// The continuation separator below compatibility mode 15, which
+        /// spans the column wherever it stands.
+        full: bool,
+        metric: u32,
+        #[cfg_attr(
+            not(feature = "pdf"),
+            allow(dead_code, reason = "the PDF painter reads it")
+        )]
+        look: u32,
+    },
+    /// An inline drawing's box: its extent and effect extent.
+    Object {
+        width: f64,
+        height: f64,
+        /// Into `Model.objects`.
+        #[cfg_attr(
+            not(feature = "pdf"),
+            allow(dead_code, reason = "the PDF painter reads it")
+        )]
+        object: u32,
+    },
 }
 
-#[derive(Debug, Clone)]
+pub(crate) const SOFT_HYPHEN: char = '\u{AD}';
+
+/// What the text of a PDF or of `layout --lines` reads for a drawn `ch`: a
+/// literal U+00AD is a hyphen-minus, as in Word for Mac's PDFs.
+pub(crate) fn read_as(ch: char) -> char {
+    if ch == SOFT_HYPHEN { '-' } else { ch }
+}
+
+impl Piece {
+    /// The soft hyphen of a hyphen's character piece.
+    fn into_soft_hyphen(self) -> Piece {
+        match self {
+            Piece::Char {
+                width,
+                metric,
+                look,
+                ..
+            } => Piece::SoftHyphen {
+                width,
+                metric,
+                look,
+            },
+            piece => piece,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct Label {
+    /// The label's characters (`Piece::Char`), as the paragraph's are.
+    pub pieces: Vec<Piece>,
     pub width: f64,
     pub metric: u32,
     /// What follows the label: a tab (true) or a space/nothing.
     pub tab: bool,
     pub space: f64,
+    /// `w:lvlJc`: the label and its suffix space start at, are centred on,
+    /// or end at the first-line indent.
+    pub align: Align,
+}
+
+impl Label {
+    /// How far the label starts before the first-line indent. Word for Mac
+    /// centres the label with its suffix space, measured at the label's size.
+    pub(crate) fn lead(&self) -> f64 {
+        let extent = self.width + self.space;
+        match self.align {
+            Align::Center => extent / 2.0,
+            Align::Right => extent,
+            _ => 0.0,
+        }
+    }
+}
+
+/// An equation's pieces and its linear text, which a PDF gives them as
+/// `ActualText` so that the equation copies as `a^2+b^2=c^2`.
+#[derive(Debug, Clone)]
+#[allow(dead_code, reason = "the PDF painter reads them")]
+pub struct Equation {
+    pub pieces: std::ops::Range<usize>,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -186,15 +412,49 @@ pub struct Para {
     pub widow_control: bool,
     pub contextual: bool,
     pub align: Align,
-    pub style: String,
-    pub tabs: Vec<(f64, TabKind)>,
+    /// A justified line ending in a line break is spread too, unless the
+    /// document sets `w:doNotExpandShiftReturn`.
+    pub spread_breaks: bool,
+    /// Compatibility mode 15 or later: a justified line may shrink its
+    /// spaces to fit a word, and a space hangs beside a picture wider than
+    /// its line.
+    pub mode_15: bool,
+    pub style: Arc<str>,
+    pub tabs: Arc<[TabStop]>,
     pub label: Option<Label>,
     /// The paragraph mark's metric (empty paragraphs, the last line).
     pub mark: u32,
-    pub bookmarks: Vec<String>,
+    /// Its face, into `Model.faces`.
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF painter reads it")
+    )]
+    pub mark_face: u32,
+    pub bookmarks: Vec<Bookmark>,
+    /// `w:outlineLvl` through the style chain, 0 the top; body text is
+    /// `None`.
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF painter reads it")
+    )]
+    pub outline: Option<u8>,
+    /// Fields layout computes, in order, none inside another.
+    pub fields: Vec<FieldSpan>,
+    pub equations: Vec<Equation>,
     /// Ends a section (`w:sectPr` in its properties): the next section's
     /// index.
     pub section_break: Option<usize>,
+    pub shade: Option<Rgb>,
+    /// `None` when it has none.
+    pub borders: Option<Box<ParaBorders>>,
+    pub anchors: Vec<Anchor>,
+}
+
+/// A `w:bookmarkStart` in a paragraph, before its piece `piece`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bookmark {
+    pub name: String,
+    pub piece: u32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -204,6 +464,14 @@ pub struct Cell {
     pub blocks: Vec<Block>,
     /// 0: none, 1: restart, 2: continue.
     pub vmerge: u8,
+    /// The first grid column it covers.
+    pub column: usize,
+    /// A merge's continuation takes the fill and alignment of its first cell.
+    pub fill: Option<Rgb>,
+    pub valign: VAlign,
+    /// How far down a merge's content is drawn, where a page break falls
+    /// inside it; else its whole box says.
+    pub merge_shift: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -215,57 +483,271 @@ pub struct Row {
     /// the row's height.
     pub border_top: f64,
     pub border_bottom: f64,
+    /// The border above the row's part on a page it continues on, and
+    /// below its part where a page break ends the table's share of a page.
+    pub border_cut: f64,
+    pub border_close: f64,
     pub cant_split: bool,
     pub header: bool,
     pub node: Option<NodeId>,
 }
 
+/// A table's horizontal alignment (`w:jc` in `w:tblPr`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TableAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Table {
+    pub story: StoryId,
     pub rows: Vec<Row>,
+    /// Grid line x positions from the table's left edge: one more than
+    /// its columns.
+    pub grid: Vec<f64>,
+    /// `w:tblInd`; before Word 2013 less the first cell's left margin and
+    /// `shift`, so that its text lines up with the body's.
+    pub indent: f64,
+    /// Half the left border. Word centres a vertical border on its grid
+    /// line, drawn here to the right of ours, so cell text sits this far in.
+    pub shift: f64,
+    pub align: TableAlign,
+    /// Neither a fixed layout nor a preferred width.
+    pub auto_width: bool,
+    pub edges: Edges,
+}
+
+impl Table {
+    pub fn width(&self) -> f64 {
+        self.grid.last().copied().unwrap_or(0.0)
+    }
+
+    /// Its left edge from the left of a column `room` wide.
+    pub fn left(&self, room: f64) -> f64 {
+        match self.align {
+            TableAlign::Left => self.indent,
+            TableAlign::Center => (room - self.width()) / 2.0 - self.shift,
+            // The right line's outer edge is on the column's.
+            TableAlign::Right => room - self.width() - self.shift - self.right_half(),
+        }
+    }
+
+    fn right_half(&self) -> f64 {
+        let right = self.grid.len().saturating_sub(1);
+        self.edges
+            .vertical(0, right)
+            .map_or(0.0, |border| border.thickness() / 2.0)
+    }
+
+    /// Each cell's left edge in `row`, from the table's: its grid line, or
+    /// the previous cell's right edge past the grid's last column.
+    pub fn cell_lefts(&self, row: usize) -> impl Iterator<Item = f64> + '_ {
+        self.rows[row].cells.iter().scan(0.0, |x, cell| {
+            let left = self.grid.get(cell.column).copied().unwrap_or(*x);
+            *x = left + cell.width;
+            Some(left)
+        })
+    }
+}
+
+/// What writes a field's value: its result's font and look.
+#[derive(Debug, Clone)]
+pub struct FieldPen {
+    pub measurer: Measurer,
+    pub look: u32,
+    /// Each character the value can show that the face lacks, with the
+    /// measurer and look of the face of the chain that draws it.
+    pub glyphs: Vec<(char, Measurer, u32)>,
+}
+
+impl FieldPen {
+    /// `ch` of the value, in the face of the chain that draws it.
+    pub(crate) fn piece(&self, ch: char) -> Piece {
+        if ch == SOFT_HYPHEN {
+            return self.piece('-').into_soft_hyphen();
+        }
+        let (measurer, look) = self
+            .glyphs
+            .iter()
+            .find(|(c, ..)| *c == ch)
+            .map_or((&self.measurer, self.look), |(_, m, look)| (m, *look));
+        Piece::Char {
+            ch,
+            width: measurer.width(ch),
+            metric: measurer.metric,
+            look,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "most blocks are paragraphs: boxing them only adds an allocation each"
+)]
 pub enum Block {
     Para(Para),
     Table(Table),
 }
 
+/// `w:pgNumType w:start` is kept within 0 and the largest 32-bit integer,
+/// so page numbers stay small to write.
+const MAX_PAGE_START: i64 = i32::MAX as i64;
+/// Word for Mac saves no PDF of a document numbering pages from further on.
+const MAX_PAGE_START_WORD_EXPORTS: i64 = 780;
+
+/// A section's headers or footers: indices into `Model.stories`, each
+/// inherited from the previous section when the section names none.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Slots {
+    pub default: Option<usize>,
+    pub first: Option<usize>,
+    pub even: Option<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Story {
+    pub id: StoryId,
+    /// Its part (`word/header1.xml`, …).
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF report names it")
+    )]
+    pub part: String,
+    pub blocks: Vec<Block>,
+    /// Holds a field whose value depends on the page, so it is laid out
+    /// for each page; its property fields are shown already.
+    pub fields: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct Section {
     pub page: Page,
-    /// Default header and footer content heights.
-    pub header_height: f64,
-    pub footer_height: f64,
-    /// First-page ones, when the section has a distinct first page.
-    pub first_header_height: Option<f64>,
-    pub first_footer_height: Option<f64>,
+    pub headers: Slots,
+    pub footers: Slots,
+    /// A distinct first page (`w:titlePg`).
+    pub title_page: bool,
     /// `w:pgNumType w:start`.
     pub page_start: Option<i64>,
-    /// Starts on the same page (`continuous`).
-    pub continuous: bool,
+    /// `w:pgNumType w:fmt`.
+    pub number_format: NumberFormat,
+    pub notes: NoteSettings,
+    /// `w:type`; a column break starts a page, as one column is laid out.
+    pub start: SectionStart,
+    /// `w:vAlign`: where the body sits between the margins; `both` is top.
+    pub valign: VAlign,
+    /// Page numbers are written otherwise than Word writes them: a
+    /// format layout does not write, or chapter numbers (`w:chapStyle`).
+    pub number_approximated: bool,
+    /// `w:chapStyle`: Word prefixes a chapter number to every page number,
+    /// whatever its format.
+    pub chapter_numbers: bool,
+}
+
+/// A face a run asks for, and the face that measures it.
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    not(feature = "pdf"),
+    allow(dead_code, reason = "the PDF painter reads it")
+)]
+pub struct RunFace {
+    pub family: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub face: Arc<Face>,
+    pub source: FaceSource,
+    /// The family has this style in Word's fonts, but `face` is another.
+    pub style_missing: bool,
+    /// The family's own face was passed over: its licence forbids
+    /// embedding it in a PDF.
+    pub restricted: bool,
 }
 
 pub struct Model {
     pub sections: Vec<Section>,
     pub blocks: Vec<Block>,
+    /// Headers and footers, each once however many sections show it.
+    pub stories: Vec<Story>,
+    /// Even pages show the even headers and footers
+    /// (`w:evenAndOddHeaders`).
+    pub even_and_odd: bool,
     pub metrics: Vec<Metric>,
+    pub looks: Vec<Appearance>,
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF painter reads it")
+    )]
+    pub faces: Vec<RunFace>,
+    pub links: Vec<Link>,
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF painter reads them")
+    )]
+    pub objects: Vec<Object>,
     pub default_tab: f64,
-    /// Layout work already done measuring headers and footers.
-    pub work: u64,
+    pub warnings: Vec<LayoutWarning>,
+    /// Before Word 2013 (compatibility mode under 15, or none), a paragraph
+    /// `pageBreakBefore` moves to a new page keeps some space before.
+    pub page_break_keeps_space: bool,
+    pub notes: Notes,
 }
 
+/// Bytes of property text one document's fields show.
+const MAX_PROPERTY_TEXT: u64 = 1_000_000;
+
+/// Characters of list labels in one document: each is kept as a piece.
+const MAX_LABEL_TEXT: u64 = 1_000_000;
+
 pub(super) struct Builder<'a> {
-    styles: Styles,
-    numbering: Numbering,
-    theme: Theme,
+    fmt: Formatting,
     kinds: HashMap<String, FontKind>,
     pub fonts: &'a mut FontBook,
     pub metrics: Vec<Metric>,
     metric_index: HashMap<(u64, u64), u32>,
+    /// Each look and its index.
+    looks: HashMap<Appearance, u32>,
+    faces: Vec<RunFace>,
+    /// By the family asked for, the style, and the measuring face.
+    face_index: HashMap<(String, Style, usize), u32>,
+    /// A look's measurer and look in a face that draws what its own lacks.
+    glyph_pens: HashMap<(u32, usize), (build::Measurer, u32)>,
+    /// Each list of tab stops a paragraph has.
+    tabs: HashSet<Arc<[TabStop]>>,
+    links: Vec<Link>,
+    link_index: HashMap<Link, u32>,
+    /// The story part's hyperlink relationships: id to target.
+    hyperlinks: HashMap<String, String>,
+    /// The story part's internal relationships: id to the part named.
+    parts: HashMap<String, String>,
+    objects: Vec<Object>,
+    /// The link of the `w:hyperlink` or `w:fldSimple` being read.
+    link: Option<u32>,
+    /// Bookmarks read outside a paragraph, for the next one.
+    loose: Vec<String>,
     sections_seen: usize,
     story: StoryId,
+    notes: notes::NoteState<'a>,
     depth: usize,
+    properties: Properties,
+    /// Of the body's fields.
+    unmeasured: Unmeasured,
+    /// Bytes of property text the fields read so far show.
+    property_text: u64,
+    label_text: u64,
+    /// Rows times grid columns (and one) of the tables built.
+    grid_slots: u64,
+    max_grid_slots: u64,
+    /// `MAX_LABEL_TEXT`, unbounded for trusted input.
+    max_label_text: u64,
+    warnings: Vec<LayoutWarning>,
+    /// Compatibility mode under 15, or none: before Word 2013.
+    legacy: bool,
+    spread_breaks: bool,
+    /// The last display equation of the paragraph being read.
+    display: Option<equation::Display>,
 }
 
 fn part<'t>(txn: &'t Txn<'_>, main: &str, rel: &str) -> Option<&'t XmlTree> {
@@ -273,130 +755,354 @@ fn part<'t>(txn: &'t Txn<'_>, main: &str, rel: &str) -> Option<&'t XmlTree> {
     txn.tree(&name).ok()
 }
 
+/// Writes the values a story has before layout: document properties.
+fn show_properties(blocks: &mut [Block]) {
+    let values = Values::default();
+    let context = Context {
+        values: &values,
+        page: None,
+    };
+    super::fields::show(blocks, &context);
+}
+
 pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<Model> {
     let tree = txn.tree(main)?;
+    let body = w_child(tree, tree.root(), "body");
+    let sects = body.map_or_else(Vec::new, |body| section_properties(tree, body));
+    let note_settings = NoteSettings::document(part(txn, main, rt::SETTINGS));
+    let mut section_notes: Vec<NoteSettings> = sects
+        .iter()
+        .map(|sect| note_settings.section(tree, *sect))
+        .collect();
+    if section_notes.is_empty() {
+        section_notes.push(note_settings);
+    }
+    let settings = part(txn, main, rt::SETTINGS);
+    let compat = |name: &str| {
+        settings.is_some_and(|s| {
+            w_child(s, s.root(), "compat")
+                .and_then(|c| w_child(s, c, name))
+                .is_some_and(|n| on_off(s, n))
+        })
+    };
+    let mut kinds = read_font_kinds(part(txn, main, rt::FONT_TABLE));
+    if part(txn, main, rt::STYLES).is_none() {
+        // The Aptos such a package gets is a sans face, listed or not.
+        kinds.entry("aptos".to_string()).or_insert(FontKind::Sans);
+    }
     let mut builder = Builder {
-        styles: Styles::read(part(txn, main, rt::STYLES)),
-        numbering: Numbering::read(part(txn, main, rt::NUMBERING)),
-        theme: read_theme(part(txn, main, rt::THEME)),
-        kinds: read_font_kinds(part(txn, main, rt::FONT_TABLE)),
+        fmt: Formatting::read(
+            part(txn, main, rt::STYLES),
+            part(txn, main, rt::NUMBERING),
+            part(txn, main, rt::THEME),
+            settings,
+        ),
+        kinds,
         fonts,
         metrics: Vec::new(),
         metric_index: HashMap::new(),
+        looks: HashMap::new(),
+        faces: Vec::new(),
+        face_index: HashMap::new(),
+        glyph_pens: HashMap::new(),
+        tabs: HashSet::new(),
+        links: Vec::new(),
+        link_index: HashMap::new(),
+        hyperlinks: HashMap::new(),
+        parts: HashMap::new(),
+        objects: Vec::new(),
+        link: None,
         sections_seen: 0,
         story: StoryId::Body,
+        notes: notes::NoteState::read(txn, main, settings, section_notes.clone()),
+        loose: Vec::new(),
         depth: 0,
+        properties: super::fields::properties(txn),
+        unmeasured: Unmeasured::read(tree, settings),
+        property_text: 0,
+        label_text: 0,
+        grid_slots: 0,
+        max_grid_slots: txn.document().package().limits().max_xml_nodes,
+        max_label_text: if *txn.document().package().limits() == crate::Limits::trusted() {
+            u64::MAX
+        } else {
+            MAX_LABEL_TEXT
+        },
+        warnings: Vec::new(),
+        legacy: settings
+            .and_then(crate::wml::compatibility_mode)
+            .is_none_or(|mode| mode < 15),
+        spread_breaks: !compat("doNotExpandShiftReturn"),
+        display: None,
     };
-    let default_tab = part(txn, main, rt::SETTINGS)
+    let default_tab = settings
         .and_then(|s| w_child(s, s.root(), "defaultTabStop").and_then(|d| twips(s, d, "val")))
         .unwrap_or(36.0);
-    let body = w_child(tree, tree.root(), "body");
-    // Section properties in body order: those ending a section inside a
-    // paragraph, then the body's own (the last section).
-    let mut sects: Vec<NodeId> = Vec::new();
-    if let Some(body) = body {
-        for node in tree.descendants(body) {
-            if tree.is(node, W, "sectPr") {
-                let in_ppr = tree.parent(node).is_some_and(|p| tree.is(p, W, "pPr"));
-                let in_body = tree.parent(node) == Some(body);
-                if in_ppr || in_body {
-                    sects.push(node);
-                }
-            }
-        }
-    }
-    let mut sections = Vec::new();
-    let mut inherited: HashMap<(&'static str, String), f64> = HashMap::new();
+    let even_and_odd = settings
+        .is_some_and(|s| w_child(s, s.root(), "evenAndOddHeaders").is_some_and(|e| on_off(s, e)));
     let rels = txn.resolved_relationships(main)?;
-    let mut stories: HashMap<String, Vec<Block>> = HashMap::new();
-    let mut heights: HashMap<(String, u64), f64> = HashMap::new();
-    let (mut headers, mut footers) = (0, 0);
-    let mut work = 0;
-    for sect in &sects {
-        let page = page_of(tree, Some(*sect));
-        for reference in tree.child_elements(*sect) {
-            let kind = match tree.local_name(reference) {
-                Some("headerReference") => "header",
-                Some("footerReference") => "footer",
-                _ => continue,
-            };
-            let which = w_attr(tree, reference, "type")
-                .unwrap_or("default")
-                .to_string();
-            let Some(id) = tree.attr(reference, Some(R), "id") else {
-                continue;
-            };
-            let Some((_, name)) = rels.iter().find(|(rel, _)| rel.id == id) else {
-                continue;
-            };
+    let mut sections = Vec::new();
+    let mut stories: Vec<Story> = Vec::new();
+    let mut by_part: HashMap<&str, usize> = HashMap::new();
+    let (mut headers, mut footers) = (Slots::default(), Slots::default());
+    for (sect, notes) in sects.iter().zip(&section_notes) {
+        for StoryRef {
+            kind,
+            which,
+            part: name,
+        } in story_references(tree, *sect, &rels)
+        {
             let Ok(story) = txn.tree(name) else {
                 continue;
             };
-            let blocks = stories.entry(name.to_string()).or_insert_with(|| {
+            let index = *by_part.entry(name).or_insert_with(|| {
+                let count = stories
+                    .iter()
+                    .filter(|s| s.is_header() == (kind == "header"));
+                let n = count.count() as u32 + 1;
                 builder.story = if kind == "header" {
-                    headers += 1;
-                    StoryId::Header(headers)
+                    StoryId::Header(n)
                 } else {
-                    footers += 1;
-                    StoryId::Footer(footers)
+                    StoryId::Footer(n)
                 };
+                builder.hyperlinks = hyperlinks(txn, name);
+                builder.loose.clear();
+                builder.parts = related_parts(txn, name);
                 let mut blocks = Vec::new();
                 builder.blocks(story, story.root(), None, &mut blocks);
-                blocks
-            });
-            let key = (name.to_string(), page.text_width.to_bits());
-            let height = *heights.entry(key).or_insert_with(|| {
-                let (height, cost) = super::flow::stack_height(
+                show_properties(&mut blocks);
+                stories.push(Story {
+                    id: builder.story,
+                    part: name.to_string(),
+                    fields: super::fields::per_page(&blocks),
                     blocks,
-                    &builder.metrics,
-                    page.text_width,
-                    default_tab,
-                );
-                work += cost;
-                height
+                });
+                stories.len() - 1
             });
-            super::flow::within(work, super::flow::layout_work())?;
-            inherited.insert((kind, which), height);
+            let slots = if kind == "header" {
+                &mut headers
+            } else {
+                &mut footers
+            };
+            match which.as_str() {
+                "first" => slots.first = Some(index),
+                "even" => slots.even = Some(index),
+                _ => slots.default = Some(index),
+            }
         }
-        let get =
-            |kind: &'static str, which: &str| inherited.get(&(kind, which.to_string())).copied();
-        let first_page = w_child(tree, *sect, "titlePg").is_some_and(|t| on_off(tree, t));
+        let numbering = w_child(tree, *sect, "pgNumType");
+        let format = NumberFormat::of_section(numbering.and_then(|n| w_attr(tree, n, "fmt")));
+        let chapters = numbering.is_some_and(|n| w_attr(tree, n, "chapStyle").is_some());
+        let start = numbering.and_then(|n| w_attr(tree, n, "start"));
+        if start.is_some_and(|v| {
+            !v.parse()
+                .is_ok_and(|n| (0..=MAX_PAGE_START_WORD_EXPORTS).contains(&n))
+        }) {
+            builder.warn_document("page number start");
+        }
         sections.push(Section {
-            page,
-            header_height: get("header", "default").unwrap_or(0.0),
-            footer_height: get("footer", "default").unwrap_or(0.0),
-            first_header_height: first_page.then(|| get("header", "first").unwrap_or(0.0)),
-            first_footer_height: first_page.then(|| get("footer", "first").unwrap_or(0.0)),
-            page_start: w_child(tree, *sect, "pgNumType")
-                .and_then(|n| w_attr(tree, n, "start"))
-                .and_then(|v| v.parse().ok()),
-            continuous: w_child(tree, *sect, "type").and_then(|t| w_attr(tree, t, "val"))
-                == Some("continuous"),
+            page: page_of(tree, Some(*sect)),
+            headers,
+            footers,
+            title_page: w_child(tree, *sect, "titlePg").is_some_and(|t| on_off(tree, t)),
+            page_start: start
+                .and_then(|v| v.parse::<i64>().ok())
+                .map(|start| start.clamp(0, MAX_PAGE_START)),
+            number_format: format.unwrap_or(NumberFormat::Arabic),
+            number_approximated: format.is_none() || chapters,
+            chapter_numbers: chapters,
+            start: section_start(tree, *sect),
+            notes: notes.clone(),
+            valign: w_child(tree, *sect, "vAlign")
+                .and_then(|v| VAlign::read(w_attr(tree, v, "val")))
+                .unwrap_or_default(),
         });
     }
     if sections.is_empty() {
         sections.push(Section {
             page: page_of(tree, None),
-            header_height: 0.0,
-            footer_height: 0.0,
-            first_header_height: None,
-            first_footer_height: None,
+            headers,
+            footers,
+            title_page: false,
             page_start: None,
-            continuous: false,
+            number_format: NumberFormat::Arabic,
+            start: SectionStart::NewPage,
+            notes: section_notes[0].clone(),
+            valign: VAlign::Top,
+            number_approximated: false,
+            chapter_numbers: false,
         });
     }
     builder.story = StoryId::Body;
+    builder.hyperlinks = hyperlinks(txn, main);
+    builder.loose.clear();
+    builder.parts = related_parts(txn, main);
     let mut blocks = Vec::new();
     if let Some(body) = body {
         builder.blocks(tree, body, None, &mut blocks);
     }
+    let notes = builder.note_stories();
+    if builder.property_text > MAX_PROPERTY_TEXT {
+        return Err(Error::work_bound(
+            "max_property_text",
+            MAX_PROPERTY_TEXT,
+            builder.property_text,
+        ));
+    }
+    if builder.label_text > builder.max_label_text {
+        return Err(Error::work_bound(
+            "max_label_text",
+            builder.max_label_text,
+            builder.label_text,
+        ));
+    }
+    if builder.grid_slots > builder.max_grid_slots {
+        return Err(Error::grid_slots(
+            builder.max_grid_slots,
+            builder.grid_slots,
+        ));
+    }
+    if builder.fmt.numbering.start_changed {
+        builder.warn_document("list number start");
+    }
+    let mut warnings = builder.warnings;
+    if sections.iter().any(|s| s.number_approximated) {
+        let chapters = sections.iter().any(|s| s.chapter_numbers);
+        let stories = stories.iter().map(|s| (s.id, s.blocks.as_slice()));
+        for (story, blocks) in std::iter::once((StoryId::Body, blocks.as_slice())).chain(stories) {
+            if super::fields::takes_section_format(blocks)
+                || chapters && super::fields::takes_page_number(blocks)
+            {
+                warnings.push(LayoutWarning {
+                    code: super::fields::FIELD_FORMAT_APPROXIMATED,
+                    subject: "page number",
+                    story,
+                    page: None,
+                });
+            }
+        }
+    }
     Ok(Model {
         sections,
         blocks,
+        stories,
+        even_and_odd,
         metrics: builder.metrics,
+        looks: in_order(builder.looks),
+        faces: builder.faces,
+        links: builder.links,
+        objects: builder.objects,
         default_tab,
-        work,
+        warnings,
+        page_break_keeps_space: builder.legacy,
+        notes,
     })
+}
+
+impl Model {
+    /// Whether some page shows `story`: the body, and each section's
+    /// default header and footer, its first-page ones with `w:titlePg` and
+    /// its even-page ones with `w:evenAndOddHeaders`.
+    pub(crate) fn shows(&self, story: StoryId) -> bool {
+        let Some(index) = self.stories.iter().position(|s| s.id == story) else {
+            // The body and the notes it references are not section stories.
+            return matches!(
+                story,
+                StoryId::Body | StoryId::Footnotes | StoryId::Endnotes
+            );
+        };
+        self.sections.iter().any(|section| {
+            [section.headers, section.footers].iter().any(|slots| {
+                slots.default == Some(index)
+                    || (section.title_page && slots.first == Some(index))
+                    || (self.even_and_odd && slots.even == Some(index))
+            })
+        })
+    }
+}
+
+impl Story {
+    fn is_header(&self) -> bool {
+        matches!(self.id, StoryId::Header(_))
+    }
+}
+
+fn in_order<T>(indexed: HashMap<T, u32>) -> Vec<T> {
+    let mut items: Vec<(T, u32)> = indexed.into_iter().collect();
+    items.sort_by_key(|(_, index)| *index);
+    items.into_iter().map(|(item, _)| item).collect()
+}
+
+fn hyperlinks(txn: &Txn<'_>, part: &str) -> HashMap<String, String> {
+    txn.relationships(part)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|rel| rel.rel_type == rt::HYPERLINK)
+        .map(|rel| (rel.id, rel.target))
+        .collect()
+}
+
+fn section_start(tree: &XmlTree, sect: NodeId) -> SectionStart {
+    let token = w_child(tree, sect, "type").and_then(|t| w_attr(tree, t, "val"));
+    match token.and_then(|t| SectionStart::parse(t).ok()) {
+        Some(SectionStart::NewColumn) | None => SectionStart::NewPage,
+        Some(start) => start,
+    }
+}
+
+fn related_parts(txn: &Txn<'_>, part: &str) -> HashMap<String, String> {
+    txn.resolved_relationships(part)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(rel, member)| (rel.id, member))
+        .collect()
+}
+
+/// Section properties in body order: those ending a section inside a
+/// paragraph, then the body's own (the last section).
+pub(crate) fn section_properties(tree: &XmlTree, body: NodeId) -> Vec<NodeId> {
+    tree.descendants(body)
+        .filter(|&node| {
+            tree.is(node, W, "sectPr")
+                && tree
+                    .parent(node)
+                    .is_some_and(|p| p == body || tree.is(p, W, "pPr"))
+        })
+        .collect()
+}
+
+/// A section's header or footer reference that resolves to a part.
+pub(crate) struct StoryRef<'r> {
+    /// `header` or `footer`.
+    pub kind: &'static str,
+    /// `default`, `first` or `even`.
+    pub which: String,
+    pub part: &'r str,
+}
+
+pub(crate) fn story_references<'r>(
+    tree: &XmlTree,
+    sect: NodeId,
+    rels: &'r [(Relationship, String)],
+) -> Vec<StoryRef<'r>> {
+    tree.child_elements(sect)
+        .filter_map(|reference| {
+            let kind = match tree.local_name(reference) {
+                Some("headerReference") => "header",
+                Some("footerReference") => "footer",
+                _ => return None,
+            };
+            let id = tree.attr(reference, Some(R), "id")?;
+            let (_, part) = rels.iter().find(|(rel, _)| rel.id == id)?;
+            Some(StoryRef {
+                kind,
+                which: w_attr(tree, reference, "type")
+                    .unwrap_or("default")
+                    .to_string(),
+                part,
+            })
+        })
+        .collect()
 }
 
 fn page_of(tree: &XmlTree, sect: Option<NodeId>) -> Page {
@@ -423,3 +1129,6 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>) -> Page {
         text_width: (width - left - right - gutter).max(36.0),
     }
 }
+
+#[cfg(test)]
+mod tests;
