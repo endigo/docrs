@@ -6,6 +6,7 @@
 
 - Nested bulleted lists show • at level 1, ◦ at level 2 and ▪ at level 3, then ◦ and ▪ in turn, when Markdown, HTML or TipTap JSON is converted. This covers the bundled reference document, used when no reference is given (and so also `markdown-reference`'s output), and the converter's own list for a reference without bullets. Before, every level of the bundled reference showed •, and the converter's own list repeated • o ▪ from level 4. In the bundled reference, List Bullet, List Bullet 2 and List Bullet 3 are now levels 1-3 of one nine-level list, with the same indents as before. ◦ is U+25E6 in Courier New, and ▪ is Wingdings' U+F0A7, as Word writes it. A reference with its own bullet lists keeps them.
 - A PDF draws a list label's ◦ in Courier New with the built-in symbol font when Courier New is not supplied, as it already did for Word's `o`, Symbol's • and Wingdings' ▪.
+- A floating object wrapped top and bottom in a header or footer, or square across the whole column, takes room from the body as in Word for Mac, in a PDF and in a `.docx`'s contents page numbers: the body starts below it and its distance from text, or ends above a footer's, whatever it is positioned from, on the pages that show that header or footer. A PDF moves such an object onto the page, as Word does. A header logo with `wrapTopAndBottom` no longer reports `pdf_wrap_ignored`; one across the middle of the body, beside the text, in a header table, or whose header's own lines wrap in compatibility mode 15 still does.
 
 ## 1.1.0 (2026-11-30)
 

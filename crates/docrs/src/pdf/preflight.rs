@@ -47,7 +47,7 @@ const SHAPE: &str = "pdf_shape_skipped";
 const TEXT_BOX: &str = "pdf_text_box_skipped";
 const WATERMARK: &str = "pdf_watermark_skipped";
 const COLUMNS: &str = "pdf_columns_ignored";
-const WRAP: &str = "pdf_wrap_ignored";
+const WRAP: &str = crate::layout::WRAP_IGNORED;
 const EQUATION: &str = "pdf_equation_linearized";
 const IMAGE: &str = "pdf_image_unsupported";
 const TEXT: &str = "pdf_text_unsupported";
@@ -907,7 +907,8 @@ impl<'s, 'd> Scan<'s, 'd> {
     }
 
     /// An inline or floating object: a watermark, else its click links and
-    /// its wrapping.
+    /// its wrapping. Layout reports a header's or footer's top-and-bottom
+    /// or square wrap outside a table where it does not model it.
     fn drawing(&mut self, tree: &XmlTree, node: NodeId) -> bool {
         let name = tree
             .first_child_named(node, WP, "docPr")
@@ -925,7 +926,12 @@ impl<'s, 'd> Scan<'s, 'd> {
         for target in clicks {
             self.link(&target, OBJECT_LINK);
         }
-        let wraps = ["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"];
+        let laid_out = matches!(self.kind, "header" | "footer") && self.tables.is_empty();
+        let wraps: &[&str] = if laid_out {
+            &["wrapTight", "wrapThrough"]
+        } else {
+            &["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"]
+        };
         if self.balances_byte_widths && tree.is(node, WP, "inline") && beside_text(tree, node) {
             self.note(
                 LAYOUT,
