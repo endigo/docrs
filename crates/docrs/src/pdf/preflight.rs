@@ -115,7 +115,7 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
     if setting("autoHyphenation") {
         scan.note_at(LAYOUT, "automatic hyphenation", false, None);
     }
-    if setting("bookFoldPrinting") {
+    if setting("bookFoldPrinting") || setting("bookFoldRevPrinting") {
         scan.note_at(LAYOUT, "book fold printing", false, None);
     }
     if let Some(body) = body {
