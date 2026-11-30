@@ -1512,7 +1512,11 @@ fn a_header_s_text_box_is_laid_out_in_its_frame() {
                 (180.0, 60.0),
                 outlined,
                 ("", ""),
-                &(para(&text("Alpha")) + &para(&text("Beta"))),
+                &(para(&text("Alpha"))
+                    + &para(&format!(
+                        r#"<w:pPr><w:shd w:val="clear" w:fill="FFFF00"/></w:pPr>{}"#,
+                        text("Beta")
+                    ))),
             )
             + &text_box(
                 300.0,
@@ -1569,11 +1573,11 @@ fn a_header_s_text_box_is_laid_out_in_its_frame() {
         .filter(|m| matches!(m, Mark::Text | Mark::Fill))
         .cloned()
         .collect();
-    let mut want = vec![Mark::Text, Mark::Fill];
+    let mut want = vec![Mark::Text, Mark::Fill, Mark::Fill];
     want.extend(std::iter::repeat_n(Mark::Text, 6));
     assert_eq!(
         order, want,
-        "the header's text, then each box over it, its fill under its text"
+        "the header's text, then each box over it, its fills under its text"
     );
 }
 
