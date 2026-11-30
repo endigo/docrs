@@ -240,6 +240,9 @@ let (pdf, report) = render(&document, &options)?;
   named destinations and an outline of the headings.
 * Task-list boxes, Symbol/Wingdings bullets and Courier New's `o` and ◦
   bullets from a built-in symbol font when their fonts are not supplied.
+* Check marks, crosses, arrows and geometric shapes (✓ ✔ ✗ ✘ ✕ ✖ → ← ↑ ↓ ↔
+  ⇒ □ ■ ▪ ▫ ● ○ ◦ ◆ ◇ ★ ☆ ▲ △ ▼ ▽ ▶ ◀ ►) a run's font lacks, measured as
+  MS Gothic, Word's fallback, and drawn by it or the built-in symbol font.
 
 ### Refused, approximated, strict
 
