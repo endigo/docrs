@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+**npm packages are ES modules only.** From 1.2.0, `docrs-wasm` and
+`pdfrs-wasm` are ES modules (`"type": "module"`, an `exports` map with
+`types` and `default`) and need Node.js 20.19 or newer within 20.x, or
+22.12 or newer (`engines`), the versions that load an ES module with
+`require()` unflagged. Node 18, and bundler setups that cannot load an ES
+module, stay on 1.1.x.
+
+* `import { fromHtml } from "docrs-wasm"` works as before, and so does
+  `const { fromHtml } = require("docrs-wasm")` from CommonJS on those
+  versions (Node 22.12 alone prints an `ExperimentalWarning` for it).
+  There is no default export: `import docrs from "docrs-wasm"` becomes
+  `import * as docrs from "docrs-wasm"`. Files inside the package can no
+  longer be imported by path.
+* The WebAssembly module is still read and compiled synchronously while the
+  package loads (no top-level await), from files found through
+  `import.meta.url`. Next.js output file tracing and `@vercel/nft` copy
+  `docrs_bg.wasm` with the package, as they did; a Next.js 16 build that
+  bundles the package instead of listing it in `serverExternalPackages`
+  now works too.
+* Panic recovery, instance recycling and font set rehydration are
+  unchanged, as are the exports, options and typings. The package tests
+  load each package with `import` and with `require()`, in JavaScript and
+  TypeScript consumers, on Node 20.19, 22.12 and 24 in CI.
+
 ### Library
 
 - Nested bulleted lists show • at level 1, ◦ at level 2 and ▪ at level 3, then ◦ and ▪ in turn, when Markdown, HTML or TipTap JSON is converted. This covers the bundled reference document, used when no reference is given (and so also `markdown-reference`'s output), and the converter's own list for a reference without bullets. Before, every level of the bundled reference showed •, and the converter's own list repeated • o ▪ from level 4. In the bundled reference, List Bullet, List Bullet 2 and List Bullet 3 are now levels 1-3 of one nine-level list, with the same indents as before. ◦ is U+25E6 in Courier New, and ▪ is Wingdings' U+F0A7, as Word writes it. A reference with its own bullet lists keeps them.

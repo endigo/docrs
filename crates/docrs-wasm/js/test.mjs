@@ -2,19 +2,22 @@
 // recovery. Run crates/docrs-wasm/build.sh first; DOCRS_WASM_PKG names the
 // package (default: docrs-wasm). test.sh tests both from their tarballs.
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import timers from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 import {
-  EDITOR_HTML, LOGO, OVER_BUDGET, PNG, collect, documentXml, isZip, load, readBytes, require, root,
-  templates, trappingFor,
+  EDITOR_HTML, LOGO, OVER_BUDGET, PNG, collect, compile, documentXml, isZip, load, readBytes, require, root,
+  templates, trappingFor, wasmOf,
 } from "./test-support.mjs";
 
-const { pkg, lib } = load("pkg");
-const freshSize = lib.__wasm.memory.buffer.byteLength;
+const packaged = load("pkg");
+const { pkg, lib, name } = packaged;
+const freshSize = wasmOf(lib).memory.buffer.byteLength;
 
 test("every synthetic template converts the sample record of advice", () => {
   const markdown = readFileSync(join(templates, "record-of-advice.md"), "utf8");
@@ -297,11 +300,11 @@ const sample = () => lib.fromHtml(EDITOR_HTML, { images: LOGO, now: 1_700_000_00
 
 test("a trap replaces the instance and the next call runs on a fresh one", () => {
   const baseline = sample();
-  const poisoned = lib.__wasm;
+  const poisoned = wasmOf(lib);
   assert.ok(poisoned.memory.buffer.byteLength > freshSize, "the conversion grew the memory");
   assert.throws(trapInside, (err) => err instanceof WebAssembly.RuntimeError && err.code === undefined);
-  assert.notEqual(lib.__wasm, poisoned);
-  assert.equal(lib.__wasm.memory.buffer.byteLength, freshSize);
+  assert.notEqual(wasmOf(lib), poisoned);
+  assert.equal(wasmOf(lib).memory.buffer.byteLength, freshSize);
   assert.deepEqual(sample(), baseline);
   for (const call of [
     () => lib.fromMarkdown("x", trapping),
@@ -310,23 +313,23 @@ test("a trap replaces the instance and the next call runs on a fresh one", () =>
     () => lib.inspectReference(new Uint8Array(4), trapping),
     () => lib.markdownStyles(undefined, undefined, trapping),
   ]) {
-    const before = lib.__wasm;
+    const before = wasmOf(lib);
     assert.throws(call, WebAssembly.RuntimeError);
-    assert.notEqual(lib.__wasm, before);
+    assert.notEqual(wasmOf(lib), before);
   }
-  const marked = lib.__wasm;
+  const marked = wasmOf(lib);
   assert.throws(() => marked.__wbindgen_malloc(0xfffffff0, 1), WebAssembly.RuntimeError);
-  assert.notEqual(lib.__wasm, marked);
+  assert.notEqual(wasmOf(lib), marked);
   assert.deepEqual(sample(), baseline);
 });
 
 test("an error docrs reports leaves the instance in place", () => {
-  const instance = lib.__wasm;
+  const instance = wasmOf(lib);
   assert.throws(() => lib.fromMarkdown("x", { nonsense: true }), (err) => err.code === "invalid_argument");
   assert.throws(() => lib.fromMarkdown("![x](missing.png)\n", { strict: true }), (err) => err.refusal === true);
   assert.throws(() => lib.fromMarkdown(OVER_BUDGET, { limits: "serverless" }), (err) => err.code === "resource_limit");
   assert.throws(() => lib.inspectReference(new Uint8Array([1, 2, 3, 4])), (err) => err.code === "malformed_package");
-  assert.equal(lib.__wasm, instance);
+  assert.equal(wasmOf(lib), instance);
 });
 
 test("any exception that unwinds through the module replaces the instance", () => {
@@ -336,9 +339,9 @@ test("any exception that unwinds through the module replaces the instance", () =
     [recurse, (err) => err instanceof RangeError && /call stack/.test(err.message)],
     [() => { throw boom; }, (err) => err === boom],
   ]) {
-    const before = lib.__wasm;
+    const before = wasmOf(lib);
     assert.throws(() => lib.fromHtml("<p>x</p>", { images: { get "a.png"() { return getter(); } } }), expected);
-    assert.notEqual(lib.__wasm, before);
+    assert.notEqual(wasmOf(lib), before);
   }
   assert.ok(isZip(lib.fromHtml("<p>x</p>").docx));
 });
@@ -347,9 +350,9 @@ test("a few hundred traps leave memory flat and the replaced instances unreachab
   const baseline = sample();
   const replaced = [];
   for (let i = 0; i < 300; i++) {
-    replaced.push(new WeakRef(lib.__wasm.memory));
+    replaced.push(new WeakRef(wasmOf(lib).memory));
     assert.throws(trapInside, WebAssembly.RuntimeError);
-    assert.equal(lib.__wasm.memory.buffer.byteLength, freshSize, `trap ${i}`);
+    assert.equal(wasmOf(lib).memory.buffer.byteLength, freshSize, `trap ${i}`);
   }
   assert.deepEqual(sample(), baseline);
   // A WeakRef keeps its target to the end of the job that made it.
@@ -367,14 +370,69 @@ test("the WebAssembly module stays within its 3.9 MB budget", () => {
   assert.ok(wasm.length <= 3_900_000, `docrs_bg.wasm is ${wasm.length} bytes (${gzip} gzipped)`);
 });
 
-test("the entry point exports every function the typings declare, to ESM by name too", async () => {
-  const declared = [...readFileSync(join(pkg, "docrs.d.ts"), "utf8").matchAll(/^export function (\w+)\(/gm)]
-    .map((m) => m[1])
-    .filter((name, at, names) => names.indexOf(name) === at)
-    .sort();
+const declared = [...readFileSync(join(pkg, "docrs.d.ts"), "utf8").matchAll(/^export function (\w+)\(/gm)]
+  .map((m) => m[1])
+  .filter((name, at, names) => names.indexOf(name) === at)
+  .sort();
+
+test("the entry point exports every function the typings declare, to import and require() alike", async () => {
   assert.ok(declared.includes("fromHtml") && declared.includes("fromJson"));
   assert.deepEqual(Object.keys(lib).sort(), declared);
   const esm = await import(pathToFileURL(require.resolve(pkg)).href);
-  assert.deepEqual(Object.keys(esm).filter((key) => key !== "default" && key !== "module.exports").sort(), declared);
-  assert.equal(esm.fromHtml, lib.fromHtml);
+  assert.deepEqual(Object.keys(esm).sort(), declared, "named exports only, no default");
+  assert.equal(esm.fromHtml, lib.fromHtml, "require() and import share one module");
+});
+
+test("the package is ESM-only, for Node 20.19+ and 22.12+", () => {
+  const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+  assert.equal(manifest.type, "module");
+  assert.deepEqual(manifest.exports["."], { types: "./docrs.d.ts", default: "./index.js" });
+  assert.equal(manifest.engines.node, ">=20.19 <21 || >=22.12");
+  for (const file of ["index.js", "runtime.js"]) {
+    assert.doesNotMatch(readFileSync(join(pkg, file), "utf8"), /\b(module\.exports|exports\.\w+\s*=)/, file);
+  }
+});
+
+// A consumer project with the package in node_modules, as npm installs it.
+function consumer(files) {
+  const dir = mkdtempSync(join(tmpdir(), `docrs-consumer-`));
+  mkdirSync(join(dir, "node_modules"));
+  symlinkSync(pkg, join(dir, "node_modules", name), "dir");
+  for (const [file, source] of Object.entries(files)) writeFileSync(join(dir, file), source);
+  return dir;
+}
+
+test("CommonJS and ES module consumers load it by name, and get the same instance", () => {
+  const check = `
+    const names = Object.keys(lib).sort();
+    const { docx } = lib.fromHtml("<p>x</p>");
+    out({ names, zip: docx[0] === 0x50 && docx[1] === 0x4b, version: lib.version(), same: other.fromHtml === lib.fromHtml });
+  `;
+  const out = "const out = (value) => process.stdout.write(JSON.stringify(value));";
+  const dir = consumer({
+    "package.json": JSON.stringify({ name: "consumer", private: true }),
+    // require() of an ES module, unflagged in Node 20.19 and 22.12; the
+    // named exports destructure as from a CommonJS module.
+    "required.cjs": `${out}
+      const lib = require(${JSON.stringify(name)});
+      const { fromHtml } = require(${JSON.stringify(name)});
+      if (fromHtml !== lib.fromHtml) throw new Error("two module instances");
+      import(${JSON.stringify(name)}).then((other) => { ${check} });`,
+    "imported.mjs": `${out}
+      import * as lib from ${JSON.stringify(name)};
+      import { createRequire } from "node:module";
+      const other = createRequire(import.meta.url)(${JSON.stringify(name)});
+      ${check}`,
+  });
+  for (const script of ["required.cjs", "imported.mjs"]) {
+    const result = JSON.parse(execFileSync(process.execPath, [join(dir, script)], { cwd: dir, encoding: "utf8" }));
+    assert.deepEqual(result, { names: declared, zip: true, version: lib.version(), same: true }, script);
+  }
+});
+
+test("the typings resolve for an ES module and a CommonJS consumer", { skip: process.env.DOCRS_TSC ? false : "set DOCRS_TSC to a tsc binary" }, async () => {
+  const source = `import { fromHtml, version } from ${JSON.stringify(name)};\nconst v: string = version();\nconst bytes: Uint8Array = fromHtml("<p>x</p>").docx;\nvoid v; void bytes;\n`;
+  for (const type of ["module", "commonjs"]) {
+    await compile(packaged, `consumer-${type}`, ["es2022"], source, type);
+  }
 });

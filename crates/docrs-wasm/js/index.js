@@ -1,6 +1,5 @@
-"use strict";
 // docrs-wasm: the conversions to .docx.
-const runtime = require("./runtime.js");
+import runtime from "./runtime.js";
 
 const NAMES = [
   "fromHtml",
@@ -16,17 +15,17 @@ const NAMES = [
 
 const { guarded, wasm } = runtime(NAMES);
 
-// One assignment per name: Node reads the named exports of a CommonJS
-// module from its source.
-exports.fromHtml = guarded("fromHtml");
-exports.fromJson = guarded("fromJson");
-exports.fromMarkdown = guarded("fromMarkdown");
-exports.fromTiptap = guarded("fromTiptap");
-exports.inspectReference = guarded("inspectReference");
-exports.markdownStyles = guarded("markdownStyles");
-exports.referenceDocument = guarded("referenceDocument");
-exports.start = guarded("start");
-exports.version = guarded("version");
+export const fromHtml = guarded("fromHtml");
+export const fromJson = guarded("fromJson");
+export const fromMarkdown = guarded("fromMarkdown");
+export const fromTiptap = guarded("fromTiptap");
+export const inspectReference = guarded("inspectReference");
+export const markdownStyles = guarded("markdownStyles");
+export const referenceDocument = guarded("referenceDocument");
+export const start = guarded("start");
+export const version = guarded("version");
 
-// For tests and diagnostics; not part of the documented interface.
-Object.defineProperty(exports, "__wasm", { get: wasm });
+// The live instance's exports, for tests and diagnostics; not part of the
+// documented interface, and not an export, so the module's names are the
+// documented ones alone.
+Object.defineProperty(version, Symbol.for("docrs.wasm"), { get: wasm });

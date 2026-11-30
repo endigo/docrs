@@ -10,7 +10,7 @@ in any release. For Word output alone, use
 download, faster and stable.
 
 ```js
-const { fromHtml, loadFonts } = require("pdfrs-wasm");
+import { fromHtml, loadFonts } from "pdfrs-wasm";
 
 const fonts = loadFonts([regular, bold]); // the font files the document draws with
 const { pdf, pdfReport } = fromHtml(editorHtml, {
@@ -20,6 +20,20 @@ const { pdf, pdfReport } = fromHtml(editorHtml, {
   docx: false,              // leave it out to get the .docx too
 });
 ```
+
+## Node.js versions and module format
+
+From 1.2.0, pdfrs-wasm is an ES module only, for Node.js 20.19 or newer
+(within 20.x) or 22.12 or newer. `import` it, or `require()` it from
+CommonJS: these versions load an ES module with `require()` unflagged, and
+the named exports destructure as before
+(`const { fromHtml } = require("pdfrs-wasm")`; Node 22.12 alone prints an
+`ExperimentalWarning` for it). There is no default export: use named
+imports or `import * as pdfrs from "pdfrs-wasm"`. The WebAssembly module is
+read and compiled synchronously while the package loads (no top-level
+await), from files found through `import.meta.url`, which serverless output
+tracing (Next.js, `@vercel/nft`) follows. On Node 18, or with a bundler
+that cannot load an ES module, stay on pdfrs-wasm@1.1.
 
 ## Conversions
 
@@ -54,7 +68,7 @@ and pass the set to every conversion so the contents page numbers are
 measured, and a PDF drawn, with them:
 
 ```js
-const { loadFonts, loadFontManifest, fromHtml } = require("pdfrs-wasm");
+import { loadFonts, loadFontManifest, fromHtml } from "pdfrs-wasm";
 
 const brand = loadFonts([interVariable, interBoldItalic], { limits: "serverless" });
 brand.faces; // [{ family: "Inter", bold: false, italic: false, variable: true, ... }, ...]
@@ -124,7 +138,7 @@ Every conversion also draws its document as a PDF with `pdf`, and `toPdf`
 draws a `.docx` as `docrs pdf` does:
 
 ```js
-const { fromHtml, toPdf } = require("pdfrs-wasm");
+import { fromHtml, toPdf } from "pdfrs-wasm";
 
 const { docx, report, pdf, pdfReport } = fromHtml(html, { reference, fonts, pdf: true });
 const { pdf: only } = fromHtml(html, { reference, fonts, pdf: { strict: true }, docx: false });
@@ -237,6 +251,11 @@ it out of the server bundle so its `.wasm` file is loaded from the package:
 // next.config.js
 module.exports = { serverExternalPackages: ["pdfrs-wasm"] };
 ```
+
+Output file tracing (`output: "standalone"`, Vercel) copies the package's
+`docrs_bg.wasm` with it, as it follows `import.meta.url`. The Route
+Handlers below are ES modules; CommonJS server code can `require()` the
+package on the Node versions above.
 
 Keep one font set per tenant for the life of the
 process, and memoise the promise of `loadFontManifest`, not the set, so
