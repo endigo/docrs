@@ -137,7 +137,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         "pdf_decoration_approximated",
-        "a border style the PDF does not draw is drawn as a single line, a double or triple table border meets an unlike one in a join not drawn as Word draws it, or a paragraph border or shading in a table cell is drawn where Word was measured on one case only",
+        "a border style the PDF does not draw is drawn as a single line, a double or triple table border meets an unlike one in a join not drawn as Word draws it, or a paragraph border or shading in a table cell is drawn where Word was not measured in every case",
     ),
     (
         FIELD_SWITCH_IGNORED,
@@ -225,10 +225,10 @@ fn message(code: &str, subject: &str) -> &'static str {
             "a body document property field that is marked dirty, is in a document that updates its fields on open, or has an empty saved result shows the current property (one whose result spans paragraphs keeps what is saved); what Word for Mac shows is unmeasured"
         }
         (FEATURE_IGNORED, preflight::POSITIONAL_TAB) => {
-            "a positional tab is laid out as a tab stop at its alignment between the margins or the indents, which Word was measured on in a footer between the margins only"
+            "a positional tab is laid out as a tab stop at its alignment between the margins or the indents, which Word was measured on for left, centred and right tabs, leaders, a table cell and text past the tab, not in every combination"
         }
         (DECORATION_APPROXIMATED, preflight::CELL_PARAGRAPH_BOX) => {
-            "a paragraph's border or shading in a table cell is drawn around its text inside the cell's margins, as for a paragraph outside a table, which Word was measured on for a shaded heading with a bottom border only"
+            "a paragraph's border or shading in a table cell is drawn around its text inside the cell's margins and clipped to the cell, which Word was measured on for boxes, side borders, joined paragraphs, indents and split rows, not in every combination"
         }
         (FIELD_CACHED, "MERGEFIELD" | "INCLUDEPICTURE") => {
             "a merge field or a linked picture field shows the result saved in the document, as Word does without merging or updating it"

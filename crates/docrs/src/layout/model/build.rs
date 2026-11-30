@@ -931,6 +931,7 @@ impl Builder<'_> {
                                     para.pieces.push(Piece::Tab {
                                         metric: pen.measurer.metric,
                                         look: pen.look,
+                                        positional: None,
                                     });
                                     continue;
                                 }

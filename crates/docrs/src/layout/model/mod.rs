@@ -266,7 +266,9 @@ impl Positional {
         }
     }
 
-    /// The stop in `para`'s column `width` points wide.
+    /// The stop in `para`'s column `width` points wide. Word centres one
+    /// relative to the indents between the left indent and the right
+    /// margin (`probe1-ptab` P3).
     pub(crate) fn stop(self, para: &Para, width: f64) -> TabStop {
         let (from, to) = if self.indent {
             (para.left, width - para.right)
@@ -274,7 +276,7 @@ impl Positional {
             (0.0, width)
         };
         let pos = match self.kind {
-            TabKind::Center => (from + to) / 2.0,
+            TabKind::Center => (from + width) / 2.0,
             TabKind::Right => to,
             _ => from,
         };

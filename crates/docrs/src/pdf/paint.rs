@@ -55,9 +55,9 @@ pub(super) struct Painter<'m, 't, 'c, 'b> {
     /// and footers' apart: the fills under the text, the lines over it.
     cells: [Vec<u8>; 2],
     strokes: [Vec<Stroke>; 2],
-    /// Paragraph boxes' shading, drawn under the body's text (and over its
-    /// behind-text pictures).
-    fills: Vec<u8>,
+    /// Paragraph boxes' shading, the body's and the headers' and footers'
+    /// apart, each over its cells' fills and under its text.
+    fills: [Vec<u8>; 2],
     content: Vec<u8>,
     /// Where the body's text starts in `content`, after the headers' and
     /// footers'.
@@ -167,7 +167,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             places,
             page: None,
             cells: Default::default(),
-            fills: Vec::new(),
+            fills: Default::default(),
             content: Vec::new(),
             body_at: None,
             para_top: None,
@@ -192,10 +192,12 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let (furniture, body) = content.split_at(self.body_at.take().unwrap_or(content.len()));
         let [body_cells, furniture_cells] = std::mem::take(&mut self.cells);
         let [body_strokes, furniture_strokes] = std::mem::take(&mut self.strokes);
+        let [body_fills, furniture_fills] = std::mem::take(&mut self.fills);
         let mut under = furniture_cells;
+        under.extend_from_slice(&furniture_fills);
         under.extend_from_slice(furniture);
         let mut text = body_cells;
-        text.append(&mut self.fills);
+        text.extend_from_slice(&body_fills);
         text.extend_from_slice(body);
         let taken = self.drawn + self.pictures.layered() as u64;
         let cap = |other: &[u8]| Cap {
@@ -527,8 +529,8 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
 
     /// What the cap leaves for the open page's `content`.
     fn content_cap(&self) -> Cap {
-        let cells: usize = self.cells.iter().map(Vec::len).sum();
-        let other = cells + self.fills.len() + self.pictures.layered();
+        let layers: usize = self.cells.iter().chain(&self.fills).map(Vec::len).sum();
+        let other = layers + self.pictures.layered();
         Cap {
             max: self.max_drawn,
             taken: self.drawn + other as u64,
@@ -804,7 +806,8 @@ impl Sink for Painter<'_, '_, '_, '_> {
 
     fn para_box(&mut self, boxed: &ParaBox) -> Result<()> {
         let height = self.page_height()?;
-        super::boxes::fill(&mut self.fills, boxed, height)?;
+        let layer = usize::from(is_furniture(boxed.story));
+        super::boxes::fill(&mut self.fills[layer], boxed, height)?;
         super::boxes::lines(&mut self.content, boxed, height)?;
         self.check_drawn()
     }

@@ -438,6 +438,34 @@ fn segment_width(pieces: &[Piece], decimal: bool) -> f64 {
     width
 }
 
+/// The width of the words of the segment `pieces` start that fit in
+/// `room`, without the spaces after them; `None` when the first does not.
+fn fitting_width(pieces: &[Piece], room: f64) -> Option<f64> {
+    let mut width = 0.0;
+    let mut fit = None;
+    let mut in_word = false;
+    for piece in pieces {
+        match piece {
+            Piece::Char { ch, width: w, .. } if is_space(*ch) => {
+                if in_word && width <= room + TEXT_EPSILON {
+                    fit = Some(width);
+                }
+                in_word = false;
+                width += w;
+            }
+            Piece::Char { width: w, .. }
+            | Piece::Object { width: w, .. }
+            | Piece::NoteRef { width: w, .. } => {
+                in_word = true;
+                width += w;
+            }
+            Piece::SoftHyphen { .. } => {}
+            _ => break,
+        }
+    }
+    fit
+}
+
 /// A line's end if it broke here.
 #[derive(Clone, Copy)]
 struct End {
@@ -826,8 +854,20 @@ impl Breaker<'_> {
             self.pass_limit(stop);
         }
         let kind = stop.kind;
+        // Word starts a new line at a left or centre positional tab whose
+        // position the text has passed (`probe1-ptab` P6 to P8).
+        let passed = kind != TabKind::Right && stop.pos < x - EPSILON;
+        if positional.is_some() && passed && index > self.line.first_piece {
+            self.close(Ending::Wrap, index, self.line.end());
+            return self.tab(index, metric, positional);
+        }
         let pieces = &self.para.pieces[index + 1..];
-        let segment = segment_width(pieces, false);
+        let mut segment = segment_width(pieces, false);
+        // A right one aligns the words that fit, the rest wrapping (P9).
+        let room = self.line.limit - x;
+        if positional.is_some() && kind == TabKind::Right && segment > room + EPSILON {
+            segment = fitting_width(pieces, room).unwrap_or(segment);
+        }
         let target = match kind {
             TabKind::Right => stop.pos - segment,
             TabKind::Decimal => stop.pos - segment_width(pieces, true),
@@ -1214,7 +1254,8 @@ fn cell_layout<'m>(
                 }
                 y += tail;
                 open = ParaBox::new(para, (0.0, width), (box_top, y), joins, (true, true)).map(
-                    |mut boxed| {
+                    |boxed| {
+                        let mut boxed = if cell { boxed.in_cell() } else { boxed };
                         if previous.is_some() {
                             boxed.reach_up(space - after, joins.previous);
                         }
@@ -1470,7 +1511,13 @@ fn row_layout<'m>(
             },
             measuring: merges.measuring,
         };
-        let layout = cell_layout(&cell.blocks, metrics, width, default_tab, column);
+        let mut layout = cell_layout(&cell.blocks, metrics, width, default_tab, column);
+        let edges = (-cell.margins[2], cell.width - cell.margins[2]);
+        for drawn in &mut layout.drawn {
+            if let Item::Box(boxed) = &mut drawn.item {
+                boxed.clip = Some(edges);
+            }
+        }
         left = match cell.blocks.last() {
             Some(Block::Para(para)) => Some(para),
             _ => None,
@@ -3034,7 +3081,40 @@ mod tests {
         assert_eq!(laid[0].tabs[0].leader, Leader::Dot);
         p.pieces[2] = positional(TabKind::Center, true);
         let (origins, _) = lines(&p, &METRICS, 200.0, 36.0)[0].origins(&p);
-        assert_eq!(origins[3], 90.0);
+        // Between the left indent and the right margin.
+        assert_eq!(origins[3], 100.0);
+    }
+
+    #[test]
+    fn a_positional_tab_the_text_has_passed_starts_a_new_line_unless_it_is_right() {
+        let positional = |kind| Piece::Tab {
+            metric: 0,
+            look: 0,
+            positional: Some(Positional {
+                kind,
+                indent: false,
+                leader: Leader::None,
+            }),
+        };
+        let mut p = para(0, 0.0);
+        p.pieces = text("abcdefghijklmn", 10.0);
+        p.pieces.push(positional(TabKind::Center));
+        p.pieces.extend(text("xy", 10.0));
+        let laid = lines(&p, &METRICS, 200.0, 36.0);
+        let ranges: Vec<_> = laid.iter().map(|line| line.pieces.clone()).collect();
+        assert_eq!(ranges, [0..14, 14..17]);
+        let (origins, _) = laid[1].origins(&p);
+        assert_eq!(origins[1], 90.0, "centred on its own line");
+        p.pieces[14] = positional(TabKind::Left);
+        let (origins, _) = lines(&p, &METRICS, 200.0, 36.0)[1].origins(&p);
+        assert_eq!(origins[1], 0.0);
+        p.pieces[14] = positional(TabKind::Right);
+        p.pieces.extend(text(" z", 10.0));
+        p.pieces.extend(text(" wide", 10.0));
+        let laid = lines(&p, &METRICS, 200.0, 36.0);
+        let (origins, _) = laid[0].origins(&p);
+        assert_eq!(laid.len(), 2);
+        assert_eq!(origins[15], 160.0, "\"xy z\" ends at the margin");
     }
 
     #[test]

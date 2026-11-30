@@ -6,7 +6,7 @@
 //! bottom border below the last.
 
 use super::{EPSILON, Point};
-use crate::layout::model::{Block, Border, Para, Rgb};
+use crate::layout::model::{Block, Border, Para, Rgb, StoryId};
 
 /// Word for Mac draws a paragraph's box this far outside its indents
 /// (measured: borders and fills alike, with or without side borders).
@@ -81,6 +81,7 @@ impl Joins {
 /// top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ParaBox {
+    pub story: StoryId,
     /// The outer edges of the lines drawn around the text.
     pub left: f64,
     pub right: f64,
@@ -94,6 +95,10 @@ pub(crate) struct ParaBox {
     /// spacing the paragraph shares with its neighbours (measured).
     pub sides: (f64, f64),
     pub fill: Option<Fill>,
+    /// The left and right edges of the cell holding the box, which Word
+    /// clips it to (measured).
+    pub clip: Option<(f64, f64)>,
+    in_cell: bool,
 }
 
 /// A paragraph's shading: its colour, its left and right edges, and its
@@ -150,6 +155,7 @@ impl ParaBox {
         });
         let offset = if opening { joins.lead(para).1 } else { 0.0 };
         Some(ParaBox {
+            story: para.story,
             left,
             right,
             top: top + offset,
@@ -160,7 +166,23 @@ impl ParaBox {
             right_line,
             sides: (top, bottom),
             fill,
+            clip: None,
+            in_cell: false,
         })
+    }
+
+    /// The box in a table cell, where Word fills up to the side lines and
+    /// leaves the space above a between line without fill or side lines
+    /// (measured).
+    pub(super) fn in_cell(mut self) -> ParaBox {
+        let inner = |line: Option<Border>| line.map_or(0.0, |b| b.thickness());
+        if let Some(fill) = &mut self.fill {
+            fill.left = self.left + inner(self.left_line);
+            fill.right = self.right - inner(self.right_line);
+        }
+        self.sides.0 = self.top;
+        self.in_cell = true;
+        self
     }
 
     /// Run the side lines up through `share` of the spacing above, unless a
@@ -180,7 +202,8 @@ impl ParaBox {
         match (&mut self.fill, next) {
             (Some(fill), Some(next)) if next.shade.is_some() => {
                 let between = next.borders.as_deref().and_then(|b| b.between);
-                fill.bottom += gap + between.map_or(0.0, |b| b.space);
+                let space = between.filter(|_| !self.in_cell).map_or(0.0, |b| b.space);
+                fill.bottom += gap + space;
                 self.sides.1 = self.bottom + gap;
             }
             (None, _) | (Some(_), Some(_)) if self.bottom_line.is_none() => self.sides.1 += after,
@@ -202,6 +225,7 @@ impl ParaBox {
                 bottom: fill.bottom + by.y,
                 ..fill
             }),
+            clip: self.clip.map(|(left, right)| (left + by.x, right + by.x)),
             ..self
         }
     }

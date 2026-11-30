@@ -208,7 +208,7 @@ A PDF never silently leaves something out:
   pictures become a grey box; tracked changes show as accepted, without
   comments; date, merge and linked picture fields keep their saved result;
   positional tabs and paragraph borders or shading in a table cell are drawn
-  where Word was measured on one case each; right-to-left,
+  as Word was measured to draw them, not in every combination; right-to-left,
   complex-script, CJK and combining-mark text may be drawn wrongly; some
   layout features (page borders, frames, drop caps, floating tables, …) are
   ignored. Every code is listed in
