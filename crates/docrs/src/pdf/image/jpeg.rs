@@ -63,10 +63,15 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
         (1, _) => Space::Gray,
         (3, _) => Space::Rgb,
         (4, Some(0 | 2)) => Space::Cmyk,
-        (4, _) => {
+        (4, None) => {
             return Err(unsupported(
                 "a four-component JPEG without Adobe's CMYK or YCCK marker",
             ));
+        }
+        (4, Some(transform)) => {
+            return Err(unsupported(format!(
+                "a four-component JPEG with Adobe's transform {transform}"
+            )));
         }
         (other, _) => return Err(unsupported(format!("a JPEG with {other} components"))),
     };

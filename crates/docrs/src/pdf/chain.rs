@@ -385,7 +385,12 @@ impl<'b> Chain<'b> {
         let meant = meaning(&run.family, drawn);
         let text = meant.map_or_else(|| ch.to_string(), String::from);
         if let Some(shape) = own_shape(run, drawn, label) {
-            return Some(self.shape(run, shape, text, None));
+            // Word sets the space in the family's own width.
+            let measured_elsewhere =
+                run.source == FaceSource::Substitute && !unicode_symbol_font(&run.family);
+            let warning = measured_elsewhere
+                .then(|| self.warn("pdf_font_substituted", "font", substituted(run, "")));
+            return Some(self.shape(run, shape, text, warning));
         }
         if !courier_bullet(run, drawn, label) && !symbol_font(&run.family) {
             return None;

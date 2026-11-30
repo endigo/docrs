@@ -838,7 +838,7 @@ fn jpegs_the_engine_does_not_draw_are_refused_as_unsupported() {
     let adobe = cmyk.windows(5).position(|w| w == b"Adobe").unwrap();
     let mut unknown_transform = cmyk.clone();
     unknown_transform[adobe + 11] = 1;
-    assert!(unsupported(&unknown_transform).contains("YCCK"));
+    assert!(unsupported(&unknown_transform).contains("Adobe's transform 1"));
     let mut plain_cmyk = cmyk.clone();
     plain_cmyk[adobe] = b'X';
     assert!(unsupported(&plain_cmyk).contains("YCCK"));

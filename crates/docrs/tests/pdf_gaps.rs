@@ -1069,7 +1069,26 @@ fn a_face_that_draws_only_blanks_or_no_slot_is_not_needed() {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
     let (_, report) = render(&document, &options).unwrap();
-    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let warnings: Vec<_> = report
+        .warnings
+        .iter()
+        .map(|w| {
+            (
+                w.code,
+                w.message.contains("Meiryo Regular (drawn in Cambria)"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        [("pdf_font_substituted", true)],
+        "Word sets Meiryo's own space"
+    );
+    options.strict = true;
+    assert_eq!(
+        render(&document, &options).unwrap_err().reason(),
+        "pdf_not_faithful"
+    );
 }
 
 #[test]
@@ -1091,8 +1110,12 @@ fn list_and_converted_font_names_need_the_family_word_draws() {
     ]
     .concat();
     let document = document(&body, &Parts::default());
-    let families = ["Arial", "Cambria"].map(|family| (family.to_string(), false));
+    let families =
+        ["Arial", "Cambria", "Eurostile;Arial"].map(|family| (family.to_string(), false));
     assert_eq!(needed(&document), families);
+    let error = render(&document, &PdfOptions::default()).unwrap_err();
+    assert_eq!(error.reason(), "pdf_font_program_missing");
+    assert!(error.to_string().contains("Eurostile;Arial"), "{error}");
 }
 
 #[test]
