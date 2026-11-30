@@ -335,10 +335,8 @@ pub(crate) fn settle(
         if !feeds_back || seen.last() == Some(&signature) {
             let mut warnings = pages.warnings;
             warnings.extend(doubts.warnings(StoryId::Body, None));
-            let stories = model.stories.iter().filter(|s| model.shows(s.id));
-            let stories = stories.map(|s| (s.id, s.blocks.as_slice()));
-            let body = std::iter::once((StoryId::Body, model.blocks.as_slice()));
-            warnings.extend(fields::unplaced_references(body.chain(stories), &values));
+            let shown = model.texts().filter(|(story, _)| model.shows(*story));
+            warnings.extend(fields::unplaced_references(shown, &values));
             let layout = Layout {
                 bookmarks,
                 placed: record.placed,

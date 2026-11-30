@@ -9,7 +9,7 @@ use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
     MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, Positional, RunFace, SOFT_HYPHEN,
-    StoryId, TabStop,
+    StoryId, TabStop, TextBox,
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
@@ -1101,9 +1101,12 @@ impl Builder<'_> {
 
     /// An inline drawing's box in the line, or an anchored one's place.
     fn drawing(&mut self, tree: &XmlTree, node: NodeId, para: &mut Para) {
-        let Some(Drawing { object, anchor }) = object::read(tree, node, &self.parts) else {
+        let Some(Drawing { mut object, anchor }) = object::read(tree, node, &self.parts) else {
             return;
         };
+        if let Some(text_box) = self.text_box(tree, node) {
+            object.kind = ObjectKind::TextBox(text_box);
+        }
         let [left, top, right, bottom] = object.effect;
         let (width, height) = (
             length(object.width + left + right).max(0.0),
@@ -1134,6 +1137,28 @@ impl Builder<'_> {
                 distance,
             }),
         }
+    }
+
+    /// A header's or footer's text box outside a table, with its text read
+    /// as a story of its own.
+    fn text_box(&mut self, tree: &XmlTree, drawing: NodeId) -> Option<TextBox> {
+        if !matches!(self.story, StoryId::Header(_) | StoryId::Footer(_)) || self.depth > 0 {
+            return None;
+        }
+        let wsp = tree
+            .descendants(drawing)
+            .find(|&n| tree.local_name(n) == Some("wsp"))?;
+        let (content, frame) = self.fmt.drawn_text_box(tree, wsp)?;
+        let outer = (
+            self.link.take(),
+            self.display.take(),
+            std::mem::take(&mut self.loose),
+        );
+        let mut blocks = Vec::new();
+        self.blocks(tree, content, None, &mut blocks);
+        (self.link, self.display, self.loose) = outer;
+        super::show_properties(&mut blocks);
+        Some(TextBox { frame, blocks })
     }
 }
 

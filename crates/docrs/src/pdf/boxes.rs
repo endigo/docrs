@@ -3,6 +3,7 @@
 
 use super::writer::write_number;
 use crate::Result;
+use crate::layout::anchor::Framed;
 use crate::layout::flow::ParaBox;
 use crate::layout::model::{Border, BorderStyle, Colour, Rgb};
 
@@ -198,6 +199,36 @@ pub(super) fn draw(
         rectangle(out, edge.band(from, to), page_height)?;
     }
     out.extend_from_slice(b"f Q\n");
+    Ok(())
+}
+
+/// Opens a text box's layer: its fill, its outline on its edge, then a
+/// clip to its frame, as Word for Mac hides the lines past a box's bottom
+/// (`tb1-frame`), and the text state a page starts with.
+pub(super) fn open_text_box(out: &mut Vec<u8>, framed: &Framed, page_height: f64) -> Result<()> {
+    let rect = Rect {
+        left: framed.rect.x,
+        top: framed.rect.y,
+        right: framed.rect.x + framed.rect.width,
+        bottom: framed.rect.y + framed.rect.height,
+    };
+    out.extend_from_slice(b"q\n");
+    if let Some(fill) = framed.frame.fill {
+        colour(out, fill)?;
+        out.extend_from_slice(b"rg ");
+        rectangle(out, rect, page_height)?;
+        out.extend_from_slice(b"f\n");
+    }
+    if let Some(outline) = framed.frame.outline {
+        colour(out, outline.colour)?;
+        out.extend_from_slice(b"RG ");
+        numbers(out, &[outline.width])?;
+        out.extend_from_slice(b"w ");
+        rectangle(out, rect, page_height)?;
+        out.extend_from_slice(b"S\n");
+    }
+    rectangle(out, rect, page_height)?;
+    out.extend_from_slice(b"W n 0 g 100 Tz 0 Tr\n");
     Ok(())
 }
 

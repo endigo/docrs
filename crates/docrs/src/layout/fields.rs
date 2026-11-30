@@ -927,7 +927,9 @@ pub(crate) fn feeds_back(model: &Model) -> bool {
             _ => true,
         })
     };
-    feeds(&model.blocks, true) || model.stories.iter().any(|s| feeds(&s.blocks, false))
+    model
+        .texts()
+        .any(|(story, blocks)| feeds(blocks, story == StoryId::Body))
 }
 
 /// The body paragraphs holding a page number field.
@@ -1172,7 +1174,7 @@ pub(crate) fn unplaced_references<'b>(
     stories: impl IntoIterator<Item = (StoryId, &'b [Block])>,
     values: &Values,
 ) -> Vec<LayoutWarning> {
-    stories
+    let mut warnings: Vec<_> = stories
         .into_iter()
         .filter(|(_, blocks)| {
             spans(blocks).any(|span| match &span.kind {
@@ -1186,7 +1188,9 @@ pub(crate) fn unplaced_references<'b>(
             story,
             page: None,
         })
-        .collect()
+        .collect();
+    warnings.dedup();
+    warnings
 }
 
 #[cfg(test)]

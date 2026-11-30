@@ -658,11 +658,10 @@ fn each_para(blocks: &[Block], visit: &mut dyn FnMut(&Para)) {
 }
 
 /// Every paragraph a PDF draws: the body, the headers and footers some
-/// page shows and the notes.
+/// page shows with their text boxes, and the notes.
 pub(super) fn each_drawn_para(model: &Model, f: &mut dyn FnMut(&Para)) {
-    each_para(&model.blocks, f);
-    for story in model.stories.iter().filter(|s| model.shows(s.id)) {
-        each_para(&story.blocks, f);
+    for (_, blocks) in model.texts().filter(|(story, _)| model.shows(*story)) {
+        each_para(blocks, f);
     }
     for story in [&model.notes.footnotes, &model.notes.endnotes] {
         for note in &story.notes {

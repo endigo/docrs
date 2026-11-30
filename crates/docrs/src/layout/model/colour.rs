@@ -66,7 +66,8 @@ impl std::fmt::Display for Colour {
 }
 
 impl Rgb {
-    const WHITE: Rgb = Rgb::packed(0xFFFFFF);
+    pub(super) const WHITE: Rgb = Rgb::packed(0xFFFFFF);
+    pub(super) const BLACK: Rgb = Rgb::packed(0);
 
     const fn packed(value: u32) -> Rgb {
         Rgb {
@@ -74,6 +75,15 @@ impl Rgb {
             g: (value >> 8) as u8,
             b: value as u8,
         }
+    }
+
+    /// Whether Word for Mac draws automatic text white on this fill: its
+    /// BT.601 luma is below 75/255 (4A4A4A and C00000 white, 4C4C4C and
+    /// FF0000 black).
+    pub(crate) fn dark(self) -> bool {
+        let luma =
+            0.299 * f64::from(self.r) + 0.587 * f64::from(self.g) + 0.114 * f64::from(self.b);
+        luma < 75.0
     }
 
     pub(super) fn hex(value: &str) -> Option<Rgb> {
@@ -157,6 +167,19 @@ impl Rgb {
 }
 
 impl Palette {
+    /// A DrawingML `a:schemeClr` slot, through the default colour map.
+    pub(super) fn scheme(&self, name: &str) -> Option<Rgb> {
+        let slot = match name {
+            "tx1" => "dk1",
+            "bg1" => "lt1",
+            "tx2" => "dk2",
+            "bg2" => "lt2",
+            other => other,
+        };
+        let index = SCHEME_SLOTS.iter().position(|s| *s == slot)?;
+        self.0[index]
+    }
+
     fn theme(&self, name: &str) -> Option<Rgb> {
         let slot = match name {
             "dark1" | "text1" => 0,
