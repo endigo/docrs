@@ -115,6 +115,10 @@ pub struct ErrorDetails {
     /// Each family and style a PDF needs a font program for.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missing_fonts: Vec<MissingFont>,
+    /// For `max_image_pixels`: the largest width and height, in pixels and
+    /// at the picture's shape, the budget allows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shrink_to: Option<[u32; 2]>,
 }
 
 /// A family and style with no font program to draw it.
@@ -358,6 +362,11 @@ impl Error {
             ),
             None => format!("{} ({})", self.code(), self.reason),
         };
+        if let Some([width, height]) = self.details.as_ref().and_then(|d| d.shrink_to) {
+            message.push_str(&format!(
+                "; shrink the picture to at most {width} × {height} pixels"
+            ));
+        }
         for warning in self.details.iter().flat_map(|d| &d.warnings) {
             message.push_str(&format!(
                 "; {} x{}: {}",

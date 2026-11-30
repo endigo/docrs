@@ -57,15 +57,15 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
             "the JPEG has no image data after its scan header",
         ));
     }
-    // Adobe's CMYK (transform 0) is the one four-component JPEG tested
-    // against a real encoder; its values are stored inverted.
+    // Adobe's four-component JPEGs store CMYK inverted; DCTDecode undoes
+    // YCCK (transform 2) itself, as the marker asks.
     let space = match (frame.components, adobe) {
         (1, _) => Space::Gray,
         (3, _) => Space::Rgb,
-        (4, Some(0)) => Space::Cmyk,
+        (4, Some(0 | 2)) => Space::Cmyk,
         (4, _) => {
             return Err(unsupported(
-                "a YCCK JPEG, or a CMYK one without Adobe's marker",
+                "a four-component JPEG without Adobe's CMYK or YCCK marker",
             ));
         }
         (other, _) => return Err(unsupported(format!("a JPEG with {other} components"))),

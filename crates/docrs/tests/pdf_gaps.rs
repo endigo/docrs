@@ -1037,6 +1037,64 @@ fn used_fonts_lists_every_face_a_pdf_asks_for() {
     }
 }
 
+fn in_font(fonts: &str, text: &str) -> String {
+    format!(
+        r#"<w:r><w:rPr><w:rFonts {fonts}/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#
+    )
+}
+
+fn needed(document: &Document) -> Vec<(String, bool)> {
+    let mut needed: Vec<(String, bool)> = used_fonts(document)
+        .unwrap()
+        .into_iter()
+        .filter(|u| !u.embedded && !u.optional)
+        .map(|u| (u.family, u.bold))
+        .collect();
+    needed.sort();
+    needed
+}
+
+#[test]
+fn a_face_that_draws_only_blanks_or_no_slot_is_not_needed() {
+    let body = paragraph(
+        &[
+            run("Latin"),
+            in_font(r#"w:ascii="Meiryo" w:hAnsi="Meiryo""#, " \u{a0}"),
+            in_font(r#"w:eastAsia="Meiryo" w:hint="eastAsia""#, "text"),
+        ]
+        .concat(),
+    ) + &section(6000, 8000, "");
+    let document = document(&body, &Parts::default());
+    assert_eq!(needed(&document), [("Liberation Serif".to_string(), false)]);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (_, report) = render(&document, &options).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn list_and_converted_font_names_need_the_family_word_draws() {
+    let body = [
+        paragraph(&in_font(
+            r#"w:ascii="*Arial-Bold-Identity-H" w:hAnsi="*Arial-Bold-Identity-H""#,
+            "converted",
+        )),
+        paragraph(&in_font(
+            r#"w:ascii="Eurostile;Arial" w:hAnsi="Eurostile;Arial""#,
+            "list",
+        )),
+        paragraph(&in_font(
+            r#"w:ascii="Arial-BoldMT" w:hAnsi="Arial-BoldMT""#,
+            "PostScript",
+        )),
+        section(6000, 8000, ""),
+    ]
+    .concat();
+    let document = document(&body, &Parts::default());
+    let families = ["Arial", "Cambria"].map(|family| (family.to_string(), false));
+    assert_eq!(needed(&document), families);
+}
+
 #[test]
 fn a_continuous_section_takes_its_margins_on_the_same_page() {
     let wide = section(6000, 8000, r#"<w:type w:val="continuous"/>"#)

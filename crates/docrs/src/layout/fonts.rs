@@ -1780,6 +1780,30 @@ fn canonical(key: &str) -> &str {
     }
 }
 
+/// The family Word substitutes for a font of `kind` it does not have.
+pub(crate) fn substitute_family(kind: FontKind) -> &'static str {
+    match kind {
+        FontKind::Serif => "Cambria",
+        FontKind::Sans | FontKind::Mono => "Calibri",
+    }
+}
+
+/// The family Word draws a name no font is called as, when not the name
+/// itself (Word for Mac 16): Arial, Courier New or Times New Roman before
+/// `;`, `,` or `-` (a list, a PDF or PostScript name) is that family; any
+/// other list, and a PDF converter's `*` name, takes `kind`'s substitute.
+pub(crate) fn word_reads_as(name: &str, kind: FontKind) -> Option<&'static str> {
+    let named = |family: &'static str| {
+        let rest = name.get(family.len()..)?;
+        let prefix = name.get(..family.len())?;
+        (prefix.eq_ignore_ascii_case(family) && rest.starts_with([';', ',', '-'])).then_some(family)
+    };
+    ["Arial", "Courier New", "Times New Roman"]
+        .into_iter()
+        .find_map(named)
+        .or_else(|| (name.starts_with('*') || name.contains(';')).then(|| substitute_family(kind)))
+}
+
 fn builtin_slots(key: &str) -> Option<Slots> {
     tagged(Source::Builtin, builtin_index().get(canonical(key)))
 }
@@ -1999,12 +2023,9 @@ impl FontBook {
         if !family.is_empty() && self.missing_seen.insert(family.to_ascii_lowercase()) {
             self.missing.push(family.to_string());
         }
-        let substitute = match kind {
-            FontKind::Serif => "cambria",
-            FontKind::Sans | FontKind::Mono => "calibri",
-        };
-        self.direct(substitute)
-            .or_else(|| builtin_slots(substitute))
+        let substitute = substitute_family(kind).to_lowercase();
+        self.direct(&substitute)
+            .or_else(|| builtin_slots(&substitute))
             .expect("bundled substitute fonts")
     }
 
@@ -3099,6 +3120,33 @@ mod font_set {
             book.face("No Such Font", false, false, FontKind::Sans)
                 .family,
             "Calibri"
+        );
+    }
+
+    #[test]
+    fn names_no_font_has_are_read_as_word_reads_them() {
+        let serif = |name| word_reads_as(name, FontKind::Serif);
+        for (name, read) in [
+            ("Arial;Eurostile", Some("Arial")),
+            ("Courier New;Arial", Some("Courier New")),
+            ("Times New Roman;Arial", Some("Times New Roman")),
+            ("Arial-Bold-Identity-H", Some("Arial")),
+            ("Arial-BoldMT", Some("Arial")),
+            ("arial,Bold", Some("Arial")),
+            ("Eurostile;Arial", Some("Cambria")),
+            ("Georgia;Arial", Some("Cambria")),
+            ("*Arial-Bold-Identity-H", Some("Cambria")),
+            ("*Arial", Some("Cambria")),
+            ("Arial", None),
+            ("Arial Narrow", None),
+            ("Eurostile", None),
+            ("Georgia-Bold", None),
+        ] {
+            assert_eq!(serif(name), read, "{name}");
+        }
+        assert_eq!(
+            word_reads_as("Eurostile;Arial", FontKind::Sans),
+            Some("Calibri")
         );
     }
 

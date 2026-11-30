@@ -18,7 +18,7 @@ use crate::layout::fields::{
 };
 use crate::layout::fonts::{
     Face, FaceSource, FontKind, Resolved, SYNTHETIC_BOLD_SYMBOL_ADVANCE, blank_in_symbol_font,
-    fallback_symbol, unicode_symbol_font,
+    fallback_symbol, unicode_symbol_font, word_reads_as,
 };
 use crate::layout::variation::Style;
 use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH, TWIPS_PER_PT};
@@ -477,7 +477,9 @@ impl Builder<'_> {
 
     pub(super) fn font_name(&self, font: &Option<FontRef>) -> String {
         match font {
-            Some(FontRef::Name(name)) => name.clone(),
+            Some(FontRef::Name(name)) => {
+                word_reads_as(name, self.kind(name)).map_or_else(|| name.clone(), str::to_string)
+            }
             Some(FontRef::Theme(major)) => {
                 let theme = if *major {
                     &self.fmt.theme.major

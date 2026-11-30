@@ -879,6 +879,13 @@ fn pictures_are_held_to_the_pixel_budgets() {
     options.limits.max_image_pixels = 100;
     let err = render(&document, &options).unwrap_err();
     assert_eq!(err.reason(), "max_image_pixels", "{err}");
+    assert!(
+        err.message().starts_with(
+            "the picture word/media/logo.png is 48 × 32 pixels; shrink it to at most 12 × 8"
+        ),
+        "{err}"
+    );
+    assert_eq!(err.details().unwrap().shrink_to, Some([12, 8]));
     options.limits = PdfLimits::default();
     options.limits.max_document_pixels = 100;
     let err = render(&document, &options).unwrap_err();
