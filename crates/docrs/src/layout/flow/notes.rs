@@ -824,7 +824,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn check_separator(&mut self, separator: &Separator<'m>, slot: usize) {
         let going_on = self.notes.area.going_on().is_some();
-        if !separator.measured(slot == 1, going_on, self.notes.legacy) {
+        let unlike = slot == 1 && self.model.notes.footnotes.continuation_unlike;
+        if unlike || !separator.measured(slot == 1, going_on, self.notes.legacy) {
             self.doubt(StoryId::Footnotes, "a note separator's spacing");
         }
         // Below mode 15 the continuation rule was measured without indents.
@@ -973,6 +974,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         };
         if !separator.listed || self.notes.legacy {
             self.doubt(StoryId::Endnotes, "an endnote continuation separator");
+        }
+        if self.model.notes.endnotes.continuation_unlike {
+            self.doubt(StoryId::Endnotes, "a note separator's spacing");
         }
         if !separator.listed {
             return Ok(());
