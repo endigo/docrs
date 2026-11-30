@@ -4,14 +4,14 @@ Layout: `<provenance>/<taxonomy>/<name>.docx` + same-stem `.json` sidecar.
 
 **Provenance buckets**: `word/` (authored in desktop
 Microsoft Word — not yet included), `google/` (exported from
-an online editor), `libreoffice/` (exported from another office suite),
+Google Docs), `libreoffice/` (exported from LibreOffice),
 `other/` (other real-world producers), `generated/` (produced by
 `tests/paper/fixtures_authoring/build_fixtures.py`; never by code under test).
 
 **Taxonomy buckets**: `minimal-clean/`, `feature-isolated/` (one feature per
 file), `gauntlet/` (everything ugly combined), `corrupt/`
 (corrupt-by-construction, negative tests only — never opened by
-`docx.Document()` or fed to the loader check's office suite in tests), `large/` (perf smoke),
+`docx.Document()` or fed to LibreOffice in tests), `large/` (perf smoke),
 `redline/` (document-PAIR ground truth for the revision pipeline:
 `multiround.docx` + its hand-computed accepted state, and the
 `compare-original`/`compare-revised` pair for the compare engine).
