@@ -5,12 +5,12 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use super::anchor::{self, Spot, kept_on_page};
+use super::anchor::{self, Keeps, Spot};
 use super::fields::{self, Context, LayoutWarning, Number, Values};
 use super::flow::{
     CellLayout, Drawn, EPSILON, Item, Line, MergeKey, Placement, Point, Sink, story_layout,
 };
-use super::model::{Block, Model, Page, Para, Piece, Relative, Section, Slots, StoryId, Wrap};
+use super::model::{Block, Model, Page, Para, Piece, Section, Slots, StoryId};
 use super::{FEATURE_IGNORED, WRAP_IGNORED};
 use crate::Result;
 
@@ -43,7 +43,7 @@ pub(super) struct Body {
 
 impl Body {
     /// Moves the top below the bands across it and the bottom above
-    /// those across it.
+    /// those across it that start below the top.
     fn clear(mut self, bands: &[Band]) -> Body {
         let mut bands = bands.to_vec();
         bands.sort_by(|a, b| a.top.total_cmp(&b.top));
@@ -53,7 +53,10 @@ impl Body {
             }
         }
         for band in bands.iter().rev() {
-            if band.bottom >= self.bottom - EPSILON && band.top < self.bottom {
+            if band.bottom >= self.bottom - EPSILON
+                && band.top < self.bottom
+                && band.top >= self.top
+            {
                 self.bottom = band.top;
             }
         }
@@ -155,39 +158,43 @@ impl<'m> Furniture<'m> {
         let footer = self.pick(section.footers, at, number);
         let header = self.place(header, Side::Header, at, &context, sink, charge)?;
         // Word pushes the body down (up) when the header (footer) runs past
-        // the top (bottom) margin, and below (above) the bands of their
-        // wrapping objects at its edge (`hw01` to `hw14`). A footer leaves
-        // the body at least its least height below the header.
-        let top = Body {
-            top: page.top.max(page.header + header.height),
-            bottom: page.height - page.bottom,
-        }
-        .clear(&header.bands)
-        .top;
+        // the top (bottom) margin. A footer leaves the body at least its
+        // least height below the header. The bands of their wrapping
+        // objects at its edge move it further (`hw01` to `hw14`), to at
+        // most its bottom, where one line goes on each page (`e01`, `e07`).
+        let top = page.top.max(page.header + header.height);
         let room = page.height - page.footer - top - MIN_BODY;
         let footer = self.place(footer, Side::Footer(room), at, &context, sink, charge)?;
+        let bottom = page.height - page.bottom.max(page.footer + footer.height);
         let bands = [header.bands, footer.bands].concat();
         let body = Body {
             top,
-            bottom: page.height - page.bottom.max(page.footer + footer.height),
+            bottom: bottom.max(top + MIN_BODY),
         }
         .clear(&bands);
         for band in bands.iter().filter(|band| body.crosses(band)) {
             self.warn_wrap(band.story, at);
         }
         Ok(Body {
-            bottom: body.bottom.max(body.top + MIN_BODY),
+            top: body.top.min(body.bottom),
             ..body
         })
     }
 
     fn warn_wrap(&mut self, story: StoryId, at: PageAt) {
-        self.warnings.push(LayoutWarning {
+        let warning = LayoutWarning {
             code: WRAP_IGNORED,
             subject: "floating object",
             story,
             page: Some(at.page),
-        });
+        };
+        let on_page = self.warnings.iter().rev();
+        if !on_page
+            .take_while(|w| w.page == warning.page)
+            .any(|w| *w == warning)
+        {
+            self.warnings.push(warning);
+        }
     }
 
     fn number(&self, at: PageAt, section: &Section) -> Number {
@@ -232,11 +239,10 @@ impl<'m> Furniture<'m> {
     }
 
     /// Emit a story's lines and give its height, at most a footer's room,
-    /// and its wrapping objects' bands. Lines from
-    /// half the page less 10 pt past the story's edge on are not drawn: a
-    /// header's below the header distance, a footer's above its bottom
-    /// (measured from its top, as for a header); nor are a footer's lines
-    /// past its room.
+    /// and its wrapping objects' bands. Lines from half the page less 10 pt
+    /// past the story's edge on are not drawn: a header's below the header
+    /// distance, a footer's above its bottom (measured from its top, as for
+    /// a header); nor are a footer's lines past its room.
     fn place<S: Sink>(
         &mut self,
         story: Option<usize>,
@@ -397,8 +403,8 @@ impl<'m> Furniture<'m> {
 
 /// The bands of the wrapping objects anchored on a story's `lines`, and
 /// whether text wraps around one otherwise than across the body's top or
-/// bottom: beside a square-wrapped object narrower than the column, or
-/// from compatibility mode 15 around the story's own lines (`hw18`).
+/// bottom: beside it, or from compatibility mode 15 around the story's own
+/// lines (`hw18`).
 fn bands(
     model: &Model,
     page: &Page,
@@ -406,7 +412,6 @@ fn bands(
     story: StoryId,
     lines: &[(Point, &Para, &Line)],
 ) -> (Vec<Band>, bool) {
-    let left = page.left + page.gutter;
     let mut bands = Vec::new();
     let mut unmodelled = false;
     let mut para_top = 0.0;
@@ -415,9 +420,6 @@ fn bands(
             para_top = point.y;
         }
         for anchor in anchor::on_line(para, line) {
-            if matches!(anchor.wrap, Wrap::None | Wrap::Contour) {
-                continue;
-            }
             let spot = Spot {
                 page,
                 column: point.x,
@@ -428,15 +430,12 @@ fn bands(
                 character: point.x + line.start,
             };
             let object = &model.objects[anchor.object as usize];
-            let rect = kept_on_page(anchor::place(anchor, object, &spot), page);
-            let [above, below, before, after] = anchor.distance;
-            let spans = anchor.x.from != Relative::Character
-                && rect.x - before <= left + EPSILON
-                && rect.x + rect.width + after >= left + page.text_width - EPSILON;
-            if anchor.wrap == Wrap::Square && !spans {
-                unmodelled = true;
+            let (rect, keeps) = anchor::furniture(anchor, object, &spot);
+            if keeps != Keeps::Band {
+                unmodelled |= keeps == Keeps::Beside;
                 continue;
             }
+            let [above, below, ..] = anchor.distance;
             let band = Band {
                 top: rect.y - above,
                 bottom: rect.y + rect.height + below,

@@ -1,8 +1,8 @@
 //! Where an anchored object's position puts it on the page, for the
 //! painter and for the room a header's or footer's object takes.
 
-use super::flow::Line;
-use super::model::{Anchor, Object, Page, Para, Place, Position, Relative};
+use super::flow::{EPSILON, Line};
+use super::model::{Anchor, Object, Page, Para, Place, Position, Relative, Wrap};
 
 /// A rectangle in points from the page's top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,15 +50,49 @@ pub(crate) fn place(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> Rect {
     }
 }
 
-/// Word for Mac moves a header's or footer's object up or down onto the
-/// page (`hw12`, `hw16`); one taller than the page stays where it is.
-pub(crate) fn kept_on_page(rect: Rect, page: &Page) -> Rect {
-    if rect.height > page.height {
-        return rect;
+/// What a header's or footer's anchored object keeps text out of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keeps {
+    Nothing,
+    /// The height it and its distance from text cover, across the column.
+    Band,
+    /// Text that wraps beside it, which is not modelled.
+    Beside,
+}
+
+/// Where a header's or footer's anchor puts its extent and what it keeps
+/// text out of. Word for Mac moves an object that keeps a band onto the
+/// page, one taller than the page to its top (`hw12`, `hw16`, `e02`), and
+/// leaves others where they are (`e04`).
+pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (Rect, Keeps) {
+    let rect = place(anchor, object, spot);
+    let keeps = keeps(anchor, rect, spot.page);
+    if keeps != Keeps::Band {
+        return (rect, keeps);
     }
-    Rect {
-        y: rect.y.clamp(0.0, page.height - rect.height),
-        ..rect
+    let y = rect.y.min(spot.page.height - rect.height).max(0.0);
+    (Rect { y, ..rect }, keeps)
+}
+
+/// A top-and-bottom object keeps a band when it overlaps the column, a
+/// square one when it and its distance from text span it; one wholly in a
+/// side margin keeps nothing (`e06`).
+fn keeps(anchor: &Anchor, rect: Rect, page: &Page) -> Keeps {
+    let left = page.left + page.gutter;
+    let right = left + page.text_width;
+    let [_, _, before, after] = anchor.distance;
+    let overlaps = |before: f64, after: f64| {
+        rect.x - before < right - EPSILON && rect.x + rect.width + after > left + EPSILON
+    };
+    let spans = anchor.x.from != Relative::Character
+        && rect.x - before <= left + EPSILON
+        && rect.x + rect.width + after >= right - EPSILON;
+    match anchor.wrap {
+        Wrap::None | Wrap::Contour => Keeps::Nothing,
+        Wrap::TopAndBottom if overlaps(0.0, 0.0) => Keeps::Band,
+        Wrap::Square if spans => Keeps::Band,
+        Wrap::TopAndBottom | Wrap::Square if overlaps(before, after) => Keeps::Beside,
+        Wrap::TopAndBottom | Wrap::Square => Keeps::Nothing,
     }
 }
 

@@ -7,8 +7,8 @@ use super::image::{self, ImageResources};
 use super::preflight::unsupported_image;
 use super::writer::{Dict, Writer, write_name, write_number};
 use super::{PdfLimits, Tally};
+use crate::layout::anchor::{self, place};
 pub(super) use crate::layout::anchor::{Rect, Spot};
-use crate::layout::anchor::{kept_on_page, place};
 use crate::layout::model::{Anchor, Object, ObjectKind, Picture};
 use crate::txn::Txn;
 use crate::{Error, Result};
@@ -97,11 +97,10 @@ impl Pictures {
         spot: &Spot<'_>,
         furniture: bool,
     ) -> Result<()> {
-        let rect = place(anchor, object, spot);
         let rect = if furniture {
-            kept_on_page(rect, spot.page)
+            anchor::furniture(anchor, object, spot).0
         } else {
-            rect
+            place(anchor, object, spot)
         };
         let mut content = Vec::new();
         self.draw(writer, txn, object, rect, spot.page.height, &mut content)?;

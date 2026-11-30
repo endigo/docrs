@@ -531,6 +531,35 @@ fn a_header_s_wrapping_object_starts_the_body_below_it() {
     }
 }
 
+/// `e06`: a top-and-bottom object wholly in a side margin takes no room;
+/// one that only its distance from text brings into the column is reported.
+#[test]
+fn a_top_and_bottom_object_in_a_side_margin_takes_no_room() {
+    let header = |object: String| {
+        let stories = vec![("h1", para(&object))];
+        wrapped_body(&["header:default:h1"], stories)
+    };
+    let in_margin = floating("wrapTopAndBottom", "page", 40.0, -60.0, 40.0);
+    assert_eq!(header(in_margin.clone()), (72.0, LINES_PER_PAGE, false));
+    let near = in_margin.replace(r#"distR="0""#, r#"distR="381000""#);
+    assert_eq!(header(near), (72.0, LINES_PER_PAGE, true));
+}
+
+/// `e01` and `e07`: a band reaching to or past the body's bottom leaves
+/// one line on each page, at the band's bottom but at most the body's.
+#[test]
+fn a_band_over_the_body_leaves_one_line_a_page() {
+    let header = |height: f64| {
+        let tall = floating("wrapTopAndBottom", "page", 0.0, 300.0, 100.0).replace(
+            r#"cy="914400""#,
+            &format!(r#"cy="{}""#, (height * 12_700.0) as i64),
+        );
+        wrapped_body(&["header:default:h1"], vec![("h1", para(&tall))])
+    };
+    assert_eq!(header(700.0), (706.0, 1, false));
+    assert_eq!(header(792.0), (720.0, 1, false));
+}
+
 /// `hw12`: Word moves a footer's object up onto the page, and the body
 /// ends above it and its distance from text.
 #[test]

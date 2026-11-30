@@ -1436,3 +1436,34 @@ fn a_header_s_and_footer_s_wrapping_logos_take_room_from_the_body() {
     let last = body.last().unwrap();
     assert!(*last < 720.0 && *last > 690.0, "{body:?}");
 }
+
+#[test]
+fn a_header_s_object_is_moved_onto_the_page_only_when_it_takes_room() {
+    // `e02` and `e04` (Word for Mac 16.115): a top-and-bottom object taller
+    // than the page is moved to its top; one that does not wrap stays above.
+    let drawn = |wrap: &str, height: f64, top: f64| {
+        let object = anchor(
+            100.0,
+            height,
+            r#"relativeHeight="1""#,
+            &offset("H", "column", 300.0),
+            &offset("V", "page", top),
+        )
+        .replace("<wp:wrapNone/>", wrap);
+        let package = Package {
+            body: format!(
+                r#"{}<w:sectPr><w:headerReference w:type="default" r:id="rIdS1"/>{SECTION}</w:sectPr>"#,
+                para(&text("Words."))
+            ),
+            stories: vec![("header1.xml", "hdr", para(&object))],
+            media: vec![("logo.png", logo())],
+        };
+        let (pdf, report) = rendered(&package.document());
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        page_images(&pdf)[0][0].1
+    };
+    let none = drawn("<wp:wrapNone/>", 72.0, -20.0);
+    assert_near(none, [390.0, -20.0, 490.0, 52.0], "not wrapped");
+    let tall = drawn("<wp:wrapTopAndBottom/>", 900.0, -10.0);
+    assert_near(tall, [390.0, 0.0, 490.0, 900.0], "taller than the page");
+}
