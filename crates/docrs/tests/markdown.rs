@@ -324,6 +324,98 @@ fn bullet_lists_nest_through_levels() {
     assert!(!own.report.styles.contains_key("list_bullet"));
 }
 
+const NESTED_MARKDOWN: &str = "- 1\n  - 2\n    - 3\n      - 4\n        - 5\n          - 6\n";
+const NESTED_HTML: &str = "<ul><li>1<ul><li>2<ul><li>3<ul><li>4<ul><li>5<ul><li>6</li></ul></li></ul></li></ul></li></ul></li></ul></li></ul>";
+const NESTED_TIPTAP: &str = r#"{"type":"doc","content":[{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"1"}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"2"}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"3"}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"4"}]}]}]}]}]}]}]}]}]}]}"#;
+
+fn paragraph_bullets(doc: &Document) -> Vec<(String, String)> {
+    let numbering = part_xml(doc, "word/numbering.xml");
+    let body = part_xml(doc, "word/document.xml");
+    let val = |xml: &str, tag: &str| -> Option<String> {
+        let at = xml.find(&format!("<w:{tag} w:val=\""))? + tag.len() + 11;
+        Some(xml[at..at + xml[at..].find('"')?].to_string())
+    };
+    let between = |xml: &str, start: &str, end: &str| -> Option<String> {
+        let from = xml.find(start)?;
+        let to = from + xml[from..].find(end)?;
+        Some(xml[from..to].to_string())
+    };
+    body.split("</w:p>")
+        .filter_map(|p| between(p, "<w:numPr>", "</w:numPr>"))
+        .map(|num_pr| {
+            let ilvl = val(&num_pr, "ilvl").unwrap_or_else(|| "0".into());
+            let num = between(
+                &numbering,
+                &format!("<w:num w:numId=\"{}\">", val(&num_pr, "numId").unwrap()),
+                "</w:num>",
+            )
+            .unwrap();
+            let id = val(&num, "abstractNumId").unwrap();
+            let definition = numbering
+                .split("<w:abstractNum ")
+                .find(|a| a.contains(&format!("w:abstractNumId=\"{id}\"")))
+                .unwrap();
+            let level =
+                between(definition, &format!("<w:lvl w:ilvl=\"{ilvl}\""), "</w:lvl>").unwrap();
+            let font = level.split("w:ascii=\"").nth(1).unwrap();
+            let font = font[..font.find('"').unwrap()].to_string();
+            (val(&level, "lvlText").unwrap(), font)
+        })
+        .collect()
+}
+
+fn nested_bullets(depth: usize) -> Vec<(String, String)> {
+    [
+        ("\u{F0B7}", "Symbol"),
+        ("\u{25E6}", "Courier New"),
+        ("\u{F0A7}", "Wingdings"),
+    ]
+    .into_iter()
+    .chain([("\u{25E6}", "Courier New"), ("\u{F0A7}", "Wingdings")].repeat(4))
+    .take(depth)
+    .map(|(text, font)| (text.to_string(), font.to_string()))
+    .collect()
+}
+
+#[test]
+fn nested_bullets_are_a_disc_a_white_bullet_and_a_square_then_alternate() {
+    for (format, source, depth) in [
+        (InputFormat::Markdown, NESTED_MARKDOWN, 6),
+        (InputFormat::Html, NESTED_HTML, 6),
+        (InputFormat::Tiptap, NESTED_TIPTAP, 4),
+    ] {
+        let mut bundled = Document::default();
+        insert_source(&mut bundled, source, format, &MarkdownOptions::default()).unwrap();
+        assert_eq!(
+            paragraph_bullets(&bundled),
+            nested_bullets(depth),
+            "{format:?}"
+        );
+        let mut converter_list = Document::default();
+        let options = MarkdownOptions {
+            template_lists: false,
+            ..MarkdownOptions::default()
+        };
+        insert_source(&mut converter_list, source, format, &options).unwrap();
+        assert_eq!(
+            paragraph_bullets(&converter_list),
+            nested_bullets(depth),
+            "{format:?}"
+        );
+    }
+    let nine = "- 1\n  - 2\n    - 3\n      - 4\n        - 5\n          - 6\n            - 7\n              - 8\n                - 9\n";
+    let out = export_with("08c-nine-levels", nine, None, &MarkdownOptions::default());
+    assert_eq!(paragraph_bullets(&out.doc), nested_bullets(9));
+}
+
+#[test]
+fn a_reference_s_own_bullets_are_kept() {
+    // examples/markdown/reference.docx's List Bullet styles bind Symbol discs.
+    let out = export("08d-reference-bullets", NESTED_MARKDOWN);
+    let disc = ("\u{F0B7}".to_string(), "Symbol".to_string());
+    assert_eq!(paragraph_bullets(&out.doc), vec![disc; 6]);
+}
+
 #[test]
 fn ordered_lists_start_where_written_and_restart() {
     let out = export_with(

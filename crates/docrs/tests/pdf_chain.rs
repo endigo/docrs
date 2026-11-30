@@ -32,6 +32,7 @@ const PDF: LayoutTarget = LayoutTarget::Pdf {
 };
 const SERIF: &str = "liberation/LiberationSerif-Regular.ttf";
 const SANS: &str = "liberation/LiberationSans-Regular.ttf";
+const MONO: &str = "liberation/LiberationMono-Regular.ttf";
 const SOURCE_SANS: &str = "source-sans/SourceSans3-Regular.otf";
 
 fn fixtures() -> PathBuf {
@@ -674,6 +675,70 @@ fn bulleted_and_task_lists_draw_their_symbols_with_no_warning_under_strict() {
         ]
     );
     assert!(used.iter().all(|u| !u.embedded));
+}
+
+fn nested_list() -> Document {
+    let mut document = Document::default();
+    let source = "- 1\n  - 2\n    - 3\n      - 4\n        - 5\n          - 6\n";
+    let options = MarkdownOptions {
+        now: Some(Timestamp::from_utc(2026, 11, 28, 9, 0, 0).unwrap()),
+        ..MarkdownOptions::default()
+    };
+    insert_source_with(
+        &mut document,
+        source,
+        InputFormat::Markdown,
+        &options,
+        &FontSet::default(),
+    )
+    .unwrap();
+    document
+}
+
+fn drawn_bullets(drawn: &[Glyph]) -> Vec<(&str, bool)> {
+    drawn
+        .iter()
+        .filter(|g| !g.text.chars().all(|c| c.is_ascii_digit()))
+        .map(|g| (g.text.as_str(), built_in(&g.font)))
+        .collect()
+}
+
+#[test]
+fn nested_bullets_draw_with_the_built_in_font_when_their_fonts_are_missing() {
+    let cambria = set(vec![renamed(font(SERIF), "Cambria")], |_| {});
+    let mut strict = options(&cambria);
+    strict.strict = true;
+    let (_, report, drawn) = pdf(&nested_list(), &strict);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let built = |text| (text, true);
+    assert_eq!(
+        drawn_bullets(&drawn),
+        [
+            "\u{2022}", "\u{25E6}", "\u{25AA}", "\u{25E6}", "\u{25AA}", "\u{25E6}"
+        ]
+        .map(built)
+    );
+    for family in ["Symbol", "Courier New", "Wingdings"] {
+        assert!(sources(&report).contains(&(family.into(), None, "symbols")));
+    }
+}
+
+#[test]
+fn a_supplied_courier_new_draws_its_own_white_bullet() {
+    let supplied = set(
+        vec![
+            renamed(font(SERIF), "Cambria"),
+            renamed(font(MONO), "Courier New"),
+        ],
+        |_| {},
+    );
+    let (_, report, drawn) = pdf(&nested_list(), &options(&supplied));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let white: Vec<(&str, bool)> = drawn_bullets(&drawn)
+        .into_iter()
+        .filter(|(text, _)| *text == "\u{25E6}")
+        .collect();
+    assert_eq!(white, [("\u{25E6}", false); 3]);
 }
 
 /// A document of `body`'s runs, each `(rFonts, content)`.

@@ -2086,6 +2086,8 @@ mod coverage {
         let symbol = book.face("Symbol", false, false, FontKind::Serif);
         assert!(symbol.advance('\u{F0B7}') > 0.2);
         assert!((symbol.advance('\u{B7}') - symbol.advance('\u{F0B7}')).abs() < 1e-9);
+        let courier = book.face("Courier New", false, false, FontKind::Mono);
+        assert!((courier.advance('\u{25E6}') - courier.advance('o')).abs() < 1e-9);
     }
 
     /// `hhea` ascender, descender and line gap of fonts Word ships, and the
