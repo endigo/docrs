@@ -1836,6 +1836,8 @@ struct Flow<'m, 's, S: Sink> {
     /// The physical page the current section started on.
     section_first_page: u32,
     page: u32,
+    /// The page shows an odd number.
+    odd: bool,
     y: f64,
     top: f64,
     bottom: f64,
@@ -1923,15 +1925,17 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let shown = self
             .furniture
             .next_number(first, &self.model.sections[self.section()]);
+        self.odd = shown.rem_euclid(2) == 1;
         self.sink.page(&PageStart {
             number: self.page,
-            odd: shown.rem_euclid(2) == 1,
+            odd: self.odd,
             section: self.section(),
         })?;
         let at = PageAt {
             page: self.page,
             section: self.section(),
-            first: self.page == self.section_first_page,
+            first,
+            odd: self.odd,
             blank,
         };
         let share = match self.model.sections[at.section].valign {
@@ -2094,8 +2098,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     fn column_left(&self) -> f64 {
-        let page = &self.model.sections[self.section()].page;
-        page.left + page.gutter
+        self.model.sections[self.section()].page.on(self.odd).left
     }
 
     fn table_left(&self, table: &Table) -> f64 {
@@ -2705,6 +2708,7 @@ fn paginate_within<S: Sink>(
         section: 0,
         section_first_page: 1,
         page: 1,
+        odd: true,
         y: 0.0,
         top: 0.0,
         bottom: 0.0,
@@ -2896,7 +2900,7 @@ mod tests {
                     footer: 0.0,
                     left: 10.0,
                     right: 10.0,
-                    gutter: 0.0,
+                    even: (10.0, 10.0),
                     text_width: 100.0,
                 },
                 headers: Slots::default(),

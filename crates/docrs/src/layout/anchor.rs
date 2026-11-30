@@ -88,7 +88,7 @@ pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (R
 /// square one when it and its distance from text span it; one wholly in a
 /// side margin keeps nothing (`e06`).
 fn keeps(anchor: &Anchor, rect: Rect, page: &Page) -> Keeps {
-    let left = page.left + page.gutter;
+    let left = page.left;
     let right = left + page.text_width;
     let [_, _, before, after] = anchor.distance;
     let overlaps = |before: f64, after: f64| {
@@ -110,7 +110,7 @@ fn keeps(anchor: &Anchor, rect: Rect, page: &Page) -> Keeps {
 fn horizontal(from: Relative, odd: bool, spot: &Spot<'_>) -> (f64, f64) {
     let page = spot.page;
     let width = page.width;
-    let left = page.left + page.gutter;
+    let left = page.left;
     let right = width - page.right;
     let left_margin = (0.0, left);
     let right_margin = (right, width - right);

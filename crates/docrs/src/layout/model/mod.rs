@@ -80,7 +80,8 @@ pub(crate) use table::{TableCtx, cell_deleted, header_rows, row_deleted, unmeasu
 pub use text_box::{BoxAlign, BoxFrame, TextBox};
 use theme::read_font_kinds;
 
-/// Page geometry in points.
+/// Page geometry in points, the gutter in its margins: the left and right
+/// as on a page showing an odd number.
 #[derive(Debug, Clone, Copy)]
 #[allow(dead_code, reason = "the PDF painter reads them")]
 pub struct Page {
@@ -92,9 +93,46 @@ pub struct Page {
     pub footer: f64,
     pub left: f64,
     pub right: f64,
-    pub gutter: f64,
+    /// The left and right margins of a page showing an even number.
+    pub even: (f64, f64),
     /// Text width between the margins.
     pub text_width: f64,
+}
+
+impl Page {
+    /// The geometry of a page showing an odd, else an even, number.
+    pub(crate) fn on(&self, odd: bool) -> Page {
+        if odd {
+            *self
+        } else {
+            Page {
+                left: self.even.0,
+                right: self.even.1,
+                ..*self
+            }
+        }
+    }
+}
+
+/// The document's settings that place the margins and the gutter.
+#[derive(Debug, Clone, Copy)]
+struct Binding {
+    mirror: bool,
+    gutter_at_top: bool,
+    even_and_odd: bool,
+}
+
+impl Binding {
+    fn read(settings: Option<&XmlTree>) -> Binding {
+        let set = |name: &str| {
+            settings.is_some_and(|s| w_child(s, s.root(), name).is_some_and(|n| on_off(s, n)))
+        };
+        Binding {
+            mirror: set("mirrorMargins"),
+            gutter_at_top: set("gutterAtTop"),
+            even_and_odd: set("evenAndOddHeaders"),
+        }
+    }
 }
 
 /// Node ids are local to a part's tree. Headers and footers count from 1.
@@ -883,8 +921,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     let default_tab = settings
         .and_then(|s| w_child(s, s.root(), "defaultTabStop").and_then(|d| twips(s, d, "val")))
         .unwrap_or(36.0);
-    let even_and_odd = settings
-        .is_some_and(|s| w_child(s, s.root(), "evenAndOddHeaders").is_some_and(|e| on_off(s, e)));
+    let binding = Binding::read(settings);
     let rels = txn.resolved_relationships(main)?;
     let mut sections = Vec::new();
     let mut stories: Vec<Story> = Vec::new();
@@ -946,7 +983,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             builder.warn_document("page number start");
         }
         sections.push(Section {
-            page: page_of(tree, Some(*sect)),
+            page: page_of(tree, Some(*sect), binding),
             headers,
             footers,
             title_page: w_child(tree, *sect, "titlePg").is_some_and(|t| on_off(tree, t)),
@@ -965,7 +1002,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     }
     if sections.is_empty() {
         sections.push(Section {
-            page: page_of(tree, None),
+            page: page_of(tree, None, binding),
             headers,
             footers,
             title_page: false,
@@ -1014,7 +1051,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         sections,
         blocks,
         stories,
-        even_and_odd,
+        even_and_odd: binding.even_and_odd,
         metrics: builder.metrics,
         looks: in_order(builder.looks),
         faces: builder.faces,
@@ -1182,7 +1219,7 @@ pub(crate) fn story_references<'r>(
         .collect()
 }
 
-fn page_of(tree: &XmlTree, sect: Option<NodeId>) -> Page {
+fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
     let size = sect.and_then(|s| w_child(tree, s, "pgSz"));
     let mar = sect.and_then(|s| w_child(tree, s, "pgMar"));
     let get = |node: Option<NodeId>, name: &str, default: f64| {
@@ -1190,20 +1227,41 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>) -> Page {
     };
     let width = get(size, "w", 612.0);
     let height = get(size, "h", 792.0);
-    let left = get(mar, "left", 72.0);
-    let right = get(mar, "right", 72.0);
+    let top = get(mar, "top", 72.0);
+    let (left, right) = (get(mar, "left", 72.0), get(mar, "right", 72.0));
     let gutter = get(mar, "gutter", 0.0);
+    let rtl = sect
+        .and_then(|s| w_child(tree, s, "rtlGutter"))
+        .is_some_and(|r| on_off(tree, r));
+    let beside = |rtl: bool| {
+        if rtl {
+            (left, right + gutter)
+        } else {
+            (left + gutter, right)
+        }
+    };
+    // Word for Mac 16.115 (`mm01` to `mm13`): a gutter at the top stops the
+    // margins mirroring; with distinct even headers alone the gutter goes
+    // to the other side on even pages.
+    let (top, odd, even) = if binding.gutter_at_top {
+        (top + gutter, (left, right), (left, right))
+    } else if binding.mirror {
+        let odd = beside(rtl);
+        (top, odd, (odd.1, odd.0))
+    } else {
+        (top, beside(rtl), beside(rtl != binding.even_and_odd))
+    };
     Page {
         width,
         height,
-        top: get(mar, "top", 72.0),
+        top,
         bottom: get(mar, "bottom", 72.0),
         header: get(mar, "header", 36.0),
         footer: get(mar, "footer", 36.0),
-        left,
-        right,
-        gutter,
-        text_width: (width - left - right - gutter).max(36.0),
+        left: odd.0,
+        right: odd.1,
+        even,
+        text_width: (width - odd.0 - odd.1).max(36.0),
     }
 }
 
