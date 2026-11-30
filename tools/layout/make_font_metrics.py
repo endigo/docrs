@@ -84,9 +84,11 @@ SYMBOL_CODEPOINTS = list(range(0xF020, 0xF100))
 KERN_CODEPOINTS = list(range(0x20, 0x7F)) + [0xA0, 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026]
 SYMBOL_FAMILIES = ("Symbol", "Wingdings", "Wingdings 2", "Wingdings 3", "Webdings")
 
-# Converted ballot boxes are set in it, so it is kept despite SKIP_FAMILIES.
+# Converted ballot boxes are set in it, and Word draws these symbols from it
+# when a run's font lacks them, so it is kept despite SKIP_FAMILIES.
 BALLOT_BOX_FAMILIES = ("MS Gothic",)
-BALLOT_BOX_CODEPOINTS = sorted(set(CODEPOINTS) | {0x2610, 0x2611, 0x2612})
+FALLBACK_SYMBOLS = "\u2713\u2714\u2715\u2716\u2717\u2718\u2190\u2191\u2192\u2193\u2194\u21d2\u25a0\u25a1\u25aa\u25ab\u25b2\u25b3\u25b6\u25ba\u25bc\u25bd\u25c0\u25c6\u25c7\u25cb\u25cf\u25e6\u2605\u2606\u2610\u2611\u2612"
+BALLOT_BOX_CODEPOINTS = sorted(set(CODEPOINTS) | {ord(c) for c in FALLBACK_SYMBOLS})
 
 # System fonts that are user-interface, emoji or non-Latin script fonts;
 # their Latin glyphs are not what a document using them is about.
