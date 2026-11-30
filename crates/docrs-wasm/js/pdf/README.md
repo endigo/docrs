@@ -160,6 +160,10 @@ them as options of its own. A cap only ever lowers the `limits` profile's:
 | output bytes | 256 MiB | 32 MiB |
 | decoded pixels per picture / per document | 32 M / 256 M | 4 M / 32 M |
 
+A picture over the per-picture cap refuses with `max_image_pixels`; the
+message names its part and the size to shrink it to, which
+`error.details.shrink_to` holds as `[width, height]`.
+
 Each character is drawn in the face that measured it: a font the document
 embeds, else one of `fonts`. A family and style with neither refuses with
 `pdf_font_program_missing`, and `error.details.missing_fonts` lists each `{

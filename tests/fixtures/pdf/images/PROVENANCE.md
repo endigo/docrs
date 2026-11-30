@@ -9,6 +9,8 @@ swift tools/pdf/image_fixtures.swift OUT
 cjpeg -quality 90 OUT/photo.pgm > photo-grey.jpg
 cjpeg -quality 90 OUT/photo.ppm > photo-rgb.jpg
 cjpeg -quality 90 -progressive OUT/photo.ppm > photo-progressive.jpg
+clang tools/pdf/ycck.c -I"$(brew --prefix jpeg-turbo)/include" -L"$(brew --prefix jpeg-turbo)/lib" -ljpeg -o OUT/ycck
+OUT/ycck photo-cmyk.jpg photo-ycck.jpg
 ```
 
 | File | Encoder | What it is |
@@ -17,6 +19,7 @@ cjpeg -quality 90 -progressive OUT/photo.ppm > photo-progressive.jpg
 | `photo-rgb.jpg` | libjpeg-turbo 3.2.1 `cjpeg` | baseline, three components, JFIF |
 | `photo-progressive.jpg` | libjpeg-turbo 3.2.1 `cjpeg -progressive` | progressive (SOF2) |
 | `photo-cmyk.jpg` | ImageIO, Generic CMYK | four components with Adobe's APP14 marker (transform 0); its 55 KB ICC profile (APP2) removed, nothing else changed |
+| `photo-ycck.jpg` | libjpeg-turbo 3.2.1, `tools/pdf/ycck.c` | `photo-cmyk.jpg`'s stored CMYK values re-encoded as YCCK (Adobe APP14 transform 2), quality 90 |
 | `photo-p3.jpg` | ImageIO, Display P3 | an embedded ICC profile |
 | `logo.png` | ImageIO | 8-bit RGBA with anti-aliased edges and a half-transparent bar |
 | `animated.gif` | ImageIO | three frames, looping |
@@ -30,5 +33,6 @@ cjpeg -quality 90 -progressive OUT/photo.ppm > photo-progressive.jpg
 | `photo-p3.jpg` | `c1fbfa127869b0420fe7421f23565a258bfb05c411d2a2b4c9574665b3e05be5` |
 | `photo-progressive.jpg` | `5731c5ca44e91008edc192a9c593f97077a260005447260fa021fe5f9d777bd1` |
 | `photo-rgb.jpg` | `c472f91eed76e5a870b63c2524b8d211b06c91b999e6ba2bfb1f022ee2a1e763` |
+| `photo-ycck.jpg` | `d03169106b9cf8ae3f9512e79f38529325a7ba84aba9ca7788e32f20979bc288` |
 
-No encoder on this machine writes a YCCK JPEG, so YCCK is refused (`pdf_image_unsupported`) until one is tested.
+YCCK and CMYK are passed through as `DCTDecode`, which applies the Adobe marker's transform; the system PDF renderer (macOS), a browser PDF engine and pdf.js draw `photo-ycck.jpg` as they draw `photo-cmyk.jpg` (mean channel difference 2–5 of 255, the re-encoding's).

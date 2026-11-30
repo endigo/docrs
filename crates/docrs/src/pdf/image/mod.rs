@@ -17,7 +17,7 @@ use std::collections::btree_map::Entry;
 
 use super::limits::PdfLimits;
 use super::writer::{Dict, Object, Ref, Writer, count, name};
-use crate::{Error, Result};
+use crate::{Error, ErrorDetails, Result};
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use self::sample::image_document;
@@ -247,6 +247,7 @@ impl ImageResources {
             Entry::Occupied(placed) => placed.into_mut(),
             Entry::Vacant(slot) => {
                 let budget = Budget {
+                    part,
                     limits,
                     used: self.pixels,
                     claimed: Cell::new(0),
@@ -281,6 +282,7 @@ impl ImageResources {
 /// The pixels an image may decode to: its own budget, and what is left of
 /// the document's.
 struct Budget<'a> {
+    part: &'a str,
     limits: &'a PdfLimits,
     used: u64,
     /// The pixels of the size checked, once it fits.
@@ -295,11 +297,7 @@ impl Budget<'_> {
         }
         let pixels = u64::from(width) * u64::from(height);
         if pixels > self.limits.max_image_pixels {
-            return Err(Error::limit(
-                "max_image_pixels",
-                self.limits.max_image_pixels,
-                pixels,
-            ));
+            return Err(self.too_large(width, height));
         }
         let total = self.used.saturating_add(pixels);
         if total > self.limits.max_document_pixels {
@@ -312,6 +310,35 @@ impl Budget<'_> {
         self.claimed.set(pixels);
         Ok(())
     }
+
+    fn too_large(&self, width: u32, height: u32) -> Error {
+        let allowed = self.limits.max_image_pixels;
+        let pixels = u64::from(width) * u64::from(height);
+        let [fit_width, fit_height] = fit(width, height, allowed);
+        let details = ErrorDetails {
+            shrink_to: Some([fit_width, fit_height]),
+            ..ErrorDetails::default()
+        };
+        Error::limit("max_image_pixels", allowed, pixels)
+            .with_details(details)
+            .context(format!(
+                "the picture {} is {width} × {height} pixels; shrink it to at most \
+                 {fit_width} × {fit_height} ({allowed} pixels) and insert it again",
+                self.part
+            ))
+    }
+}
+
+/// The largest size at `width` × `height`'s shape within `allowed` pixels.
+fn fit(width: u32, height: u32, allowed: u64) -> [u32; 2] {
+    let scale = (allowed as f64 / (f64::from(width) * f64::from(height))).sqrt();
+    let side = |length: u32| ((f64::from(length) * scale).floor() as u32).clamp(1, length);
+    let within = |length: u32, other: u32| {
+        let most = u32::try_from(allowed / u64::from(other)).unwrap_or(u32::MAX);
+        length.min(most).max(1)
+    };
+    let fit_width = within(side(width), side(height));
+    [fit_width, within(side(height), fit_width)]
 }
 
 /// `components` zeroed bytes per pixel of a `width` × `height` image.
@@ -393,6 +420,7 @@ mod tests {
         let limits = PdfLimits::default();
         let unsupported = |data: &[u8]| {
             let budget = Budget {
+                part: "word/media/image1.bin",
                 limits: &limits,
                 used: 0,
                 claimed: Cell::new(0),
@@ -420,6 +448,7 @@ mod tests {
             ..PdfLimits::default()
         };
         let budget = |used| Budget {
+            part: "word/media/image1.png",
             limits: &limits,
             used,
             claimed: Cell::new(0),
@@ -429,11 +458,37 @@ mod tests {
         assert_eq!(fits.claimed.get(), 100);
         let err = budget(0).check(10, 11).unwrap_err();
         assert_eq!(err.reason(), "max_image_pixels");
+        assert_eq!(err.details().unwrap().shrink_to, Some([9, 10]));
+        assert!(
+            err.message().starts_with(
+                "the picture word/media/image1.png is 10 × 11 pixels; shrink it to at most \
+                 9 × 10 (100 pixels) and insert it again"
+            ),
+            "{err}"
+        );
+        assert!(
+            err.redacted_message()
+                .ends_with("; shrink the picture to at most 9 × 10 pixels"),
+            "{}",
+            err.redacted_message()
+        );
         let err = budget(60).check(10, 10).unwrap_err();
         assert_eq!(err.reason(), "max_document_pixels");
         assert_eq!(err.limit_exceeded().unwrap().observed, 160);
         let err = budget(0).check(0, 5).unwrap_err();
         assert_eq!(err.reason(), "pdf_image_malformed");
+    }
+
+    #[test]
+    fn a_picture_over_the_budget_is_shrunk_at_its_shape() {
+        assert_eq!(fit(2891, 3000, 4_000_000), [1963, 2037]);
+        assert_eq!(fit(4000, 1, 100), [100, 1]);
+        assert_eq!(fit(1, 4000, 100), [1, 100]);
+        for (width, height, allowed) in [(2891, 3000, 4_000_000), (7, 13, 50), (1000, 999, 998_000)]
+        {
+            let [w, h] = fit(width, height, allowed);
+            assert!(u64::from(w) * u64::from(h) <= allowed);
+        }
     }
 
     /// A BMP header for `side` × `side` 24-bit pixels, and `rows` bytes of

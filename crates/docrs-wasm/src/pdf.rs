@@ -658,10 +658,11 @@ export function inspectReference(reference: Uint8Array, options?: ReferenceOptio
 export function markdownStyles(reference?: Uint8Array, styles?: Record<string, string>, options?: ReferenceOptions): RoleStyle[];
 
 export interface DocumentCliError {
-  /** What caused a refusal: the warnings behind `pdf_not_faithful` or `pdf_not_yet_drawn`, the faces `pdf_font_program_missing` lacks. */
+  /** What caused a refusal: the warnings behind `pdf_not_faithful` or `pdf_not_yet_drawn`, the faces `pdf_font_program_missing` lacks, the size `max_image_pixels` allows a picture. */
   details: {
     warnings: { code: string; count: number; description: string }[];
     missing_fonts?: { family: string; bold: boolean; italic: boolean }[];
+    shrink_to?: [width: number, height: number];
   } | null;
 }
 "#;

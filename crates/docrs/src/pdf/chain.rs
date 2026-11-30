@@ -375,19 +375,25 @@ impl<'b> Chain<'b> {
         warning.map(|(code, subject, item)| self.warn(code, subject, item))
     }
 
-    /// A character of a symbol font drawn without its program, or a bullet
-    /// in Courier New the converter writes: the built-in font draws the
-    /// converter's own shapes; another symbol is drawn as what it stands
-    /// for by a declared fallback, else as a box (`pdf_symbol_substituted`).
+    /// A character of a symbol font drawn without its program, a bullet in
+    /// Courier New the converter writes, or a space with no font: the
+    /// built-in font draws the converter's own shapes; another symbol is
+    /// drawn as what it stands for by a declared fallback, else as a box
+    /// (`pdf_symbol_substituted`).
     /// MS Gothic's other text takes a declared fallback, else nothing here.
     fn symbol(&mut self, run: &RunFace, drawn: char, ch: char, label: bool) -> Option<Drawn> {
-        if !courier_bullet(run, drawn, label) && !symbol_font(&run.family) {
-            return None;
-        }
         let meant = meaning(&run.family, drawn);
         let text = meant.map_or_else(|| ch.to_string(), String::from);
         if let Some(shape) = own_shape(run, drawn, label) {
-            return Some(self.shape(run, shape, text, None));
+            // Word sets the space in the family's own width.
+            let measured_elsewhere =
+                run.source == FaceSource::Substitute && !unicode_symbol_font(&run.family);
+            let warning = measured_elsewhere
+                .then(|| self.warn("pdf_font_substituted", "font", substituted(run, "")));
+            return Some(self.shape(run, shape, text, warning));
+        }
+        if !courier_bullet(run, drawn, label) && !symbol_font(&run.family) {
+            return None;
         }
         let style = Style::of(run.bold, run.italic);
         if unicode_symbol_font(&run.family) {
@@ -562,21 +568,22 @@ pub(super) fn alphabet_of<'a>(
 
 /// The converter's own shape for `drawn` set in `run`'s family, which the
 /// built-in font draws: a list bullet in Symbol or Wingdings, or a label's
-/// `o` or ◦ in Courier New, and a fallback symbol or a space in MS Gothic.
+/// `o` or ◦ in Courier New, a fallback symbol in MS Gothic, and a space in
+/// MS Gothic or a family with no font.
 pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape> {
     let courier = courier_bullet(run, drawn, label);
+    let no_program = run.source == FaceSource::Substitute || unicode_symbol_font(&run.family);
+    if no_program && blank_in_symbol_font(drawn) {
+        return Some(Shape::Blank);
+    }
     if !courier && !symbol_font(&run.family) {
         return None;
     }
-    if unicode_symbol_font(&run.family) {
-        if blank_in_symbol_font(drawn) {
-            return Some(Shape::Blank);
-        }
-        if !matches!(drawn, '\u{2610}'..='\u{2612}')
-            && let Some(shape) = Shape::fallback(drawn, run.face.advance(drawn), run.bold)
-        {
-            return Some(shape);
-        }
+    if unicode_symbol_font(&run.family)
+        && !matches!(drawn, '\u{2610}'..='\u{2612}')
+        && let Some(shape) = Shape::fallback(drawn, run.face.advance(drawn), run.bold)
+    {
+        return Some(shape);
     }
     meaning(&run.family, drawn)
         .and_then(Shape::of)

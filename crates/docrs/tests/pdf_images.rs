@@ -805,16 +805,24 @@ fn name_of<'a>(pdf: &'a Pdf, image: &'a Dict) -> &'a str {
 }
 
 #[test]
-fn an_adobe_cmyk_jpeg_is_drawn_with_inverted_decode() {
-    let (pdf, warnings) = case("jpeg-photo-cmyk", &fixture("photo-cmyk.jpg"), "jpg");
-    assert!(warnings.is_empty());
-    let (image, _) = xobject(&pdf);
-    assert_eq!(name_of(&pdf, image), "DeviceCMYK");
-    let decode: Vec<f64> = match pdf.get(image, "Decode") {
-        Value::Array(items) => items.iter().map(|v| v.number().unwrap()).collect(),
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(decode, [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0]);
+fn adobe_cmyk_and_ycck_jpegs_are_passed_through_with_inverted_decode() {
+    for photo in ["photo-cmyk", "photo-ycck"] {
+        let file = fixture(&format!("{photo}.jpg"));
+        let (pdf, warnings) = case(&format!("jpeg-{photo}"), &file, "jpg");
+        assert!(warnings.is_empty(), "{photo}: {warnings:?}");
+        let (image, _) = xobject(&pdf);
+        assert_eq!(name_of(&pdf, image), "DeviceCMYK");
+        assert_eq!(name(&pdf, image, "Filter"), "DCTDecode");
+        assert_eq!(
+            pdf.raw_stream(stream(&pdf, image)).unwrap().1,
+            file.as_slice()
+        );
+        let decode: Vec<f64> = match pdf.get(image, "Decode") {
+            Value::Array(items) => items.iter().map(|v| v.number().unwrap()).collect(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(decode, [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0], "{photo}");
+    }
 }
 
 #[test]
@@ -828,9 +836,9 @@ fn a_profiled_jpeg_warns_and_is_drawn_without_its_profile() {
 fn jpegs_the_engine_does_not_draw_are_refused_as_unsupported() {
     let cmyk = fixture("photo-cmyk.jpg");
     let adobe = cmyk.windows(5).position(|w| w == b"Adobe").unwrap();
-    let mut ycck = cmyk.clone();
-    ycck[adobe + 11] = 2;
-    assert!(unsupported(&ycck).contains("YCCK"));
+    let mut unknown_transform = cmyk.clone();
+    unknown_transform[adobe + 11] = 1;
+    assert!(unsupported(&unknown_transform).contains("Adobe's transform 1"));
     let mut plain_cmyk = cmyk.clone();
     plain_cmyk[adobe] = b'X';
     assert!(unsupported(&plain_cmyk).contains("YCCK"));
@@ -1490,6 +1498,7 @@ fn seeds() -> Vec<Vec<u8>> {
         Png::pattern(6, 5, 16, RGBA, false).encode(),
         fixture("photo-progressive.jpg"),
         fixture("photo-cmyk.jpg"),
+        fixture("photo-ycck.jpg"),
         fixture("animated.gif"),
         gif(&Gif::pattern(6, 5, true)),
         gif(&noisy),
