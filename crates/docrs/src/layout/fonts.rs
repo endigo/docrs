@@ -340,6 +340,20 @@ impl Face {
         self.file.is_some() && self.embeddable
     }
 
+    /// Has no glyph for `ch`: none in its font file, or none the bundled
+    /// table records for a [`fallback_symbol`].
+    pub(crate) fn lacks(&self, ch: char) -> bool {
+        match self.file {
+            Some(_) => self.glyph(ch).is_none(),
+            None => {
+                fallback_symbol(ch)
+                    && self
+                        .mapped(ch)
+                        .is_some_and(|at| self.widths[at] == u16::MAX)
+            }
+        }
+    }
+
     /// Draws `ch` from a program a PDF may embed.
     pub(crate) fn draws(&self, ch: char) -> bool {
         self.embeddable() && self.glyph(ch).is_some()
@@ -1599,6 +1613,25 @@ pub(crate) fn unicode_symbol_font(family: &str) -> bool {
     family.trim().eq_ignore_ascii_case("ms gothic")
 }
 
+/// The symbols a run's font may lack that Word draws from another font;
+/// layout measures them in MS Gothic, whose advances the bundled table has.
+const FALLBACK_SYMBOLS: &str = "\u{2713}\u{2714}\u{2715}\u{2716}\u{2717}\u{2718}\u{2190}\u{2191}\u{2192}\u{2193}\u{2194}\u{21D2}\u{25A0}\u{25A1}\u{25AA}\u{25AB}\u{25B2}\u{25B3}\u{25B6}\u{25BA}\u{25BC}\u{25BD}\u{25C0}\u{25C6}\u{25C7}\u{25CB}\u{25CF}\u{25E6}\u{2605}\u{2606}\u{2610}\u{2611}\u{2612}";
+
+/// One of the check marks, crosses, arrows, geometric shapes and ballot
+/// boxes a run's font may lack that the built-in symbol font draws.
+pub(crate) fn fallback_symbol(ch: char) -> bool {
+    matches!(ch, '\u{2190}'..='\u{2718}') && FALLBACK_SYMBOLS.contains(ch)
+}
+
+/// The bundled MS Gothic's advance of `ch`, in ems.
+#[cfg(feature = "pdf")]
+pub(crate) fn gothic_advance(ch: char) -> f64 {
+    let (_, at) = builtin_slots("ms gothic")
+        .and_then(|slots| slots[0])
+        .expect("bundled MS Gothic");
+    builtin()[at].advance(ch)
+}
+
 /// Whether `ch` has no ink. U+1680, white space to Unicode, has.
 pub(crate) fn blank_in_symbol_font(ch: char) -> bool {
     ch.is_whitespace() && ch != '\u{1680}'
@@ -1645,6 +1678,9 @@ pub(crate) enum FaceSource {
     Fallback,
     /// A face of another family, for a character the run's face lacks.
     Glyph,
+    /// The bundled MS Gothic, for a [`fallback_symbol`] the run's face
+    /// lacks, which the built-in symbol font draws.
+    Symbols,
     /// The bundled table: metrics without a font program.
     Measured,
     /// Word's substitute for a family found nowhere.
@@ -1930,6 +1966,25 @@ impl FontBook {
         self.first_drawing(&sets, style, ch)
     }
 
+    /// MS Gothic for a [`fallback_symbol`]: its program when supplied,
+    /// else the bundled table's metrics.
+    pub(crate) fn symbol_fallback(
+        &mut self,
+        style: Style,
+        ch: char,
+    ) -> Option<(Arc<Face>, FaceSource)> {
+        if !fallback_symbol(ch) {
+            return None;
+        }
+        let face = self.resolve("MS Gothic", style, FontKind::Sans).face;
+        let source = if face.draws(ch) {
+            FaceSource::Glyph
+        } else {
+            FaceSource::Symbols
+        };
+        Some((face, source))
+    }
+
     /// The first declared fallback, `kind`'s first, that draws `ch`.
     pub(crate) fn declared_drawing(
         &mut self,
@@ -2033,6 +2088,32 @@ mod tests {
         // Arial kerns "AV" by -152/2048 em; "ab" not at all.
         assert!((arial.kern('A', 'V') + 152.0 / 2048.0).abs() < 1e-9);
         assert_eq!(arial.kern('a', 'b'), 0.0);
+    }
+
+    #[test]
+    fn the_bundled_ms_gothic_measures_every_fallback_symbol_and_others_record_lacking_some() {
+        let mut book = FontBook::default();
+        let gothic = book.face("MS Gothic", false, false, FontKind::Sans);
+        for ch in FALLBACK_SYMBOLS.chars() {
+            let half = matches!(
+                ch,
+                '\u{2194}'
+                    | '\u{25AA}'
+                    | '\u{25AB}'
+                    | '\u{25B6}'
+                    | '\u{25BA}'
+                    | '\u{25C0}'
+                    | '\u{25E6}'
+            );
+            let advance = if half { 0.5 } else { 1.0 };
+            assert!((gothic.advance(ch) - advance).abs() < 1e-9, "{ch}");
+            assert!(!gothic.lacks(ch), "{ch}");
+        }
+        let cambria = book.face("Cambria", false, false, FontKind::Serif);
+        assert!(cambria.lacks('\u{25CF}') && cambria.lacks('\u{2713}'));
+        assert!(!cambria.lacks('\u{2192}'));
+        // The table records no other symbols, so the run's face measures them.
+        assert!(!cambria.lacks('\u{2714}') && !cambria.lacks('\u{2318}'));
     }
 
     #[test]

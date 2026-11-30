@@ -17,7 +17,8 @@ use crate::layout::fields::{
     lock_holds, locked, saved_in_body,
 };
 use crate::layout::fonts::{
-    Face, FaceSource, FontKind, Resolved, blank_in_symbol_font, unicode_symbol_font,
+    Face, FaceSource, FontKind, Resolved, blank_in_symbol_font, fallback_symbol,
+    unicode_symbol_font,
 };
 use crate::layout::variation::Style;
 use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH, TWIPS_PER_PT};
@@ -566,11 +567,12 @@ impl Builder<'_> {
         index
     }
 
-    /// The piece of `ch` in `pen`'s look, else, when its face has a font
-    /// program without the glyph, in the first face of the chain that has
-    /// one: that face measures it and its ascent and descent join the line.
-    /// So does a declared fallback for MS Gothic's text without its
-    /// program; its ballot boxes and spaces keep the bundled measures.
+    /// The piece of `ch` in `pen`'s look, else, when its face lacks the
+    /// glyph, in the first face of the chain that has one, or MS Gothic for
+    /// a fallback symbol: that face measures it and its ascent and descent
+    /// join the line. So does a declared fallback for MS Gothic's text
+    /// without its program; its symbols and spaces keep the bundled
+    /// measures.
     fn char_piece(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> Piece {
         let (measurer, look) = match self.glyph_pen(rpr, pen, ch) {
             Some((measurer, look)) => (measurer, look),
@@ -597,9 +599,8 @@ impl Builder<'_> {
         let unsupplied_text = !face.embeddable()
             && unicode_symbol_font(asked)
             && !blank_in_symbol_font(drawn)
-            && !matches!(drawn, '\u{2610}'..='\u{2612}');
-        if !unsupplied_text && (face.file().is_none() || face.glyph(face.shown_as(drawn)).is_some())
-        {
+            && !fallback_symbol(drawn);
+        if !unsupplied_text && !face.lacks(face.shown_as(drawn)) {
             return None;
         }
         let requested = asked.clone();
@@ -611,10 +612,13 @@ impl Builder<'_> {
                 .declared_drawing(m.style, FontKind::Sans, drawn)?;
             (face, FaceSource::Fallback)
         } else {
-            let face = self
-                .fonts
-                .glyph_fallback(&requested, m.style, kind, drawn)?;
-            (face, FaceSource::Glyph)
+            let chained = face
+                .file()
+                .and_then(|_| self.fonts.glyph_fallback(&requested, m.style, kind, drawn));
+            match chained {
+                Some(face) => (face, FaceSource::Glyph),
+                None => self.fonts.symbol_fallback(m.style, drawn)?,
+            }
         };
         let key = (pen.look, Arc::as_ptr(&face) as usize);
         if let Some(known) = self.glyph_pens.get(&key) {

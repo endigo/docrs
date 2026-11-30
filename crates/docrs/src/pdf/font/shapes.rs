@@ -1,9 +1,13 @@
 //! The built-in symbol font: a Type 3 font with the shapes of the
-//! converter's bullets and ballot boxes, placed and sized as Word's fonts
-//! draw them, and a box for any other symbol nothing else draws.
+//! converter's bullets and ballot boxes and of the symbols a run's font may
+//! lack, placed and sized as Word's fonts draw them, and a box for any
+//! other symbol nothing else draws.
+
+use std::f64::consts::PI;
 
 use super::to_unicode;
 use crate::Result;
+use crate::layout::fonts::{fallback_symbol, gothic_advance};
 use crate::pdf::writer::{Dict, Object, Ref, Writer, name, write_number};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +22,8 @@ pub(crate) enum Shape {
     Unknown,
     /// A space: nothing.
     Blank,
+    /// A fallback symbol other than a ballot box, as MS Gothic draws it.
+    Gothic(char),
 }
 
 impl Shape {
@@ -36,8 +42,19 @@ impl Shape {
         })
     }
 
-    fn name(self) -> &'static str {
-        match self {
+    /// The shape of a fallback symbol a run's font lacks, as MS Gothic's.
+    pub(crate) fn fallback(ch: char) -> Option<Shape> {
+        Some(match ch {
+            '\u{2610}' => Shape::Ballot,
+            '\u{2611}' => Shape::BallotChecked,
+            '\u{2612}' => Shape::BallotCrossed,
+            _ if fallback_symbol(ch) => Shape::Gothic(ch),
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> String {
+        let name = match self {
             Shape::Bullet => "bullet",
             Shape::Square => "square",
             Shape::Ring => "ring",
@@ -47,7 +64,9 @@ impl Shape {
             Shape::BallotCrossed => "ballotx",
             Shape::Unknown => "unknown",
             Shape::Blank => "space",
-        }
+            Shape::Gothic(ch) => return format!("uni{:04X}", ch as u32),
+        };
+        name.to_string()
     }
 
     /// The advance in thousandths of an em.
@@ -59,6 +78,7 @@ impl Shape {
             Shape::Ballot | Shape::BallotChecked | Shape::BallotCrossed => 1000.0,
             Shape::Unknown => 600.0,
             Shape::Blank => 500.0,
+            Shape::Gothic(ch) => 1000.0 * gothic_advance(ch),
         }
     }
 
@@ -113,6 +133,10 @@ impl Shape {
                 ballot([75.0, 0.0, 525.0, 700.0], [125.0, 50.0, 475.0, 650.0]),
             ),
             Shape::Blank => ([0.0; 4], Vec::new()),
+            Shape::Gothic(ch) => {
+                let paths = gothic(ch);
+                (bounds(&paths), paths)
+            }
         }
     }
 
@@ -144,11 +168,200 @@ impl Shape {
     }
 }
 
+/// MS Gothic's glyph of fallback symbol `ch`, from its bounding box and
+/// stroke widths (Word for Mac's copy).
+fn gothic(ch: char) -> Vec<Path> {
+    let line = |width, points: &[(f64, f64)]| Path::Line(width, points.to_vec());
+    let ring = |outer: [f64; 4], inner| vec![Path::Ellipse(outer), Path::Ellipse(inner)];
+    let frame = |outer: [f64; 4], inner| vec![Path::Rect(outer), Path::Rect(inner)];
+    let outlined = |outer: Vec<(f64, f64)>, inner| vec![Path::Polygon(outer), Path::Polygon(inner)];
+    match ch {
+        '\u{2713}' => vec![line(90.0, &[(205.0, 245.0), (305.0, 25.0), (815.0, 705.0)])],
+        '\u{2714}' => vec![line(
+            125.0,
+            &[(200.0, 430.0), (270.0, 80.0), (840.0, 640.0)],
+        )],
+        '\u{2715}' => cross(88.0, [180.0, 39.0, 820.0, 676.0]),
+        '\u{2716}' => cross(249.0, [234.0, 96.0, 764.0, 623.0]),
+        '\u{2717}' => vec![
+            line(80.0, &[(273.0, -31.0), (750.0, 637.0)]),
+            line(80.0, &[(410.0, 613.0), (672.0, 94.0)]),
+        ],
+        '\u{2718}' => vec![
+            line(120.0, &[(258.0, 51.0), (773.0, 625.0)]),
+            line(120.0, &[(313.0, 637.0), (645.0, 98.0)]),
+        ],
+        '\u{2190}' => vec![arrow(945.0, 47.0, &LONG_HEAD, false, |u, v| (u, 357.0 + v))],
+        '\u{2192}' => vec![arrow(59.0, 957.0, &LONG_HEAD, false, |u, v| (u, 357.0 + v))],
+        '\u{2191}' => vec![arrow(-62.0, 809.0, &LONG_HEAD, false, |u, v| {
+            (504.0 + v, u)
+        })],
+        '\u{2193}' => vec![arrow(809.0, -62.0, &LONG_HEAD, false, |u, v| {
+            (504.0 + v, u)
+        })],
+        '\u{2194}' => vec![arrow(12.0, 488.0, &SHORT_HEAD, true, |u, v| (u, 361.0 + v))],
+        '\u{21D2}' => vec![
+            Path::Rect([82.0, 219.0, 780.0, 297.0]),
+            Path::Rect([82.0, 430.0, 780.0, 508.0]),
+            line(80.0, &[(635.0, 131.0), (867.0, 363.0), (635.0, 596.0)]),
+        ],
+        '\u{25A0}' => vec![Path::Rect([145.0, -16.0, 863.0, 703.0])],
+        '\u{25A1}' => frame([129.0, -16.0, 875.0, 730.0], [207.0, 59.0, 797.0, 652.0]),
+        '\u{25AA}' => vec![Path::Rect([172.0, 281.0, 328.0, 438.0])],
+        '\u{25AB}' => frame([172.0, 281.0, 328.0, 438.0], [199.0, 309.0, 301.0, 410.0]),
+        '\u{25CF}' => vec![Path::Ellipse([94.0, -51.0, 906.0, 762.0])],
+        '\u{25CB}' => ring([82.0, -62.0, 918.0, 773.0], [172.0, 27.0, 828.0, 684.0]),
+        '\u{25E6}' => ring([141.0, 246.0, 359.0, 465.0], [168.0, 273.0, 332.0, 438.0]),
+        '\u{25C6}' => vec![Path::Polygon(diamond(504.0, 355.0, 422.0))],
+        '\u{25C7}' => outlined(diamond(500.0, 355.0, 449.0), diamond(500.0, 355.0, 340.0)),
+        '\u{2605}' => vec![Path::Polygon(star(496.0, 333.0, 468.0))],
+        '\u{2606}' => outlined(star(500.0, 313.0, 464.0), star(500.0, 313.0, 251.0)),
+        '\u{25B2}' => vec![Path::Polygon(vec![
+            (94.0, 31.0),
+            (914.0, 31.0),
+            (504.0, 742.0),
+        ])],
+        '\u{25B3}' => outlined(
+            vec![(74.0, 35.0), (922.0, 35.0), (500.0, 750.0)],
+            vec![(211.0, 109.0), (785.0, 109.0), (500.0, 598.0)],
+        ),
+        '\u{25BC}' => vec![Path::Polygon(vec![
+            (94.0, 680.0),
+            (918.0, 680.0),
+            (506.0, -23.0),
+        ])],
+        '\u{25BD}' => outlined(
+            vec![(74.0, 711.0), (922.0, 711.0), (500.0, -8.0)],
+            vec![(211.0, 637.0), (785.0, 637.0), (500.0, 145.0)],
+        ),
+        '\u{25B6}' => vec![Path::Polygon(vec![
+            (47.0, 121.0),
+            (47.0, 594.0),
+            (465.0, 359.0),
+        ])],
+        '\u{25C0}' => vec![Path::Polygon(vec![
+            (449.0, 121.0),
+            (449.0, 594.0),
+            (31.0, 359.0),
+        ])],
+        '\u{25BA}' => vec![Path::Polygon(vec![
+            (98.0, 168.0),
+            (98.0, 547.0),
+            (453.0, 359.0),
+        ])],
+        _ => Vec::new(),
+    }
+}
+
+/// Two strokes of `width` across `[x0, y0, x1, y1]`.
+fn cross(width: f64, [x0, y0, x1, y1]: [f64; 4]) -> Vec<Path> {
+    vec![
+        Path::Line(width, vec![(x0, y0), (x1, y1)]),
+        Path::Line(width, vec![(x0, y1), (x1, y0)]),
+    ]
+}
+
+/// The corners of a square standing on its point, `half` from its centre
+/// to each.
+fn diamond(x: f64, y: f64, half: f64) -> Vec<(f64, f64)> {
+    vec![(x - half, y), (x, y + half), (x + half, y), (x, y - half)]
+}
+
+/// A five-pointed star, point up, its outer points `radius` from the centre.
+fn star(x: f64, y: f64, radius: f64) -> Vec<(f64, f64)> {
+    (0..10)
+        .map(|at| {
+            let reach = if at % 2 == 0 { radius } else { 0.38 * radius };
+            let angle = PI / 2.0 + f64::from(at) * PI / 5.0;
+            (x + reach * angle.cos(), y + reach * angle.sin())
+        })
+        .collect()
+}
+
+/// An arrowhead's barbs, back from the tip along the shaft and out from its
+/// axis: the outer and inner corners, then where they meet the shaft.
+struct Head {
+    outer: (f64, f64),
+    inner: (f64, f64),
+    join: f64,
+    half_shaft: f64,
+}
+
+const LONG_HEAD: Head = Head {
+    outer: (223.0, 170.0),
+    inner: (238.0, 154.0),
+    join: 148.0,
+    half_shaft: 37.0,
+};
+
+const SHORT_HEAD: Head = Head {
+    outer: (168.0, 170.0),
+    inner: (184.0, 154.0),
+    join: 113.0,
+    half_shaft: 37.0,
+};
+
+/// The outline of an arrow from `tail` to `tip` along its axis, with a head
+/// at the tail too when `both`; `place` maps a point along and across the
+/// axis onto the glyph.
+fn arrow(
+    tail: f64,
+    tip: f64,
+    head: &Head,
+    both: bool,
+    place: impl Fn(f64, f64) -> (f64, f64),
+) -> Path {
+    let toward = (tip - tail).signum();
+    let side = |end: f64, back: f64, across: f64| {
+        let barbs = [
+            (end, 0.0),
+            (end - back * head.outer.0, across * head.outer.1),
+            (end - back * head.inner.0, across * head.inner.1),
+            (end - back * head.join, across * head.half_shaft),
+        ];
+        barbs.into_iter()
+    };
+    let mut points: Vec<(f64, f64)> = side(tip, toward, -1.0).collect();
+    if both {
+        points.extend(side(tail, -toward, -1.0).rev());
+        points.extend(side(tail, -toward, 1.0).skip(1));
+    } else {
+        points.extend([(tail, -head.half_shaft), (tail, head.half_shaft)]);
+    }
+    points.extend(side(tip, toward, 1.0).skip(1).rev());
+    Path::Polygon(points.into_iter().map(|(u, v)| place(u, v)).collect())
+}
+
+/// The box around `paths`, a line's ends padded by half its width.
+fn bounds(paths: &[Path]) -> [f64; 4] {
+    let mut bbox = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    let mut cover = |x: f64, y: f64, pad: f64| {
+        bbox = [
+            bbox[0].min(x - pad),
+            bbox[1].min(y - pad),
+            bbox[2].max(x + pad),
+            bbox[3].max(y + pad),
+        ];
+    };
+    for path in paths {
+        match path {
+            Path::Rect([x0, y0, x1, y1]) | Path::Ellipse([x0, y0, x1, y1]) => {
+                cover(*x0, *y0, 0.0);
+                cover(*x1, *y1, 0.0);
+            }
+            Path::Polygon(points) => points.iter().for_each(|&(x, y)| cover(x, y, 0.0)),
+            Path::Line(width, points) => points.iter().for_each(|&(x, y)| cover(x, y, width / 2.0)),
+        }
+    }
+    bbox
+}
+
 enum Path {
     /// `[x0, y0, x1, y1]`.
     Rect([f64; 4]),
     /// Inscribed in `[x0, y0, x1, y1]`.
     Ellipse([f64; 4]),
+    Polygon(Vec<(f64, f64)>),
     /// A polyline of a width, with butt caps and round joins.
     Line(f64, Vec<(f64, f64)>),
 }
@@ -175,6 +388,12 @@ impl Path {
                     let point =
                         |at: usize| segment[at] + if at.is_multiple_of(2) { cx } else { cy };
                     ops.push(((0..6).map(point).collect(), "c"));
+                }
+                ops.push((vec![], "h"));
+            }
+            Path::Polygon(points) => {
+                for (at, &(x, y)) in points.iter().enumerate() {
+                    ops.push((vec![x, y], if at == 0 { "m" } else { "l" }));
                 }
                 ops.push((vec![], "h"));
             }
@@ -275,7 +494,7 @@ impl Shapes {
         for shape in &shapes {
             let proc = writer.alloc()?;
             writer.stream(proc, Dict::new(), &shape.procedure()?)?;
-            procs.set(shape.name(), proc);
+            procs.set(&shape.name(), proc);
             let (own, _) = shape.outline();
             for at in 0..4 {
                 bbox[at] = if at < 2 {
@@ -286,7 +505,7 @@ impl Shapes {
             }
         }
         let mut differences = vec![Object::from(1_i64)];
-        differences.extend(codes.iter().map(|(shape, _)| name(shape.name())));
+        differences.extend(codes.iter().map(|(shape, _)| name(&shape.name())));
         let widths: Vec<Object> = codes
             .iter()
             .map(|(shape, _)| shape.width().into())
@@ -331,6 +550,21 @@ impl Shapes {
 mod tests {
     use super::*;
 
+    fn fallback_shapes() -> impl Iterator<Item = Shape> {
+        ('\u{2190}'..='\u{2718}').filter_map(Shape::fallback)
+    }
+
+    #[test]
+    fn every_fallback_symbol_is_inked_within_its_advance_and_ms_gothic_s_line() {
+        assert_eq!(fallback_shapes().count(), 33);
+        for shape in fallback_shapes() {
+            let ([x0, y0, x1, y1], paths) = shape.outline();
+            assert!(!paths.is_empty(), "{shape:?}");
+            assert!(x0 >= 0.0 && x1 <= shape.width(), "{shape:?}");
+            assert!(y0 >= -36.0 / 0.256 && y1 <= 220.0 / 0.256, "{shape:?}");
+        }
+    }
+
     /// Viewers differ on the colour a stroke takes in a `d1` glyph.
     #[test]
     fn glyphs_only_fill_so_they_take_their_text_s_colour() {
@@ -344,7 +578,10 @@ mod tests {
             Shape::BallotCrossed,
             Shape::Unknown,
             Shape::Blank,
-        ] {
+        ]
+        .into_iter()
+        .chain(fallback_shapes())
+        {
             let procedure = String::from_utf8(shape.procedure().unwrap()).unwrap();
             let painting: Vec<&str> = procedure
                 .split_whitespace()

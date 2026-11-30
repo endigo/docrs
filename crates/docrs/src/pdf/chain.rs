@@ -278,6 +278,16 @@ impl<'b> Chain<'b> {
             let text = meant.flatten().unwrap_or(ch).to_string();
             return Some(self.face(face.clone(), drawn, text, warning));
         }
+        if run.source == FaceSource::Symbols
+            && let Some(shape) = Shape::fallback(drawn)
+        {
+            let item = format!(
+                "U+{:04X} ({}, drawn in the built-in symbol font)",
+                drawn as u32, run.family
+            );
+            let warning = self.warn("pdf_glyph_missing", "glyph", item);
+            return Some(self.shape(run, shape, ch.to_string(), Some(warning)));
+        }
         if let Some(symbol) = self.symbol(run, drawn, ch, label) {
             return Some(symbol);
         }
@@ -357,7 +367,9 @@ impl<'b> Chain<'b> {
                 );
                 ("glyph_fallback", Some(("pdf_glyph_missing", "glyph", item)))
             }
-            FaceSource::Measured | FaceSource::Substitute => ("measured", None),
+            FaceSource::Measured | FaceSource::Substitute | FaceSource::Symbols => {
+                ("measured", None)
+            }
         };
         let warning = warning.or_else(|| {
             let from = style_name(face.bold, face.italic);
@@ -554,14 +566,19 @@ pub(super) fn alphabet_of<'a>(
 
 /// The converter's own shape for `drawn` set in `run`'s family, which the
 /// built-in font draws: a list bullet in Symbol or Wingdings, or a label's
-/// `o` or ◦ in Courier New, and a ballot box or a space in MS Gothic.
+/// `o` or ◦ in Courier New, and a fallback symbol or a space in MS Gothic.
 pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape> {
     let courier = courier_bullet(run, drawn, label);
     if !courier && !symbol_font(&run.family) {
         return None;
     }
-    if unicode_symbol_font(&run.family) && blank_in_symbol_font(drawn) {
-        return Some(Shape::Blank);
+    if unicode_symbol_font(&run.family) {
+        if blank_in_symbol_font(drawn) {
+            return Some(Shape::Blank);
+        }
+        if let Some(shape) = Shape::fallback(drawn) {
+            return Some(shape);
+        }
     }
     meaning(&run.family, drawn)
         .and_then(Shape::of)
