@@ -22,16 +22,16 @@ The publish jobs run in the GitHub environment `release`. Give it required revie
 **Trusted publishing** (no stored tokens) is the default. It needs each package to exist on its registry first, so it can be set up only after the first release:
 
 - crates.io: on each of `docrs` and `docrs-cli`, Settings → Trusted Publishing → GitHub. Repository `endigo/docrs`, workflow `release.yml`, environment `release`.
-- npm: on `docrs-wasm` and on `pdfrs-wasm`, each Settings → Trusted publishing → GitHub Actions. Same repository, workflow and environment. Allow `npm publish`, because new configurations otherwise allow only `npm stage publish`.
+- npm: on `docrs-wasm` and on `pdfrs-wasm`, each Settings → Trusted publishing → GitHub Actions. Same repository, workflow and environment. Allow `npm publish`, because new configurations otherwise allow only `npm stage publish`. npm marks a new trusted publisher "Pending validation" until its first successful publish, and expires it if none comes within 2 days. An expired one can be neither used nor edited: delete it and create a new one. So set up or re-create it no more than 2 days before the release that first uses it, and approve that run's publish jobs within the window. After the release, check that its status shows validated; a validated one does not expire.
 
-**The first `pdfrs-wasm` publish** cannot use trusted publishing: npm configures it on a package that already exists. Publish that version with an `NPM_TOKEN` secret, or by hand from the run's `npm` artifact (`npm publish pdfrs-wasm-VERSION.tgz --access public`) and rerun the failed jobs; then set up trusted publishing on `pdfrs-wasm` too. Without either, the publish job publishes `docrs-wasm` and fails at `pdfrs-wasm`.
+**The first `pdfrs-wasm` publish** cannot use trusted publishing: npm configures it on a package that already exists. Publish that version with an `NPM_TOKEN` secret, or by hand from the run's `npm` artifact (`npm publish pdfrs-wasm-VERSION.tgz --access public`) and rerun the failed jobs; then set up trusted publishing on `pdfrs-wasm` too, shortly before the next release (see the 2-day window above). Without either, the publish job publishes `docrs-wasm` and fails at `pdfrs-wasm`.
 
 **Tokens**, for the first release of a package, or instead of trusted publishing. Add them as secrets of the `release` environment. A set `CARGO_REGISTRY_TOKEN` takes precedence over trusted publishing; npm tries trusted publishing first and falls back to `NPM_TOKEN`:
 
 - `CARGO_REGISTRY_TOKEN`: a crates.io API token (crates.io → Account Settings → API Tokens) with the publish-new and publish-update scopes.
 - `NPM_TOKEN`: an npm granular access token with read and write access to packages and "bypass two-factor authentication" enabled. npm is phasing out direct publishing with such tokens. When it asks for a one-time password instead (`EOTP`), publish by hand from the run's `npm` artifact (`npm publish NAME-VERSION.tgz --access public`, with your 2FA code) and rerun the failed jobs; the workflow then skips npm.
 
-After the first release, set up trusted publishing and delete both secrets.
+After the first release, set up trusted publishing: on crates.io at any time, on npm no more than 2 days before the next release (see above). Delete each secret once a release has published without it.
 
 ## Each release
 
