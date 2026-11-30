@@ -1097,6 +1097,8 @@ impl Builder<'_> {
                 y,
                 behind,
                 order,
+                wrap,
+                distance,
             }) => para.anchors.push(Anchor {
                 object: index,
                 piece: para.pieces.len() as u32,
@@ -1104,6 +1106,8 @@ impl Builder<'_> {
                 y,
                 behind,
                 order,
+                wrap,
+                distance,
             }),
         }
     }

@@ -861,6 +861,8 @@ fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
         y: at,
         behind: false,
         order: 0,
+        wrap: Wrap::None,
+        distance: [0.0; 4],
     });
     para.equations.push(Equation {
         pieces: end as usize - 3..end as usize,

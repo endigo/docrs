@@ -12,9 +12,11 @@
 //! and sections with their own page setup, start (next, even or odd page,
 //! continuous) and page numbering. Page numbers, page counts, page
 //! references and document properties are computed; other fields show
-//! their stored result. Floating objects and columns are not
-//! modelled.
+//! their stored result. Floating objects take no room, except a header's
+//! or footer's that wraps text across the body's top or bottom; columns
+//! are not modelled.
 
+pub(crate) mod anchor;
 mod fields;
 pub(crate) mod flow;
 pub mod fonts;
@@ -373,6 +375,9 @@ pub(crate) fn settle(
 
 /// A layout feature the PDF does not show as Word does.
 pub(crate) const FEATURE_IGNORED: &str = "pdf_layout_feature_ignored";
+
+/// Text does not wrap around a floating object as Word wraps it.
+pub(crate) const WRAP_IGNORED: &str = "pdf_wrap_ignored";
 
 /// A decoration the PDF draws only approximately.
 pub(crate) const DECORATION_APPROXIMATED: &str = "pdf_decoration_approximated";

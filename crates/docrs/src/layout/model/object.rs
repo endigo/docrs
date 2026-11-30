@@ -1,5 +1,6 @@
 //! Drawings: an inline one takes its place in a line, an anchored one is
-//! placed by its position and takes no part in text flow.
+//! placed by its position; only a header's or footer's wrapping one takes
+//! room from the body.
 
 use std::collections::HashMap;
 
@@ -67,6 +68,20 @@ pub struct Anchor {
     pub behind: bool,
     /// `relativeHeight`: a higher one is drawn over a lower one.
     pub order: u32,
+    pub wrap: Wrap,
+    /// `distT`, `distB`, `distL` and `distR`.
+    pub distance: [f64; 4],
+}
+
+/// How text wraps around an anchored object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrap {
+    /// `wp:wrapNone`, or no wrap given.
+    None,
+    TopAndBottom,
+    Square,
+    /// `wp:wrapTight` or `wp:wrapThrough`: around its wrap polygon.
+    Contour,
 }
 
 /// `wp:positionH` or `wp:positionV`.
@@ -119,6 +134,8 @@ pub(super) struct Placement {
     pub y: Position,
     pub behind: bool,
     pub order: u32,
+    pub wrap: Wrap,
+    pub distance: [f64; 4],
 }
 
 /// Reads `drawing` (`w:drawing`); `parts` maps its story's relationship
@@ -225,6 +242,15 @@ fn placement(tree: &XmlTree, anchor: NodeId) -> Placement {
             position(tree, anchor, "positionV", Relative::Paragraph),
         ),
     };
+    let wrap = [
+        ("wrapTopAndBottom", Wrap::TopAndBottom),
+        ("wrapSquare", Wrap::Square),
+        ("wrapTight", Wrap::Contour),
+        ("wrapThrough", Wrap::Contour),
+    ]
+    .into_iter()
+    .find(|(name, _)| tree.first_child_named(anchor, WP, name).is_some())
+    .map_or(Wrap::None, |(_, wrap)| wrap);
     Placement {
         x,
         y,
@@ -232,6 +258,12 @@ fn placement(tree: &XmlTree, anchor: NodeId) -> Placement {
         order: attr("relativeHeight")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0),
+        wrap,
+        distance: ["distT", "distB", "distL", "distR"].map(|name| {
+            attr(name)
+                .and_then(number)
+                .map_or(0.0, |emu| length(emu / EMU_PER_PT as f64))
+        }),
     }
 }
 
