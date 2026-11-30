@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Library
+
+- Nested bulleted lists show • at level 1, ◦ at level 2 and ▪ at level 3, then ◦ and ▪ in turn, when Markdown, HTML or TipTap JSON is converted. This covers the bundled reference document, used when no reference is given (and so also `markdown-reference`'s output), and the converter's own list for a reference without bullets. Before, every level of the bundled reference showed •, and the converter's own list repeated • o ▪ from level 4. In the bundled reference, List Bullet, List Bullet 2 and List Bullet 3 are now levels 1-3 of one nine-level list, with the same indents as before. ◦ is U+25E6 in Courier New, and ▪ is Wingdings' U+F0A7, as Word writes it. A reference with its own bullet lists keeps them.
+- A PDF draws a list label's ◦ in Courier New with the built-in symbol font when Courier New is not supplied, as it already did for Word's `o`, Symbol's • and Wingdings' ▪.
+
 ## 1.1.0 (2026-11-30)
 
 **PDF export (beta, experimental).** docrs draws a `.docx`, or the document a

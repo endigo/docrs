@@ -112,7 +112,9 @@ docrs from-markdown examples/markdown/memo.md --reference examples/markdown/lett
   loss (missing image, unsupported HTML or LaTeX). Refusals change nothing.
 * Lists take the reference's own List Bullet / List Number numbering
   (glyphs, colours, indents) where it defines them; `--converter-lists`
-  uses the converter's definitions instead. Simple HTML blocks (tables
+  uses the converter's definitions instead. The bundled reference and the
+  converter's lists bullet level 1 with •, level 2 with ◦ and level 3
+  with ▪, then ◦ and ▪ in turn. Simple HTML blocks (tables
   with lists in cells, `<p></p>` blank lines) are converted too.
 * HTML browsers do not display (`<head>`, `<title>`, `<style>`,
   `<script>`, `<template>`, `<noscript>`, …) is dropped with its content
@@ -233,7 +235,8 @@ let (pdf, report) = render(&document, &options)?;
 * Footnotes and endnotes; equations as a line of text.
 * Clickable hyperlinks (`http`, `https`, `mailto`, `tel` and bookmarks),
   named destinations and an outline of the headings.
-* Task-list boxes and Symbol/Wingdings bullets from a built-in symbol font.
+* Task-list boxes, Symbol/Wingdings bullets and Courier New's `o` and ◦
+  bullets from a built-in symbol font when their fonts are not supplied.
 
 ### Refused, approximated, strict
 

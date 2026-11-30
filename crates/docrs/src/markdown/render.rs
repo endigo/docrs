@@ -3911,11 +3911,8 @@ fn abstract_xml(abstract_id: i64, name: &str) -> String {
     for level in 0..9i64 {
         let left = LIST_INDENT * (level + 1);
         let (format, text, font) = if bullet {
-            match level % 3 {
-                0 => ("bullet", "\u{F0B7}".to_string(), Some("Symbol")),
-                1 => ("bullet", "o".to_string(), Some("Courier New")),
-                _ => ("bullet", "\u{F0A7}".to_string(), Some("Wingdings")),
-            }
+            let (text, font) = bullet_level(level);
+            ("bullet", text.to_string(), Some(font))
         } else {
             ("decimal", format!("%{}.", level + 1), None)
         };
@@ -3931,6 +3928,16 @@ fn abstract_xml(abstract_id: i64, name: &str) -> String {
     }
     xml.push_str("</w:abstractNum>");
     xml
+}
+
+/// The bullet and its font at `level`: • then ◦ and ▪ in turn. Symbol's
+/// U+F0B7 and Wingdings' U+F0A7 are Word's own; Courier New has U+25E6.
+fn bullet_level(level: i64) -> (&'static str, &'static str) {
+    match level {
+        0 => ("\u{F0B7}", "Symbol"),
+        _ if level % 2 == 1 => ("\u{25E6}", "Courier New"),
+        _ => ("\u{F0A7}", "Wingdings"),
+    }
 }
 
 /// A new `w:local` appended to `parent`, with `attrs` set as `w:` attributes.
