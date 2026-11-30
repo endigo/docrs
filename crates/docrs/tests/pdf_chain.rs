@@ -431,6 +431,56 @@ fn a_supplied_face_of_words_cascade_draws_the_common_symbols_a_face_lacks() {
     )));
 }
 
+#[test]
+fn a_supplied_cascade_face_of_colour_bitmaps_leaves_the_symbol_to_the_built_in_font() {
+    let document = html(&para("Liberation Serif", "So \u{21D2} line"));
+    let emoji = renamed(font(SOURCE_SANS), "Apple Color Emoji");
+    let render = |emoji: Vec<u8>| {
+        let mut strict = options(&set(vec![font(SERIF), emoji], |_| {}));
+        strict.strict = true;
+        let (_, report, drawn) = pdf(&document, &strict);
+        assert_eq!(codes(&report), []);
+        let implies = drawn.iter().find(|g| g.text == "\u{21D2}").unwrap();
+        let (_, selected, _) = sources(&report)
+            .into_iter()
+            .find(|(_, _, source)| *source == "symbols")
+            .unwrap();
+        (built_in(&implies.font), selected.unwrap())
+    };
+    assert_eq!(render(emoji.clone()), (false, "Apple Color Emoji".into()));
+    // Word for Mac's emoji font lacks ⇒; Cambria Math has it.
+    assert_eq!(
+        render(retagged(emoji, b"GPOS", b"sbix")),
+        (true, "Cambria Math".into())
+    );
+}
+
+#[test]
+fn a_declared_fallback_draws_a_common_symbol_only_after_words_cascade() {
+    let document = html(&para("Liberation Serif", "So \u{21D2} \u{2318} line"));
+    let fallback = set(vec![font(SERIF), font(INTER)], |b| {
+        b.fallback(FontKind::Serif, "Inter");
+    });
+    let (_, report, drawn) = pdf(&document, &options(&fallback));
+    let implies = drawn.iter().find(|g| g.text == "\u{21D2}").unwrap();
+    let command = drawn.iter().find(|g| g.text == "\u{2318}").unwrap();
+    assert!(built_in(&implies.font));
+    assert!(!built_in(&command.font));
+    assert_eq!(codes(&report), [("pdf_glyph_missing", 1)]);
+    assert!(report.warnings[0].message.contains("U+2318"));
+}
+
+/// `font` with its table `from` renamed `to`.
+fn retagged(mut font: Vec<u8>, from: &[u8; 4], to: &[u8; 4]) -> Vec<u8> {
+    let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let record = (0..tables)
+        .map(|n| 12 + 16 * n)
+        .find(|&at| &font[at..at + 4] == from)
+        .unwrap();
+    font[record..record + 4].copy_from_slice(to);
+    font
+}
+
 /// `font` with its OS/2 `fsType` set to `fs_type`.
 fn with_fs_type(font: &[u8], fs_type: u16) -> Vec<u8> {
     let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);
@@ -1030,8 +1080,7 @@ fn a_tab_leader_in_ms_gothic_takes_a_declared_fallback() {
     assert!(drawn.iter().all(|g| !built_in(&g.font)));
 }
 
-/// `font` with every family name record rewritten to `family`, which is no
-/// longer than the font's own.
+/// `font` with every family name record rewritten to `family`.
 fn renamed(mut font: Vec<u8>, family: &str) -> Vec<u8> {
     let be16 = |f: &[u8], at: usize| usize::from(u16::from_be_bytes([f[at], f[at + 1]]));
     let record = (0..be16(&font, 4))
@@ -1039,22 +1088,34 @@ fn renamed(mut font: Vec<u8>, family: &str) -> Vec<u8> {
         .find(|&at| &font[at..at + 4] == b"name")
         .unwrap();
     let table = be16(&font, record + 8) << 16 | be16(&font, record + 10);
+    let count = be16(&font, table + 2);
     let strings = table + be16(&font, table + 4);
-    for n in 0..be16(&font, table + 2) {
+    // A new name table at the end of the file, so a longer name fits.
+    let mut records = Vec::new();
+    let mut storage = Vec::new();
+    for n in 0..count {
         let at = table + 6 + 12 * n;
-        if !matches!(be16(&font, at + 6), 1 | 16) {
-            continue;
-        }
-        let name: Vec<u8> = if be16(&font, at) == 1 {
-            family.bytes().collect()
-        } else {
-            family.encode_utf16().flat_map(u16::to_be_bytes).collect()
-        };
-        assert!(name.len() <= be16(&font, at + 8));
         let start = strings + be16(&font, at + 10);
-        font[start..start + name.len()].copy_from_slice(&name);
-        font[at + 8..at + 10].copy_from_slice(&(name.len() as u16).to_be_bytes());
+        let name: Vec<u8> = match (be16(&font, at + 6), be16(&font, at)) {
+            (1 | 16, 1) => family.bytes().collect(),
+            (1 | 16, _) => family.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+            _ => font[start..start + be16(&font, at + 8)].to_vec(),
+        };
+        records.extend_from_slice(&font[at..at + 8]);
+        records.extend((name.len() as u16).to_be_bytes());
+        records.extend((storage.len() as u16).to_be_bytes());
+        storage.extend(name);
     }
+    let mut name = vec![0, 0];
+    name.extend((count as u16).to_be_bytes());
+    name.extend(((6 + records.len()) as u16).to_be_bytes());
+    name.extend(records);
+    name.extend(storage);
+    font.resize(font.len().next_multiple_of(4), 0);
+    let offset = font.len() as u32;
+    font[record + 8..record + 12].copy_from_slice(&offset.to_be_bytes());
+    font[record + 12..record + 16].copy_from_slice(&(name.len() as u32).to_be_bytes());
+    font.extend(name);
     font
 }
 
