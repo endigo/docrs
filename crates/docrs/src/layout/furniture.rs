@@ -453,7 +453,7 @@ impl<'m> Furniture<'m> {
         if framed.frame.fits {
             framed.rect.height = layout.content + top + bottom;
         }
-        let room = framed.rect.height - top - bottom - layout.content;
+        let room = (framed.rect.height - top - bottom - layout.content).max(0.0);
         let down = match framed.frame.align {
             BoxAlign::Top => 0.0,
             BoxAlign::Center => room / 2.0,

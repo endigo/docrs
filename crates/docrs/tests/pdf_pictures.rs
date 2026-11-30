@@ -1608,3 +1608,227 @@ fn a_header_s_text_box_shows_each_page_s_number() {
         .collect();
     assert_eq!(shown, [(1, "1".to_string()), (2, "2".to_string())]);
 }
+
+/// A document `pages` pages long whose header (`hdr`) or footer (`ftr`)
+/// is `content`.
+fn furnished(root: &'static str, content: String, pages: usize) -> Document {
+    let (name, reference) = match root {
+        "hdr" => ("header1.xml", "headerReference"),
+        _ => ("footer1.xml", "footerReference"),
+    };
+    let breaks = para(r#"<w:r><w:br w:type="page"/></w:r>"#).repeat(pages - 1);
+    Package {
+        body: format!(
+            r#"{}{breaks}<w:sectPr><w:{reference} w:type="default" r:id="rIdS1"/>{SECTION}</w:sectPr>"#,
+            para(&text("Body"))
+        ),
+        stories: vec![(name, root, content)],
+        media: vec![("logo.png", logo())],
+    }
+    .document()
+}
+
+/// A box with no fill nor insets at the page's `x`, `y`, `width` ×
+/// `height` points, holding `paras`.
+fn bare_box(x: f64, y: f64, size: (f64, f64), anchor: &str, paras: &str) -> String {
+    let zero = format!(r#"lIns="0" tIns="0" rIns="0" bIns="0" anchor="{anchor}""#);
+    text_box(x, y, size, "<a:noFill/>", (&zero, "<a:noAutofit/>"), paras)
+}
+
+fn strict(document: &Document) -> docrs::Error {
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    options.strict = true;
+    render(document, &options).unwrap_err()
+}
+
+#[test]
+fn a_header_s_text_box_counts_the_pages_and_warns_of_an_unplaced_reference() {
+    let field = |code: &str, stored: &str| {
+        let boxed = format!(
+            r#"<w:fldSimple w:instr="{code}">{}</w:fldSimple>"#,
+            text(stored)
+        );
+        para(&bare_box(300.0, 20.0, (100.0, 30.0), "t", &para(&boxed)))
+    };
+    let counted = furnished("hdr", field("NUMPAGES", "9"), 3);
+    let shown: Vec<(u32, String)> = lines(&counted)
+        .into_iter()
+        .filter(|l| l.story != "body" && !l.text.is_empty())
+        .map(|l| (l.page, l.text))
+        .collect();
+    let want: Vec<(u32, String)> = (1..=3).map(|page| (page, "3".to_string())).collect();
+    assert_eq!(shown, want);
+    let (_, report) = rendered(&counted);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+
+    let unplaced = furnished("ftr", field("PAGEREF nowhere", "7"), 1);
+    let (_, report) = rendered(&unplaced);
+    let warnings: Vec<_> = report
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.subject))
+        .collect();
+    assert_eq!(warnings, [("pdf_field_cached", "PAGEREF")]);
+    assert_eq!(strict(&unplaced).reason(), "pdf_not_faithful");
+}
+
+#[test]
+fn a_font_only_a_header_s_text_box_uses_must_be_given() {
+    let brand = r#"<w:r><w:rPr><w:rFonts w:ascii="Brand Serif" w:hAnsi="Brand Serif"/></w:rPr><w:t>Brand</w:t></w:r>"#;
+    let document = furnished(
+        "hdr",
+        para(&(text("Header") + &bare_box(300.0, 20.0, (100.0, 30.0), "t", &para(brand)))),
+        1,
+    );
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let refused = render(&document, &options).unwrap_err();
+    assert_eq!(refused.reason(), "pdf_font_program_missing");
+    assert!(refused.to_string().contains("Brand Serif"), "{refused}");
+    let used = docrs::pdf::used_fonts(&document).unwrap();
+    assert!(used.iter().any(|f| f.family == "Brand Serif"), "{used:?}");
+}
+
+#[test]
+fn an_over_full_box_starts_at_its_top_as_word_draws_it() {
+    // `tb3-overfull-colour` (Word for Mac 16.115): a centre- or
+    // bottom-anchored box whose text, its last space after counted, does
+    // not fit starts it at the top inset.
+    let six: String = (1..=6).map(|n| para(&text(&format!("Line {n}")))).collect();
+    let spaced = para(&format!(
+        r#"<w:pPr><w:spacing w:after="200"/></w:pPr>{}"#,
+        text("One")
+    )) + &para(&format!(
+        r#"<w:pPr><w:spacing w:after="200"/></w:pPr>{}"#,
+        text("Two")
+    ));
+    let header = para(
+        &(bare_box(72.0, 100.0, (150.0, 30.0), "ctr", &six)
+            + &bare_box(300.0, 100.0, (150.0, 30.0), "b", &six)
+            + &bare_box(72.0, 250.0, (150.0, 38.0), "ctr", &spaced)
+            + &bare_box(300.0, 250.0, (150.0, 38.0), "b", &spaced)),
+    );
+    let found = lines(&furnished("hdr", header, 1));
+    let first = |word: &str, x: f64| {
+        found
+            .iter()
+            .find(|l| l.text == word && (l.x - x).abs() < 0.01)
+            .map(|l| l.y)
+    };
+    assert_eq!(first("Line 1", 72.0), Some(100.0));
+    assert_eq!(first("Line 1", 300.0), Some(100.0));
+    assert_eq!(first("One", 72.0), Some(250.0));
+    assert_eq!(first("One", 300.0), Some(250.0));
+}
+
+/// Whether each text object on page 1 draws white, and whether it is
+/// clipped.
+fn texts(pdf: &Pdf) -> Vec<(bool, bool)> {
+    let page = pdf.pages().unwrap()[0];
+    let content = pdf.stream_data(pdf.get(page, "Contents")).unwrap();
+    let (mut stack, mut clipped, mut white) = (Vec::new(), false, false);
+    let mut out = Vec::new();
+    for op in tokenize_content(&content).unwrap() {
+        let numbers: Vec<f64> = op.operands.iter().filter_map(Value::number).collect();
+        match op.operator.as_str() {
+            "q" => stack.push((clipped, white)),
+            "Q" => (clipped, white) = stack.pop().unwrap(),
+            "W" => clipped = true,
+            "rg" => white = numbers == [1.0, 1.0, 1.0],
+            "Tj" | "TJ" => out.push((white, clipped)),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn automatic_text_on_a_dark_box_fill_is_white_as_word_draws_it() {
+    // `tb3-overfull-colour` (Word for Mac 16.115): fill 1F3864.
+    let filled = |fill: &str| {
+        text_box(
+            300.0,
+            20.0,
+            (150.0, 30.0),
+            &format!(r#"<a:solidFill><a:srgbClr val="{fill}"/></a:solidFill>"#),
+            ("", ""),
+            &para(&text("Boxed")),
+        )
+    };
+    let header = para(&(text("Header") + &filled("1F3864")));
+    let (pdf, report) = rendered(&furnished("hdr", header, 1));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert_eq!(texts(&pdf)[..2], [(false, false), (true, true)]);
+    let (pdf, _) = rendered(&furnished("hdr", para(&filled("D9E2F3")), 1));
+    assert_eq!(texts(&pdf)[0], (false, true));
+}
+
+#[test]
+fn a_flipped_text_box_is_skipped() {
+    // `tb3-overfull-colour` (Word for Mac 16.115): `flipV` turns the text
+    // upside down, which layout does not draw.
+    let flipped = bare_box(300.0, 20.0, (100.0, 30.0), "t", &para(&text("Flipped")))
+        .replace("<a:xfrm>", r#"<a:xfrm flipV="1">"#);
+    let document = furnished("hdr", para(&flipped), 1);
+    assert!(!lines(&document).iter().any(|l| l.text == "Flipped"));
+    let (_, report) = rendered(&document);
+    let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(codes, ["pdf_text_box_skipped"]);
+    assert_eq!(strict(&document).reason(), "pdf_not_faithful");
+}
+
+#[test]
+fn a_footer_s_text_box_is_drawn_in_its_frame() {
+    let footer = para(
+        &(text("Footer") + &bare_box(300.0, 740.0, (150.0, 30.0), "t", &para(&text("Boxed")))),
+    );
+    let document = furnished("ftr", footer, 1);
+    let boxed = lines(&document).into_iter().find(|l| l.text == "Boxed");
+    assert_eq!(boxed.map(|l| (l.x, l.y)), Some((300.0, 740.0)));
+    let (_, report) = rendered(&document);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn a_text_box_clips_its_text_and_picture_and_sits_in_its_layer() {
+    // `tb1-frame` and `tb2-autofit-layers` (Word for Mac 16.115): lines
+    // past the box's bottom are hidden; a box behind the text is drawn
+    // under the header's text, one in front over it.
+    let long: String = (1..=4).map(|n| para(&text(&format!("Line {n}")))).collect();
+    let pictured = para(&inline(20.0, 10.0, "", ""));
+    let behind = bare_box(300.0, 20.0, (150.0, 20.0), "t", &long)
+        .replace(r#"behindDoc="0""#, r#"behindDoc="1""#);
+    let front = bare_box(72.0, 60.0, (100.0, 40.0), "t", &pictured);
+    let header = para(&(text("Header") + &behind + &front));
+    let (pdf, report) = rendered(&furnished("hdr", header, 1));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let clips: Vec<bool> = texts(&pdf)
+        .into_iter()
+        .map(|(_, clipped)| clipped)
+        .collect();
+    assert_eq!(
+        clips,
+        [true, true, true, true, false, false],
+        "the box's four lines under the header's text, then the body's"
+    );
+    let drawn = images(&marks(&pdf)[0]);
+    let [(_, ctm, clipped)] = &drawn[..] else {
+        panic!("{drawn:?}");
+    };
+    assert!(clipped, "the picture is in the box's clip");
+    let [left, top, ..] = bounds(*ctm, PAGE_HEIGHT);
+    assert!(
+        (left - 72.0).abs() < 0.01 && top > 60.0 && top < 100.0,
+        "{ctm:?}"
+    );
+    let order: String = marks(&pdf)[0]
+        .iter()
+        .filter_map(|mark| match mark {
+            Mark::Text => Some('T'),
+            Mark::Image { .. } => Some('I'),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, "TTTTTIT", "behind box, header, front box, body");
+}

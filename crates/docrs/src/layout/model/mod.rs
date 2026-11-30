@@ -1010,24 +1010,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     if builder.fmt.numbering.start_changed {
         builder.warn_document("list number start");
     }
-    let mut warnings = builder.warnings;
-    if sections.iter().any(|s| s.number_approximated) {
-        let chapters = sections.iter().any(|s| s.chapter_numbers);
-        let stories = stories.iter().map(|s| (s.id, s.blocks.as_slice()));
-        for (story, blocks) in std::iter::once((StoryId::Body, blocks.as_slice())).chain(stories) {
-            if super::fields::takes_section_format(blocks)
-                || chapters && super::fields::takes_page_number(blocks)
-            {
-                warnings.push(LayoutWarning {
-                    code: super::fields::FIELD_FORMAT_APPROXIMATED,
-                    subject: "page number",
-                    story,
-                    page: None,
-                });
-            }
-        }
-    }
-    Ok(Model {
+    let mut model = Model {
         sections,
         blocks,
         stories,
@@ -1038,13 +1021,62 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         links: builder.links,
         objects: builder.objects,
         default_tab,
-        warnings,
+        warnings: builder.warnings,
         page_break_keeps_space: builder.legacy,
         notes,
-    })
+    };
+    model.warn_number_format();
+    Ok(model)
 }
 
 impl Model {
+    /// A page number in a section's format, or with a chapter number,
+    /// that layout writes in decimal.
+    fn warn_number_format(&mut self) {
+        if !self.sections.iter().any(|s| s.number_approximated) {
+            return;
+        }
+        let chapters = self.sections.iter().any(|s| s.chapter_numbers);
+        let mut warnings: Vec<_> = self
+            .texts()
+            .filter(|(_, blocks)| {
+                super::fields::takes_section_format(blocks)
+                    || chapters && super::fields::takes_page_number(blocks)
+            })
+            .map(|(story, _)| LayoutWarning {
+                code: super::fields::FIELD_FORMAT_APPROXIMATED,
+                subject: "page number",
+                story,
+                page: None,
+            })
+            .collect();
+        warnings.dedup();
+        self.warnings.extend(warnings);
+    }
+
+    /// The body's blocks, then each header's and footer's, each followed by
+    /// the text of the text boxes anchored in it.
+    pub(crate) fn texts(&self) -> impl Iterator<Item = (StoryId, &[Block])> {
+        let furniture = self.stories.iter().flat_map(|story| {
+            let boxes = story
+                .blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Para(para) => Some(para),
+                    Block::Table(_) => None,
+                })
+                .flat_map(|para| &para.anchors)
+                .filter_map(|anchor| match &self.objects[anchor.object as usize].kind {
+                    ObjectKind::TextBox(text_box) => Some(text_box.blocks.as_slice()),
+                    _ => None,
+                });
+            std::iter::once(story.blocks.as_slice())
+                .chain(boxes)
+                .map(|blocks| (story.id, blocks))
+        });
+        std::iter::once((StoryId::Body, self.blocks.as_slice())).chain(furniture)
+    }
+
     /// Whether some page shows `story`: the body, and each section's
     /// default header and footer, its first-page ones with `w:titlePg` and
     /// its even-page ones with `w:evenAndOddHeaders`.

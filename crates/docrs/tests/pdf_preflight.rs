@@ -1793,3 +1793,66 @@ fn a_header_s_text_box_without_wrapping_is_drawn_and_others_are_skipped() {
     let in_body = text_box(anchor, "<wp:wrapNone/>", plain);
     assert_eq!(skipped(&in_body, &para("")), [("text box", 1)]);
 }
+
+#[test]
+fn a_header_s_text_box_layout_cannot_draw_as_word_does_is_skipped() {
+    let drawn = para(&run(&format!(
+        r#"<w:drawing><wp:anchor behindDoc="0" relativeHeight="1"><wp:extent cx="2286000" cy="685800"/><wp:wrapNone/><wp:docPr id="1" name="Text Box 1"/><a:graphic><a:graphicData uri="{SHAPE_URI}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></wps:spPr><wps:txbx><w:txbxContent>{}</w:txbxContent></wps:txbx><wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing>"#,
+        para(&run("<w:t>Level 1, 1 Example Street</w:t>"))
+    )));
+    let skipped = |in_header: &str| {
+        let document = docx(
+            &(para(&run("<w:t>Body</w:t>"))
+                + &section(r#"<w:headerReference w:type="default" r:id="rId1"/>"#)),
+            &[header("word/header1.xml", in_header)],
+            &[],
+        );
+        subjects(&report(&document), "pdf_text_box_skipped")
+    };
+    let styled = |font: &str| {
+        drawn.replace(
+            "</wps:spPr>",
+            &format!(
+                r#"</wps:spPr><wps:style><a:lnRef idx="0"/><a:fillRef idx="0"/><a:effectRef idx="0"/><a:fontRef idx="minor">{font}</a:fontRef></wps:style>"#
+            ),
+        )
+    };
+    let black = styled(r#"<a:srgbClr val="000000"/>"#);
+    let white_on_dark = styled(r#"<a:srgbClr val="FFFFFF"/>"#).replace(
+        "<a:noFill/>",
+        r#"<a:solidFill><a:srgbClr val="1F3864"/></a:solidFill>"#,
+    );
+    for header in [&drawn, &black, &white_on_dark] {
+        assert_eq!(skipped(header), [], "{header}");
+    }
+    let spr = "<wps:spPr>";
+    for (what, from, to) in [
+        ("rotated", spr, r#"<wps:spPr><a:xfrm rot="5400000"/>"#),
+        ("flipped", spr, r#"<wps:spPr><a:xfrm flipV="1"/>"#),
+        ("vertical", "<wps:bodyPr>", r#"<wps:bodyPr vert="vert">"#),
+        ("shrunk to fit", "<a:noAutofit/>", "<a:normAutofit/>"),
+        ("linked", "<wps:txbx>", r#"<wps:txbx id="1">"#),
+        (
+            "holding a table",
+            "<w:txbxContent>",
+            "<w:txbxContent><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>",
+        ),
+        (
+            "a theme's fill",
+            "<a:noFill/></wps:spPr>",
+            r#"</wps:spPr><wps:style><a:lnRef idx="0"/><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"/><a:fontRef idx="minor"/></wps:style>"#,
+        ),
+    ] {
+        assert_eq!(
+            skipped(&drawn.replace(from, to)),
+            [("text box", 1)],
+            "{what}"
+        );
+    }
+    let white_on_none = styled(r#"<a:srgbClr val="FFFFFF"/>"#);
+    assert_eq!(
+        skipped(&white_on_none),
+        [("text box", 1)],
+        "unprobed style colour"
+    );
+}

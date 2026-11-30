@@ -66,7 +66,8 @@ impl std::fmt::Display for Colour {
 }
 
 impl Rgb {
-    const WHITE: Rgb = Rgb::packed(0xFFFFFF);
+    pub(super) const WHITE: Rgb = Rgb::packed(0xFFFFFF);
+    pub(super) const BLACK: Rgb = Rgb::packed(0);
 
     const fn packed(value: u32) -> Rgb {
         Rgb {
@@ -74,6 +75,15 @@ impl Rgb {
             g: (value >> 8) as u8,
             b: value as u8,
         }
+    }
+
+    /// Whether Word for Mac draws automatic text white on this fill: its
+    /// BT.601 luma is below 75/255 (4A4A4A and C00000 white, 4C4C4C and
+    /// FF0000 black).
+    pub(crate) fn dark(self) -> bool {
+        let luma =
+            0.299 * f64::from(self.r) + 0.587 * f64::from(self.g) + 0.114 * f64::from(self.b);
+        luma < 75.0
     }
 
     pub(super) fn hex(value: &str) -> Option<Rgb> {

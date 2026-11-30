@@ -31,20 +31,14 @@ pub(super) fn decorated(look: &Appearance) -> bool {
 }
 
 /// The colour `colour` draws in, for text shaded `look`'s shading, else
-/// the paragraph's. Word for Mac draws `auto` white on shading whose
-/// BT.601 luma is below 75/255 (4A4A4A and C00000 white, 4C4C4C and
-/// FF0000 black), else black; a highlight never changes it.
-pub(super) fn ink(colour: Colour, look: &Appearance, paragraph: Option<Rgb>) -> [u8; 3] {
+/// the paragraph's or its text box's fill `under`: `auto` is white on a
+/// [dark](Rgb::dark) one, else black; a highlight never changes it.
+pub(super) fn ink(colour: Colour, look: &Appearance, under: Option<Rgb>) -> [u8; 3] {
     match colour {
         Colour::Rgb(rgb) => [rgb.r, rgb.g, rgb.b],
-        Colour::Auto if look.shade.or(paragraph).is_some_and(dark) => [255, 255, 255],
+        Colour::Auto if look.shade.or(under).is_some_and(Rgb::dark) => [255, 255, 255],
         _ => [0, 0, 0],
     }
-}
-
-fn dark(rgb: Rgb) -> bool {
-    let luma = 0.299 * f64::from(rgb.r) + 0.587 * f64::from(rgb.g) + 0.114 * f64::from(rgb.b);
-    luma < 75.0
 }
 
 /// Highlight and shading rectangles from the line's `top`, `height` tall;
@@ -128,17 +122,18 @@ const WAVE_DOUBLE_GAP: f64 = 0.48;
 const WAVE_DOUBLE_CLIP: f64 = 1.0;
 
 /// The underlines and strikethrough of a line whose baseline is at page y
-/// `baseline`, over a paragraph shaded `paragraph`, on a page `page` wide.
+/// `baseline`, over a paragraph's shading or text box's fill `under`, on a
+/// page `page` wide.
 pub(super) fn decorations(
     out: &mut Vec<u8>,
     spans: &[Span],
     page: f64,
     baseline: f64,
-    paragraph: Option<Rgb>,
+    under: Option<Rgb>,
     cap: Cap,
 ) -> Result<()> {
-    let mut marks = underlines(spans, baseline, paragraph);
-    marks.extend(strikes(spans, baseline, paragraph));
+    let mut marks = underlines(spans, baseline, under);
+    marks.extend(strikes(spans, baseline, under));
     if marks.is_empty() {
         return Ok(());
     }
@@ -152,7 +147,7 @@ pub(super) fn decorations(
 
 /// One underline under each stretch of underlined text, as Word draws
 /// it, sized by its largest text.
-fn underlines(spans: &[Span], baseline: f64, paragraph: Option<Rgb>) -> Vec<Mark> {
+fn underlines(spans: &[Span], baseline: f64, under: Option<Rgb>) -> Vec<Mark> {
     let mut marks = Vec::new();
     let underlined = |span: &Span| span.look.underline.is_some() && !span.trailing;
     let mut rest = spans;
@@ -171,7 +166,7 @@ fn underlines(spans: &[Span], baseline: f64, paragraph: Option<Rgb>) -> Vec<Mark
             if underline.style == UnderlineStyle::Words && span.blank {
                 return None;
             }
-            let text = ink(span.look.colour, span.look, paragraph);
+            let text = ink(span.look.colour, span.look, under);
             Some((underline.style, ink_or(underline.colour, text)))
         });
         for ((style, rgb), _, from, to) in parts {
@@ -292,11 +287,11 @@ fn underline(marks: &mut Vec<Mark>, style: UnderlineStyle, plain: Mark, top: f64
 
 /// Strikethrough at each run's own line, raised with the run; a double
 /// one is two lines a thickness apart on either side of it.
-fn strikes(spans: &[Span], baseline: f64, paragraph: Option<Rgb>) -> Vec<Mark> {
+fn strikes(spans: &[Span], baseline: f64, under: Option<Rgb>) -> Vec<Mark> {
     let parts = merged(spans, |span| {
         let look = span.look;
         (look.strike != Strike::None && !span.trailing).then(|| {
-            let rgb = ink(look.colour, look, paragraph);
+            let rgb = ink(look.colour, look, under);
             (
                 look.strike,
                 Arc::as_ptr(&span.face),
@@ -665,7 +660,7 @@ mod tests {
             (0x1F3864, true),
             (0x7030A0, false),
         ] {
-            assert_eq!(dark(rgb(fill)), white, "{fill:06X}");
+            assert_eq!(rgb(fill).dark(), white, "{fill:06X}");
         }
     }
 }

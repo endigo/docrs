@@ -66,9 +66,11 @@ impl Formatting {
     }
 }
 
-/// An anchored text box with no wrapping: an unrotated rectangle with a
-/// plain fill and outline and no effects, one column of horizontal text,
-/// not linked to another box, holding no table nor floating object.
+/// An anchored text box with no wrapping: an unrotated, unflipped
+/// rectangle with a plain fill and outline and no effects, one column of
+/// horizontal text, not linked to another box, holding no table nor
+/// floating object, and no style text colour but the one automatic text
+/// takes on its fill.
 pub(super) fn drawn_text_box(
     tree: &XmlTree,
     wsp: NodeId,
@@ -100,6 +102,9 @@ pub(super) fn drawn_text_box(
         Paint::Unset | Paint::None => None,
         Paint::Solid(rgb) => Some(rgb),
     };
+    if style.is_some_and(|s| !auto_text(tree, s, fill, palette)) {
+        return None;
+    }
     let outline = match tree.first_child_named(shape, A, "ln") {
         Some(ln) => outline(tree, ln, palette)?,
         None if styled_part("lnRef") => return None,
@@ -133,17 +138,38 @@ fn plain_shape(tree: &XmlTree, shape: NodeId) -> bool {
     let rectangle = tree
         .first_child_named(shape, A, "prstGeom")
         .is_some_and(|g| tree.attr(g, None, "prst") == Some("rect"));
-    let unrotated = tree
-        .first_child_named(shape, A, "xfrm")
+    let xfrm = tree.first_child_named(shape, A, "xfrm");
+    let unrotated = xfrm
         .and_then(|x| tree.attr(x, None, "rot"))
         .is_none_or(|rot| number(rot) == Some(0.0));
+    let unflipped = xfrm
+        .and_then(|x| tree.attr(x, None, "flipV"))
+        .is_none_or(|flip| matches!(flip, "0" | "false"));
     let effects = ["effectLst", "effectDag", "scene3d", "sp3d"]
         .iter()
         .any(|name| {
             tree.first_child_named(shape, A, name)
                 .is_some_and(|e| tree.child_elements(e).next().is_some())
         });
-    rectangle && unrotated && !effects
+    rectangle && unrotated && unflipped && !effects
+}
+
+/// Whether the style's `fontRef` colour, if any, is the one Word for Mac
+/// gives automatic text on `fill`: white on a dark fill, else black
+/// (`tb3-overfull-colour`). Which wins where they differ is unprobed.
+fn auto_text(tree: &XmlTree, style: NodeId, fill: Option<Rgb>, palette: &Palette) -> bool {
+    let Some(font) = tree.first_child_named(style, A, "fontRef") else {
+        return true;
+    };
+    if tree.child_elements(font).next().is_none() {
+        return true;
+    }
+    let auto = if fill.is_some_and(Rgb::dark) {
+        Rgb::WHITE
+    } else {
+        Rgb::BLACK
+    };
+    solid(tree, font, palette) == Some(auto)
 }
 
 /// A `wps:style` reference that gives the shape a theme fill, line or effect.

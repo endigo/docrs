@@ -88,6 +88,8 @@ struct OpenTextBox {
     /// Its paragraphs' shading, under its text.
     fills: Vec<u8>,
     state: TextState,
+    /// Its fill, under paragraphs without shading.
+    fill: Option<Rgb>,
     behind: bool,
     order: u32,
 }
@@ -632,11 +634,17 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         spans
     }
 
-    fn draw(&mut self, run: &Run, baseline: f64, paragraph: Option<Rgb>) -> Result<()> {
+    /// The paragraph's shading, else the fill of the text box it is in.
+    fn under(&self, para: &Para) -> Option<Rgb> {
+        para.shade
+            .or_else(|| self.text_box.as_ref().and_then(|open| open.fill))
+    }
+
+    fn draw(&mut self, run: &Run, baseline: f64, under: Option<Rgb>) -> Result<()> {
         let height = self.page_height()?;
         let look = run.look;
         let state = TextState {
-            fill: decorate::ink(look.colour, look, paragraph),
+            fill: decorate::ink(look.colour, look, under),
             scale: look.scale,
             stroke: run.synthetic.0.then_some(run.size * SYNTHETIC_STROKE),
         };
@@ -788,13 +796,14 @@ impl Sink for Painter<'_, '_, '_, '_> {
         }
         let (below_top, tall) = filled(para, line);
         decorate::backgrounds(&mut self.content, &spans, height, at.y + below_top, tall)?;
+        let under = self.under(para);
         for run in &runs {
-            self.draw(run, baseline, para.shade)?;
+            self.draw(run, baseline, under)?;
         }
         let cap = self.content_cap();
         let from_bottom = height - baseline;
         let out = &mut self.content;
-        decorate::decorations(out, &spans, width, from_bottom, para.shade, cap)?;
+        decorate::decorations(out, &spans, width, from_bottom, under, cap)?;
         self.bars(at, para, line)?;
         let painted = Painted {
             page: self.pages.len(),
@@ -842,6 +851,7 @@ impl Sink for Painter<'_, '_, '_, '_> {
             frame,
             fills: Vec::new(),
             state: std::mem::replace(&mut self.state, PAGE_START),
+            fill: framed.frame.fill,
             behind: framed.behind,
             order: framed.order,
         });
