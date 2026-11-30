@@ -17,8 +17,8 @@ use crate::layout::fields::{
     lock_holds, locked, saved_in_body,
 };
 use crate::layout::fonts::{
-    Face, FaceSource, FontKind, Resolved, blank_in_symbol_font, fallback_symbol,
-    unicode_symbol_font,
+    Face, FaceSource, FontKind, Resolved, SYNTHETIC_BOLD_SYMBOL_ADVANCE, blank_in_symbol_font,
+    fallback_symbol, unicode_symbol_font,
 };
 use crate::layout::variation::Style;
 use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH, TWIPS_PER_PT};
@@ -572,9 +572,9 @@ impl Builder<'_> {
     }
 
     /// The piece of `ch` in `pen`'s look, else, when its face lacks the
-    /// glyph, in the first face of the chain that has one, or of Word's
-    /// cascade for a fallback symbol: that face measures it and its ascent
-    /// and descent join the line. So does a declared fallback for MS
+    /// glyph, in the first face that has one: another face of its family,
+    /// then Word's cascade for a fallback symbol, then a declared fallback.
+    /// That face measures it and its ascent and descent join the line. So does a declared fallback for MS
     /// Gothic's text without its program; its symbols and spaces keep the
     /// bundled measures.
     fn char_piece(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> Piece {
@@ -609,7 +609,6 @@ impl Builder<'_> {
         }
         let requested = asked.clone();
         let kind = self.kind(&requested);
-        let mut cascaded = false;
         let (face, source) = if unsupplied_text {
             // MS Gothic is a sans face; the painter asks the same.
             let face = self
@@ -617,17 +616,23 @@ impl Builder<'_> {
                 .declared_drawing(m.style, FontKind::Sans, drawn)?;
             (face, FaceSource::Fallback)
         } else {
-            let chained = face
-                .file()
-                .and_then(|_| self.fonts.glyph_fallback(&requested, m.style, kind, drawn));
-            match chained {
-                Some(face) => (face, FaceSource::Glyph),
-                None => {
-                    cascaded = true;
-                    self.fonts.symbol_fallback(face, m.style, kind, drawn)?
-                }
-            }
+            // Word's cascade comes before a declared fallback.
+            let own = face.file().is_some();
+            let glyph = |found: Option<Arc<Face>>| found.map(|found| (found, FaceSource::Glyph));
+            own.then(|| glyph(self.fonts.family_drawing(&requested, m.style, drawn)))
+                .flatten()
+                .or_else(|| self.fonts.symbol_fallback(face, m.style, kind, drawn))
+                .or_else(|| {
+                    own.then(|| {
+                        glyph(
+                            self.fonts
+                                .fallback_drawing(&requested, m.style, kind, drawn),
+                        )
+                    })
+                    .flatten()
+                })?
         };
+        let cascaded = source == FaceSource::Symbols;
         let key = (pen.look, Arc::as_ptr(&face) as usize);
         if let Some(known) = self.glyph_pens.get(&key) {
             return Some(known.clone());
@@ -1209,8 +1214,6 @@ fn vml_size(style: &str) -> (f64, f64) {
 /// The advance Word for Mac adds to each glyph of a bold run set in a face
 /// that is not bold, in ems (measured, 11 pt Liberation Serif).
 const SYNTHETIC_BOLD_ADVANCE: f64 = 0.018;
-/// The same for a fallback symbol (measured, 12 pt, Word's cascade faces).
-const SYNTHETIC_BOLD_SYMBOL_ADVANCE: f64 = 0.02;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Measurer {

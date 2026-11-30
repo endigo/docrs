@@ -33,6 +33,9 @@ pub struct Face {
     east_asian: EastAsian,
     /// Its `fsType` allows embedding its outlines.
     embeddable: bool,
+    /// Its glyphs are colour bitmaps (`sbix`, `CBDT`), which a PDF font
+    /// program does not draw.
+    bitmaps: bool,
     units_per_em: f64,
     ascender: f64,
     descender: f64,
@@ -366,7 +369,7 @@ impl Face {
 
     /// Draws `ch` from a program a PDF may embed.
     pub(crate) fn draws(&self, ch: char) -> bool {
-        self.embeddable() && self.glyph(ch).is_some()
+        self.embeddable() && !self.bitmaps && self.glyph(ch).is_some()
     }
 
     /// The style a variable face's advances were measured at, which the
@@ -663,6 +666,9 @@ impl Face {
                 .and_then(|&style| panose_serif(style)),
             east_asian: EastAsian::read(os2, &mapping, family, ttf.table(b"CFF ").is_some()),
             embeddable: licence(ttf).0,
+            bitmaps: [b"sbix", b"CBDT"]
+                .into_iter()
+                .any(|tag| ttf.table(tag).is_some()),
             units_per_em,
             ascender,
             descender,
@@ -1277,6 +1283,7 @@ fn read_table(packed: &[u8]) -> Option<Table> {
                 _ => None,
             },
             embeddable: false,
+            bitmaps: false,
             units_per_em,
             ascender,
             descender,
@@ -1526,7 +1533,8 @@ impl FontSetBuilder {
     /// For a PDF ([`LayoutTarget::Pdf`]), lays out and draws in `family`'s
     /// faces from this set a family of `kind` that neither the document
     /// nor this set provides (nor an alias), and draws in it a character
-    /// the run's face lacks; the PDF reports it (`pdf_font_substituted`).
+    /// the run's face lacks, a fallback symbol only when Word's cascade has
+    /// none; the PDF reports it (`pdf_font_substituted`).
     /// Word's layout ignores it, so a .docx's contents page numbers keep
     /// the metrics of the fonts Word has. Symbol fonts never fall back:
     /// their characters stand for others.
@@ -1673,6 +1681,10 @@ const FALLBACK_SYMBOLS: &str = "\u{2713}\u{2714}\u{2715}\u{2716}\u{2717}\u{2718}
 pub(crate) fn fallback_symbol(ch: char) -> bool {
     matches!(ch, '\u{2190}'..='\u{2718}') && FALLBACK_SYMBOLS.contains(ch)
 }
+
+/// The advance, in ems, Word for Mac adds to a fallback symbol of a bold
+/// run drawn from another face (measured, 12 pt, its cascade's faces).
+pub(crate) const SYNTHETIC_BOLD_SYMBOL_ADVANCE: f64 = 0.02;
 
 /// The bundled MS Gothic's advance of `ch`, in ems.
 #[cfg(feature = "pdf")]
@@ -2004,14 +2016,12 @@ impl FontBook {
         }
     }
 
-    /// The first face after `family`'s own that draws `ch` from a program
-    /// a PDF may embed: a supplied face of the family, its alias's, then
-    /// the declared fallbacks, `kind`'s first.
-    pub(crate) fn glyph_fallback(
+    /// Another face of `family`, supplied or its alias's, that draws `ch`
+    /// from a program a PDF may embed.
+    pub(crate) fn family_drawing(
         &mut self,
         family: &str,
         style: Style,
-        kind: FontKind,
         ch: char,
     ) -> Option<Arc<Face>> {
         let key = family.trim().to_lowercase();
@@ -2021,8 +2031,20 @@ impl FontBook {
         ]
         .into_iter()
         .flatten()
-        .chain(self.fallbacks(&key, kind))
         .collect();
+        self.first_drawing(&sets, style, ch)
+    }
+
+    /// The first declared fallback for `family`, `kind`'s first, that draws
+    /// `ch`.
+    pub(crate) fn fallback_drawing(
+        &mut self,
+        family: &str,
+        style: Style,
+        kind: FontKind,
+        ch: char,
+    ) -> Option<Arc<Face>> {
+        let sets = self.fallbacks(&family.trim().to_lowercase(), kind);
         self.first_drawing(&sets, style, ch)
     }
 

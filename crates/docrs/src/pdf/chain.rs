@@ -279,7 +279,7 @@ impl<'b> Chain<'b> {
             return Some(self.face(face.clone(), drawn, text, warning));
         }
         if run.source == FaceSource::Symbols
-            && let Some(shape) = Shape::fallback(drawn, face.advance(drawn))
+            && let Some(shape) = Shape::fallback(drawn, face.advance(drawn), run.bold)
         {
             return Some(self.shape(run, shape, ch.to_string(), None));
         }
@@ -432,7 +432,7 @@ impl<'b> Chain<'b> {
             italic: run.italic,
             selected_family: selected,
             source: "symbols",
-            synthesized: false,
+            synthesized: matches!(shape, Shape::Fallback { bold: true, .. }),
         };
         if !self.fonts.contains(&entry) {
             self.fonts.push(entry);
@@ -573,7 +573,7 @@ pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape
             return Some(Shape::Blank);
         }
         if !matches!(drawn, '\u{2610}'..='\u{2612}')
-            && let Some(shape) = Shape::fallback(drawn, run.face.advance(drawn))
+            && let Some(shape) = Shape::fallback(drawn, run.face.advance(drawn), run.bold)
         {
             return Some(shape);
         }

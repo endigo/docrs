@@ -370,8 +370,9 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             }
             Draw::Shape(shape) => {
                 let (font, code, advance) = self.fonts.use_shape(shape, &drawn.text);
-                // Word emboldens a fallback symbol of a bold run.
-                let bold = look.bold && matches!(shape, Shape::Fallback(..));
+                // A bold fallback symbol is filled emboldened; it takes the
+                // synthesized bold's height.
+                let bold = matches!(shape, Shape::Fallback { bold: true, .. });
                 return Ok((font, u16::from(code), advance, (bold, false)));
             }
             Draw::Named(code) => {
