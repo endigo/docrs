@@ -42,7 +42,7 @@ serde_bytes = "=0.11.19"
 subsetter = "0.2.6"
 # Layout measures variable fonts with it; subsetter embeds with the same
 # version, so exactly one skrifa may be in Cargo.lock (tests/layout.rs).
-skrifa = "0.42.1"
+skrifa = "0.50.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
