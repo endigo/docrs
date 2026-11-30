@@ -121,7 +121,7 @@ impl Separator<'_> {
     fn single_height(&self) -> f64 {
         let lines = self.layout.drawn.iter().filter_map(|d| match &d.item {
             Item::Line(_, line) => Some(line.fit),
-            Item::Row(..) => None,
+            Item::Row(..) | Item::Box(_) => None,
         });
         lines.sum()
     }
@@ -131,7 +131,7 @@ impl Separator<'_> {
     fn single_end(&self) -> f64 {
         let fit = self.layout.drawn.iter().rev().find_map(|d| match &d.item {
             Item::Line(_, line) => Some(line.fit),
-            Item::Row(..) => None,
+            Item::Row(..) | Item::Box(_) => None,
         });
         let top = self.layout.lines.last().map_or(0.0, |line| line.offset);
         top + fit.unwrap_or(0.0)
@@ -170,7 +170,7 @@ impl Separator<'_> {
             Item::Line(para, line) => {
                 !matches!(para.line, LineSpacing::Multiple(_)) || line.height > line.fit + EPSILON
             }
-            Item::Row(..) => false,
+            Item::Row(..) | Item::Box(_) => false,
         })
     }
 
@@ -181,7 +181,7 @@ impl Separator<'_> {
                 line.rules.iter().any(|rule| rule.full)
                     && [para.left, para.right, para.first] != [0.0; 3]
             }
-            Item::Row(..) => false,
+            Item::Row(..) | Item::Box(_) => false,
         })
     }
 }
@@ -909,18 +909,27 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let (start, end) = (note.start(part.from), note.end(part.to));
         let last = part.to >= note.len();
         for drawn in &note.layout.drawn {
+            let at = Point {
+                x: left + drawn.x,
+                y: y + drawn.offset + drawn.down - start,
+            };
+            if let Item::Box(boxed) = &drawn.item {
+                let from = if part.from == 0 { f64::NEG_INFINITY } else { y };
+                let to = if last { f64::INFINITY } else { y + end - start };
+                if let Some(boxed) = boxed.moved(at).within(from, to) {
+                    self.para_box(boxed)?;
+                }
+                continue;
+            }
             let inside = (part.from == 0 || drawn.offset >= start - EPSILON)
                 && (last || drawn.offset < end - EPSILON);
             if !inside {
                 continue;
             }
-            let at = Point {
-                x: left + drawn.x,
-                y: y + drawn.offset + drawn.down - start,
-            };
             match &drawn.item {
                 Item::Line(para, line) => self.line(at, para, line)?,
                 Item::Row(table, row, slice) => self.row(at, table, *row, slice)?,
+                Item::Box(_) => {}
             }
         }
         Ok(())

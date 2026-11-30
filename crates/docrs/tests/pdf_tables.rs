@@ -333,11 +333,45 @@ fn a_paragraphs_border_or_shading_in_a_cell_is_reported() {
     assert_eq!(
         found,
         [(
-            "pdf_not_yet_drawn",
+            "pdf_decoration_approximated",
             "paragraph border or shading in a table cell",
             1
         )]
     );
+}
+
+#[test]
+fn a_cell_paragraphs_shading_and_border_are_drawn_inside_the_cell_margins() {
+    let boxed = r#"<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="8" w:space="1" w:color="1F3A5F"/></w:pBdr><w:shd w:val="clear" w:fill="DCE6F0"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Inter" w:hAnsi="Inter"/></w:rPr><w:t>Option</w:t></w:r></w:p>"#;
+    let margins = r#"<w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>"#;
+    let body = table(
+        margins,
+        2,
+        &[row("", &[cell("", boxed), cell("", &para("fee"))])],
+    );
+    let document = document(&body);
+    let rows = row_records(&document);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (bytes, report) = render(&document, &options).unwrap();
+    let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(codes, ["pdf_decoration_approximated"]);
+    let page = &shapes(&bytes)[0];
+    let (cell, row) = (&rows[0].cells[0], &rows[0]);
+    let fills = coloured(page, 0xDCE6F0);
+    assert_eq!(fills.len(), 1, "{page:?}");
+    let fill = fills[0];
+    // Word for Mac: 1.44 pt outside the text, inside the cell's margins.
+    assert!(close(fill.left, cell.x + 5.4 - 1.44), "{fill:?}");
+    assert!(
+        close(fill.right, cell.x + cell.width - 5.4 + 1.44),
+        "{fill:?}"
+    );
+    assert!(close(fill.top, row.y), "{fill:?}");
+    assert!(fill.bottom < row.y + row.height, "{fill:?}");
+    let rules = coloured(page, 0x1F3A5F);
+    assert_eq!(rules.len(), 1, "{page:?}");
+    assert!(close(rules[0].top, fill.bottom), "{:?}", rules[0]);
 }
 
 #[test]

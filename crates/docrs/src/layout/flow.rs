@@ -30,8 +30,8 @@ use super::FEATURE_IGNORED;
 use super::fields::{LayoutWarning, Values};
 use super::furniture::{Furniture, PageAt, Pages};
 use super::model::{
-    Align, Block, Leader, LineSpacing, Metric, Model, NoteId, Para, Piece, Row, Section, TabKind,
-    TabStop, Table, VAlign,
+    Align, Block, Leader, LineSpacing, Metric, Model, NoteId, Para, Piece, Positional, Row,
+    Section, TabKind, TabStop, Table, VAlign,
 };
 use crate::authoring::SectionStart;
 use crate::xml::NodeId;
@@ -815,10 +815,13 @@ impl Breaker<'_> {
         line.mark_break(index + 1);
     }
 
-    fn tab(&mut self, index: usize, metric: u32) {
+    fn tab(&mut self, index: usize, metric: u32, positional: Option<Positional>) {
         let x = self.line.x;
-        let stop = tab_stop(self.para, x, self.first_line, self.default_tab);
-        let custom = self.para.tabs.contains(&stop);
+        let stop = match positional {
+            Some(positional) => positional.stop(self.para, self.width),
+            None => tab_stop(self.para, x, self.first_line, self.default_tab),
+        };
+        let custom = positional.is_none() && self.para.tabs.contains(&stop);
         if custom && stop.pos > self.line.limit + EPSILON {
             self.pass_limit(stop);
         }
@@ -846,7 +849,7 @@ impl Breaker<'_> {
         let wraps = self.after_leading_spaces(index) || custom && index > self.line.first_piece;
         if past && wraps {
             self.close(Ending::Wrap, index, self.line.end());
-            return self.tab(index, metric);
+            return self.tab(index, metric, positional);
         }
         self.line.text.add(self.metrics, metric, self.extra);
         self.line.ink = true;
@@ -928,8 +931,10 @@ pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f6
                 b.object(index, width, height);
                 index + 1
             }
-            Piece::Tab { metric, .. } => {
-                b.tab(index, metric);
+            Piece::Tab {
+                metric, positional, ..
+            } => {
+                b.tab(index, metric, positional);
                 index + 1
             }
             Piece::LineBreak { metric, .. } => {
@@ -1071,6 +1076,8 @@ impl ParaOffset {
 pub(super) enum Item<'m> {
     Line(&'m Para, Line),
     Row(&'m Table, usize, RowSlice),
+    /// A paragraph's borders and shading, from the item's place.
+    Box(Box<ParaBox>),
 }
 
 /// An item, its top from the top of the content holding it and its x from
@@ -1142,6 +1149,7 @@ fn cell_layout<'m>(
     };
     let mut y = 0.0;
     let mut previous: Option<&Para> = None;
+    let mut open: Option<(ParaBox, bool)> = None;
     for (index, block) in blocks.iter().enumerate() {
         match block {
             Block::Para(para) if cell && closes_nested_table(blocks, index) => {
@@ -1159,11 +1167,16 @@ fn cell_layout<'m>(
                 // A part continuing a row keeps it above the paragraph
                 // (Word for Mac 16.115, `row-move/q6` and `q7`).
                 let kept = previous.map_or(0.0, |previous| space_after_break(Some(previous), para));
-                y += match column {
+                let space = match column {
                     Column::Cell { left, .. } if index == 0 => cell_top(left, para),
                     _ => gap(previous, para),
                 };
-                let (lead, tail) = Joins::of(blocks, index).extents(para);
+                let after = previous.map_or(0.0, |previous| spacing(previous, para).0.min(space));
+                push_box(&mut out.drawn, open.take(), (after, space), Some(para));
+                y += space;
+                let joins = Joins::of(blocks, index);
+                let (lead, tail) = joins.extents(para);
+                let box_top = y;
                 y += lead;
                 out.paras.push(ParaOffset {
                     node: para.node,
@@ -1200,6 +1213,14 @@ fn cell_layout<'m>(
                     y += height;
                 }
                 y += tail;
+                open = ParaBox::new(para, (0.0, width), (box_top, y), joins, (true, true)).map(
+                    |mut boxed| {
+                        if previous.is_some() {
+                            boxed.reach_up(space - after, joins.previous);
+                        }
+                        (boxed, joins.next)
+                    },
+                );
                 previous = Some(para);
             }
             Block::Table(table) => {
@@ -1207,7 +1228,9 @@ fn cell_layout<'m>(
                     if let Some(line) = out.lines.last_mut() {
                         line.after = previous.after_spacing();
                     }
-                    y += previous.after_spacing();
+                    let after = previous.after_spacing();
+                    push_box(&mut out.drawn, open.take(), (after, after), None);
+                    y += after;
                 }
                 let left = table.left(width);
                 let mut merges = match column {
@@ -1283,16 +1306,38 @@ fn cell_layout<'m>(
             }
         }
     }
-    if let Some(last) = previous
-        && !drops_after(column, last)
-    {
-        y += last.after_spacing();
-    }
+    let after = match previous {
+        Some(last) if !drops_after(column, last) => last.after_spacing(),
+        _ => 0.0,
+    };
+    push_box(&mut out.drawn, open, (after, after), None);
+    y += after;
     out.content = y;
     // A nested row's cells put their lines side by side.
     out.lines.sort_by(|a, b| a.offset.total_cmp(&b.offset));
     out.drawn.sort_by(|a, b| a.offset.total_cmp(&b.offset));
     out
+}
+
+/// End `open`'s box `gap` above `next`, of which `after` is its paragraph's
+/// space after, as an item at its top.
+fn push_box(
+    drawn: &mut Vec<Drawn<'_>>,
+    open: Option<(ParaBox, bool)>,
+    (after, gap): (f64, f64),
+    next: Option<&Para>,
+) {
+    let Some((mut boxed, joined)) = open else {
+        return;
+    };
+    boxed.reach_down(after, gap, next.filter(|_| joined));
+    let top = boxed.top;
+    drawn.push(Drawn {
+        offset: top,
+        down: 0.0,
+        x: 0.0,
+        item: Item::Box(Box::new(boxed.moved(Point { x: 0.0, y: -top }))),
+    });
 }
 
 /// Word gives the empty paragraph that has to follow a cell's last nested
@@ -1914,7 +1959,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     y: placed.y + shift,
                     ..placed
                 })?,
-                HeldItem::Box(boxed) => self.sink.para_box(&boxed.moved_down(shift))?,
+                HeldItem::Box(boxed) => self
+                    .sink
+                    .para_box(&boxed.moved(Point { x: 0.0, y: shift }))?,
             }
         }
         Ok(())
@@ -1931,7 +1978,14 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             // Above the footnote area, which the body's bottom now ends at.
             boxed.end_by(self.bottom);
         }
-        let boxed = boxed.moved_down(self.shift);
+        self.para_box(boxed)
+    }
+
+    fn para_box(&mut self, boxed: ParaBox) -> Result<()> {
+        let boxed = boxed.moved(Point {
+            x: 0.0,
+            y: self.shift,
+        });
         if self.hold(|| HeldItem::Box(boxed)) {
             return Ok(());
         }
@@ -2050,6 +2104,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     Item::Line(para, line) if at.y < paper => self.line(at, para, line)?,
                     Item::Row(table, row, slice) if at.y < paper => {
                         self.row(at, table, *row, &slice.clone().cut_at(paper - at.y))?
+                    }
+                    Item::Box(boxed) => {
+                        if let Some(boxed) = boxed.moved(at).within(f64::NEG_INFINITY, paper) {
+                            self.para_box(boxed)?
+                        }
                     }
                     _ => {}
                 }
@@ -2725,7 +2784,14 @@ mod tests {
     #[test]
     fn a_tab_moves_the_next_piece_to_its_stop() {
         let mut p = para(2, 20.0);
-        p.pieces.insert(4, Piece::Tab { metric: 0, look: 0 });
+        p.pieces.insert(
+            4,
+            Piece::Tab {
+                metric: 0,
+                look: 0,
+                positional: None,
+            },
+        );
         let line = &lines(&p, &METRICS, 200.0, 36.0)[0];
         let (origins, _) = line.origins(&p);
         assert_eq!((origins[4], origins[5]), (20.0, 36.0));
@@ -2810,7 +2876,11 @@ mod tests {
     fn text(text: &str, width: f64) -> Vec<Piece> {
         text.chars()
             .map(|ch| match ch {
-                '\t' => Piece::Tab { metric: 0, look: 0 },
+                '\t' => Piece::Tab {
+                    metric: 0,
+                    look: 0,
+                    positional: None,
+                },
                 _ => Piece::Char {
                     ch,
                     width,
@@ -2936,6 +3006,35 @@ mod tests {
         p.pieces[0] = picture(101.0);
         p.mode_15 = true;
         assert_eq!(ranges(&p), [0..2, 2..7]);
+    }
+
+    #[test]
+    fn a_positional_tab_aligns_what_follows_between_the_margins_or_the_indents() {
+        let positional = |kind, indent| Piece::Tab {
+            metric: 0,
+            look: 0,
+            positional: Some(Positional {
+                kind,
+                indent,
+                leader: Leader::Dot,
+            }),
+        };
+        let mut p = para(0, 0.0);
+        p.left = 10.0;
+        p.right = 20.0;
+        p.pieces = text("ab", 5.0);
+        p.pieces.push(positional(TabKind::Center, false));
+        p.pieces.extend(text("cd", 5.0));
+        p.pieces.push(positional(TabKind::Right, false));
+        p.pieces.extend(text("ef", 5.0));
+        let laid = lines(&p, &METRICS, 200.0, 36.0);
+        let (origins, _) = laid[0].origins(&p);
+        // A right stop past the right indent ends the text there.
+        assert_eq!([origins[3], origins[6]], [95.0, 170.0]);
+        assert_eq!(laid[0].tabs[0].leader, Leader::Dot);
+        p.pieces[2] = positional(TabKind::Center, true);
+        let (origins, _) = lines(&p, &METRICS, 200.0, 36.0)[0].origins(&p);
+        assert_eq!(origins[3], 90.0);
     }
 
     #[test]

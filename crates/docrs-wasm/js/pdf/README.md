@@ -193,12 +193,11 @@ no-break hyphens.
 A PDF never silently leaves something out:
 
 * **Always refused**, `pdf_not_yet_drawn` (`error.details.warnings` counts
-  them): positional tabs, run and bar borders, diagonal cell borders,
-  paragraph borders or shading inside a table cell, links on pictures and
+  them): run and bar borders, diagonal cell borders, links on pictures and
   shapes, VML pictures and horizontal rules, the `w:pgNum` page number, and
   fields other than `PAGE`, `NUMPAGES`, `SECTIONPAGES`, `PAGEREF`, `TOC`,
   `HYPERLINK`, `DATE`, `TIME`, `PRINTDATE`, `TITLE`, `AUTHOR`, `SUBJECT`,
-  `KEYWORDS` and `DOCPROPERTY`.
+  `KEYWORDS`, `DOCPROPERTY`, `MERGEFIELD` and `INCLUDEPICTURE`.
 * **Always refused**, `pdf_footnote_layout_unsupported`: footnotes beneath
   the text, footnote columns, endnotes at the ends of several sections, a
   note table that would continue on the next page, a continuation notice with
@@ -207,7 +206,9 @@ A PDF never silently leaves something out:
   shapes, text boxes and watermarks are left out; columns become one; text
   does not wrap around floating pictures; TIFF, EMF, WMF and other unread
   pictures become a grey box; tracked changes show as accepted, without
-  comments; date fields keep their saved value; right-to-left,
+  comments; date, merge and linked picture fields keep their saved result;
+  positional tabs and paragraph borders or shading in a table cell are drawn
+  where Word was measured on one case each; right-to-left,
   complex-script, CJK and combining-mark text may be drawn wrongly; some
   layout features (page borders, frames, drop caps, floating tables, …) are
   ignored. Every code is listed in

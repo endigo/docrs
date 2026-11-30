@@ -5,6 +5,7 @@
 //! the top border above the first, `between` above each of the others, the
 //! bottom border below the last.
 
+use super::{EPSILON, Point};
 use crate::layout::model::{Block, Border, Para, Rgb};
 
 /// Word for Mac draws a paragraph's box this far outside its indents
@@ -187,18 +188,40 @@ impl ParaBox {
         }
     }
 
-    /// The box `shift` lower down the page.
-    pub(super) fn moved_down(self, shift: f64) -> ParaBox {
+    /// The box moved right and down `by`.
+    pub(in crate::layout) fn moved(self, by: Point) -> ParaBox {
         ParaBox {
-            top: self.top + shift,
-            bottom: self.bottom + shift,
-            sides: (self.sides.0 + shift, self.sides.1 + shift),
+            left: self.left + by.x,
+            right: self.right + by.x,
+            top: self.top + by.y,
+            bottom: self.bottom + by.y,
+            sides: (self.sides.0 + by.y, self.sides.1 + by.y),
             fill: self.fill.map(|fill| Fill {
-                bottom: fill.bottom + shift,
+                left: fill.left + by.x,
+                right: fill.right + by.x,
+                bottom: fill.bottom + by.y,
                 ..fill
             }),
             ..self
         }
+    }
+
+    /// The part of the box from `from` down to `to`, without the lines at
+    /// the edges it is cut at; `None` when it lies outside.
+    pub(in crate::layout) fn within(mut self, from: f64, to: f64) -> Option<ParaBox> {
+        if self.sides.1.max(self.bottom) <= from + EPSILON || self.top >= to - EPSILON {
+            return None;
+        }
+        if self.top < from {
+            self.top = from;
+            self.top_line = None;
+        }
+        self.sides.0 = self.sides.0.max(from);
+        if self.bottom > to {
+            self.bottom_line = None;
+        }
+        self.end_by(to);
+        Some(self)
     }
 
     /// End the box, its side lines and its fill by `limit`.
@@ -214,7 +237,7 @@ impl ParaBox {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{METRICS, model, para};
-    use super::super::{Column, Line, PageStart, Point, Sink, Values, cell_layout, paginate};
+    use super::super::{Column, Item, Line, PageStart, Point, Sink, Values, cell_layout, paginate};
     use super::*;
     use crate::Result;
     use crate::layout::model::{BorderStyle, Colour, ParaBorders};
@@ -562,5 +585,18 @@ mod tests {
         let blocks = [with(ruled, para(1, 20.0)), with(ruled, para(1, 20.0))].map(Block::Para);
         let layout = cell_layout(&blocks, &METRICS, 100.0, 36.0, Column::Story);
         assert_eq!(layout.content, 21.75);
+        let boxes: Vec<_> = layout
+            .drawn
+            .iter()
+            .filter_map(|drawn| match &drawn.item {
+                Item::Box(boxed) => Some((drawn.offset, boxed.bottom, boxed.bottom_line)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            boxes,
+            [(0.0, 10.0, None), (10.0, 11.75, Some(line(0.75, 1.0)))],
+            "one group, ruled below its last paragraph"
+        );
     }
 }

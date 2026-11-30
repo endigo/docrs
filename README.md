@@ -248,12 +248,11 @@ is a warning with a stable code ([all codes](docs/pdf-warnings.md)) in the
 report.
 
 * **Always refused** (`pdf_not_yet_drawn`, the subjects listed in the
-  error): positional tabs, run borders (`w:bdr`) and bar borders, diagonal
-  cell borders, paragraph borders or shading inside a table cell, links on
-  pictures and shapes, VML pictures and horizontal rules, the `w:pgNum` page
-  number, and fields other than the page and property fields above, `TOC`,
-  `HYPERLINK`, `DATE`, `TIME` and `PRINTDATE` (`REF`, `SEQ`, `MERGEFIELD`
-  and the rest).
+  error): run borders (`w:bdr`) and bar borders, diagonal cell borders,
+  links on pictures and shapes, VML pictures and horizontal rules, the
+  `w:pgNum` page number, and fields other than the page and property fields
+  above, `TOC`, `HYPERLINK`, `DATE`, `TIME`, `PRINTDATE`, `MERGEFIELD` and
+  `INCLUDEPICTURE` (`REF`, `SEQ` and the rest).
 * **Always refused** (`pdf_footnote_layout_unsupported`): footnotes beneath
   the text, footnote columns, endnotes at the end of each of several
   sections, a note table that would continue on the next page, a
@@ -263,14 +262,16 @@ report.
   are laid out as one; text does not wrap around floating pictures, except
   that a header's or footer's top-and-bottom picture keeps the body clear;
   TIFF, EMF, WMF and other unread pictures become a grey box; tracked changes show
-  as accepted and comments are not shown; date fields keep their saved
-  value; equations are linearized; right-to-left, complex-script, CJK and
+  as accepted and comments are not shown; date, merge and linked picture
+  fields keep their saved result; equations are linearized; right-to-left, complex-script, CJK and
   combining-mark text may be drawn wrongly; page borders, line numbers,
   frames, drop caps, floating tables and other layout features are ignored; a
   centred or bottom-aligned merged cell a page break cuts in a way Word was
   not measured with is aligned to the top; a double or triple table border
   meeting an unlike one, and a header row's merged cell running into the rows
-  below a repeated header, are not drawn as Word draws them.
+  below a repeated header, are not drawn as Word draws them; positional tabs
+  and paragraph borders or shading in a table cell are drawn where Word was
+  measured on one case each.
 * **Strict** (`--strict`, `PdfOptions::strict`, `strict: true`): any warning
   refuses with `pdf_not_faithful`, so a document with equations or
   right-to-left or complex-script text is refused. Without it the PDF is

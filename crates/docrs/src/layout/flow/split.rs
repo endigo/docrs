@@ -128,7 +128,7 @@ impl<'a, 'm> Rest<'a, 'm> {
                 let row = &table.rows[*row];
                 row.border_cut + row.cells.first().map_or(0.0, |cell| cell.margins[0])
             }
-            Item::Line(..) => 0.0,
+            Item::Line(..) | Item::Box(_) => 0.0,
         }
     }
 
@@ -557,6 +557,22 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     /// at `origin`: nested rows begun above first, as parts.
     fn draw_rest(&mut self, rest: &mut Rest<'_, 'm>, origin: Point, end: f64) -> Result<()> {
         let drawn = &rest.part.layout.drawn;
+        let from = if rest.start > 0.0 {
+            origin.y + rest.start
+        } else {
+            f64::NEG_INFINITY
+        };
+        for item in drawn {
+            if let Item::Box(boxed) = &item.item {
+                let at = Point {
+                    x: origin.x + item.x,
+                    y: origin.y + item.offset + item.down,
+                };
+                if let Some(boxed) = boxed.moved(at).within(from, origin.y + end) {
+                    self.para_box(boxed)?;
+                }
+            }
+        }
         let mut above = rest.open_borders();
         let open = std::mem::take(&mut rest.open);
         for index in open {
@@ -571,6 +587,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             match &item.item {
                 Item::Line(para, line) => self.line(at, para, line)?,
                 Item::Row(..) => self.draw_part(rest, rest.item, origin, end, 0.0)?,
+                Item::Box(_) => {}
             }
             rest.item += 1;
         }
