@@ -25,5 +25,17 @@ export const referenceDocument = guarded("referenceDocument");
 export const start = guarded("start");
 export const version = guarded("version");
 
+export default {
+  fromHtml,
+  fromJson,
+  fromMarkdown,
+  fromTiptap,
+  inspectReference,
+  markdownStyles,
+  referenceDocument,
+  start,
+  version,
+};
+
 // For tests; a symbol, not an export, so the namespace holds the documented names only.
 Object.defineProperty(version, Symbol.for("docrs.wasm"), { get: wasm });

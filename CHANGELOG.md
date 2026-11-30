@@ -12,9 +12,11 @@ module, stay on 1.1.x.
 * `import { fromHtml } from "docrs-wasm"` works as before, and so does
   `const { fromHtml } = require("docrs-wasm")` from CommonJS on those
   versions (Node 22.12 alone prints an `ExperimentalWarning` for it).
-  There is no default export: `import docrs from "docrs-wasm"` becomes
-  `import * as docrs from "docrs-wasm"`. Files inside the package can no
-  longer be imported by path.
+  The default export of 1.1 stays: `import docrs from "docrs-wasm"` and
+  `(await import("docrs-wasm")).default` hold the same functions, and the
+  object `require()` returns now also has `default` and `__esModule: true`,
+  as Node gives every ES module with a default export. Files inside the
+  package can no longer be imported by path.
 * The WebAssembly module is still read and compiled synchronously while the
   package loads (no top-level await), from files found through
   `import.meta.url`. Next.js output file tracing and `@vercel/nft` copy
@@ -22,9 +24,11 @@ module, stay on 1.1.x.
   bundles the package instead of listing it in `serverExternalPackages`
   now works too.
 * Panic recovery, instance recycling and font set rehydration are
-  unchanged, as are the exports, options and typings. The package tests
-  load each package with `import` and with `require()`, in JavaScript and
-  TypeScript consumers, on Node 20.19, 22.12 and 24 in CI.
+  unchanged, as are the documented exports, options and typings; the
+  undocumented `__wasm` is gone. The package tests load each package with
+  `import`, `require()` and the default import, in JavaScript and in
+  TypeScript consumers under NodeNext, Bundler and CommonJS resolution, on
+  Node 20.19, 22.12, 24 and 26 in CI.
 
 ### Library
 

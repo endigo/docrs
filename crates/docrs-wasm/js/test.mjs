@@ -11,8 +11,8 @@ import timers from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 import {
-  EDITOR_HTML, LOGO, OVER_BUDGET, PNG, collect, compile, documentXml, isZip, load, readBytes, require, root,
-  templates, trappingFor, wasmOf,
+  EDITOR_HTML, LOGO, OVER_BUDGET, PNG, collect, compile, documentXml, isZip, load, namedExports, readBytes, require,
+  root, templates, trappingFor, wasmOf,
 } from "./test-support.mjs";
 
 const packaged = load("pkg");
@@ -377,10 +377,13 @@ const declared = [...readFileSync(join(pkg, "docrs.d.ts"), "utf8").matchAll(/^ex
 
 test("the entry point exports every function the typings declare, to import and require() alike", async () => {
   assert.ok(declared.includes("fromHtml") && declared.includes("fromJson"));
-  assert.deepEqual(Object.keys(lib).sort(), declared);
+  assert.deepEqual(namedExports(lib), declared);
+  assert.equal(lib.__esModule, true);
   const esm = await import(pathToFileURL(require.resolve(pkg)).href);
-  assert.deepEqual(Object.keys(esm).sort(), declared, "named exports only, no default");
+  assert.deepEqual(Object.keys(esm).sort(), [...declared, "default"].sort());
   assert.equal(esm.fromHtml, lib.fromHtml, "require() and import share one module");
+  assert.deepEqual(Object.keys(esm.default).sort(), declared);
+  for (const key of declared) assert.equal(esm.default[key], esm[key], key);
 });
 
 test("the package is ESM-only, for Node 20.19+ and 22.12+", () => {
@@ -401,11 +404,17 @@ function consumerWithPackage(files) {
   return dir;
 }
 
-test("CommonJS and ES module consumers load it by name, and get the same instance", () => {
+test("CommonJS and ES module consumers load it by name, named or by default, and get the same instance", () => {
   const check = `
-    const names = Object.keys(lib).sort();
+    const names = Object.keys(lib).filter((key) => key !== "default" && key !== "__esModule").sort();
     const { docx } = lib.fromHtml("<p>x</p>");
-    out({ names, zip: docx[0] === 0x50 && docx[1] === 0x4b, version: lib.version(), same: other.fromHtml === lib.fromHtml });
+    out({
+      names,
+      defaults: Object.keys(docrs).sort(),
+      zip: docx[0] === 0x50 && docx[1] === 0x4b,
+      version: docrs.version(),
+      same: other.fromHtml === lib.fromHtml && docrs.fromHtml === lib.fromHtml,
+    });
   `;
   const out = "const out = (value) => process.stdout.write(JSON.stringify(value));";
   const dir = consumerWithPackage({
@@ -414,22 +423,43 @@ test("CommonJS and ES module consumers load it by name, and get the same instanc
       const lib = require(${JSON.stringify(name)});
       const { fromHtml } = require(${JSON.stringify(name)});
       if (fromHtml !== lib.fromHtml) throw new Error("two module instances");
-      import(${JSON.stringify(name)}).then((other) => { ${check} });`,
+      const interop = (m) => (m && m.__esModule ? m : { default: m });
+      import(${JSON.stringify(name)}).then((other) => {
+        const docrs = other.default;
+        if (interop(lib).default !== docrs) throw new Error("esModuleInterop misses the default export");
+        ${check}
+      });`,
     "imported.mjs": `${out}
-      import * as lib from ${JSON.stringify(name)};
+      import docrs, * as lib from ${JSON.stringify(name)};
       import { createRequire } from "node:module";
       const other = createRequire(import.meta.url)(${JSON.stringify(name)});
       ${check}`,
   });
   for (const script of ["required.cjs", "imported.mjs"]) {
     const result = JSON.parse(execFileSync(process.execPath, [join(dir, script)], { cwd: dir, encoding: "utf8" }));
-    assert.deepEqual(result, { names: declared, zip: true, version: lib.version(), same: true }, script);
+    assert.deepEqual(result, { names: declared, defaults: declared, zip: true, version: lib.version(), same: true }, script);
   }
 });
 
-test("the typings resolve for an ES module and a CommonJS consumer", { skip: process.env.DOCRS_TSC ? false : "set DOCRS_TSC to a tsc binary" }, async () => {
-  const source = `import { fromHtml, version } from ${JSON.stringify(name)};\nconst v: string = version();\nconst bytes: Uint8Array = fromHtml("<p>x</p>").docx;\nvoid v; void bytes;\n`;
-  for (const type of ["module", "commonjs"]) {
-    await compile(packaged, `consumer-${type}`, ["es2022"], source, type);
+test("the typings resolve named, namespace and default imports under NodeNext, Bundler and CommonJS", { skip: process.env.DOCRS_TSC ? false : "set DOCRS_TSC to a tsc binary" }, async () => {
+  const source = `import docrs from ${JSON.stringify(name)};
+import * as namespace from ${JSON.stringify(name)};
+import { fromHtml, version } from ${JSON.stringify(name)};
+const v: string = version();
+const bytes: Uint8Array = fromHtml("<p>x</p>").docx;
+const same: typeof fromHtml = docrs.fromHtml;
+const also: typeof fromHtml = namespace.default.fromHtml;
+// @ts-expect-error the default export holds the functions, not itself
+docrs.default;
+void v; void bytes; void same; void also;
+`;
+  const consumers = {
+    "nodenext-module": { packageType: "module" },
+    "nodenext-commonjs": { packageType: "commonjs" },
+    bundler: { compilerOptions: { module: "preserve", moduleResolution: "bundler" } },
+    "commonjs-interop": { compilerOptions: { module: "commonjs", moduleResolution: "node10", esModuleInterop: true } },
+  };
+  for (const [consumer, options] of Object.entries(consumers)) {
+    await compile(packaged, `consumer-${consumer}`, ["es2022"], source, options);
   }
 });

@@ -28,8 +28,8 @@ From 1.2.0, pdfrs-wasm is an ES module only, for Node.js 20.19 or newer
 CommonJS: these versions load an ES module with `require()` unflagged, and
 the named exports destructure as before
 (`const { fromHtml } = require("pdfrs-wasm")`; Node 22.12 alone prints an
-`ExperimentalWarning` for it). There is no default export: use named
-imports or `import * as pdfrs from "pdfrs-wasm"`. The WebAssembly module is
+`ExperimentalWarning` for it). The default export holds the same
+functions, as in 1.1 (`import pdfrs from "pdfrs-wasm"`). The WebAssembly module is
 read and compiled synchronously while the package loads (no top-level
 await), from files found through `import.meta.url`, which serverless output
 tracing (Next.js, `@vercel/nft`) follows. On Node 18, or with a bundler

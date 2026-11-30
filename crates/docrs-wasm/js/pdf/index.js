@@ -466,5 +466,22 @@ export const toPdf = converting("toPdf");
 export const usedFonts = fontless("usedFonts", 0, 1);
 export const version = guarded("version");
 
+export default {
+  createFontCache,
+  fromHtml,
+  fromJson,
+  fromMarkdown,
+  fromTiptap,
+  inspectReference,
+  loadFontManifest,
+  loadFonts,
+  markdownStyles,
+  referenceDocument,
+  start,
+  toPdf,
+  usedFonts,
+  version,
+};
+
 // For tests; a symbol, not an export, so the namespace holds the documented names only.
 Object.defineProperty(version, Symbol.for("docrs.wasm"), { get: wasm });
