@@ -19,21 +19,21 @@ module, stay on 1.1.x.
   package can no longer be imported by path.
 * The WebAssembly module is still read and compiled synchronously while the
   package loads (no top-level await), from files found through
-  `import.meta.url`. Next.js output file tracing and `@vercel/nft` copy
-  `docrs_bg.wasm` with the package, as they did; a Next.js 16 build that
-  bundles the package instead of listing it in `serverExternalPackages`
-  now works too.
+  `import.meta.url`. Serverless output file tracing copies `docrs_bg.wasm`
+  with the package, as it did; a framework build that bundles the package
+  instead of keeping it external now works too.
 * Panic recovery, instance recycling and font set rehydration are
   unchanged, as are the documented exports, options and typings; the
   undocumented `__wasm` is gone. The package tests load each package with
   `import`, `require()` and the default import, in JavaScript and in
   TypeScript consumers under NodeNext, Bundler and CommonJS resolution, on
   Node 20.19, 22.12, 24 and 26 in CI. A separate ES module package installs
-  both tarballs and loads them only by `await import()`: built with tsdown,
-  mocked with vitest's `vi.mock` over `importOriginal`, and from Next.js 16
-  (Turbopack) Route Handlers with `serverExternalPackages`, on the latest
-  Node 22 and 24, and from Next.js alone on Node 20, which tsdown and
-  vitest 5 do not support (`crates/docrs-wasm/smoke.sh`).
+  both tarballs and loads them only by `await import()`: built with a
+  bundler, mocked over the original exports in a test runner, and from the
+  route handlers of a serverless framework that keeps both packages
+  external, on the latest Node 22 and 24, and from the framework alone on
+  Node 20, which that bundler and test runner do not support
+  (`crates/docrs-wasm/smoke.sh`).
 
 ### Library
 

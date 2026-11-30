@@ -118,29 +118,23 @@ the named exports destructure as before
 `ExperimentalWarning` for it). The default export holds the same
 functions, as in 1.1 (`import docrs from "docrs-wasm"`). The WebAssembly module is
 read and compiled synchronously while the package loads (no top-level
-await), from files found through `import.meta.url`, which serverless output
-tracing (Next.js, `@vercel/nft`) follows. On Node 18, or with a bundler
+await), from files found through `import.meta.url`, which the output file
+tracing of serverless platforms follows. On Node 18, or with a bundler
 that cannot load an ES module, stay on docrs-wasm@1.1.
 
-## Next.js
+## Bundlers and serverless functions
 
-Use it from a Route Handler or Server Action on the Node.js runtime and keep
-it out of the server bundle so its `.wasm` file is loaded from the package:
-
-```js
-// next.config.js
-module.exports = { serverExternalPackages: ["docrs-wasm"] };
-```
-
-Output file tracing (`output: "standalone"`, Vercel) copies the package's
-`docrs_bg.wasm` with it, as it follows `import.meta.url`. The Route
-Handlers below are ES modules; CommonJS server code can `require()` the
-package on the Node versions above.
+Mark `docrs-wasm` and `pdfrs-wasm` as external, runtime dependencies in your
+bundler or framework, so the `.wasm` file is loaded from `node_modules`:
+the package loads it from beside its entry through `import.meta.url`, and
+bundlers do not copy that file. Output file tracing for serverless functions
+copies `docrs_bg.wasm` with the package, as it follows `import.meta.url`.
+Call it on the Node.js runtime. The handlers below are ES modules; CommonJS
+server code can `require()` the package on the Node versions above.
 
 ```ts
-// app/api/export/route.ts
+// a POST handler on the Node.js runtime
 import { fromMarkdown } from "docrs-wasm";
-export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   const form = await request.formData();
@@ -165,10 +159,9 @@ needs no wrapper around the module: a panic throws in the request that hit
 it, and the next request runs on a fresh instance.
 
 ```ts
-// app/api/export/route.ts
+// a POST handler on the Node.js runtime
 import { readFile } from "node:fs/promises";
 import { fromJson } from "docrs-wasm";
-export const runtime = "nodejs";
 
 const reference = new Uint8Array(await readFile("templates/letter.docx"));
 

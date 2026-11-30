@@ -87,7 +87,7 @@ jobs:
       - name: Install qpdf
         run: sudo apt-get update && sudo apt-get install -y qpdf
       - run: node --version && crates/docrs-wasm/test.sh
-  # Vercel functions run the latest minor of each of these.
+  # Serverless platforms run the latest minor of each of these.
   wasm-smoke:
     needs: wasm
     strategy:

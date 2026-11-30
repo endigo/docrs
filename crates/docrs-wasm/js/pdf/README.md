@@ -31,8 +31,8 @@ the named exports destructure as before
 `ExperimentalWarning` for it). The default export holds the same
 functions, as in 1.1 (`import pdfrs from "pdfrs-wasm"`). The WebAssembly module is
 read and compiled synchronously while the package loads (no top-level
-await), from files found through `import.meta.url`, which serverless output
-tracing (Next.js, `@vercel/nft`) follows. On Node 18, or with a bundler
+await), from files found through `import.meta.url`, which the output file
+tracing of serverless platforms follows. On Node 18, or with a bundler
 that cannot load an ES module, stay on pdfrs-wasm@1.1.
 
 ## Conversions
@@ -242,20 +242,15 @@ Measured in Node 26: 130 pages of editor HTML (the most the `serverless`
 source budget allows) with a 24-face set leave 40 MiB; 770 pages under the
 default budgets leave 119 MiB.
 
-## Next.js
+## Bundlers and serverless functions
 
-Use it from a Route Handler or Server Action on the Node.js runtime and keep
-it out of the server bundle so its `.wasm` file is loaded from the package:
-
-```js
-// next.config.js
-module.exports = { serverExternalPackages: ["pdfrs-wasm"] };
-```
-
-Output file tracing (`output: "standalone"`, Vercel) copies the package's
-`docrs_bg.wasm` with it, as it follows `import.meta.url`. The Route
-Handlers below are ES modules; CommonJS server code can `require()` the
-package on the Node versions above.
+Mark `docrs-wasm` and `pdfrs-wasm` as external, runtime dependencies in your
+bundler or framework, so the `.wasm` file is loaded from `node_modules`:
+the package loads it from beside its entry through `import.meta.url`, and
+bundlers do not copy that file. Output file tracing for serverless functions
+copies `docrs_bg.wasm` with the package, as it follows `import.meta.url`.
+Call it on the Node.js runtime. The handlers below are ES modules; CommonJS
+server code can `require()` the package on the Node versions above.
 
 Keep one font set per tenant for the life of the
 process, and memoise the promise of `loadFontManifest`, not the set, so
@@ -286,10 +281,9 @@ by `id` across requests). The set is built for the request and freed after
 it, so live sets never pile up; the cache keeps the bytes:
 
 ```ts
-// app/api/pdf/route.ts
+// a POST handler on the Node.js runtime
 import { readFile } from "node:fs/promises";
 import { createFontCache, fromHtml, loadFontManifest, usedFonts, type FontCache, type FontManifestEntry, type UsedFont } from "pdfrs-wasm";
-export const runtime = "nodejs";
 
 const reference = new Uint8Array(await readFile("templates/advice.docx"));
 

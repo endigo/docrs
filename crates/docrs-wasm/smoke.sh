@@ -1,8 +1,8 @@
 #!/bin/sh
 # Install both packed tarballs into a separate ES module package and load them
-# only by `await import()`, as a tsdown build, under vitest's vi.mock and from
-# Next.js 16 (Turbopack) Route Handlers with serverExternalPackages, after
-# crates/docrs-wasm/build.sh --pack:
+# only by `await import()`: from a bundler's build, under a test runner's
+# module mock, and from a serverless framework's route handlers that keep both
+# packages external, after crates/docrs-wasm/build.sh --pack:
 #   crates/docrs-wasm/smoke.sh
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -10,7 +10,7 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../../Cargo.toml" | head -1
 app=$(mktemp -d)/smoke
 cp -R "$here/smoke" "$app"
 cd "$app"
-# tsdown and vitest 5 need Node 22; on Node 20 only Next.js runs.
+# The bundler and test runner need Node 22; on Node 20 only the framework runs.
 tools="tsdown@0.23.7 vitest@5.1.2"
 [ "$(node -p 'process.versions.node.split(".")[0] >= 22')" = true ] || tools=
 npm install --no-audit --no-fund \

@@ -17,8 +17,8 @@ and (experimental) draw as PDF.
 | -- | -- | -- |
 | Rust library | [`docrs`](crates/docrs/README.md) | `cargo add docrs` (add `--features markdown` for Markdown/HTML to Word) |
 | Command line (`docrs`) | [`docrs-cli`](crates/docrs-cli/README.md) | `cargo install docrs-cli --locked`, or a prebuilt binary from the release page |
-| Node.js / Next.js | [`docrs-wasm`](crates/docrs-wasm/js/README.md) on npm (WebAssembly) | `npm install docrs-wasm` |
-| PDF in Node.js / Next.js (experimental) | [`pdfrs-wasm`](crates/docrs-wasm/js/pdf/README.md) on npm (WebAssembly) | `npm install pdfrs-wasm` |
+| Node.js, serverless functions | [`docrs-wasm`](crates/docrs-wasm/js/README.md) on npm (WebAssembly) | `npm install docrs-wasm` |
+| PDF in Node.js, serverless functions (experimental) | [`pdfrs-wasm`](crates/docrs-wasm/js/pdf/README.md) on npm (WebAssembly) | `npm install pdfrs-wasm` |
 
 Rust 1.88 or newer. The npm packages are ES modules only from 1.2.0, for
 Node.js 20.19+ or 22.12+ (`require()` works there too); Node 18 stays on 1.1.
@@ -365,10 +365,10 @@ inputs before copying them. After a panic (a bug; a
 `WebAssembly.RuntimeError`) the next call runs on a fresh instance. Also
 exported: `fromHtml`, `fromJson` (the editor's `getJSON()`),
 `inspectReference`, `markdownStyles`, `referenceDocument` and `version`.
-For [PDF](#pdf-export-beta-experimental), install `pdfrs-wasm`. In Next.js,
-call it from a Route Handler on the Node.js runtime and add
-`serverExternalPackages: ["docrs-wasm"]` to `next.config.js`; the
-package README has a complete route. Both packages are ES modules only
+For [PDF](#pdf-export-beta-experimental), install `pdfrs-wasm`. In a serverless
+function, call it on the Node.js runtime and mark both packages as external
+dependencies in your bundler or framework; the package README has a
+complete handler. Both packages are ES modules only
 from 1.2.0 and need Node.js 20.19+ or 22.12+, where CommonJS can still
 `require()` them; for Node 18, or a bundler that cannot load an ES module,
 stay on 1.1.
