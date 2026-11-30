@@ -365,8 +365,9 @@ struct FontArgs {
     font_dirs: Vec<std::path::PathBuf>,
     /// For a PDF, lay out and draw a family of KIND (serif, sans or mono)
     /// that no font provides in FAMILY, one of the fonts given, and draw in
-    /// it what a font lacks (repeatable); the PDF reports it. A .docx's
-    /// contents page numbers ignore it.
+    /// it what a font lacks (repeatable); the PDF reports it. A common
+    /// symbol (check mark, arrow, geometric shape) takes Word for Mac's
+    /// cascade first. A .docx's contents page numbers ignore it.
     #[arg(long = "fallback", value_name = "KIND=FAMILY")]
     fallbacks: Vec<String>,
     /// Lay out Arial, Times New Roman, Times and Courier New in the

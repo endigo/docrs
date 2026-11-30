@@ -240,6 +240,10 @@ let (pdf, report) = render(&document, &options)?;
   named destinations and an outline of the headings.
 * Task-list boxes, Symbol/Wingdings bullets and Courier New's `o` and ◦
   bullets from a built-in symbol font when their fonts are not supplied.
+* Check marks, crosses, arrows and geometric shapes (✓ ✔ ✗ ✘ ✕ ✖ → ← ↑ ↓ ↔
+  ⇒ □ ■ ▪ ▫ ● ○ ◦ ◆ ◇ ★ ☆ ▲ △ ▼ ▽ ▶ ◀ ►) a run's font lacks, measured in the
+  face Word for Mac takes each from, and drawn by it or the built-in symbol
+  font.
 
 ### Refused, approximated, strict
 
@@ -298,7 +302,9 @@ CFF2, WOFF and Type 1 are refused).
   `FontSet::builder().alias()` in Rust, `aliases` in Node.
 * **Fallbacks** by kind (`--fallback sans=Inter`,
   `FontSetBuilder::fallback`) draw a family nothing else provides, and the
-  characters a font lacks. The Node package has no fallbacks.
+  characters a font lacks. For a common symbol above, Word for Mac's cascade
+  comes first; a declared fallback serves the characters it does not model.
+  The Node package has no fallbacks.
 * Substitutions are reported (`pdf_font_substituted`, `pdf_glyph_missing`),
   except the metric-compatible Liberation aliases (a U+2010 hyphen drawn
   through them for Arial or Times is still reported); `report.fonts` says

@@ -60,7 +60,7 @@ argument 2.
 | -- | -- | -- |
 | `pdf_not_faithful` | refusal | `strict` is set and the report has a warning |
 | `pdf_font_program_missing` | refusal | no font program that may be embedded for a family and style, a font whose licence (`fsType`) forbids embedding counting as missing; `details.missing_fonts` lists every one |
-| `pdf_glyph_missing` | refusal | no font in the chain has a character (when a fallback has it, a warning instead) |
+| `pdf_glyph_missing` | refusal | no font in the chain has a character (when a fallback has it, a warning instead; a check mark, cross, arrow, geometric shape or ballot box is measured in Word's face for it and drawn, with no warning) |
 | `pdf_page_size` | refusal | a page side outside 3 to 14,400 pt |
 | `pdf_layout_not_converged` | refusal | page numbers and page breaks do not settle |
 | `max_pdf_pages`, `max_output_bytes`, `max_pdf_content_bytes`, `max_image_pixels`, `max_document_pixels`, `max_layout_work`, `max_property_text`, `max_label_text`, `max_xml_nodes` (also the table grid slots layout builds: rows times grid columns and one) | resource limit | a budget is passed |

@@ -9,10 +9,11 @@
 - **units per em** for each face;
 - **hhea ascender, descender and line gap**;
 - **average character width**;
-- **advance widths** for 367 code points: Basic Latin, Latin-1, Latin Extended-A, general punctuation and a few symbols. Symbol fonts (Symbol, Wingdings 1–3, Webdings) get U+F020–F0FF instead, where bullet characters land. MS Gothic, the font converted ballot boxes are set in, gets the 367 and U+2611 (it is otherwise skipped with the other East Asian fonts);
+- **advance widths** for 390 code points: Basic Latin, Latin-1, Latin Extended-A, general punctuation, and the check marks, crosses, arrows, geometric shapes and ballot boxes of `FALLBACK_SYMBOLS`, which Word draws from another face when a run's font lacks them. Symbol fonts (Symbol, Wingdings 1–3, Webdings) get U+F020–F0FF instead, where bullet characters land. MS Gothic, the font converted ballot boxes are set in, is kept though it is otherwise skipped with the other East Asian fonts, and so are the faces of Word's cascade for those symbols (the macOS emoji font, Cambria Math, Segoe UI Symbol), which only that cascade measures;
+- **PANOSE serif style** (serif or sans, when the font gives one), which picks Times New Roman or Arial in that cascade;
 - **kerning pairs** from the font's `kern` table, between printable ASCII, the no-break space, the typographic quotes and dashes, and the ellipsis (text faces only).
 
-It contains numbers only. No font file, outline or glyph data is shipped. This follows the maintainer's decision of 2026-10-20: tables measured from the fonts references actually name, Microsoft fonts included, may be shipped; the fonts themselves may not. The table holds 411 faces of 206 families: 350 KB compressed, 235 KB of it kerning.
+It contains numbers only. No font file, outline or glyph data is shipped. This follows the maintainer's decision of 2026-10-20: tables measured from the fonts references actually name, Microsoft fonts included, may be shipped; the fonts themselves may not. The table holds 414 faces of 209 families: 355 KB compressed, 235 KB of it kerning.
 
 Faces are read in Word for Mac's order of precedence:
 
@@ -26,6 +27,14 @@ Families Word measures at exactly Cambria's line height are ones it substitutes 
 ```
 python3 tools/layout/make_font_metrics.py <liberation-fonts-ttf-2.1.5>
 ```
+
+A machine rarely has every font the committed table was measured from (cloud fonts, Liberation), and a full run drops the faces it lacks. To add code points or faces, extend the committed table instead:
+
+```
+python3 tools/layout/make_font_metrics.py --patch <liberation-fonts-ttf-2.1.5>
+```
+
+Each committed face whose numbers this machine's copy reproduces exactly gains the new advances; any other keeps its own and records the new ones as unknown (0xFFFE), which layout measures as the face's average width without taking the face to lack them. New faces of Word's symbol cascade are appended. No committed number changes.
 
 Word for Mac uses the system copy when both exist. Its Times New Roman, for example, has a line gap that Word's bundled copy lacks. Where Word's measured line height shows it uses another copy, that copy is taken instead. Symbol is the case in point: Word uses its bundled copy, not Apple's.
 

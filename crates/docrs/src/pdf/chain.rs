@@ -278,6 +278,11 @@ impl<'b> Chain<'b> {
             let text = meant.flatten().unwrap_or(ch).to_string();
             return Some(self.face(face.clone(), drawn, text, warning));
         }
+        if run.source == FaceSource::Symbols
+            && let Some(shape) = Shape::fallback(drawn, face.advance(drawn), run.bold)
+        {
+            return Some(self.shape(run, shape, ch.to_string(), None));
+        }
         if let Some(symbol) = self.symbol(run, drawn, ch, label) {
             return Some(symbol);
         }
@@ -357,6 +362,7 @@ impl<'b> Chain<'b> {
                 );
                 ("glyph_fallback", Some(("pdf_glyph_missing", "glyph", item)))
             }
+            FaceSource::Symbols => ("symbols", None),
             FaceSource::Measured | FaceSource::Substitute => ("measured", None),
         };
         let warning = warning.or_else(|| {
@@ -418,13 +424,15 @@ impl<'b> Chain<'b> {
         text: String,
         warning: Option<Noted>,
     ) -> Drawn {
+        // A fallback symbol is measured in the face of Word's cascade.
+        let selected = (run.source == FaceSource::Symbols).then(|| run.face.family.clone());
         let entry = PdfFontUse {
             requested_family: run.family.clone(),
             bold: run.bold,
             italic: run.italic,
-            selected_family: None,
+            selected_family: selected,
             source: "symbols",
-            synthesized: false,
+            synthesized: matches!(shape, Shape::Fallback { bold: true, .. }),
         };
         if !self.fonts.contains(&entry) {
             self.fonts.push(entry);
@@ -554,14 +562,21 @@ pub(super) fn alphabet_of<'a>(
 
 /// The converter's own shape for `drawn` set in `run`'s family, which the
 /// built-in font draws: a list bullet in Symbol or Wingdings, or a label's
-/// `o` or ◦ in Courier New, and a ballot box or a space in MS Gothic.
+/// `o` or ◦ in Courier New, and a fallback symbol or a space in MS Gothic.
 pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape> {
     let courier = courier_bullet(run, drawn, label);
     if !courier && !symbol_font(&run.family) {
         return None;
     }
-    if unicode_symbol_font(&run.family) && blank_in_symbol_font(drawn) {
-        return Some(Shape::Blank);
+    if unicode_symbol_font(&run.family) {
+        if blank_in_symbol_font(drawn) {
+            return Some(Shape::Blank);
+        }
+        if !matches!(drawn, '\u{2610}'..='\u{2612}')
+            && let Some(shape) = Shape::fallback(drawn, run.face.advance(drawn), run.bold)
+        {
+            return Some(shape);
+        }
     }
     meaning(&run.family, drawn)
         .and_then(Shape::of)

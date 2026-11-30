@@ -166,7 +166,15 @@ embeds, else one of `fonts`. A family and style with neither refuses with
 family, bold, italic }`. Supply the files yourself: the package ships none.
 A bold or italic the family lacks entirely is synthesized, as Word does; a
 character its font lacks is drawn by another face of the family or its alias
-if one has it, else refused (`pdf_glyph_missing`). A font whose licence
+if one has it; a common symbol (check marks, crosses, arrows, geometric
+shapes and ballot boxes) by the face Word for Mac takes it from (an emoji
+font, Times New Roman or Arial, Cambria Math or Segoe UI Symbol) if supplied
+with outlines, else the built-in symbol font, measured in that face; any
+other is refused (`pdf_glyph_missing`). For a common symbol, Word for Mac's
+cascade comes first; a declared fallback of the command line and library
+serves only the characters it does not model. Where Word draws a font's
+missing-glyph box (Open Sans's arrows, squares and circles, Cambria Bold's
+⇒), the PDF draws the symbol. A font whose licence
 forbids embedding counts as missing. An alias is reported as
 `pdf_font_substituted`, except the metric-compatible Liberation pairs (Arial
 to Liberation Sans, Times New Roman and Times to Liberation Serif, Courier
@@ -174,8 +182,9 @@ New to Liberation Mono; a U+2010 hyphen drawn through them for Arial or
 Times is still reported). The package has no options for fallbacks by kind,
 unembedded fonts, or leaving out links and the outline, which the
 [command line and library](https://github.com/endigo/docrs/blob/main/README.md#fonts) have.
-`pdfReport.fonts` says what drew each family. Task-list boxes and bullets in
-Symbol and Wingdings come from a built-in symbol font.
+`pdfReport.fonts` says what drew each family. Task-list boxes, bullets in
+Symbol and Wingdings, and the common symbols above come from a built-in
+symbol font.
 
 ### What is drawn, refused and approximated
 

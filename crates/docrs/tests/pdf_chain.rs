@@ -319,13 +319,13 @@ fn a_character_its_face_lacks_is_measured_and_drawn_by_the_next_face() {
     let document = html(&format!(
         "{}{}",
         para("Liberation Serif", "Plain line"),
-        para("Liberation Serif", "Checked \u{2713} line")
+        para("Liberation Serif", "Command \u{2318} line")
     ));
     let without = fonts(&[SERIF, INTER]);
     let error = render(&document, &options(&without)).unwrap_err();
     assert_eq!(error.reason(), "pdf_glyph_missing");
     assert!(
-        error.message().contains("U+2713 (Liberation Serif)"),
+        error.message().contains("U+2318 (Liberation Serif)"),
         "{}",
         error.message()
     );
@@ -333,28 +333,152 @@ fn a_character_its_face_lacks_is_measured_and_drawn_by_the_next_face() {
         b.fallback(FontKind::Sans, "Inter");
     });
     let (lines, _) = records_for(&document, &fallback, PDF);
-    let (plain, checked) = (&lines[0], &lines[1]);
+    let (plain, command) = (&lines[0], &lines[1]);
     let face = |path: &str| docrs::layout::Face::parse_file(&font(path)).remove(0);
     let (serif, sans) = (face(SERIF), face(INTER));
     let descent = |f: &docrs::layout::Face| f.line_height() - f.ascent();
     let mixed = serif.ascent().max(sans.ascent()) + descent(&serif).max(descent(&sans));
-    let ratio = checked.height / plain.height;
+    let ratio = command.height / plain.height;
     assert!(
         (ratio - mixed / serif.line_height()).abs() < 1e-6,
         "{} → {}: {ratio}",
         plain.height,
-        checked.height
+        command.height
     );
     let (_, report, drawn) = pdf(&document, &options(&fallback));
     assert_eq!(codes(&report), [("pdf_glyph_missing", 1)]);
     assert!(
         report.warnings[0]
             .message
-            .contains("U+2713 (Liberation Serif, drawn in Inter)")
+            .contains("U+2318 (Liberation Serif, drawn in Inter)")
     );
-    let check = drawn.iter().find(|g| g.text == "\u{2713}").unwrap();
+    let command = drawn.iter().find(|g| g.text == "\u{2318}").unwrap();
     let letter = drawn.iter().find(|g| g.text == "C").unwrap();
-    assert_ne!(check.font, letter.font);
+    assert_ne!(command.font, letter.font);
+}
+
+#[test]
+fn a_common_symbol_its_face_lacks_is_measured_in_words_cascade_and_drawn_by_the_built_in_font() {
+    let document = html(&format!(
+        "{}{}",
+        para("Liberation Serif", "Plain line"),
+        para("Liberation Serif", "Done \u{2714} \u{2605} \u{21D2} line")
+    ));
+    let serif = fonts(&[SERIF]);
+    let (lines, _) = records_for(&document, &serif, PDF);
+    // Segoe UI Symbol's and the emoji font's lines are taller.
+    assert!(lines[1].height > lines[0].height + 1.0);
+    let mut strict = options(&serif);
+    strict.strict = true;
+    let (_, report, drawn) = pdf(&document, &strict);
+    assert_eq!(codes(&report), []);
+    let at = |text: &str| drawn.iter().position(|g| g.text == text).unwrap();
+    let advance = |symbol| drawn[at(symbol) + 1].x - drawn[at(symbol)].x;
+    // Word for Mac's faces: the emoji font, Segoe UI Symbol, Cambria Math.
+    let size = 11.0;
+    for (symbol, ems, face) in [
+        ("\u{2714}", 1.0, "Apple Color Emoji"),
+        ("\u{2605}", 1706.0 / 2048.0, "Segoe UI Symbol"),
+        ("\u{21D2}", 1773.0 / 2048.0, "Cambria Math"),
+    ] {
+        assert!(built_in(&drawn[at(symbol)].font), "{symbol}");
+        assert!((advance(symbol) - ems * size).abs() < 1e-3, "{symbol}");
+        assert!(sources(&report).contains(&(
+            "Liberation Serif".into(),
+            Some(face.into()),
+            "symbols"
+        )));
+    }
+}
+
+#[test]
+fn contents_numbers_measure_a_symbol_the_bundled_family_lacks_in_words_cascade() {
+    let document = html(&format!(
+        "{}{}",
+        para("Cambria", "Plain line"),
+        para("Cambria", "Key \u{25CF} risk \u{25AA} low")
+    ));
+    let (lines, _) = records_for(&document, &FontSet::default(), WORD);
+    // The emoji font's line is taller.
+    assert!(lines[1].height > lines[0].height);
+    let (text, origins) = &breaks(&document, &FontSet::default(), WORD)[1];
+    let advance = |symbol| {
+        let at = text.chars().position(|ch| ch == symbol).unwrap();
+        origins[at + 1] - origins[at]
+    };
+    // Times New Roman's ●, the emoji font's ▪ (Word for Mac).
+    assert!((advance('\u{25CF}') - 1237.0 / 2048.0 * 11.0).abs() < 1e-3);
+    assert!((advance('\u{25AA}') - 11.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_supplied_face_of_words_cascade_draws_the_common_symbols_a_face_lacks() {
+    let document = html(&para("Liberation Serif", "So \u{21D2} line"));
+    let symbols = set(
+        vec![font(SERIF), renamed(font(SOURCE_SANS), "Cambria Math")],
+        |_| {},
+    );
+    let mut strict = options(&symbols);
+    strict.strict = true;
+    let (_, report, drawn) = pdf(&document, &strict);
+    assert_eq!(codes(&report), []);
+    let implies = drawn.iter().find(|g| g.text == "\u{21D2}").unwrap();
+    assert!(!built_in(&implies.font));
+    assert!(sources(&report).contains(&(
+        "Liberation Serif".into(),
+        Some("Cambria Math".into()),
+        "symbols"
+    )));
+}
+
+#[test]
+fn a_supplied_cascade_face_of_colour_bitmaps_leaves_the_symbol_to_the_built_in_font() {
+    let document = html(&para("Liberation Serif", "So \u{21D2} line"));
+    let emoji = renamed(font(SOURCE_SANS), "Apple Color Emoji");
+    let render = |emoji: Vec<u8>| {
+        let mut strict = options(&set(vec![font(SERIF), emoji], |_| {}));
+        strict.strict = true;
+        let (_, report, drawn) = pdf(&document, &strict);
+        assert_eq!(codes(&report), []);
+        let implies = drawn.iter().find(|g| g.text == "\u{21D2}").unwrap();
+        let (_, selected, _) = sources(&report)
+            .into_iter()
+            .find(|(_, _, source)| *source == "symbols")
+            .unwrap();
+        (built_in(&implies.font), selected.unwrap())
+    };
+    assert_eq!(render(emoji.clone()), (false, "Apple Color Emoji".into()));
+    // Word for Mac's emoji font lacks ⇒; Cambria Math has it.
+    assert_eq!(
+        render(retagged(emoji, b"GPOS", b"sbix")),
+        (true, "Cambria Math".into())
+    );
+}
+
+#[test]
+fn a_declared_fallback_draws_a_common_symbol_only_after_words_cascade() {
+    let document = html(&para("Liberation Serif", "So \u{21D2} \u{2318} line"));
+    let fallback = set(vec![font(SERIF), font(INTER)], |b| {
+        b.fallback(FontKind::Serif, "Inter");
+    });
+    let (_, report, drawn) = pdf(&document, &options(&fallback));
+    let implies = drawn.iter().find(|g| g.text == "\u{21D2}").unwrap();
+    let command = drawn.iter().find(|g| g.text == "\u{2318}").unwrap();
+    assert!(built_in(&implies.font));
+    assert!(!built_in(&command.font));
+    assert_eq!(codes(&report), [("pdf_glyph_missing", 1)]);
+    assert!(report.warnings[0].message.contains("U+2318"));
+}
+
+/// `font` with its table `from` renamed `to`.
+fn retagged(mut font: Vec<u8>, from: &[u8; 4], to: &[u8; 4]) -> Vec<u8> {
+    let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let record = (0..tables)
+        .map(|n| 12 + 16 * n)
+        .find(|&at| &font[at..at + 4] == from)
+        .unwrap();
+    font[record..record + 4].copy_from_slice(to);
+    font
 }
 
 /// `font` with its OS/2 `fsType` set to `fs_type`.
@@ -956,8 +1080,7 @@ fn a_tab_leader_in_ms_gothic_takes_a_declared_fallback() {
     assert!(drawn.iter().all(|g| !built_in(&g.font)));
 }
 
-/// `font` with every family name record rewritten to `family`, which is no
-/// longer than the font's own.
+/// `font` with every family name record rewritten to `family`.
 fn renamed(mut font: Vec<u8>, family: &str) -> Vec<u8> {
     let be16 = |f: &[u8], at: usize| usize::from(u16::from_be_bytes([f[at], f[at + 1]]));
     let record = (0..be16(&font, 4))
@@ -965,22 +1088,34 @@ fn renamed(mut font: Vec<u8>, family: &str) -> Vec<u8> {
         .find(|&at| &font[at..at + 4] == b"name")
         .unwrap();
     let table = be16(&font, record + 8) << 16 | be16(&font, record + 10);
+    let count = be16(&font, table + 2);
     let strings = table + be16(&font, table + 4);
-    for n in 0..be16(&font, table + 2) {
+    // A new name table at the end of the file, so a longer name fits.
+    let mut records = Vec::new();
+    let mut storage = Vec::new();
+    for n in 0..count {
         let at = table + 6 + 12 * n;
-        if !matches!(be16(&font, at + 6), 1 | 16) {
-            continue;
-        }
-        let name: Vec<u8> = if be16(&font, at) == 1 {
-            family.bytes().collect()
-        } else {
-            family.encode_utf16().flat_map(u16::to_be_bytes).collect()
-        };
-        assert!(name.len() <= be16(&font, at + 8));
         let start = strings + be16(&font, at + 10);
-        font[start..start + name.len()].copy_from_slice(&name);
-        font[at + 8..at + 10].copy_from_slice(&(name.len() as u16).to_be_bytes());
+        let name: Vec<u8> = match (be16(&font, at + 6), be16(&font, at)) {
+            (1 | 16, 1) => family.bytes().collect(),
+            (1 | 16, _) => family.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+            _ => font[start..start + be16(&font, at + 8)].to_vec(),
+        };
+        records.extend_from_slice(&font[at..at + 8]);
+        records.extend((name.len() as u16).to_be_bytes());
+        records.extend((storage.len() as u16).to_be_bytes());
+        storage.extend(name);
     }
+    let mut name = vec![0, 0];
+    name.extend((count as u16).to_be_bytes());
+    name.extend(((6 + records.len()) as u16).to_be_bytes());
+    name.extend(records);
+    name.extend(storage);
+    font.resize(font.len().next_multiple_of(4), 0);
+    let offset = font.len() as u32;
+    font[record + 8..record + 12].copy_from_slice(&offset.to_be_bytes());
+    font[record + 12..record + 16].copy_from_slice(&(name.len() as u32).to_be_bytes());
+    font.extend(name);
     font
 }
 
@@ -1095,7 +1230,7 @@ fn the_refusal_names_the_faces_of_notes_and_their_marks() {
 
 #[test]
 fn a_note_character_its_face_lacks_is_drawn_by_the_next_face_and_counted() {
-    let document = noted("", "", "", "Checked \u{2713} note.");
+    let document = noted("", "", "", "Command \u{2318} note.");
     let without = fonts(&[SERIF, INTER]);
     let error = render_unchecked_for_tests(&document, &options(&without)).unwrap_err();
     assert_eq!(error.reason(), "pdf_glyph_missing");
@@ -1106,9 +1241,9 @@ fn a_note_character_its_face_lacks_is_drawn_by_the_next_face_and_counted() {
     qpdf_check("notes.pdf", &bytes);
     assert_eq!(codes(&report), [("pdf_glyph_missing", 1)]);
     let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
-    let check = drawn.iter().find(|g| g.text == "\u{2713}").unwrap();
+    let command = drawn.iter().find(|g| g.text == "\u{2318}").unwrap();
     let letter = drawn.iter().find(|g| g.text == "C").unwrap();
-    assert_ne!(check.font, letter.font);
+    assert_ne!(command.font, letter.font);
     assert_eq!(drawn.iter().filter(|g| g.text == "1").count(), 2);
 }
 
@@ -1235,12 +1370,12 @@ fn equations_and_field_results_draw_a_character_their_face_lacks_in_the_next_fac
     let fallback = set(vec![font(SERIF), font(INTER)], |b| {
         b.fallback(FontKind::Sans, "Inter");
     });
-    for (equation, title) in [("x\u{2713}", "Title"), ("x", "Checked \u{2713}")] {
+    for (equation, title) in [("x\u{2318}", "Title"), ("x", "Command \u{2318}")] {
         let document = equation_and_title(equation, title);
         let error = render_unchecked_for_tests(&document, &options(&without)).unwrap_err();
         assert_eq!(error.reason(), "pdf_glyph_missing", "{}", error.message());
         assert!(
-            error.message().contains("U+2713 (Liberation Serif)"),
+            error.message().contains("U+2318 (Liberation Serif)"),
             "{}",
             error.message()
         );
@@ -1257,9 +1392,9 @@ fn equations_and_field_results_draw_a_character_their_face_lacks_in_the_next_fac
             &expected(&records_for(&document, &fallback, PDF)),
         );
         let drawn = drawn.concat();
-        let check = drawn.iter().find(|g| g.text == "\u{2713}").unwrap();
+        let command = drawn.iter().find(|g| g.text == "\u{2318}").unwrap();
         let letter = drawn.iter().find(|g| g.text == "P").unwrap();
-        assert_ne!(check.font, letter.font, "{equation} {title}");
+        assert_ne!(command.font, letter.font, "{equation} {title}");
         assert!(
             !drawn.iter().any(|g| g.text == "S"),
             "the stored result is replaced"

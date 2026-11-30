@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::chain::{Chain, Draw};
 use super::decorate::{self, Span};
-use super::font::{FaceRef, FontResources, PdfFont};
+use super::font::{FaceRef, FontResources, PdfFont, Shape};
 use super::picture::{Pictures, Rect, Spot, clip_to, inline_rect};
 use super::places::{Painted, Places};
 use super::table::Cap;
@@ -370,7 +370,10 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             }
             Draw::Shape(shape) => {
                 let (font, code, advance) = self.fonts.use_shape(shape, &drawn.text);
-                return Ok((font, u16::from(code), advance, (false, false)));
+                // A bold fallback symbol is filled emboldened; it takes the
+                // synthesized bold's height.
+                let bold = matches!(shape, Shape::Fallback { bold: true, .. });
+                return Ok((font, u16::from(code), advance, (bold, false)));
             }
             Draw::Named(code) => {
                 let run = &self.model.faces[look.face(ch) as usize];
