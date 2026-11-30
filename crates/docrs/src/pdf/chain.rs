@@ -375,8 +375,7 @@ impl<'b> Chain<'b> {
     /// for by a declared fallback, else as a box (`pdf_symbol_substituted`).
     /// MS Gothic's other text takes a declared fallback, else nothing here.
     fn symbol(&mut self, run: &RunFace, drawn: char, ch: char, label: bool) -> Option<Drawn> {
-        let ring = courier_ring(run, drawn, label);
-        if !ring && !symbol_font(&run.family) {
+        if !courier_bullet(run, drawn, label) && !symbol_font(&run.family) {
             return None;
         }
         let meant = meaning(&run.family, drawn);
@@ -555,10 +554,10 @@ pub(super) fn alphabet_of<'a>(
 
 /// The converter's own shape for `drawn` set in `run`'s family, which the
 /// built-in font draws: a list bullet in Symbol or Wingdings, or a label's
-/// `o` in Courier New, and a ballot box or a space in MS Gothic.
+/// `o` or ◦ in Courier New, and a ballot box or a space in MS Gothic.
 pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape> {
-    let ring = courier_ring(run, drawn, label);
-    if !ring && !symbol_font(&run.family) {
+    let courier = courier_bullet(run, drawn, label);
+    if !courier && !symbol_font(&run.family) {
         return None;
     }
     if unicode_symbol_font(&run.family) && blank_in_symbol_font(drawn) {
@@ -566,12 +565,13 @@ pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape
     }
     meaning(&run.family, drawn)
         .and_then(Shape::of)
-        .filter(|shape| ring || *shape != Shape::Ring)
+        .filter(|shape| courier || *shape != Shape::Ring)
 }
 
-/// Word's second-level bullet: a label's `o` in Courier New.
-fn courier_ring(run: &RunFace, drawn: char, label: bool) -> bool {
-    label && drawn == 'o' && run.family.eq_ignore_ascii_case("courier new")
+/// A second-level bullet: a label's `o` (Word's) or ◦ (the converter's)
+/// in Courier New.
+fn courier_bullet(run: &RunFace, drawn: char, label: bool) -> bool {
+    label && matches!(drawn, 'o' | '\u{25E6}') && run.family.eq_ignore_ascii_case("courier new")
 }
 
 /// Consecutive numbers that show every character a longer run of a note

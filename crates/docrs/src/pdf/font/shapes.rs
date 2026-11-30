@@ -11,6 +11,7 @@ pub(crate) enum Shape {
     Bullet,
     Square,
     Ring,
+    WhiteBullet,
     Ballot,
     BallotChecked,
     BallotCrossed,
@@ -21,12 +22,13 @@ pub(crate) enum Shape {
 
 impl Shape {
     /// The converter's shape for `meaning`: its list bullets (Symbol's •,
-    /// Wingdings' ▪, Courier New's o) and its task-list boxes.
+    /// Wingdings' ▪, Courier New's o and ◦) and its task-list boxes.
     pub(crate) fn of(meaning: char) -> Option<Shape> {
         Some(match meaning {
             '\u{2022}' => Shape::Bullet,
             '\u{25AA}' => Shape::Square,
             'o' => Shape::Ring,
+            '\u{25E6}' => Shape::WhiteBullet,
             '\u{2610}' => Shape::Ballot,
             '\u{2611}' => Shape::BallotChecked,
             '\u{2612}' => Shape::BallotCrossed,
@@ -39,6 +41,7 @@ impl Shape {
             Shape::Bullet => "bullet",
             Shape::Square => "square",
             Shape::Ring => "ring",
+            Shape::WhiteBullet => "whitebullet",
             Shape::Ballot => "ballot",
             Shape::BallotChecked => "ballotcheck",
             Shape::BallotCrossed => "ballotx",
@@ -52,7 +55,7 @@ impl Shape {
         match self {
             Shape::Bullet => 460.0,
             Shape::Square => 457.5,
-            Shape::Ring => 600.0,
+            Shape::Ring | Shape::WhiteBullet => 600.0,
             Shape::Ballot | Shape::BallotChecked | Shape::BallotCrossed => 1000.0,
             Shape::Unknown => 600.0,
             Shape::Blank => 500.0,
@@ -61,7 +64,7 @@ impl Shape {
 
     /// The glyph's bounding box and outline in thousandths of an em, from
     /// the glyphs of Word for Mac's fonts: Symbol U+F0B7, Wingdings U+F0A7,
-    /// Courier New `o`, MS Gothic U+2610-2612.
+    /// Courier New `o` and U+25E6, MS Gothic U+2610-2612.
     fn outline(self) -> ([f64; 4], Vec<Path>) {
         let ballot = |outer: [f64; 4], inner: [f64; 4]| vec![Path::Rect(outer), Path::Rect(inner)];
         match self {
@@ -78,6 +81,13 @@ impl Shape {
                 vec![
                     Path::Ellipse([71.0, -16.0, 529.0, 438.0]),
                     Path::Ellipse([112.0, 25.0, 488.0, 396.0]),
+                ],
+            ),
+            Shape::WhiteBullet => (
+                [179.0, 190.0, 421.0, 431.5],
+                vec![
+                    Path::Ellipse([179.0, 190.0, 421.0, 431.5]),
+                    Path::Ellipse([216.5, 227.0, 384.0, 394.5]),
                 ],
             ),
             Shape::Ballot => (
@@ -328,6 +338,7 @@ mod tests {
             Shape::Bullet,
             Shape::Square,
             Shape::Ring,
+            Shape::WhiteBullet,
             Shape::Ballot,
             Shape::BallotChecked,
             Shape::BallotCrossed,
