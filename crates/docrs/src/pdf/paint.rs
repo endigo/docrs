@@ -12,6 +12,7 @@ use super::places::{Painted, Places};
 use super::table::Cap;
 use super::writer::{Ref, Writer, write_hex, write_name, write_number};
 use super::{PdfLimits, check_page};
+use crate::layout::anchor;
 use crate::layout::flow::{Line, PageStart, ParaBox, Point, RowSlice, Sink};
 use crate::layout::fonts::{Face, FontFile};
 use crate::layout::mark_characters;
@@ -277,11 +278,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             end,
             top: para_top,
         });
-        let last = end as usize >= para.pieces.len();
-        for anchor in &para.anchors {
-            if anchor.piece < start || (anchor.piece >= end && !last) {
-                continue;
-            }
+        for anchor in anchor::on_line(para, line) {
             let character = origins
                 .get((anchor.piece - start) as usize)
                 .map_or(line.start + line.width, |x| *x);

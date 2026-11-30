@@ -441,6 +441,162 @@ fn an_oversized_header_and_footer_leave_the_body_its_least_height() {
     );
 }
 
+/// A 100 × 72 pt object anchored `v` (`wp:positionV`'s content and frame)
+/// 6 pt from text, wrapped by `wrap`, `x` pt from the column's left, `width`
+/// wide.
+fn floating(wrap: &str, from: &str, v: f64, x: f64, width: f64) -> String {
+    let emu = |points: f64| (points * 12_700.0) as i64;
+    format!(
+        r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="76200" distB="76200" distL="0" distR="0" simplePos="0" behindDoc="0" relativeHeight="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="{from}"><wp:posOffset>{}</wp:posOffset></wp:positionV><wp:extent cx="{}" cy="914400"/><wp:{wrap}/><wp:docPr id="1" name="Logo"/></wp:anchor></w:drawing></w:r>"#,
+        emu(x),
+        emu(v),
+        emu(width),
+    )
+}
+
+/// Page 1's body: its first line's top and its line count, and whether
+/// text wrap is reported.
+fn wrapped_body(refs: &[&str], stories: Vec<(&'static str, String)>) -> (f64, usize, bool) {
+    let doc = Doc {
+        body: body(lines(2 * LINES_PER_PAGE), sect(refs, "")),
+        stories,
+        even_and_odd: false,
+    };
+    let lines = doc.lines();
+    let body: Vec<f64> = lines
+        .iter()
+        .filter(|l| l.0 == 1 && l.1 == "body")
+        .map(|l| l.2)
+        .collect();
+    let warned = doc
+        .settle()
+        .unwrap()
+        .warnings
+        .iter()
+        .any(|w| w.code == super::WRAP_IGNORED);
+    (body[0], body.len(), warned)
+}
+
+/// `hw01` to `hw17` (Word for Mac 16.115, compatibility mode 14): a
+/// header's top-and-bottom object keeps the body below it and its distance
+/// from text, from wherever it is anchored; a square one too when it spans
+/// the column. Others are reported.
+#[test]
+fn a_header_s_wrapping_object_starts_the_body_below_it() {
+    let header = |object: String| {
+        let stories = vec![("h1", para(&run("Header")) + &para(&object))];
+        wrapped_body(&["header:default:h1"], stories)
+    };
+    let lines = |top: f64| ((720.0 - top) / 12.0).floor() as usize;
+    // The logo's paragraph starts below the header's first line, 48 pt down.
+    for (object, top) in [
+        (
+            floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0),
+            126.0,
+        ),
+        (
+            floating("wrapTopAndBottom", "page", 40.0, 300.0, 100.0),
+            118.0,
+        ),
+        (
+            floating("wrapTopAndBottom", "margin", 0.0, 300.0, 100.0),
+            150.0,
+        ),
+        (
+            floating(
+                "wrapSquare wrapText=\"bothSides\"",
+                "page",
+                40.0,
+                -72.0,
+                612.0,
+            ),
+            118.0,
+        ),
+    ] {
+        assert_eq!(header(object), (top, lines(top), false));
+    }
+    let none = floating("wrapNone", "paragraph", 0.0, 300.0, 100.0);
+    assert_eq!(header(none), (72.0, LINES_PER_PAGE, false));
+    for unmodelled in [
+        floating(
+            "wrapSquare wrapText=\"bothSides\"",
+            "page",
+            40.0,
+            300.0,
+            100.0,
+        ),
+        floating("wrapTopAndBottom", "page", 400.0, 300.0, 100.0),
+    ] {
+        assert_eq!(header(unmodelled), (72.0, LINES_PER_PAGE, true));
+    }
+}
+
+/// `e06`: a top-and-bottom object wholly in a side margin takes no room;
+/// one that only its distance from text brings into the column is reported.
+#[test]
+fn a_top_and_bottom_object_in_a_side_margin_takes_no_room() {
+    let header = |object: String| {
+        let stories = vec![("h1", para(&object))];
+        wrapped_body(&["header:default:h1"], stories)
+    };
+    let in_margin = floating("wrapTopAndBottom", "page", 40.0, -60.0, 40.0);
+    assert_eq!(header(in_margin.clone()), (72.0, LINES_PER_PAGE, false));
+    let near = in_margin.replace(r#"distR="0""#, r#"distR="381000""#);
+    assert_eq!(header(near), (72.0, LINES_PER_PAGE, true));
+}
+
+/// `e01` and `e07`: a band reaching to or past the body's bottom leaves
+/// one line on each page, at the band's bottom but at most the body's.
+#[test]
+fn a_band_over_the_body_leaves_one_line_a_page() {
+    let header = |height: f64| {
+        let tall = floating("wrapTopAndBottom", "page", 0.0, 300.0, 100.0).replace(
+            r#"cy="914400""#,
+            &format!(r#"cy="{}""#, (height * 12_700.0) as i64),
+        );
+        wrapped_body(&["header:default:h1"], vec![("h1", para(&tall))])
+    };
+    assert_eq!(header(700.0), (706.0, 1, false));
+    assert_eq!(header(792.0), (720.0, 1, false));
+}
+
+/// `hw12`: Word moves a footer's object up onto the page, and the body
+/// ends above it and its distance from text.
+#[test]
+fn a_footer_s_wrapping_object_ends_the_body_above_it() {
+    // The footer's line starts at 744; the 72 pt logo is moved up to 720.
+    let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
+    let stories = vec![("f1", para(&(run("Footer") + &logo)))];
+    assert_eq!(
+        wrapped_body(&["footer:default:f1"], stories),
+        (72.0, ((714.0 - 72.0) / 12.0) as usize, false)
+    );
+}
+
+/// `hw11`: only the pages showing the header with the object lose room.
+#[test]
+fn only_pages_whose_header_holds_the_object_lose_room() {
+    let logo = floating("wrapTopAndBottom", "page", 40.0, 300.0, 100.0);
+    let doc = Doc {
+        body: body(
+            lines(2 * LINES_PER_PAGE),
+            sect(&["header:first:h1", "header:default:h2"], "<w:titlePg/>"),
+        ),
+        stories: vec![("h1", para(&logo)), ("h2", para(&run("Header")))],
+        even_and_odd: false,
+    };
+    let tops: Vec<f64> = (1..=2)
+        .map(|page| {
+            doc.lines()
+                .into_iter()
+                .find(|l| l.0 == page && l.1 == "body")
+                .unwrap()
+                .2
+        })
+        .collect();
+    assert_eq!(tops, [118.0, 72.0]);
+}
+
 #[test]
 fn page_numbers_take_their_format_switch_and_the_section_s_format() {
     let footer = para(

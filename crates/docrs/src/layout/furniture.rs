@@ -5,12 +5,13 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use super::FEATURE_IGNORED;
+use super::anchor::{self, Keeps, Spot};
 use super::fields::{self, Context, LayoutWarning, Number, Values};
 use super::flow::{
-    CellLayout, Drawn, EPSILON, Item, MergeKey, Placement, Point, Sink, story_layout,
+    CellLayout, Drawn, EPSILON, Item, Line, MergeKey, Placement, Point, Sink, story_layout,
 };
-use super::model::{Block, Model, Para, Piece, Section, Slots};
+use super::model::{Block, Model, Page, Para, Piece, Section, Slots, StoryId};
+use super::{FEATURE_IGNORED, WRAP_IGNORED};
 use crate::Result;
 
 /// A story overflows its half of the page.
@@ -38,6 +39,48 @@ pub(super) struct PageAt {
 pub(super) struct Body {
     pub top: f64,
     pub bottom: f64,
+}
+
+impl Body {
+    /// Moves the top below the bands across it and the bottom above
+    /// those across it that start below the top.
+    fn clear(mut self, bands: &[Band]) -> Body {
+        let mut bands = bands.to_vec();
+        bands.sort_by(|a, b| a.top.total_cmp(&b.top));
+        for band in &bands {
+            if band.top <= self.top + EPSILON && band.bottom > self.top {
+                self.top = band.bottom;
+            }
+        }
+        for band in bands.iter().rev() {
+            if band.bottom >= self.bottom - EPSILON
+                && band.top < self.bottom
+                && band.top >= self.top
+            {
+                self.bottom = band.top;
+            }
+        }
+        self
+    }
+
+    fn crosses(&self, band: &Band) -> bool {
+        band.bottom > self.top + EPSILON && band.top < self.bottom - EPSILON
+    }
+}
+
+/// The height a header's or footer's wrapping object keeps text out of,
+/// its distance from text included.
+#[derive(Debug, Clone, Copy)]
+struct Band {
+    top: f64,
+    bottom: f64,
+    story: StoryId,
+}
+
+/// A story's height on the page and the bands its objects keep clear.
+struct Room {
+    height: f64,
+    bands: Vec<Band>,
 }
 
 /// What a pass gives the next: every page's number and the warnings.
@@ -116,15 +159,42 @@ impl<'m> Furniture<'m> {
         let header = self.place(header, Side::Header, at, &context, sink, charge)?;
         // Word pushes the body down (up) when the header (footer) runs past
         // the top (bottom) margin. A footer leaves the body at least its
-        // least height below the header.
-        let top = page.top.max(page.header + header);
+        // least height below the header. The bands of their wrapping
+        // objects at its edge move it further (`hw01` to `hw14`), to at
+        // most its bottom, where one line goes on each page (`e01`, `e07`).
+        let top = page.top.max(page.header + header.height);
         let room = page.height - page.footer - top - MIN_BODY;
         let footer = self.place(footer, Side::Footer(room), at, &context, sink, charge)?;
-        let bottom = page.height - page.bottom.max(page.footer + footer);
-        Ok(Body {
+        let bottom = page.height - page.bottom.max(page.footer + footer.height);
+        let bands = [header.bands, footer.bands].concat();
+        let body = Body {
             top,
             bottom: bottom.max(top + MIN_BODY),
+        }
+        .clear(&bands);
+        for band in bands.iter().filter(|band| body.crosses(band)) {
+            self.warn_wrap(band.story, at);
+        }
+        Ok(Body {
+            top: body.top.min(body.bottom),
+            ..body
         })
+    }
+
+    fn warn_wrap(&mut self, story: StoryId, at: PageAt) {
+        let warning = LayoutWarning {
+            code: WRAP_IGNORED,
+            subject: "floating object",
+            story,
+            page: Some(at.page),
+        };
+        let on_page = self.warnings.iter().rev();
+        if !on_page
+            .take_while(|w| w.page == warning.page)
+            .any(|w| *w == warning)
+        {
+            self.warnings.push(warning);
+        }
     }
 
     fn number(&self, at: PageAt, section: &Section) -> Number {
@@ -168,11 +238,11 @@ impl<'m> Furniture<'m> {
         }
     }
 
-    /// Emit a story's lines and give its height, at most a footer's room. Lines from
-    /// half the page less 10 pt past the story's edge on are not drawn: a
-    /// header's below the header distance, a footer's above its bottom
-    /// (measured from its top, as for a header); nor are a footer's lines
-    /// past its room.
+    /// Emit a story's lines and give its height, at most a footer's room,
+    /// and its wrapping objects' bands. Lines from half the page less 10 pt
+    /// past the story's edge on are not drawn: a header's below the header
+    /// distance, a footer's above its bottom (measured from its top, as for
+    /// a header); nor are a footer's lines past its room.
     fn place<S: Sink>(
         &mut self,
         story: Option<usize>,
@@ -181,9 +251,12 @@ impl<'m> Furniture<'m> {
         context: &Context<'_>,
         sink: &mut S,
         charge: &mut dyn FnMut(u64) -> Result<()>,
-    ) -> Result<f64> {
+    ) -> Result<Room> {
         let Some(index) = story else {
-            return Ok(0.0);
+            return Ok(Room {
+                height: 0.0,
+                bands: Vec::new(),
+            });
         };
         let model = self.model;
         let page = &model.sections[at.section].page;
@@ -280,11 +353,17 @@ impl<'m> Furniture<'m> {
             Side::Footer(_) => page.height - page.footer - height,
         };
         let left = page.left + page.gutter;
+        let mut lines = Vec::new();
         for drawn in layout.drawn.iter().filter(shown) {
             let point = Point {
                 x: left + drawn.x,
                 y: top + drawn.offset + drawn.down,
             };
+            if let Item::Line(para, line) = &drawn.item
+                && !in_table(&drawn)
+            {
+                lines.push((point, *para, line));
+            }
             charge(1)?;
             match &drawn.item {
                 Item::Line(para, line) => sink.line(point, para, line)?,
@@ -313,8 +392,63 @@ impl<'m> Furniture<'m> {
                 page: Some(at.page),
             });
         }
-        Ok(height)
+        let odd = context.page.is_some_and(|n| n.shown.rem_euclid(2) == 1);
+        let (bands, unmodelled) = bands(model, page, odd, story.id, &lines);
+        if unmodelled {
+            self.warn_wrap(story.id, at);
+        }
+        Ok(Room { height, bands })
     }
+}
+
+/// The bands of the wrapping objects anchored on a story's `lines`, and
+/// whether text wraps around one otherwise than across the body's top or
+/// bottom: beside it, or from compatibility mode 15 around the story's own
+/// lines (`hw18`).
+fn bands(
+    model: &Model,
+    page: &Page,
+    odd: bool,
+    story: StoryId,
+    lines: &[(Point, &Para, &Line)],
+) -> (Vec<Band>, bool) {
+    let mut bands = Vec::new();
+    let mut unmodelled = false;
+    let mut para_top = 0.0;
+    for &(point, para, line) in lines {
+        if line.pieces.start == 0 {
+            para_top = point.y;
+        }
+        for anchor in anchor::on_line(para, line) {
+            let spot = Spot {
+                page,
+                column: point.x,
+                odd,
+                para_top,
+                line_top: point.y,
+                line_height: line.height,
+                character: point.x + line.start,
+            };
+            let object = &model.objects[anchor.object as usize];
+            let (rect, keeps) = anchor::furniture(anchor, object, &spot);
+            if keeps != Keeps::Band {
+                unmodelled |= keeps == Keeps::Beside;
+                continue;
+            }
+            let [above, below, ..] = anchor.distance;
+            let band = Band {
+                top: rect.y - above,
+                bottom: rect.y + rect.height + below,
+                story,
+            };
+            unmodelled |= para.mode_15
+                && lines.iter().any(|(at, _, line)| {
+                    at.y < band.bottom - EPSILON && at.y + line.height > band.top + EPSILON
+                });
+            bands.push(band);
+        }
+    }
+    (bands, unmodelled)
 }
 
 fn holds_object(drawn: &Drawn<'_>) -> bool {

@@ -66,9 +66,10 @@ pub(crate) use notes::custom_mark_follows;
 pub use notes::{NoteCounter, NoteId, NoteKind, NoteSettings, NoteStory, Notes, SeparatorSpacing};
 #[cfg(feature = "pdf")]
 pub(crate) use notes::{NoteNumbering, NotePosition, Restart};
-pub use object::{Anchor, Object, ObjectKind};
+pub use object::{Anchor, Object, ObjectKind, Wrap};
 #[cfg(feature = "pdf")]
-pub(crate) use object::{Picture, Place, Position, Relative, is_watermark};
+pub(crate) use object::{Picture, is_watermark};
+pub(crate) use object::{Place, Position, Relative};
 pub(crate) use props::on_off;
 use props::twips;
 #[cfg(feature = "pdf")]
@@ -682,10 +683,6 @@ pub struct Model {
     )]
     pub faces: Vec<RunFace>,
     pub links: Vec<Link>,
-    #[cfg_attr(
-        not(feature = "pdf"),
-        allow(dead_code, reason = "the PDF painter reads them")
-    )]
     pub objects: Vec<Object>,
     pub default_tab: f64,
     pub warnings: Vec<LayoutWarning>,

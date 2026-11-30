@@ -1388,3 +1388,82 @@ fn unmeasured_cell_placements_and_balanced_widths_are_warned_of() {
     let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, ["pdf_layout_feature_ignored"]);
 }
+
+#[test]
+fn a_header_s_and_footer_s_wrapping_logos_take_room_from_the_body() {
+    // `hw12` and `hw22` (Word for Mac 16.115): the footer's logo, which
+    // would reach past the paper's edge, is moved up onto it.
+    let wrapped = |height: f64| {
+        anchor(
+            100.0,
+            height,
+            r#"relativeHeight="1""#,
+            &offset("H", "column", 300.0),
+            &offset("V", "paragraph", 0.0),
+        )
+        .replace("<wp:wrapNone/>", "<wp:wrapTopAndBottom/>")
+    };
+    let words = para(&text(&"Words that fill pages. ".repeat(300)));
+    let package = Package {
+        body: format!(
+            r#"{words}<w:sectPr><w:headerReference w:type="default" r:id="rIdS1"/><w:footerReference w:type="default" r:id="rIdS2"/>{SECTION}</w:sectPr>"#
+        ),
+        stories: vec![
+            ("header1.xml", "hdr", para(&wrapped(72.0))),
+            (
+                "footer1.xml",
+                "ftr",
+                para(&(text("Footer") + &wrapped(72.0))),
+            ),
+        ],
+        media: vec![("logo.png", logo())],
+    };
+    let document = package.document();
+    let (pdf, report) = rendered(&document);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let pages = page_images(&pdf);
+    let [(_, header), (_, footer)] = &pages[0][..] else {
+        panic!("{:?}", pages[0]);
+    };
+    assert_near(*header, [390.0, 36.0, 490.0, 108.0], "header");
+    assert_near(*footer, [390.0, 720.0, 490.0, 792.0], "footer");
+    let body: Vec<f64> = lines(&document)
+        .iter()
+        .filter(|l| l.page == 1 && l.story == "body")
+        .map(|l| l.y)
+        .collect();
+    assert!((body[0] - 108.0).abs() < 0.01, "{body:?}");
+    let last = body.last().unwrap();
+    assert!(*last < 720.0 && *last > 690.0, "{body:?}");
+}
+
+#[test]
+fn a_header_s_object_is_moved_onto_the_page_only_when_it_takes_room() {
+    // `e02` and `e04` (Word for Mac 16.115): a top-and-bottom object taller
+    // than the page is moved to its top; one that does not wrap stays above.
+    let drawn = |wrap: &str, height: f64, top: f64| {
+        let object = anchor(
+            100.0,
+            height,
+            r#"relativeHeight="1""#,
+            &offset("H", "column", 300.0),
+            &offset("V", "page", top),
+        )
+        .replace("<wp:wrapNone/>", wrap);
+        let package = Package {
+            body: format!(
+                r#"{}<w:sectPr><w:headerReference w:type="default" r:id="rIdS1"/>{SECTION}</w:sectPr>"#,
+                para(&text("Words."))
+            ),
+            stories: vec![("header1.xml", "hdr", para(&object))],
+            media: vec![("logo.png", logo())],
+        };
+        let (pdf, report) = rendered(&package.document());
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        page_images(&pdf)[0][0].1
+    };
+    let none = drawn("<wp:wrapNone/>", 72.0, -20.0);
+    assert_near(none, [390.0, -20.0, 490.0, 52.0], "not wrapped");
+    let tall = drawn("<wp:wrapTopAndBottom/>", 900.0, -10.0);
+    assert_near(tall, [390.0, 0.0, 490.0, 900.0], "taller than the page");
+}
