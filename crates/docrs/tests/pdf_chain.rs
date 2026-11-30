@@ -696,7 +696,6 @@ fn nested_list() -> Document {
     document
 }
 
-/// The bullets drawn, each with whether a built-in font drew it.
 fn drawn_bullets(drawn: &[Glyph]) -> Vec<(&str, bool)> {
     drawn
         .iter()

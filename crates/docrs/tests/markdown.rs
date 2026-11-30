@@ -328,9 +328,7 @@ const NESTED_MARKDOWN: &str = "- 1\n  - 2\n    - 3\n      - 4\n        - 5\n    
 const NESTED_HTML: &str = "<ul><li>1<ul><li>2<ul><li>3<ul><li>4<ul><li>5<ul><li>6</li></ul></li></ul></li></ul></li></ul></li></ul></li></ul>";
 const NESTED_TIPTAP: &str = r#"{"type":"doc","content":[{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"1"}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"2"}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"3"}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"4"}]}]}]}]}]}]}]}]}]}]}"#;
 
-/// Each list paragraph's bullet: its definition's `w:lvlText` and font at
-/// the paragraph's `w:ilvl`.
-fn bullets(doc: &Document) -> Vec<(String, String)> {
+fn paragraph_bullets(doc: &Document) -> Vec<(String, String)> {
     let numbering = part_xml(doc, "word/numbering.xml");
     let body = part_xml(doc, "word/document.xml");
     let val = |xml: &str, tag: &str| -> Option<String> {
@@ -386,31 +384,36 @@ fn nested_bullets_are_a_disc_a_white_bullet_and_a_square_then_alternate() {
         (InputFormat::Html, NESTED_HTML, 6),
         (InputFormat::Tiptap, NESTED_TIPTAP, 4),
     ] {
-        // The bundled reference's List Bullet styles.
-        let mut default = Document::default();
-        insert_source(&mut default, source, format, &MarkdownOptions::default()).unwrap();
-        assert_eq!(bullets(&default), nested_bullets(depth), "{format:?}");
-        // The converter's own list, for a reference without one.
-        let mut own = Document::default();
+        let mut bundled = Document::default();
+        insert_source(&mut bundled, source, format, &MarkdownOptions::default()).unwrap();
+        assert_eq!(
+            paragraph_bullets(&bundled),
+            nested_bullets(depth),
+            "{format:?}"
+        );
+        let mut converter_list = Document::default();
         let options = MarkdownOptions {
             template_lists: false,
             ..MarkdownOptions::default()
         };
-        insert_source(&mut own, source, format, &options).unwrap();
-        assert_eq!(bullets(&own), nested_bullets(depth), "{format:?}");
+        insert_source(&mut converter_list, source, format, &options).unwrap();
+        assert_eq!(
+            paragraph_bullets(&converter_list),
+            nested_bullets(depth),
+            "{format:?}"
+        );
     }
     let nine = "- 1\n  - 2\n    - 3\n      - 4\n        - 5\n          - 6\n            - 7\n              - 8\n                - 9\n";
     let out = export_with("08c-nine-levels", nine, None, &MarkdownOptions::default());
-    assert_eq!(bullets(&out.doc), nested_bullets(9));
+    assert_eq!(paragraph_bullets(&out.doc), nested_bullets(9));
 }
 
 #[test]
 fn a_reference_s_own_bullets_are_kept() {
-    // examples/markdown/reference.docx binds List Bullet 1-3 to Word's
-    // separate one-level lists, each a Symbol disc.
+    // examples/markdown/reference.docx's List Bullet styles bind Symbol discs.
     let out = export("08d-reference-bullets", NESTED_MARKDOWN);
     let disc = ("\u{F0B7}".to_string(), "Symbol".to_string());
-    assert_eq!(bullets(&out.doc), vec![disc; 6]);
+    assert_eq!(paragraph_bullets(&out.doc), vec![disc; 6]);
 }
 
 #[test]

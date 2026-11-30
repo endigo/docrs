@@ -2086,7 +2086,6 @@ mod coverage {
         let symbol = book.face("Symbol", false, false, FontKind::Serif);
         assert!(symbol.advance('\u{F0B7}') > 0.2);
         assert!((symbol.advance('\u{B7}') - symbol.advance('\u{F0B7}')).abs() < 1e-9);
-        // The converter's second-level bullet takes Word's `o`'s width.
         let courier = book.face("Courier New", false, false, FontKind::Mono);
         assert!((courier.advance('\u{25E6}') - courier.advance('o')).abs() < 1e-9);
     }

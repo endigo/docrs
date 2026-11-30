@@ -3930,8 +3930,8 @@ fn abstract_xml(abstract_id: i64, name: &str) -> String {
     xml
 }
 
-/// The bullet and its font at `level`: • then ◦ and ▪ in turn. Symbol's
-/// U+F0B7 and Wingdings' U+F0A7 are Word's own; Courier New has U+25E6.
+/// Symbol's U+F0B7 and Wingdings' U+F0A7 are Word's own bullets; Courier
+/// New has U+25E6.
 fn bullet_level(level: i64) -> (&'static str, &'static str) {
     match level {
         0 => ("\u{F0B7}", "Symbol"),

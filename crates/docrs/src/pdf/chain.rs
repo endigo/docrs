@@ -568,8 +568,7 @@ pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape
         .filter(|shape| courier || *shape != Shape::Ring)
 }
 
-/// A second-level bullet: a label's `o` (Word's) or ◦ (the converter's)
-/// in Courier New.
+/// Word's second-level bullet `o`, or the converter's ◦.
 fn courier_bullet(run: &RunFace, drawn: char, label: bool) -> bool {
     label && matches!(drawn, 'o' | '\u{25E6}') && run.family.eq_ignore_ascii_case("courier new")
 }
