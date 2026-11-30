@@ -9,7 +9,7 @@
 - **units per em** for each face;
 - **hhea ascender, descender and line gap**;
 - **average character width**;
-- **advance widths** for 389 code points: Basic Latin, Latin-1, Latin Extended-A, general punctuation, and the check marks, crosses, arrows, geometric shapes and ballot boxes of `FALLBACK_SYMBOLS`, which Word draws from another face when a run's font lacks them. Symbol fonts (Symbol, Wingdings 1–3, Webdings) get U+F020–F0FF instead, where bullet characters land. MS Gothic, the font converted ballot boxes are set in, is kept though it is otherwise skipped with the other East Asian fonts, and so are the faces of Word's cascade for those symbols (the macOS emoji font, Cambria Math, Segoe UI Symbol), which only that cascade measures;
+- **advance widths** for 390 code points: Basic Latin, Latin-1, Latin Extended-A, general punctuation, and the check marks, crosses, arrows, geometric shapes and ballot boxes of `FALLBACK_SYMBOLS`, which Word draws from another face when a run's font lacks them. Symbol fonts (Symbol, Wingdings 1–3, Webdings) get U+F020–F0FF instead, where bullet characters land. MS Gothic, the font converted ballot boxes are set in, is kept though it is otherwise skipped with the other East Asian fonts, and so are the faces of Word's cascade for those symbols (the macOS emoji font, Cambria Math, Segoe UI Symbol), which only that cascade measures;
 - **PANOSE serif style** (serif or sans, when the font gives one), which picks Times New Roman or Arial in that cascade;
 - **kerning pairs** from the font's `kern` table, between printable ASCII, the no-break space, the typographic quotes and dashes, and the ellipsis (text faces only).
 

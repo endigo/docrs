@@ -45,8 +45,9 @@ code point set count, per set a u16 count and the code points (u32 each),
 the kerning code points (u8 count, u32 each),
 u16 face count, then per face a u8 name length and UTF-8 family name, u8
 flags (1 bold, 2 italic, 4 symbol, 8 only in the fallback symbols'
-cascade, 16 sans, 32 serif: PANOSE's serif style), u8 code point set, u16 units per em, i16 ascender, i16
-descender (positive), i16 line gap, u16 average width, one u16 advance per
+cascade, 16 sans, 32 serif: PANOSE's serif style), u8 code point set,
+u16 units per em, i16 ascender, i16 descender (positive), i16 line gap,
+u16 average width, one u16 advance per
 code point of its set (0xFFFF when missing, 0xFFFE when unknown), then a
 u16 kerning pair count and per pair the u8 indices of the left and right
 code points among the kerning code points and the i16 adjustment, sorted.
