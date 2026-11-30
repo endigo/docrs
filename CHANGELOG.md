@@ -20,8 +20,7 @@ module, stay on 1.1.x.
 * The WebAssembly module is still read and compiled synchronously while the
   package loads (no top-level await), from files found through
   `import.meta.url`. Serverless output file tracing copies `docrs_bg.wasm`
-  with the package, as it did; a framework build that bundles the package
-  instead of keeping it external now works too.
+  with the package, as it did.
 * Panic recovery, instance recycling and font set rehydration are
   unchanged, as are the documented exports, options and typings; the
   undocumented `__wasm` is gone. The package tests load each package with

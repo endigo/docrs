@@ -24,7 +24,8 @@ if [ -n "$tools" ]; then
   npx vitest run
 fi
 
-npx next build | tee build.log
+npx next build > build.log 2>&1 || { cat build.log >&2; exit 1; }
+cat build.log
 grep -q Turbopack build.log
 if find .next -name '*.wasm' | grep -q .; then
   echo "the .wasm was copied into .next instead of loaded from node_modules" >&2

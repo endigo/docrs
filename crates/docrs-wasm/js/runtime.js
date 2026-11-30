@@ -3,7 +3,7 @@
 // replace it, and a panic leaves that instance poisoned. This file evaluates
 // the glue as a function and calls it again for a fresh instance once the
 // current one is poisoned, or has grown past `highWater`.
-// No top-level await: require() of an ES module (Node 20.19+, 22.12+) refuses one.
+// No top-level await: require() of an ES module (Node 20.19+ within 20.x, 22.12+) refuses one.
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";

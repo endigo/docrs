@@ -21,7 +21,8 @@ and (experimental) draw as PDF.
 | PDF in Node.js, serverless functions (experimental) | [`pdfrs-wasm`](crates/docrs-wasm/js/pdf/README.md) on npm (WebAssembly) | `npm install pdfrs-wasm` |
 
 Rust 1.88 or newer. The npm packages are ES modules only from 1.2.0, for
-Node.js 20.19+ or 22.12+ (`require()` works there too); Node 18 stays on 1.1.
+Node.js 20.19 or newer within 20.x, or 22.12 or newer (`require()` works
+there too); Node 18 stays on 1.1.
 
 ## Guarantees
 
@@ -369,7 +370,7 @@ For [PDF](#pdf-export-beta-experimental), install `pdfrs-wasm`. In a serverless
 function, call it on the Node.js runtime and mark both packages as external
 dependencies in your bundler or framework; the package README has a
 complete handler. Both packages are ES modules only
-from 1.2.0 and need Node.js 20.19+ or 22.12+, where CommonJS can still
+from 1.2.0 and need Node.js 20.19 or newer within 20.x, or 22.12 or newer, where CommonJS can still
 `require()` them; for Node 18, or a bundler that cannot load an ES module,
 stay on 1.1.
 
