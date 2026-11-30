@@ -19,7 +19,7 @@ Faces are read in Word for Mac's order of precedence:
 1. system fonts (`/System/Library/Fonts/Supplemental`, `/System/Library/Fonts`, `/Library/Fonts`);
 2. Word's own (`Microsoft Word.app/Contents/Resources/DFonts`);
 3. Office cloud fonts already downloaded (`~/Library/Group Containers/UBF8T346G9.Office/FontCache/4/CloudFonts`);
-4. any directories given on the command line. Liberation 2.1.5, under the SIL Open Font License, is passed this way, because reference documents made in LibreOffice name it.
+4. any directories given on the command line. Liberation 2.1.5, under the SIL Open Font License, is passed this way, because reference documents made in another office suite name it.
 
 Families Word measures at exactly Cambria's line height are ones it substitutes Cambria for (Liberation Mono, for example); they are left out of the table, so layout substitutes them too.
 
@@ -60,7 +60,7 @@ Each rule below was measured with synthetic documents (the measuring scripts are
 Word for Mac is driven through AppleScript in three ways:
 
 - **Per paragraph:** `information type active end page number` and `vertical position relative to page`, compared with `docrs layout <file> --json`. This is slow, about 15 minutes for 2,500 paragraphs, so it is used on ranges.
-- **Start pages:** the document is exported to PDF and each paragraph's start page is found from the page texts (PDFKit).
+- **Start pages:** the document is exported to PDF and each paragraph's start page is found from the page texts (the system PDF renderer).
 - **The table of contents:** Word updates the TOC (`update table of contents`), and its page numbers are compared entry by entry with the numbers the converter wrote. This is the accuracy measure.
 
 Accuracy on 84 documents (21 reference templates × 4 inputs, 1,344 TOC entries), measured 2026-10-20:

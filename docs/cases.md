@@ -53,8 +53,8 @@ Fields:
 
 Offsets are Unicode scalar positions (Python string indices). Check 4
 (independent loader) runs under `loader-smoke` (and `check`) when a working
-LibreOffice is found and is skipped otherwise; `--require-libreoffice` makes
-it mandatory, as the CI `loader` job does.
+office suite for it is found and is skipped otherwise;
+`--require-libreoffice` makes it mandatory, as the CI `loader` job does.
 
 Large generated suites complement the frozen cases: `kernel-parity` (M1),
 `m2-parity` (outlines and searches), `m3-parity` (generated replacement

@@ -46,7 +46,7 @@ fn read(data: &[u8]) -> docrs::Result<(Vec<u8>, Vec<&'static str>)> {
         .map(|(pdf, mut warnings)| (pdf, warnings.remove(0)))
 }
 
-/// A case's PDF, checked by qpdf and kept for the PDFKit comparison.
+/// A case's PDF, checked by qpdf and kept for the comparison with the system PDF renderer.
 fn case(name: &str, source: &[u8], extension: &str) -> (Pdf, Vec<&'static str>) {
     let (bytes, warnings) = read(source).unwrap_or_else(|err| panic!("{name}: {err}"));
     assert_eq!(bytes, read(source).unwrap().0, "{name}: not deterministic");
@@ -591,7 +591,7 @@ fn an_rgba_png_with_every_pixel_opaque_has_no_mask() {
 }
 
 #[test]
-fn a_transparent_logo_from_imageio_keeps_its_edges() {
+fn a_transparent_logo_png_keeps_its_edges() {
     let (pdf, warnings) = case("logo", &fixture("logo.png"), "png");
     assert!(warnings.is_empty());
     let (width, height, pixels) = rgba(&pdf);
@@ -1066,8 +1066,8 @@ fn an_animated_gif_is_its_first_frame_with_a_warning() {
     assert_eq!(warnings, ["pdf_image_animated"]);
     let (width, height, pixels) = rgba(&pdf);
     assert_eq!((width, height), (48, 32));
-    // ImageIO's first frame: a red square from x 4 to 19, rows 8 to 23
-    // counted from the bottom.
+    // The system image decoder's first frame: a red square from x 4 to 19,
+    // rows 8 to 23 counted from the bottom.
     let at = |x: u32, y: u32| pixels[(y * width + x) as usize];
     assert!(
         at(10, 15)[0] > 200 && at(10, 15)[1] < 80,

@@ -2,7 +2,7 @@
 //! (patch-saved), reopened through the guarded reader and inspected from
 //! the reopened package. With `DOCRS_MARKDOWN_EXPORT=<dir>` each
 //! exported file is also written there (`<test>.docx`) for inspection in
-//! Word, LibreOffice or pandoc (`tools/markdown_check.sh`).
+//! Word, another office suite or a Markdown converter (`tools/markdown_check.sh`).
 
 mod support;
 
@@ -2583,7 +2583,7 @@ fn sample_table(style: Option<&str>, rows: &[String]) -> String {
     )
 }
 
-/// Pandoc's own `Table` style as an upload normaliser leaves it: no borders,
+/// A Markdown converter's own `Table` style as an upload normaliser leaves it: no borders,
 /// no fill (advisers cannot create a style named "Table" in Word).
 const EMPTY_TABLE_STYLE: &str = "<w:style w:type=\"table\" w:customStyle=\"1\" w:styleId=\"Table\"><w:name w:val=\"Table\"/>\
     <w:tblPr><w:tblInd w:w=\"0\" w:type=\"dxa\"/></w:tblPr>\
@@ -2711,7 +2711,7 @@ fn a_hand_formatted_sample_table_beats_an_empty_table_style() {
 }
 
 #[test]
-fn the_style_most_sample_tables_use_wins_over_the_pandoc_name() {
+fn the_style_most_sample_tables_use_wins_over_the_converter_default_name() {
     // "Table1": what a practice makes when Word will not let it name a
     // style "Table".
     let table1 = "<w:style w:type=\"table\" w:customStyle=\"1\" w:styleId=\"Table1\"><w:name w:val=\"Table1\"/><w:basedOn w:val=\"TableGrid\"/>\
@@ -4172,7 +4172,7 @@ fn a_body_look_needs_prose_to_go_by() {
 #[test]
 fn a_first_paragraph_holding_only_a_sample_label_is_not_used() {
     // The template's only First Paragraph text is the line "First
-    // Paragraph.", one line per style as Pandoc's sample reference has;
+    // Paragraph.", one line per style as a Markdown converter's sample reference has;
     // the prose is Body Text.
     assert_first_paragraph_passed_over(
         "92-first-paragraph-sample-label",

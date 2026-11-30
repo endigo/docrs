@@ -3,7 +3,7 @@
 Markdown, rich-text editor HTML or TipTap JSON to Word (`.docx`) with a
 reference document, compiled to WebAssembly for Node.js. Your template supplies every style, the lists'
 numbering, page setup, headers, footers and branding; the Markdown supplies
-the body. No native binaries, no pandoc, no LibreOffice.
+the body. No native binaries, no external converter, no office suite.
 
 For PDF, use [`pdfrs-wasm`](https://www.npmjs.com/package/pdfrs-wasm)
 (experimental): the same conversions, drawn as PDF.

@@ -1,8 +1,8 @@
 # pdfrs-wasm
 
 Markdown, rich-text editor HTML, TipTap JSON or Word (`.docx`) to PDF,
-compiled to WebAssembly for Node.js. No native binaries, no pandoc, no
-LibreOffice, no Word.
+compiled to WebAssembly for Node.js. No native binaries, no external
+converter, no office suite, no Word.
 
 **Experimental**, a beta: the options, the report and the output may change
 in any release. For Word output alone, use
@@ -128,7 +128,7 @@ its content (a tenant id and a content hash, for example).
 ## PDF (experimental)
 
 A beta: the options, the report and the output may change in any release.
-docrs draws the PDF with its own engine (no Word, no LibreOffice), placing
+docrs draws the PDF with its own engine (no Word, no other office suite), placing
 lines where the estimates that number the contents put them. It covers
 English (Latin) text in v1. How close that
 is to Word, and what is missing, is in

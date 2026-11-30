@@ -3854,7 +3854,7 @@ fn quote_indent(depth: u8) -> Option<i64> {
     (depth >= 2).then(|| LIST_INDENT * i64::from(depth))
 }
 
-/// `Table: caption` / `: caption` (pandoc's table caption syntax): the
+/// `Table: caption` / `: caption` (the extended Markdown table caption syntax): the
 /// caption without its marker.
 fn table_caption(inlines: &[Inline]) -> Option<Vec<Inline>> {
     let Some(Inline::Text(text)) = inlines.first() else {
@@ -4128,7 +4128,7 @@ fn new_run(tree: &mut XmlTree, parent: NodeId, props: &RunProps) -> Result<NodeI
 
 /// The title of the reference document's own table of contents: the first
 /// text before the TOC field in its table-of-contents block (the content
-/// control Word and LibreOffice write), or the TOC Heading paragraph just
+/// control Word and other office suites write), or the TOC Heading paragraph just
 /// before a bare TOC field. Trimmed; none when blank or over 80 characters.
 pub(crate) fn reference_toc_title(txn: &Txn<'_>, main: &str) -> Result<Option<String>> {
     let tree = txn.tree(main)?;

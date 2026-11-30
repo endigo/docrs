@@ -69,9 +69,9 @@ bytes, then `gzip -9`.
   slow round per build, caused by the load from other jobs.
 
 For comparison, the reviews of PR #44 measured:
-- **Fable**, `showcase.md` × 20: fat LTO at opt 3 was about 15% faster, and
+- **An automated review**, `showcase.md` × 20: fat LTO at opt 3 was about 15% faster, and
   opt s about 15% slower.
-- **Codex**, 87 KB of HTML, 16 paired runs: opt s was 31.9% slower (82.46
+- **An independent review**, 87 KB of HTML, 16 paired runs: opt s was 31.9% slower (82.46
   against 108.78 ms), but without LTO, because the crate was still
   `cdylib + rlib`.
 
@@ -128,8 +128,8 @@ printable ASCII and `–—‘’“”…é`, 103 code points:
 
 - **Output tables:** `glyf head hhea hmtx loca maxp name post`, plus `prep`
   at 400. There is no `fvar`, `gvar`, `HVAR`, `avar`, `STAT` or `cmap`.
-  That is a static TrueType program fit for `FontFile2`, and CoreText loads
-  all four outputs.
+  That is a static TrueType program fit for `FontFile2`, and the system text
+  engine loads all four outputs.
 - **Accuracy:** 103/103 of the output's `hmtx` advances equal skrifa's
   advances for the source at that location (maximum difference 0.00 units),
   and 103/103 outlines are identical point for point.

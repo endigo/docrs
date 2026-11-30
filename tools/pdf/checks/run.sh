@@ -24,4 +24,4 @@ cupsfilter "$work/pitch.txt" > "$work/pitch.pdf" 2> /dev/null
 jq -e '[.pages[0].lines[] | .baselines // [.baseline]] | add as $b
     | ($b | length) == 60 and $b[0] == 28.72
     and ([range(1; 60) | $b[.] - $b[. - 1] | (. - 12) | fabs < 0.02] | all)' "$work/pitch.json" > /dev/null
-echo "pdflines: Core Text lines, 0.8 line height and a 12 pt merged page: ok"
+echo "pdflines: system text engine lines, 0.8 line height and a 12 pt merged page: ok"

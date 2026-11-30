@@ -218,7 +218,7 @@ def measured_line_heights():
 
 
 def main():
-    # Extra directories (e.g. Liberation, a common LibreOffice leftover)
+    # Extra directories (e.g. Liberation, a common leftover of another office suite)
     # are searched after Word's own.
     DIRECTORIES.extend(sys.argv[1:])
     sets = [CODEPOINTS, SYMBOL_CODEPOINTS, BALLOT_BOX_CODEPOINTS]

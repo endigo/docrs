@@ -1,8 +1,8 @@
 //! Which reference-document style each Markdown element takes.
 //!
 //! Every element has a *role*. A role looks its style up by name in the
-//! reference document, trying pandoc's name first (so a pandoc reference
-//! document works unchanged) and then the nearest Word built-in. When none
+//! reference document, trying the name Markdown converters use first (so
+//! their reference documents work unchanged) and then the nearest Word built-in. When none
 //! exists the converter either adds a definition (the default) or refuses
 //! ([`StylePolicy::Strict`]); body-text roles always end at the document's
 //! default paragraph style, so they never need either. Roles resolve on
@@ -23,7 +23,7 @@ use crate::{Error, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StylePolicy {
-    /// Add a pandoc-compatible definition (recorded in the report).
+    /// Add a definition as Markdown converters expect it (recorded in the report).
     #[default]
     Create,
     /// Refuse the conversion and name the missing styles; nothing changes.
@@ -95,7 +95,7 @@ pub enum Role {
     /// Tables (table style).
     Table,
     /// Paragraphs inside table cells (derived from `Compact` with the
-    /// table style's paragraph spacing; LibreOffice calls it Table Contents).
+    /// table style's paragraph spacing; another office suite calls it Table Contents).
     TableContents,
     /// Paragraphs inside table header cells (the template's own header-cell
     /// style, else `TableContents`).
@@ -295,7 +295,7 @@ impl Role {
         }
     }
 
-    /// Style names tried in order (UI names): pandoc's first, then Word's.
+    /// Style names tried in order (UI names): the Markdown converters' first, then Word's.
     pub fn candidates(self) -> Vec<String> {
         let names: &[&str] = match self {
             Role::Title => &["Title"],
@@ -1503,10 +1503,10 @@ fn describe_rpr(rpr: &str) -> Value {
 impl Sample {
     /// Whether the template writes no prose in this style while its prose
     /// is elsewhere: in the default style, or, for a First Paragraph, in
-    /// any style at all. Only prose counts as use: templates built from
-    /// Pandoc's sample reference carry one short line per style ("First
-    /// Paragraph."), a label rather than use, and a Body Text holding only
-    /// the steps of a closing section is not the body.
+    /// any style at all. Only prose counts as use: templates built from a
+    /// Markdown converter's sample reference carry one short line per style
+    /// ("First Paragraph."), a label rather than use, and a Body Text
+    /// holding only the steps of a closing section is not the body.
     fn unused(&self, name: &str, id: &str) -> bool {
         let elsewhere = if name.eq_ignore_ascii_case("First Paragraph") {
             !self.body_spacings.is_empty()
@@ -2293,8 +2293,8 @@ fn lift_table(group: &[&SampleTable]) -> Option<Lifted> {
         extra.push_str(&format!("<w:tcPr>{whole_tcpr}</w:tcPr>"));
     }
     extra.push_str(&conditional);
-    // Only a visible addition is worth a style of its own (Pandoc's
-    // zero-width header rule, for instance, is not).
+    // Only a visible addition is worth a style of its own (a Markdown
+    // converter's zero-width header rule, for instance, is not).
     if !carries_look(&extra) {
         return None;
     }

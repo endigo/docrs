@@ -49,7 +49,7 @@ fn reports_definitions_and_numbered_paragraphs() {
 }
 
 #[test]
-fn reads_the_libreoffice_remapped_definition() {
+fn reads_the_other_office_suite_remapped_definition() {
     let doc = open_fixture("libreoffice/feature-isolated/numbering-custom.docx");
     let ids: Vec<(i64, String)> = doc
         .list_numbering()

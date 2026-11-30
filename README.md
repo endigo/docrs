@@ -82,11 +82,12 @@ resource profile instead of the default budgets.
 
 ## Markdown to DOCX
 
-`from-markdown` renders Markdown into a reference document the way pandoc's
-`--reference-doc` does: the reference supplies every style, the page setup,
+`from-markdown` renders Markdown into a reference document the way the
+reference documents of other Markdown converters work: the reference supplies every style, the page setup,
 headers, footers and theme; the Markdown supplies the body. Each element
-takes a style by role (pandoc's style names first, then Word's built-ins), so
-both pandoc reference documents and ordinary Word templates work.
+takes a style by role (the style names Markdown converters use first, then
+Word's built-ins), so both such reference documents and ordinary Word
+templates work.
 
 ```bash
 docrs from-markdown examples/markdown/showcase.md \
@@ -178,12 +179,12 @@ docrs from-markdown examples/markdown/memo.md --reference examples/markdown/lett
   --example markdown_reference -- examples/markdown/reference.docx`, which
   writes `letterhead.docx` next to it). `tools/markdown/check.sh DIR --word`
   re-exports every feature test and reopens the files with the pinned
-  python-docx oracle, pandoc (when installed) and Microsoft Word for Mac.
+  python-docx oracle, a Markdown converter (when installed) and Microsoft Word for Mac.
 
 ## PDF export (beta, experimental)
 
 docrs draws a `.docx`, or the document a conversion produces, as a PDF with
-its own engine: no Word and no LibreOffice. The page estimates that number
+its own engine: no Word and no other office suite. The page estimates that number
 the table of contents also place the PDF's lines, so the two agree.
 **Experimental**: the API, the options and the output are exempt from
 semantic versioning until the beta ends. It covers English (Latin) text in
@@ -333,11 +334,11 @@ and `loadFonts`, `loadFontManifest`, `createFontCache` and `usedFonts` supply
 fonts, with `limits: "serverless"` budgets: see its
 [README](crates/docrs-wasm/js/pdf/README.md#pdf-experimental).
 
-## Node.js and Next.js (WebAssembly)
+## Node.js (WebAssembly)
 
 `crates/docrs-wasm` compiles the Markdown conversion to WebAssembly
 for Node.js, as two npm packages: `docrs-wasm` (Word) and, with its `pdf`
-feature, `pdfrs-wasm` (Word and PDF, experimental). No native binaries, no pandoc, no LibreOffice. Bytes go in and
+feature, `pdfrs-wasm` (Word and PDF, experimental). No native binaries, no external converter, no office suite. Bytes go in and
 out as `Uint8Array`; nothing touches the file system.
 
 ```bash

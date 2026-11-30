@@ -1,7 +1,7 @@
 # TipTap JSON to Word
 
 docrs converts a TipTap document straight from `editor.getJSON()` (the
-ProseMirror document: `{"type": "doc", "content": [...]}`), without
+editor's document: `{"type": "doc", "content": [...]}`), without
 `getHTML()` in between. Library: `docrs::markdown::insert_tiptap`. CLI:
 `docrs from-json page.json` (also `from-tiptap`). Node: `fromJson` (also
 under its 0.3.0 name, `fromTiptap`). The

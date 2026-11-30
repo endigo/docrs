@@ -1,5 +1,5 @@
-// Compares each image test PDF, rendered by PDFKit at one pixel per point,
-// with its source image decoded by ImageIO, both over white in sRGB.
+// Compares each image test PDF, rendered by the system PDF renderer at one pixel per point,
+// with its source image decoded by the system image decoder, both over white in sRGB.
 //
 //   DOCRS_IMAGE_CASES=DIR cargo test -p docrs --test pdf_images
 //   swift tools/pdf/image_check.swift DIR [TOLERANCE]
