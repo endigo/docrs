@@ -452,9 +452,23 @@ pub struct PdfFontUse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct UsedFont {
+    /// The family it is drawn under: the font the document names, unless
+    /// no font has that name and Word has its font table `w:altName` or the
+    /// family Word reads the name as, which it then is.
     pub family: String,
     pub bold: bool,
     pub italic: bool,
+    /// The font as the document names it (the first such name, when
+    /// several are read as one family).
+    pub name: String,
+    /// The families any of which, supplied, draws it, in the order they
+    /// are tried, as Word for Mac tries them: the name itself (not a list
+    /// or a name Word reads as another family), its font table
+    /// `w:altName`, then the family Word reads the name as, or for a list
+    /// Word picks by class Word's substitute (Cambria, or Calibri for a
+    /// font the font table declares sans or fixed-pitch). With none of
+    /// them, a declared fallback (`--fallback`) stands in.
+    pub candidates: Vec<String>,
     /// The document embeds a font program for it.
     pub embedded: bool,
     /// The built-in symbol font draws every character set in it, so a PDF
@@ -693,6 +707,8 @@ fn add_used(model: &Model, used: &mut Vec<UsedFont>, (look, ch, label): (u32, ch
             family: run.family.clone(),
             bold: run.bold,
             italic: run.italic,
+            name: run.name.clone(),
+            candidates: run.candidates.clone(),
             embedded: run.source == FaceSource::Document,
             optional,
         }),

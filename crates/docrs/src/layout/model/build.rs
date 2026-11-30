@@ -182,6 +182,22 @@ pub(super) struct Pen {
     pub(super) look: u32,
 }
 
+/// A run's font as the document names it and the family it is read as.
+#[derive(Clone)]
+struct FontName {
+    name: String,
+    family: String,
+}
+
+impl FontName {
+    fn plain(name: String) -> FontName {
+        FontName {
+            family: name.clone(),
+            name,
+        }
+    }
+}
+
 impl Builder<'_> {
     pub(super) fn metric(&mut self, height: f64, ascent: f64) -> u32 {
         let key = (height.to_bits(), ascent.to_bits());
@@ -476,54 +492,74 @@ impl Builder<'_> {
     }
 
     pub(super) fn font_name(&self, font: &Option<FontRef>) -> String {
-        match font {
-            Some(FontRef::Name(name)) => {
-                word_reads_as(name, self.kind(name)).map_or_else(|| name.clone(), str::to_string)
-            }
+        self.font_named(font).family
+    }
+
+    /// A name no font has is read as Word for Mac reads it: as the font
+    /// table's `w:altName` when a font has that, else as another family
+    /// ([`word_reads_as`]).
+    fn font_named(&self, font: &Option<FontRef>) -> FontName {
+        let name = match font {
+            Some(FontRef::Name(name)) => name.clone(),
             Some(FontRef::Theme(major)) => {
                 let theme = if *major {
                     &self.fmt.theme.major
                 } else {
                     &self.fmt.theme.minor
                 };
-                theme.clone().unwrap_or_else(|| "Calibri".to_string())
+                return FontName::plain(theme.clone().unwrap_or_else(|| "Calibri".to_string()));
             }
-            None => "Times New Roman".to_string(),
+            None => return FontName::plain("Times New Roman".to_string()),
+        };
+        let read_as = word_reads_as(&name, self.kind(&name));
+        if read_as.is_none() && self.fonts.knows(&name) {
+            return FontName::plain(name);
         }
+        let family = self
+            .table
+            .alt_name(&name)
+            .filter(|alt| self.fonts.knows(alt))
+            .or(read_as)
+            .map_or_else(|| name.clone(), str::to_string);
+        FontName { name, family }
     }
 
-    /// Not in the font table: Word substitutes as for a roman font.
     fn kind(&self, name: &str) -> FontKind {
-        self.kinds
-            .get(&name.to_lowercase())
-            .copied()
-            .unwrap_or(FontKind::Serif)
+        self.table.kind(name)
     }
 
     pub(super) fn measurer(&mut self, rpr: &RPr) -> Measurer {
         let bold = rpr.bold.unwrap_or(false);
         let italic = rpr.italic.unwrap_or(false);
-        let ascii = self.font_name(&rpr.ascii);
+        let ascii = self.font_named(&rpr.ascii);
         let hansi = rpr
             .hansi
             .as_ref()
-            .map_or_else(|| ascii.clone(), |f| self.font_name(&Some(f.clone())));
+            .map_or_else(|| ascii.clone(), |f| self.font_named(&Some(f.clone())));
         let style = Style::of(bold, italic);
-        let face = self.fonts.resolve(&ascii, style, self.kind(&ascii));
-        let face_hansi = if hansi.eq_ignore_ascii_case(&ascii) {
+        let face = self
+            .fonts
+            .resolve(&ascii.family, style, self.kind(&ascii.family));
+        let face_hansi = if hansi.family.eq_ignore_ascii_case(&ascii.family) {
             face.clone()
         } else {
-            self.fonts.resolve(&hansi, style, self.kind(&hansi))
+            self.fonts
+                .resolve(&hansi.family, style, self.kind(&hansi.family))
         };
         self.measurer_of(rpr, style, [(ascii, face), (hansi, face_hansi)])
     }
 
     /// The measurer of `rpr` with its `w:ascii` and `w:hAnsi` families
     /// (as asked for) resolved to `faces`.
-    fn measurer_of(&mut self, rpr: &RPr, style: Style, faces: [(String, Resolved); 2]) -> Measurer {
+    fn measurer_of(
+        &mut self,
+        rpr: &RPr,
+        style: Style,
+        faces: [(FontName, Resolved); 2],
+    ) -> Measurer {
         let size = rpr.size.unwrap_or(DEFAULT_SIZE);
         let [(ascii, face), (hansi, face_hansi)] = faces;
-        let (small, _) = script(size, rpr.vert, &ascii, &face.face);
+        let (small, _) = script(size, rpr.vert, &ascii.family, &face.face);
         let (height, ascent) = face.face.line_box();
         let metric = self.metric(height * size, ascent * size);
         // A character of the `w:hAnsi` slot takes that font's line beside
@@ -554,14 +590,17 @@ impl Builder<'_> {
         }
     }
 
-    fn run_face(&mut self, family: String, style: Style, face: &Resolved) -> u32 {
-        let key = (family, style, Arc::as_ptr(&face.face) as usize);
+    fn run_face(&mut self, font: FontName, style: Style, face: &Resolved) -> u32 {
+        let key = (font.family, style, Arc::as_ptr(&face.face) as usize);
         if let Some(index) = self.face_index.get(&key) {
             return *index;
         }
         let index = self.faces.len() as u32;
+        let candidates = self.table.candidates(&font.name);
         self.faces.push(RunFace {
             family: key.0.clone(),
+            name: font.name,
+            candidates,
             bold: style.weight >= 600,
             italic: style.italic,
             face: face.face.clone(),
@@ -600,7 +639,8 @@ impl Builder<'_> {
         let m = &pen.measurer;
         let drawn = m.caps.apply(ch, m.size).0;
         let face = m.face(ch);
-        let asked = &self.faces[m.faces[usize::from(!is_ascii_slot(ch))] as usize].family;
+        let asked_face = &self.faces[m.faces[usize::from(!is_ascii_slot(ch))] as usize];
+        let asked = &asked_face.family;
         // No program a PDF may embed draws it.
         let unsupplied_text = !face.embeddable()
             && unicode_symbol_font(asked)
@@ -610,6 +650,10 @@ impl Builder<'_> {
             return None;
         }
         let requested = asked.clone();
+        let font = FontName {
+            name: asked_face.name.clone(),
+            family: requested.clone(),
+        };
         let kind = self.kind(&requested);
         let (face, source) = if unsupplied_text {
             // MS Gothic is a sans face; the painter asks the same.
@@ -645,7 +689,7 @@ impl Builder<'_> {
             style_missing: false,
             restricted: false,
         };
-        let faces = [(requested.clone(), resolved.clone()), (requested, resolved)];
+        let faces = [(font.clone(), resolved.clone()), (font, resolved)];
         let mut measurer = self.measurer_of(rpr, m.style, faces);
         if cascaded && measurer.emboldening > 0.0 {
             measurer.emboldening = SYNTHETIC_BOLD_SYMBOL_ADVANCE;

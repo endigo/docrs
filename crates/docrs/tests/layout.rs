@@ -267,6 +267,54 @@ fn embedded_fonts_share_one_budget_and_report_what_it_leaves_unread() {
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
+#[test]
+fn missing_fonts_name_the_families_word_tries_for_them() {
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let runs: String = ["BRCandor-SemiBold;Calibri", "Brand;Calibri", "Brand"]
+        .iter()
+        .map(|name| {
+            format!("<w:p><w:r><w:rPr><w:rFonts w:ascii=\"{name}\" w:hAnsi=\"{name}\"/></w:rPr><w:t>Text</w:t></w:r></w:p>")
+        })
+        .collect();
+    let document = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\"><w:body>{runs}</w:body></w:document>"
+    );
+    let font_table = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:fonts xmlns:w=\"{W}\"><w:font w:name=\"BRCandor-SemiBold;Calibri\"><w:altName w:val=\"Cambria\"/><w:family w:val=\"roman\"/></w:font><w:font w:name=\"Brand;Calibri\"><w:altName w:val=\"Brand Text\"/><w:family w:val=\"swiss\"/></w:font><w:font w:name=\"Brand\"><w:altName w:val=\"Brand Text\"/></w:font></w:fonts>"
+    );
+    let ct = CT_XML.replace(
+        "</Types>",
+        "<Override PartName=\"/word/fontTable.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml\"/></Types>",
+    );
+    let document_rels = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/fontTable\" Target=\"fontTable.xml\"/></Relationships>"
+    );
+    let package = build_zip(&[
+        RawMember::new("[Content_Types].xml", ct.as_bytes()),
+        RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
+        RawMember::new("word/document.xml", document.as_bytes()),
+        RawMember::new("word/_rels/document.xml.rels", document_rels.as_bytes()),
+        RawMember::new("word/fontTable.xml", font_table.as_bytes()),
+    ]);
+    let estimate = layout_of(&package);
+    assert_eq!(estimate.missing_fonts, ["Brand;Calibri", "Brand"]);
+    let candidates: Vec<(&str, Vec<&str>)> = estimate
+        .missing_font_candidates
+        .iter()
+        .map(|font| {
+            let families = font.candidates.iter().map(String::as_str).collect();
+            (font.name.as_str(), families)
+        })
+        .collect();
+    assert_eq!(
+        candidates,
+        [
+            ("Brand;Calibri", vec!["Brand Text", "Calibri"]),
+            ("Brand", vec!["Brand", "Brand Text"]),
+        ]
+    );
+}
+
 const SECT_PR: &str = "<w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/>";
 
 /// A package with `body` and `styles` (inner XML of `w:styles`).

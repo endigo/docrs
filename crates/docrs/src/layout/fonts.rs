@@ -1814,6 +1814,31 @@ fn word_picks_by_class(name: &str) -> bool {
     name.contains(';') && word_reads_as(name, FontKind::Serif).is_none()
 }
 
+/// The families that draw text set in `name`, in the order Word for Mac
+/// tries them (measured, 16.115): `name` itself, unless Word reads it as
+/// another family or picks one for it by class; the font table's `alt`
+/// name (`w:altName`), which comes before what Word reads `name` as; then
+/// that family, or for a list Word picks by class `kind`'s substitute.
+/// Later members of a list are never tried. The first family Word has
+/// ends the list: it is drawn in that family, supplied or not.
+pub(crate) fn candidates(name: &str, alt: Option<&str>, kind: FontKind) -> Vec<String> {
+    let read_as = word_reads_as(name, kind);
+    let by_class = word_picks_by_class(name);
+    let own = (read_as.is_none() && !by_class).then_some(name);
+    let last = read_as.or_else(|| by_class.then(|| substitute_family(kind)));
+    let mut out: Vec<String> = Vec::new();
+    for family in [own, alt, last].into_iter().flatten().map(str::trim) {
+        if family.is_empty() || out.iter().any(|known| known.eq_ignore_ascii_case(family)) {
+            continue;
+        }
+        out.push(family.to_string());
+        if builtin_slots(&family.to_lowercase()).is_some() {
+            break;
+        }
+    }
+    out
+}
+
 fn builtin_slots(key: &str) -> Option<Slots> {
     tagged(Source::Builtin, builtin_index().get(canonical(key)))
 }
@@ -1979,7 +2004,7 @@ impl FontBook {
     }
 
     /// Whether metrics exist for `family` (a declared fallback aside).
-    pub fn knows(&mut self, family: &str) -> bool {
+    pub fn knows(&self, family: &str) -> bool {
         let key = family.trim().to_lowercase();
         self.direct(&key).is_some() || self.alias(&key).is_some() || builtin_slots(&key).is_some()
     }
@@ -3192,6 +3217,44 @@ mod font_set {
         assert!(word_picks_by_class("Eurostile;Arial"));
         assert!(!word_picks_by_class("Arial;Eurostile"));
         assert!(!word_picks_by_class("*Arial;Eurostile"));
+    }
+
+    #[test]
+    fn candidates_follow_words_order_and_end_at_a_font_word_has() {
+        for (name, alt, kind, expected) in [
+            ("Eurostile;Arial", None, FontKind::Serif, &["Cambria"][..]),
+            ("Eurostile;Arial", None, FontKind::Mono, &["Calibri"]),
+            (
+                "Eurostile;Arial",
+                Some("Brand"),
+                FontKind::Sans,
+                &["Brand", "Calibri"],
+            ),
+            (
+                "Eurostile;Arial",
+                Some("Georgia"),
+                FontKind::Sans,
+                &["Georgia"],
+            ),
+            (
+                "Arial;Eurostile",
+                Some("Brand"),
+                FontKind::Serif,
+                &["Brand", "Arial"],
+            ),
+            ("*Arial-Bold-Identity-H", None, FontKind::Sans, &["Calibri"]),
+            (
+                "Brand",
+                Some("Cambria"),
+                FontKind::Serif,
+                &["Brand", "Cambria"],
+            ),
+            ("Brand", Some(" brand "), FontKind::Serif, &["Brand"]),
+            ("Brand", None, FontKind::Serif, &["Brand"]),
+            ("Georgia", Some("Brand"), FontKind::Serif, &["Georgia"]),
+        ] {
+            assert_eq!(candidates(name, alt, kind), expected, "{name} {alt:?}");
+        }
     }
 
     #[test]

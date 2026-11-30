@@ -299,6 +299,14 @@ CFF2, WOFF and Type 1 are refused).
   `pdf_font_program_missing`, and every missing one is listed
   (`details.missing_fonts`). A bold or italic the family has none of is
   synthesized, as Word does.
+* A name no font has is read as Word for Mac reads it: as its font table
+  `w:altName` when Word has that font, else, for a list or a PDF
+  converter's name, as the family Word reads it as or Word's substitute.
+  Each face `pdf::used_fonts` lists, and each one `details.missing_fonts`
+  lists, carries the name as the document gives it (`name`) and the
+  families that draw it in the order Word tries them (`candidates`); the
+  layout's `missing_fonts` have theirs in `missing_font_candidates`
+  (`docrs layout --json` too).
 * **Aliases** draw one family in another: `--metric-aliases` (Arial, Times
   New Roman, Times and Courier New in the Liberation fonts you give),
   `FontSet::builder().alias()` in Rust, `aliases` in Node.

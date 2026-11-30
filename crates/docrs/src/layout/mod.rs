@@ -94,10 +94,26 @@ pub struct Layout {
     /// embedded fonts went unread because the document's fonts exceeded
     /// the parse budget.
     pub missing_fonts: Vec<String>,
+    /// For each of [`Self::missing_fonts`], in its order, the families
+    /// that would measure it.
+    pub missing_font_candidates: Vec<FontCandidates>,
     /// Families measured from fonts embedded in the document.
     pub embedded_fonts: Vec<String>,
     bookmarks: HashMap<String, u32>,
     numbers: Vec<fields::Number>,
+}
+
+/// A font as the document names it and the families any of which,
+/// supplied, measures or draws it, in the order Word for Mac tries them:
+/// the name itself (not a list or a name Word reads as another family),
+/// its font table `w:altName`, then the family Word reads the name as, or
+/// for a list Word picks by class Word's substitute (Cambria, or Calibri for
+/// a font the font table declares sans or fixed-pitch).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[non_exhaustive]
+pub struct FontCandidates {
+    pub name: String,
+    pub candidates: Vec<String>,
 }
 
 impl Layout {
@@ -214,12 +230,14 @@ pub fn layout_with(txn: &Txn<'_>, main: &str, fonts: &FontSet) -> Result<Layout>
     let values = Values::default();
     show_body(&mut model, &values);
     let (pages, record) = paginate_merges(&mut model, &values)?;
+    let missing = missing_fonts(&book.missing, unread);
     Ok(Layout {
         bookmarks: bookmark_pages(&model, &record),
         placed: record.placed,
         pages: pages.count,
         first_page_number: first_page_number(&model),
-        missing_fonts: missing_fonts(&book.missing, unread),
+        missing_font_candidates: font_candidates(&missing, &model.font_table),
+        missing_fonts: missing,
         embedded_fonts: embedded_names,
         numbers: pages.numbers,
     })
@@ -345,12 +363,14 @@ pub(crate) fn settle(
             warnings.extend(doubts.warnings(StoryId::Body, None));
             let shown = model.texts().filter(|(story, _)| model.shows(*story));
             warnings.extend(fields::unplaced_references(shown, &values));
+            let missing = missing_fonts(&book.missing, unread);
             let layout = Layout {
                 bookmarks,
                 placed: record.placed,
                 pages: pages.count,
                 first_page_number: first_page_number(&model),
-                missing_fonts: missing_fonts(&book.missing, unread),
+                missing_font_candidates: font_candidates(&missing, &model.font_table),
+                missing_fonts: missing,
                 embedded_fonts: embedded_names,
                 numbers: pages.numbers,
             };
@@ -519,6 +539,16 @@ impl flow::Sink for PassRecord {
         self.placed.push(placed);
         Ok(())
     }
+}
+
+fn font_candidates(names: &[String], table: &model::FontTable) -> Vec<FontCandidates> {
+    names
+        .iter()
+        .map(|name| FontCandidates {
+            name: name.clone(),
+            candidates: table.candidates(name),
+        })
+        .collect()
 }
 
 fn missing_fonts(substituted: &[String], unread: Vec<String>) -> Vec<String> {

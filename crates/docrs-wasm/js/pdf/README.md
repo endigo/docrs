@@ -63,7 +63,9 @@ allocated; V8 frees it at its next full collection. Errors docrs reports
 
 Contents page numbers are worked out by measuring the template's fonts: a
 font it embeds, else the package's own metrics for common fonts, else a
-substitute (listed in `report.toc.missing_fonts`). Load the font files your users upload once,
+substitute (listed in `report.toc.missing_fonts`, and in
+`report.toc.missing_font_candidates` with the families that would measure
+each, as `usedFonts` gives them). Load the font files your users upload once,
 and pass the set to every conversion so the contents page numbers are
 measured, and a PDF drawn, with them:
 
@@ -183,7 +185,7 @@ to, which `error.details.shrink_to` holds as `[width, height]`.
 Each character is drawn in the face that measured it: a font the document
 embeds, else one of `fonts`. A family and style with neither refuses with
 `pdf_font_program_missing`, and `error.details.missing_fonts` lists each `{
-family, bold, italic }`. Supply the files yourself: the package ships none.
+family, bold, italic, name, candidates }` (as `usedFonts` gives them). Supply the files yourself: the package ships none.
 A bold or italic the family lacks entirely is synthesized, as Word does; a
 character its font lacks is drawn by another face of the family or its alias
 if one has it; a common symbol (check marks, crosses, arrows, geometric
@@ -252,7 +254,9 @@ A PDF never silently leaves something out:
 not embed, so a server fetches only those from its font storage:
 
 ```js
-usedFonts(docx); // [{ family: "Inter", bold: false, italic: false }, { family: "Inter", bold: true, ... }]
+usedFonts(docx);
+// [{ family: "Inter", bold: false, italic: false, name: "Inter", candidates: ["Inter"] },
+//  { family: "Inter", bold: true, ... }]
 usedFonts({ html, reference, styles }); // or { markdown } or { json }, with the conversion's options
 ```
 
@@ -260,6 +264,29 @@ usedFonts({ html, reference, styles }); // or { markdown } or { json }, with the
 first), headers, footers, notes and field values included, and sorts the faces
 by family, then style. It is the library's `pdf::used_fonts` without the faces
 the document embeds and those the built-in symbol font draws.
+
+`name` is the font as the document names it, and `candidates` the families
+any of which, in `fonts`, draws it, in the order the engine tries them, which
+is the order Word for Mac tries them:
+
+1. the name itself, unless it is a list (`"BRCandor-SemiBold;Calibri"`) or a
+   name Word reads as another family (`"Arial-BoldMT"`, `"*Arial-Identity-H"`);
+2. the font table's `w:altName` for that name;
+3. the family Word reads the name as (`Arial`), or, for any other list,
+   Word's substitute: Cambria, or Calibri when the font table declares the
+   font sans or fixed-pitch.
+
+Word never draws a list's later members. A family Word has itself (Cambria,
+Calibri, Arial, Georgia, ...) ends the list, since the run is drawn in it
+whether you supply it or not. `family` is the name the PDF reports the face
+under: the `w:altName` or the family Word reads the name as when Word has
+that family, else the name itself. A run in
+`"BRCandor-SemiBold;Calibri"` whose font table entry has `w:altName` Cambria
+is drawn in Cambria, as Word draws it, so its `family` is `"Cambria"` and its
+`candidates` are `["Cambria"]`; without the `w:altName` its `family` is the
+list and its `candidates` are `["Cambria"]`, or `["Calibri"]` for a sans
+entry. Fetch the first candidate you have. Faces of several names that come
+to one family and style are listed once, with the first name's candidates.
 
 `limits: "serverless"` sets budgets for a 256 MB function: the PDF caps
 above, the [font budgets](#fonts-experimental), and 384 KiB of source and 12
@@ -342,9 +369,16 @@ const key = (family: string) => {
   const name = family.trim().toLowerCase();
   return name === "times" ? "times new roman" : name;
 };
-function needed(used: UsedFont[], aliases: Record<string, string>) {
+// Of each face's candidates, the first the tenant has.
+function needed(used: UsedFont[], entries: FontManifestEntry[], aliases: Record<string, string>) {
   const to = new Map(Object.entries(aliases).map(([from, family]) => [from.trim().toLowerCase(), key(family)]));
-  const wanted = used.map((face) => ({ family: to.get(face.family.trim().toLowerCase()) ?? key(face.family), italic: face.italic }));
+  const held = new Set(entries.map((entry) => key(entry.family)));
+  const wanted = used.flatMap((face) => {
+    const family = face.candidates
+      .map((name) => to.get(name.trim().toLowerCase()) ?? key(name))
+      .find((family) => held.has(family));
+    return family === undefined ? [] : [{ family, italic: face.italic }];
+  });
   // Both weights of a style: a variable file declared regular draws bold too.
   return (entry: FontManifestEntry) =>
     wanted.some((face) => face.family === key(entry.family) && face.italic === Boolean(entry.italic));
@@ -356,7 +390,7 @@ export async function POST(request: Request) {
   const options = { reference, limits: "serverless", redact: true } as const;
   const used = usedFonts({ html, ...options });
   const { entries, aliases } = await manifestOf(tenant);
-  const fonts = await loadFontManifest(entries.filter(needed(used, aliases)), {
+  const fonts = await loadFontManifest(entries.filter(needed(used, entries, aliases)), {
     aliases, cache: cacheOf(tenant), limits: "serverless", timeoutMs: 10_000, signal: request.signal,
   });
   try {

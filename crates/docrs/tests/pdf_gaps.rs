@@ -55,6 +55,8 @@ struct Parts {
     numbering: Option<String>,
     /// The content of the settings part.
     settings: Option<String>,
+    /// The content of the font table.
+    font_table: Option<String>,
 }
 
 fn document(body: &str, parts: &Parts) -> Document {
@@ -98,6 +100,9 @@ fn document(body: &str, parts: &Parts) -> Document {
     }
     if let Some(settings) = &parts.settings {
         part("settings", "settings", "w:settings", settings);
+    }
+    if let Some(table) = &parts.font_table {
+        part("fontTable", "fontTable", "w:fonts", table);
     }
     members.push((
         "word/styles.xml".to_string(),
@@ -1116,6 +1121,141 @@ fn list_and_converted_font_names_need_the_family_word_draws() {
     let error = render(&document, &PdfOptions::default()).unwrap_err();
     assert_eq!(error.reason(), "pdf_font_program_missing");
     assert!(error.to_string().contains("Eurostile;Arial"), "{error}");
+}
+
+fn font_entry(name: &str, alt: Option<&str>, family: &str) -> String {
+    let alt = alt.map(|alt| format!(r#"<w:altName w:val="{alt}"/>"#));
+    format!(
+        r#"<w:font w:name="{name}">{}<w:panose1 w:val="00000000000000000000"/><w:charset w:val="00"/><w:family w:val="{family}"/><w:notTrueType/><w:pitch w:val="default"/></w:font>"#,
+        alt.unwrap_or_default()
+    )
+}
+
+/// Each name's family, name and candidates, in the order used.
+fn candidates_of(document: &Document) -> Vec<(String, String, Vec<String>)> {
+    used_fonts(document)
+        .unwrap()
+        .into_iter()
+        .filter(|u| u.name != "Liberation Serif")
+        .map(|u| (u.family, u.name, u.candidates))
+        .collect()
+}
+
+#[test]
+fn used_fonts_name_the_families_word_tries_for_a_name_in_its_order() {
+    // Word for Mac 16.115 draws each in the last candidate, none supplied.
+    let cases = [
+        (
+            "BRCandor-SemiBold;Calibri",
+            Some("Cambria"),
+            "roman",
+            "Cambria",
+            &["Cambria"][..],
+        ),
+        (
+            "BRCandor;Calibri",
+            Some("Courier New"),
+            "swiss",
+            "Courier New",
+            &["Courier New"],
+        ),
+        (
+            "BRCandor;Calibri",
+            None,
+            "roman",
+            "BRCandor;Calibri",
+            &["Cambria"],
+        ),
+        (
+            "BRCandor;Calibri",
+            None,
+            "swiss",
+            "BRCandor;Calibri",
+            &["Calibri"],
+        ),
+        (
+            "BRCandor;Georgia",
+            None,
+            "swiss",
+            "BRCandor;Georgia",
+            &["Calibri"],
+        ),
+        (
+            "BRCandor",
+            Some("Courier New"),
+            "roman",
+            "Courier New",
+            &["BRCandor", "Courier New"],
+        ),
+        (
+            "Arial;Zqxi",
+            Some("Courier New"),
+            "roman",
+            "Courier New",
+            &["Courier New"],
+        ),
+        ("Arial;Zqxi", None, "roman", "Arial", &["Arial"]),
+        (
+            "BRCandor",
+            Some("Inter"),
+            "swiss",
+            "BRCandor",
+            &["BRCandor", "Inter"],
+        ),
+        ("Georgia", Some("Inter"), "roman", "Georgia", &["Georgia"]),
+    ];
+    for (name, alt, kind, family, candidates) in cases {
+        let body = paragraph(&in_font(
+            &format!(r#"w:ascii="{name}" w:hAnsi="{name}""#),
+            "x",
+        )) + &section(6000, 8000, "");
+        let parts = Parts {
+            font_table: Some(font_entry(name, alt, kind)),
+            ..Parts::default()
+        };
+        let candidates = candidates.iter().map(|c| c.to_string()).collect();
+        assert_eq!(
+            candidates_of(&document(&body, &parts)),
+            [(family.to_string(), name.to_string(), candidates)],
+            "{name} {alt:?} {kind}"
+        );
+    }
+}
+
+#[test]
+fn a_font_list_draws_in_its_alt_name_and_refuses_naming_what_to_supply() {
+    let name = "BRCandor-SemiBold;Calibri";
+    let body = paragraph(&in_font(
+        &format!(r#"w:ascii="{name}" w:hAnsi="{name}""#),
+        "Brand",
+    )) + &section(6000, 8000, "");
+    let parts = Parts {
+        font_table: Some(font_entry(name, Some("Inter"), "roman")),
+        ..Parts::default()
+    };
+    let document = document(&body, &parts);
+    let error = render(&document, &PdfOptions::default()).unwrap_err();
+    assert_eq!(error.reason(), "pdf_font_program_missing");
+    let missing = &error.to_json()["error"]["details"]["missing_fonts"];
+    let list = missing
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|font| font["name"] == name)
+        .unwrap();
+    assert_eq!(list["family"], name);
+    assert_eq!(list["candidates"], serde_json::json!(["Inter", "Cambria"]));
+
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (_, report) = render(&document, &options).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let drawn: Vec<_> = report
+        .fonts
+        .iter()
+        .map(|f| (f.requested_family.as_str(), f.source))
+        .collect();
+    assert!(drawn.contains(&("Inter", "supplied")), "{drawn:?}");
 }
 
 #[test]

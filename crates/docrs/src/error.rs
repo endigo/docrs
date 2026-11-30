@@ -128,6 +128,11 @@ pub struct MissingFont {
     pub family: String,
     pub bold: bool,
     pub italic: bool,
+    /// The font as the document names it.
+    pub name: String,
+    /// The families any of which, supplied, draws it, in the order Word
+    /// tries them (as `UsedFont::candidates`).
+    pub candidates: Vec<String>,
 }
 
 /// How often a warning code occurred.
