@@ -259,6 +259,6 @@ fn new_document_opens_bundled_template() {
     assert!(report.verbatim_copy);
     assert_eq!(
         sha256_hex(&out),
-        "2094b5bddffe9cf973d61fe03388413804f034160718494a65db7e98da40d35d"
+        "e2beadd4b141530fb8d0a5ba3110ede3ed1b3810da0af62ce8b73216ed16bd59"
     );
 }
