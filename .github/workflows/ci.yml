@@ -87,6 +87,24 @@ jobs:
       - name: Install qpdf
         run: sudo apt-get update && sudo apt-get install -y qpdf
       - run: node --version && crates/docrs-wasm/test.sh
+  # Vercel functions run the latest minor of each of these.
+  wasm-smoke:
+    needs: wasm
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22", "24"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm
+          path: crates/docrs-wasm/pack
+      - run: node --version && crates/docrs-wasm/smoke.sh
   oracle-parity:
     runs-on: ubuntu-latest
     steps:

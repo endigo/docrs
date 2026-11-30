@@ -441,17 +441,20 @@ test("CommonJS and ES module consumers load it by name, named or by default, and
   }
 });
 
-test("the typings resolve named, namespace and default imports under NodeNext, Bundler and CommonJS", { skip: process.env.DOCRS_TSC ? false : "set DOCRS_TSC to a tsc binary" }, async () => {
+test("the typings resolve named, namespace, default and type imports under NodeNext, Bundler and CommonJS", { skip: process.env.DOCRS_TSC ? false : "set DOCRS_TSC to a tsc binary" }, async () => {
   const source = `import docrs from ${JSON.stringify(name)};
 import * as namespace from ${JSON.stringify(name)};
 import { fromHtml, version } from ${JSON.stringify(name)};
+import type { DocumentCliError } from ${JSON.stringify(name)};
+declare const error: DocumentCliError;
+const code: string = error.code;
 const v: string = version();
 const bytes: Uint8Array = fromHtml("<p>x</p>").docx;
 const same: typeof fromHtml = docrs.fromHtml;
 const also: typeof fromHtml = namespace.default.fromHtml;
 // @ts-expect-error the default export holds the functions, not itself
 docrs.default;
-void v; void bytes; void same; void also;
+void v; void bytes; void same; void also; void code;
 `;
   const consumers = {
     "nodenext-module": { packageType: "module" },

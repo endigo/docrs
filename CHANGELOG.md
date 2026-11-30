@@ -28,7 +28,11 @@ module, stay on 1.1.x.
   undocumented `__wasm` is gone. The package tests load each package with
   `import`, `require()` and the default import, in JavaScript and in
   TypeScript consumers under NodeNext, Bundler and CommonJS resolution, on
-  Node 20.19, 22.12, 24 and 26 in CI.
+  Node 20.19, 22.12, 24 and 26 in CI. A separate ES module package installs
+  both tarballs and loads them only by `await import()`: built with tsdown,
+  mocked with vitest's `vi.mock` over `importOriginal`, and from Next.js 16
+  (Turbopack) Route Handlers with `serverExternalPackages`, on the latest
+  Node 20, 22 and 24 (`crates/docrs-wasm/smoke.sh`).
 
 ### Library
 

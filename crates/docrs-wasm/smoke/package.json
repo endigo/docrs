@@ -1,0 +1,5 @@
+{
+  "name": "docrs-wasm-smoke",
+  "private": true,
+  "type": "module"
+}
