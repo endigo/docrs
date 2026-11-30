@@ -545,13 +545,21 @@ fn word_check(mode: u32, body: &str, footnotes: &str, endnotes: &str, section: &
 /// A part's two separators, each a paragraph of `properties` holding
 /// `before` ahead of its rule.
 fn ruled(kind: &str, properties: &str, before: &str) -> String {
+    ruled_each(kind, [properties; 2], before)
+}
+
+/// [`ruled`], the separator's and the continuation separator's paragraphs
+/// of their own `properties`.
+fn ruled_each(kind: &str, properties: [&str; 2], before: &str) -> String {
     [("separator", -1), ("continuationSeparator", 0)]
-        .map(|(rule, id)| {
+        .into_iter()
+        .zip(properties)
+        .map(|((rule, id), properties)| {
             format!(
                 r#"<w:{kind} w:type="{rule}" w:id="{id}"><w:p><w:pPr>{properties}</w:pPr>{before}<w:r><w:{rule}/></w:r></w:p></w:{kind}>"#
             )
         })
-        .concat()
+        .collect()
 }
 
 /// `element`, or the documents' spacing when it says none.
@@ -715,7 +723,7 @@ fn long_footnote(mode: u32, attributes: &str, before: &str, tabs: &str) -> Drawn
 }
 
 /// Rows 3a and 3e: the continuation separator is the separator's 2 inches
-/// in mode 15, the column's width below it, and its spacing counts.
+/// in mode 15, the column's width below it, and the spacing counts.
 #[test]
 fn a_continuation_separator_is_drawn_and_counted_as_in_word() {
     let before = r#"<w:spacing w:before="480" w:after="0" w:line="240" w:lineRule="auto"/>"#;
@@ -748,6 +756,68 @@ fn a_continuation_separator_is_drawn_and_counted_as_in_word() {
         assert_eq!(lines.len(), count, "{case}");
         assert!(near(lines[0], first, 0.25), "{case}: {}", lines[0]);
     }
+}
+
+/// `3e-orig`: in mode 15 Word spaces a listed continuation separator as the
+/// footnote separator, whatever its own spacing.
+#[test]
+fn a_continuation_separator_takes_the_separator_s_spacing_as_in_word() {
+    let before = r#"<w:spacing w:before="480" w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    let after = r#"<w:spacing w:before="0" w:after="480" w:line="240" w:lineRule="auto"/>"#;
+    let plain = spacing("");
+    let cases = [
+        (
+            [before, plain],
+            [373.20, 107.52, 107.52, 373.20],
+            48,
+            123.12,
+        ),
+        ([after, plain], [349.20, 83.76, 83.76, 349.20], 48, 123.12),
+        ([plain, before], [348.00, 82.32, 82.32, 449.04], 50, 97.92),
+        ([plain, after], [348.00, 82.32, 82.32, 449.04], 50, 97.92),
+    ];
+    let body = paragraphs("body", 20) + &cites("footnote", &[1]) + &paragraphs("after", 40);
+    for (properties, tops, count, first) in cases {
+        let case = format!("{properties:?}");
+        let footnotes = ruled_each("footnote", properties, "") + &lined("footnote", 1, 150);
+        let drawn = Drawn::of(&word_check(15, &body, &footnotes, "", ""));
+        drawn.assert_rules(&[0, 1, 2, 3].map(|page| (page, tops[page])), &case);
+        let lines = drawn.baselines(1, "footnote line");
+        assert_eq!(lines.len(), count, "{case}");
+        assert!(near(lines[0], first, 0.25), "{case}: {}", lines[0]);
+    }
+}
+
+/// A continuation separator spaced unlike the separator was not measured
+/// elsewhere: it keeps its own spacing, and a page drawing it warns.
+#[test]
+fn a_continuation_separator_spaced_unlike_the_separator_warns_where_unmeasured() {
+    let after = r#"<w:spacing w:before="0" w:after="480" w:line="240" w:lineRule="auto"/>"#;
+    let double = r#"<w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="auto"/>"#;
+    let plain = spacing("");
+    let warned = ["a note separator's spacing"];
+    let doubted = |kind: &str, mode, listed, properties, count| {
+        let notes = ruled_each(kind, properties, "") + &lined(kind, 1, count);
+        let (footnotes, endnotes) = if kind == "footnote" {
+            (notes.as_str(), "")
+        } else {
+            ("", notes.as_str())
+        };
+        let body = paragraphs("body", 20) + &cites(kind, &[1]) + &paragraphs("after", 40);
+        doubts(&spaced_by_default(
+            (mode, listed, 0),
+            &body,
+            footnotes,
+            endnotes,
+        ))
+    };
+    assert!(doubted("footnote", 15, true, [after, plain], 150).is_empty());
+    assert_eq!(doubted("footnote", 14, true, [after, plain], 150), warned);
+    assert_eq!(doubted("footnote", 15, false, [after, plain], 150), warned);
+    assert_eq!(doubted("footnote", 15, true, [plain, double], 150), warned);
+    assert_eq!(doubted("endnote", 15, true, [after, plain], 150), warned);
+    assert!(doubted("footnote", 15, false, [after, plain], 2).is_empty());
+    assert!(doubted("endnote", 15, true, [after, plain], 2).is_empty());
 }
 
 /// Rows 4a and 4b: after a tab, mode 15 draws both separators where the

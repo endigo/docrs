@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use super::numbering::format_number;
 use super::props::read_ppr;
-use super::{Block, Builder, LineSpacing, StoryId, hyperlinks, related_parts};
+use super::{Block, Builder, LineSpacing, Para, StoryId, hyperlinks, related_parts};
 use crate::package::rels::rt;
 use crate::txn::Txn;
 use crate::wml::{w_attr, w_child, w_children};
@@ -222,6 +222,9 @@ pub struct NoteStory {
     /// included.
     pub separator_own: bool,
     pub continuation_own: bool,
+    /// The continuation separator's spacing differs from the separator's
+    /// where Word was not measured placing it.
+    pub continuation_unlike: bool,
     /// The settings list the separators (`w:footnotePr`'s `w:footnote`), as
     /// Word's own files do; Word places listed and unlisted ones apart.
     pub listed: bool,
@@ -458,6 +461,11 @@ impl Builder<'_> {
                 self.separator_spacing(tree, part.separator, &story.separator);
             (story.continuation_spacing, story.continuation_own) =
                 self.separator_spacing(tree, part.continuation, &story.continuation);
+            let takes_spacing = kind == NoteKind::Footnote && story.listed && !self.legacy;
+            story.continuation_unlike = continuation_unlike(story, takes_spacing);
+            if takes_spacing {
+                take_spacing(&story.separator, &mut story.continuation);
+            }
             if kind == NoteKind::Endnote {
                 ignore_space_before(&mut story.separator);
             }
@@ -502,10 +510,7 @@ impl Builder<'_> {
         let paragraphs = note
             .into_iter()
             .flat_map(|note| w_children(tree, note, "p"));
-        let laid = blocks.iter().filter_map(|block| match block {
-            Block::Para(para) => Some(para),
-            Block::Table(_) => None,
-        });
+        let laid = paras(blocks);
         let (mut direct, mut inherited, mut any_own) = (false, false, false);
         for (p, para) in paragraphs.zip(laid) {
             let ppr = w_child(tree, p, "pPr");
@@ -534,6 +539,53 @@ impl Builder<'_> {
             (true, true) => SeparatorSpacing::Mixed,
         };
         (spacing, any_own)
+    }
+}
+
+fn paras(blocks: &[Block]) -> impl DoubleEndedIterator<Item = &Para> {
+    blocks.iter().filter_map(|block| match block {
+        Block::Para(para) => Some(para),
+        Block::Table(_) => None,
+    })
+}
+
+/// Space before the first paragraph and after the last.
+fn outer_spacing(blocks: &[Block]) -> (f64, bool, f64, bool) {
+    let first = paras(blocks).next();
+    let last = paras(blocks).next_back();
+    (
+        first.map_or(0.0, |p| p.before),
+        first.is_some_and(|p| p.before_auto),
+        last.map_or(0.0, |p| p.after),
+        last.is_some_and(|p| p.after_auto),
+    )
+}
+
+fn continuation_unlike(story: &NoteStory, takes_spacing: bool) -> bool {
+    let lines = |blocks| paras(blocks).map(|p| p.line).collect::<Vec<_>>();
+    let outer = outer_spacing(&story.separator) != outer_spacing(&story.continuation);
+    let unlike = lines(&story.separator) != lines(&story.continuation) || outer && !takes_spacing;
+    unlike && paras(&story.continuation).next().is_some()
+}
+
+/// A listed footnote continuation separator takes the separator's space
+/// before and after in mode 15 (Word for Mac, `3e-orig` Word checks).
+fn take_spacing(separator: &[Block], continuation: &mut [Block]) {
+    let (before, before_auto, after, after_auto) = outer_spacing(separator);
+    let mut paras: Vec<&mut Para> = continuation
+        .iter_mut()
+        .filter_map(|block| match block {
+            Block::Para(para) => Some(para),
+            Block::Table(_) => None,
+        })
+        .collect();
+    if let Some(first) = paras.first_mut() {
+        first.before = before;
+        first.before_auto = before_auto;
+    }
+    if let Some(last) = paras.last_mut() {
+        last.after = after;
+        last.after_auto = after_auto;
     }
 }
 
