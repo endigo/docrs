@@ -36,7 +36,7 @@ After the first release, set up trusted publishing and delete both secrets.
 ## Each release
 
 1. Set the version in `Cargo.toml`, in `[workspace.package]` and in the `docrs` workspace dependency next to it. `tools/release/version.sh` checks that the two agree. Both npm packages take the same version when `build.sh` builds them.
-2. Date the version's section in `CHANGELOG.md`.
+2. Date the version's section in `CHANGELOG.md`: `## VERSION (YYYY-MM-DD)`, which becomes the GitHub release notes. `tools/release/changelog.sh VERSION` checks for it, and `ready.sh` and `check.sh` fail without it (a `## Unreleased` heading would publish empty notes).
 3. Run `tools/release/check.sh` (it needs the minimum Rust toolchain installed, wasm-bindgen-cli at the Cargo.lock version, Node.js, and network access: `crates/docrs-wasm/test.sh` installs each tarball and TypeScript with npm) and expect, in order:
    - the version, with a matching `CHANGELOG.md` section;
    - format, clippy and all tests passing;
@@ -47,9 +47,18 @@ After the first release, set up trusted publishing and delete both secrets.
    - finally "nothing; ready to publish (RELEASING.md)".
 
    The oracle parity gates need the oracle checkout at `.reference/paper-docx` and `.venv/` (and LibreOffice for the loader gate): `cargo run --release -p docrs-compat -- check --upstream-rev 3c0f9a5`.
-4. Merge to `main`, then tag and push: `git tag v0.1.0 && git push origin v0.1.0`. You can also create the release on GitHub with a new tag `v0.1.0` on `main`.
+4. Merge to `main`, then tag the merge commit and push the tag: `git tag vVERSION && git push origin vVERSION` (for 1.1.0: `git tag v1.1.0 && git push origin v1.1.0`). You can also create the release on GitHub with a new tag `vVERSION` on `main`.
 
 The workflow refuses a tag that doesn't match the version, or a version with anything left open (`tools/release/ready.sh`). Each publish step skips what its registry already has, so a failed run can be rerun from the Actions tab.
+
+## Patch release for an older line
+
+When `main` has moved past a line that needs a fix (1.0.2, while `main` was heading for 1.1.0):
+
+1. Branch `release/X.Y.x` from the line's last tag: `git switch -c release/1.0.x v1.0.1 && git push -u origin release/1.0.x`.
+2. Open one pull request into `release/X.Y.x` with the fix, the version bump (step 1 above) and the dated `## X.Y.Z (YYYY-MM-DD)` section in `CHANGELOG.md`. Run `tools/release/check.sh` on it.
+3. Tag `vX.Y.Z` on that pull request's merge commit in `release/X.Y.x` and push the tag. The workflow publishes it as for any version.
+4. Make sure `main` carries the same fixes (cherry-picked or reimplemented) and the `X.Y.Z` section in `CHANGELOG.md`, below the section for the next version.
 
 ## Workflow dependencies
 

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Everything a release needs, short of publishing:
 #   tools/release/check.sh [--allow-dirty]
-# Ends with what is still open (TODO(release) markers, npm "private");
+# Ends with what is still open (TODO(release) markers, npm "private",
+# an undated CHANGELOG section);
 # publishing itself is in RELEASING.md.
 set -e
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -14,7 +15,7 @@ step() { printf '\n== %s\n' "$1"; }
 step "version"
 version=$(tools/release/version.sh)
 echo "$version"
-grep -q "^## $version" CHANGELOG.md || { echo "CHANGELOG.md has no $version section"; exit 1; }
+tools/release/changelog.sh "$version"
 
 step "format, lint, tests"
 cargo fmt --all --check
