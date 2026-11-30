@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 (2026-11-30)
 
 **PDF export (beta, experimental).** docrs draws a `.docx`, or the document a
 conversion produces, as a PDF with its own engine, in the Rust library
