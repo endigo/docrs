@@ -473,9 +473,14 @@ impl<'s, 'd> Scan<'s, 'd> {
                 false
             }
             Some(WPS) if local == "wsp" => {
-                match tree.descendants(node).find(|&n| tree.is(n, WPS, "txbx")) {
-                    Some(text_box) => self.text_box(tree, text_box),
-                    None => self.note(SHAPE, "shape"),
+                if let Some(content) = self.drawn_text_box(tree, node) {
+                    self.text_box_content(tree, content)?;
+                } else if let Some(text_box) =
+                    tree.descendants(node).find(|&n| tree.is(n, WPS, "txbx"))
+                {
+                    self.text_box(tree, text_box);
+                } else {
+                    self.note(SHAPE, "shape");
                 }
                 false
             }
@@ -983,6 +988,30 @@ impl<'s, 'd> Scan<'s, 'd> {
         } else {
             self.note(SHAPE, "shape");
         }
+    }
+
+    /// The content of a text box layout draws: in a header or footer,
+    /// outside a table.
+    fn drawn_text_box(&self, tree: &XmlTree, wsp: NodeId) -> Option<NodeId> {
+        let furniture = matches!(self.kind, "header" | "footer") && self.tables.is_empty();
+        furniture
+            .then(|| self.formatting.drawn_text_box(tree, wsp))
+            .flatten()
+            .map(|(content, _)| content)
+    }
+
+    /// A drawn text box's paragraphs, read apart from the paragraph that
+    /// anchors it.
+    fn text_box_content(&mut self, tree: &XmlTree, content: NodeId) -> Result<()> {
+        let para_rpr = std::mem::take(&mut self.para_rpr);
+        let in_paragraph = std::mem::take(&mut self.in_paragraph);
+        let fields = std::mem::take(&mut self.fields);
+        self.walk(tree, content)?;
+        self.close_fields();
+        self.para_rpr = para_rpr;
+        self.in_paragraph = in_paragraph;
+        self.fields = fields;
+        Ok(())
     }
 
     fn text_box(&mut self, tree: &XmlTree, text_box: NodeId) {

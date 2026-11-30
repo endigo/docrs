@@ -157,6 +157,19 @@ impl Rgb {
 }
 
 impl Palette {
+    /// A DrawingML `a:schemeClr` slot, through the default colour map.
+    pub(super) fn scheme(&self, name: &str) -> Option<Rgb> {
+        let slot = match name {
+            "tx1" => "dk1",
+            "bg1" => "lt1",
+            "tx2" => "dk2",
+            "bg2" => "lt2",
+            other => other,
+        };
+        let index = SCHEME_SLOTS.iter().position(|s| *s == slot)?;
+        self.0[index]
+    }
+
     fn theme(&self, name: &str) -> Option<Rgb> {
         let slot = match name {
             "dark1" | "text1" => 0,

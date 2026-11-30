@@ -25,6 +25,7 @@ mod object;
 mod props;
 mod styles;
 mod table;
+mod text_box;
 mod theme;
 
 use std::collections::{HashMap, HashSet};
@@ -76,6 +77,7 @@ use props::twips;
 pub(crate) use props::{Frame, RPr, horizontal};
 #[cfg(feature = "pdf")]
 pub(crate) use table::{TableCtx, cell_deleted, header_rows, row_deleted, unmeasured_join};
+pub use text_box::{BoxAlign, BoxFrame, TextBox};
 use theme::read_font_kinds;
 
 /// Page geometry in points.

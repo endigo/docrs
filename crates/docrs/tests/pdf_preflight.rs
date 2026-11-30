@@ -1743,3 +1743,53 @@ fn layout_reports_a_header_s_top_and_bottom_or_square_wrap_outside_a_table() {
         assert_eq!(in_header(content), [("floating object", 1)]);
     }
 }
+
+#[test]
+fn a_header_s_text_box_without_wrapping_is_drawn_and_others_are_skipped() {
+    let text_box = |frame: &str, wrap: &str, shape: &str| {
+        let content = para(&run("<w:t>Level 1, 1 Example Street</w:t>"));
+        let close = frame.split(' ').next().unwrap();
+        run(&format!(
+            r#"<w:drawing><{frame}><wp:extent cx="2286000" cy="685800"/>{wrap}<wp:docPr id="1" name="Text Box 1"/><a:graphic><a:graphicData uri="{SHAPE_URI}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{shape}</wps:spPr><wps:txbx><w:txbxContent>{content}</w:txbxContent></wps:txbx><wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></{close}></w:drawing>"#
+        ))
+    };
+    let skipped = |body: &str, in_header: &str| {
+        let document = docx(
+            &(para(&run(body)) + &section(r#"<w:headerReference w:type="default" r:id="rId1"/>"#)),
+            &[header("word/header1.xml", in_header)],
+            &[],
+        );
+        subjects(&report(&document), "pdf_text_box_skipped")
+    };
+    let anchor = r#"wp:anchor behindDoc="0" relativeHeight="1""#;
+    let plain = "<a:noFill/>";
+    let drawn = para(&text_box(anchor, "<wp:wrapNone/>", plain));
+    assert_eq!(skipped("<w:t>Body</w:t>", &drawn), []);
+    let behind = text_box(
+        r#"wp:anchor behindDoc="1""#,
+        "",
+        r#"<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>"#,
+    );
+    assert_eq!(skipped("<w:t>Body</w:t>", &para(&behind)), []);
+    let gradient = r#"<a:gradFill><a:gsLst/></a:gradFill>"#;
+    let shadow = r#"<a:effectLst><a:outerShdw/></a:effectLst>"#;
+    for header in [
+        para(&text_box(
+            anchor,
+            r#"<wp:wrapSquare wrapText="bothSides"/>"#,
+            plain,
+        )),
+        para(&text_box("wp:inline", "", plain)),
+        para(&text_box(anchor, "<wp:wrapNone/>", gradient)),
+        para(&text_box(anchor, "<wp:wrapNone/>", shadow)),
+        format!("<w:tbl><w:tr><w:tc>{drawn}</w:tc></w:tr></w:tbl>"),
+    ] {
+        assert_eq!(
+            skipped("<w:t>Body</w:t>", &header),
+            [("text box", 1)],
+            "{header}"
+        );
+    }
+    let in_body = text_box(anchor, "<wp:wrapNone/>", plain);
+    assert_eq!(skipped(&in_body, &para("")), [("text box", 1)]);
+}

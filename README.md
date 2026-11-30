@@ -262,7 +262,8 @@ report.
   sections, a note table that would continue on the next page, a
   continuation notice with content, and a note cited only from another note.
 * **Left out or approximated** (a warning): charts, SmartArt, embedded
-  objects, shapes, text boxes and watermarks are left out; several columns
+  objects, shapes, text boxes (but a header's or footer's text box with no
+  wrapping is drawn) and watermarks are left out; several columns
   are laid out as one; text does not wrap around floating pictures, except
   that a header's or footer's top-and-bottom picture keeps the body clear;
   TIFF, EMF, WMF and other unread pictures become a grey box; tracked changes show

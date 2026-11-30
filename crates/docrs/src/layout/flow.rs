@@ -27,6 +27,7 @@ pub(crate) use merge::{MergeKey, Placement};
 use notes::Area;
 
 use super::FEATURE_IGNORED;
+use super::anchor::Framed;
 use super::fields::{LayoutWarning, Values};
 use super::furniture::{Furniture, PageAt, Pages};
 use super::model::{
@@ -1759,6 +1760,16 @@ pub(crate) trait Sink {
     /// A body paragraph's borders and shading on the current page, after
     /// its lines.
     fn para_box(&mut self, _boxed: &ParaBox) -> Result<()> {
+        Ok(())
+    }
+
+    /// A header's or footer's text box, before its lines;
+    /// [`text_box_end`](Sink::text_box_end) follows them.
+    fn text_box(&mut self, _framed: &Framed) -> Result<()> {
+        Ok(())
+    }
+
+    fn text_box_end(&mut self) -> Result<()> {
         Ok(())
     }
 }

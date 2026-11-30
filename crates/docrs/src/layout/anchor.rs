@@ -2,7 +2,7 @@
 //! painter and for the room a header's or footer's object takes.
 
 use super::flow::{EPSILON, Line};
-use super::model::{Anchor, Object, Page, Para, Place, Position, Relative, Wrap};
+use super::model::{Anchor, BoxFrame, Object, Page, Para, Place, Position, Relative, Wrap};
 
 /// A rectangle in points from the page's top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -11,6 +11,16 @@ pub(crate) struct Rect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+/// A text box where its anchor puts it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Framed {
+    /// Its height fitted to the text with `a:spAutoFit`.
+    pub rect: Rect,
+    pub frame: BoxFrame,
+    pub behind: bool,
+    pub order: u32,
 }
 
 /// What an anchor on a line is placed against.

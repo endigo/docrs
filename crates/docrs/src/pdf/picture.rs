@@ -116,6 +116,17 @@ impl Pictures {
         Ok(())
     }
 
+    /// A header's or footer's text box, drawn in its own layer.
+    pub(super) fn text_box(&mut self, behind: bool, order: u32, content: Vec<u8>) {
+        self.layered += content.len();
+        self.layers.push(Layer {
+            furniture: true,
+            behind,
+            order,
+            content,
+        });
+    }
+
     /// The bytes of the open page's layers.
     pub(super) fn layered(&self) -> usize {
         self.layered

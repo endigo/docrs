@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use super::TextBox;
 use super::props::{length, number};
 use crate::units::EMU_PER_PT;
 use crate::wml::{A, PIC, R, WP, first_choice_children};
@@ -21,7 +22,7 @@ const PERCENT_UNIT: f64 = 100_000.0;
 const ROTATION_UNIT: f64 = 60_000.0;
 
 /// What a drawing draws, at its `wp:extent` in points.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Object {
     pub width: f64,
     pub height: f64,
@@ -31,13 +32,19 @@ pub struct Object {
     pub kind: ObjectKind,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum ObjectKind {
+    #[cfg_attr(
+        not(feature = "pdf"),
+        expect(dead_code, reason = "only the PDF painter draws a picture")
+    )]
     Picture(Picture),
+    /// A header's or footer's text box with no wrapping.
+    TextBox(TextBox),
     /// A VML horizontal rule.
     Rule,
-    /// A chart, SmartArt, shape or watermark, which preflight reports:
-    /// blank space.
+    /// A chart, SmartArt, shape, text box layout does not draw, or
+    /// watermark, which preflight reports: blank space.
     Unsupported,
 }
 

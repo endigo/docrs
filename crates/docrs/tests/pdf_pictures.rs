@@ -28,6 +28,7 @@ const NAMESPACES: &str = concat!(
     r#"xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" "#,
     r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
     r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" "#,
+    r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" "#,
     r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006""#,
 );
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -1473,4 +1474,133 @@ fn a_header_s_object_is_moved_onto_the_page_only_when_it_takes_room() {
     assert_near(none, [390.0, -20.0, 490.0, 52.0], "not wrapped");
     let tall = drawn("<wp:wrapTopAndBottom/>", 900.0, -10.0);
     assert_near(tall, [390.0, 0.0, 490.0, 900.0], "taller than the page");
+}
+
+/// A text box anchored on the page at `x`, `y`, `width` × `height` points,
+/// with `shape` in its `wps:spPr` and `body` its `wps:bodyPr` attributes
+/// and children.
+fn text_box(
+    x: f64,
+    y: f64,
+    size: (f64, f64),
+    shape: &str,
+    body: (&str, &str),
+    paras: &str,
+) -> String {
+    let (cx, cy) = (size.0 * EMU, size.1 * EMU);
+    format!(
+        r#"<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="2" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>{}{}<wp:extent cx="{cx}" cy="{cy}"/><wp:wrapNone/><wp:docPr id="3" name="Text Box 3"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{shape}</wps:spPr><wps:txbx><w:txbxContent>{paras}</w:txbxContent></wps:txbx><wps:bodyPr {}>{}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
+        offset("H", "page", x),
+        offset("V", "page", y),
+        body.0,
+        body.1
+    )
+}
+
+#[test]
+fn a_header_s_text_box_is_laid_out_in_its_frame() {
+    // `tb1-frame` and `tb2-autofit-layers` (Word for Mac 16.115): the text
+    // starts inside the insets and half the outline, a bottom or centre
+    // anchor counts the last space after, and `a:spAutoFit` fits the box.
+    let outlined = r#"<a:solidFill><a:srgbClr val="D9E2F3"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill></a:ln>"#;
+    let zero = r#"lIns="0" tIns="0" rIns="0" bIns="0""#;
+    let header = para(
+        &(text("Header")
+            + &text_box(
+                300.0,
+                20.0,
+                (180.0, 60.0),
+                outlined,
+                ("", ""),
+                &(para(&text("Alpha")) + &para(&text("Beta"))),
+            )
+            + &text_box(
+                300.0,
+                120.0,
+                (180.0, 10.0),
+                "<a:noFill/>",
+                (&format!(r#"{zero} anchor="b""#), "<a:spAutoFit/>"),
+                &(para(&text("Grows")) + &para(&text("Down"))),
+            )
+            + &text_box(
+                72.0,
+                200.0,
+                (100.0, 60.0),
+                "<a:noFill/>",
+                (&format!(r#"{zero} anchor="ctr""#), "<a:noAutofit/>"),
+                &para(&text("Centred")),
+            )),
+    );
+    let package = Package {
+        body: format!(
+            r#"{}<w:sectPr><w:headerReference w:type="default" r:id="rIdS1"/>{SECTION}</w:sectPr>"#,
+            para(&text("Body"))
+        ),
+        stories: vec![("header1.xml", "hdr", header)],
+        media: Vec::new(),
+    };
+    let document = package.document();
+    let found: Vec<(String, f64, f64)> = lines(&document)
+        .into_iter()
+        .filter(|l| l.story != "body")
+        .map(|l| (l.text, l.x, l.y))
+        .collect();
+    let height = found[2].2 - found[1].2;
+    let want = [
+        ("Header", 90.0, 36.0),
+        ("Alpha", 307.7, 24.1),
+        ("Beta", 307.7, 24.1 + height),
+        ("Grows", 300.0, 120.0),
+        ("Down", 300.0, 120.0 + height),
+        ("Centred", 72.0, 230.0 - height / 2.0),
+    ];
+    assert_eq!(found.len(), want.len(), "{found:?}");
+    for ((text, x, y), (want_text, want_x, want_y)) in found.iter().zip(want) {
+        assert_eq!(text, want_text);
+        assert!(
+            (x - want_x).abs() < 0.01 && (y - want_y).abs() < 0.01,
+            "{found:?}"
+        );
+    }
+    let (_, report) = rendered(&document);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let order: Vec<Mark> = marks(&painted(&document))[0]
+        .iter()
+        .filter(|m| matches!(m, Mark::Text | Mark::Fill))
+        .cloned()
+        .collect();
+    let mut want = vec![Mark::Text, Mark::Fill];
+    want.extend(std::iter::repeat_n(Mark::Text, 6));
+    assert_eq!(
+        order, want,
+        "the header's text, then each box over it, its fill under its text"
+    );
+}
+
+#[test]
+fn a_header_s_text_box_shows_each_page_s_number() {
+    let page = r#"<w:fldSimple w:instr="PAGE"><w:r><w:t>9</w:t></w:r></w:fldSimple>"#;
+    let numbered = text_box(
+        300.0,
+        20.0,
+        (100.0, 30.0),
+        "<a:noFill/>",
+        ("", ""),
+        &para(page),
+    );
+    let package = Package {
+        body: format!(
+            r#"{}{}<w:sectPr><w:headerReference w:type="default" r:id="rIdS1"/>{SECTION}</w:sectPr>"#,
+            para(&text("One")),
+            para(r#"<w:r><w:br w:type="page"/></w:r>"#)
+        ),
+        stories: vec![("header1.xml", "hdr", para(&numbered))],
+        media: Vec::new(),
+    };
+    let shown: Vec<(u32, String)> = lines(&package.document())
+        .into_iter()
+        .filter(|l| l.story != "body" && !l.text.is_empty())
+        .map(|l| (l.page, l.text))
+        .collect();
+    assert_eq!(shown, [(1, "1".to_string()), (2, "2".to_string())]);
 }

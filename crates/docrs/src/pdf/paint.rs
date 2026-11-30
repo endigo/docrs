@@ -12,7 +12,7 @@ use super::places::{Painted, Places};
 use super::table::Cap;
 use super::writer::{Ref, Writer, write_hex, write_name, write_number};
 use super::{PdfLimits, check_page};
-use crate::layout::anchor;
+use crate::layout::anchor::{self, Framed};
 use crate::layout::flow::{Line, PageStart, ParaBox, Point, RowSlice, Sink};
 use crate::layout::fonts::{Face, FontFile};
 use crate::layout::mark_characters;
@@ -76,6 +76,20 @@ pub(super) struct Painter<'m, 't, 'c, 'b> {
     stand_in: Option<Arc<Face>>,
     /// Each note's mark, as pagination numbers it.
     note_marks: HashMap<NoteId, String>,
+    text_box: Option<OpenTextBox>,
+}
+
+/// A text box whose lines are being drawn into its own layer.
+struct OpenTextBox {
+    /// The page's content, set aside.
+    outer: Vec<u8>,
+    /// Its fill, outline and clip.
+    frame: Vec<u8>,
+    /// Its paragraphs' shading, under its text.
+    fills: Vec<u8>,
+    state: TextState,
+    behind: bool,
+    order: u32,
 }
 
 /// The paragraph whose lines are being drawn on the page.
@@ -178,6 +192,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             max_drawn: limits.max_output_bytes.saturating_mul(MAX_CONTENT_RATIO),
             stand_in,
             note_marks: HashMap::new(),
+            text_box: None,
         })
     }
 
@@ -810,8 +825,37 @@ impl Sink for Painter<'_, '_, '_, '_> {
     fn para_box(&mut self, boxed: &ParaBox) -> Result<()> {
         let height = self.page_height()?;
         let layer = usize::from(is_furniture(boxed.story));
-        super::boxes::fill(&mut self.fills[layer], boxed, height)?;
+        let fills = match &mut self.text_box {
+            Some(open) => &mut open.fills,
+            None => &mut self.fills[layer],
+        };
+        super::boxes::fill(fills, boxed, height)?;
         super::boxes::lines(&mut self.content, boxed, height)?;
+        self.check_drawn()
+    }
+
+    fn text_box(&mut self, framed: &Framed) -> Result<()> {
+        let mut frame = Vec::new();
+        super::boxes::open_text_box(&mut frame, framed, self.page_height()?)?;
+        self.text_box = Some(OpenTextBox {
+            outer: std::mem::take(&mut self.content),
+            frame,
+            fills: Vec::new(),
+            state: std::mem::replace(&mut self.state, PAGE_START),
+            behind: framed.behind,
+            order: framed.order,
+        });
+        Ok(())
+    }
+
+    fn text_box_end(&mut self) -> Result<()> {
+        let open = self.text_box.take().ok_or_else(|| {
+            Error::internal("pdf_text_box_unopened", "a text box ended before it began")
+        })?;
+        let text = std::mem::replace(&mut self.content, open.outer);
+        let content = [open.frame, open.fills, text, b"Q\n".to_vec()].concat();
+        self.state = open.state;
+        self.pictures.text_box(open.behind, open.order, content);
         self.check_drawn()
     }
 }

@@ -5,12 +5,14 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use super::anchor::{self, Keeps, Spot};
+use super::anchor::{self, Framed, Keeps, Spot};
 use super::fields::{self, Context, LayoutWarning, Number, Values};
 use super::flow::{
     CellLayout, Drawn, EPSILON, Item, Line, MergeKey, Placement, Point, Sink, story_layout,
 };
-use super::model::{Block, Model, Page, Para, Piece, Section, Slots, StoryId};
+use super::model::{
+    Anchor, Block, BoxAlign, Model, ObjectKind, Page, Para, Piece, Section, Slots, StoryId,
+};
 use super::{FEATURE_IGNORED, WRAP_IGNORED};
 use crate::Result;
 
@@ -366,16 +368,7 @@ impl<'m> Furniture<'m> {
                 lines.push((point, *para, line));
             }
             charge(1)?;
-            match &drawn.item {
-                Item::Line(para, line) => sink.line(point, para, line)?,
-                Item::Row(table, row, slice) => sink.row(point, table, *row, slice)?,
-                Item::Box(boxed) => {
-                    if let Some(boxed) = boxed.moved(point).within(f64::NEG_INFINITY, top + height)
-                    {
-                        sink.para_box(&boxed)?;
-                    }
-                }
-            }
+            emit(sink, point, drawn, top + height)?;
         }
         if layout.overrun {
             self.warnings.push(LayoutWarning {
@@ -400,27 +393,105 @@ impl<'m> Furniture<'m> {
             });
         }
         let odd = context.page.is_some_and(|n| n.shown.rem_euclid(2) == 1);
-        let (bands, unmodelled) = bands(model, page, odd, story.id, &lines);
+        let anchored = anchored(page, odd, &lines);
+        let (bands, unmodelled) = bands(model, story.id, &anchored, &lines);
+        let text_boxes: Vec<_> = anchored
+            .iter()
+            .filter_map(|(anchor, spot, _)| {
+                let object = &model.objects[anchor.object as usize];
+                let ObjectKind::TextBox(text_box) = &object.kind else {
+                    return None;
+                };
+                let framed = Framed {
+                    rect: anchor::place(anchor, object, spot),
+                    frame: text_box.frame,
+                    behind: anchor.behind,
+                    order: anchor.order,
+                };
+                Some((&text_box.blocks, framed))
+            })
+            .collect();
         if unmodelled {
             self.warn_wrap(story.id, at);
         }
+        for (blocks, framed) in text_boxes {
+            self.text_box(blocks, framed, story.id, at, context, sink, charge)?;
+        }
         Ok(Room { height, bands })
+    }
+
+    /// A text box's lines inside its insets, with its fields' values on
+    /// the page. Word for Mac aligns the text with its last paragraph's
+    /// space after and fits an `a:spAutoFit` box's height to it
+    /// (`tb1-frame`, `tb2-autofit-layers`).
+    #[allow(clippy::too_many_arguments)]
+    fn text_box<S: Sink>(
+        &mut self,
+        blocks: &[Block],
+        mut framed: Framed,
+        story: StoryId,
+        at: PageAt,
+        context: &Context<'_>,
+        sink: &mut S,
+        charge: &mut dyn FnMut(u64) -> Result<()>,
+    ) -> Result<()> {
+        let shown;
+        let blocks = if fields::per_page(blocks) {
+            let mut copy = blocks.to_vec();
+            let doubts = fields::show(&mut copy, context);
+            self.warnings.extend(doubts.warnings(story, Some(at.page)));
+            shown = copy;
+            &shown
+        } else {
+            blocks
+        };
+        let model = self.model;
+        let [left, top, right, bottom] = framed.frame.text_insets();
+        let width = (framed.rect.width - left - right).max(0.0);
+        let layout = story_layout(blocks, &model.metrics, width, model.default_tab);
+        charge(layout.work)?;
+        if framed.frame.fits {
+            framed.rect.height = layout.content + top + bottom;
+        }
+        let room = framed.rect.height - top - bottom - layout.content;
+        let down = match framed.frame.align {
+            BoxAlign::Top => 0.0,
+            BoxAlign::Center => room / 2.0,
+            BoxAlign::Bottom => room,
+        };
+        sink.text_box(&framed)?;
+        for drawn in &layout.drawn {
+            let point = Point {
+                x: framed.rect.x + left + drawn.x,
+                y: framed.rect.y + top + down + drawn.offset + drawn.down,
+            };
+            charge(1)?;
+            emit(sink, point, drawn, framed.rect.y + framed.rect.height)?;
+        }
+        sink.text_box_end()
     }
 }
 
-/// The bands of the wrapping objects anchored on a story's `lines`, and
-/// whether text wraps around one otherwise than across the body's top or
-/// bottom: beside it, or from compatibility mode 15 around the story's own
-/// lines (`hw18`).
-fn bands(
-    model: &Model,
-    page: &Page,
+/// A story's line, row or paragraph box at `point`; a box is cut off at `bottom`.
+fn emit<S: Sink>(sink: &mut S, point: Point, drawn: &Drawn<'_>, bottom: f64) -> Result<()> {
+    match &drawn.item {
+        Item::Line(para, line) => sink.line(point, para, line),
+        Item::Row(table, row, slice) => sink.row(point, table, *row, slice),
+        Item::Box(boxed) => match boxed.moved(point).within(f64::NEG_INFINITY, bottom) {
+            Some(boxed) => sink.para_box(&boxed),
+            None => Ok(()),
+        },
+    }
+}
+
+/// Each anchor on a story's `lines`, what it is placed against and its
+/// paragraph.
+fn anchored<'a>(
+    page: &'a Page,
     odd: bool,
-    story: StoryId,
-    lines: &[(Point, &Para, &Line)],
-) -> (Vec<Band>, bool) {
-    let mut bands = Vec::new();
-    let mut unmodelled = false;
+    lines: &[(Point, &'a Para, &'a Line)],
+) -> Vec<(&'a Anchor, Spot<'a>, &'a Para)> {
+    let mut out = Vec::new();
     let mut para_top = 0.0;
     for &(point, para, line) in lines {
         if line.pieces.start == 0 {
@@ -436,24 +507,42 @@ fn bands(
                 line_height: line.height,
                 character: point.x + line.start,
             };
-            let object = &model.objects[anchor.object as usize];
-            let (rect, keeps) = anchor::furniture(anchor, object, &spot);
-            if keeps != Keeps::Band {
-                unmodelled |= keeps == Keeps::Beside;
-                continue;
-            }
-            let [above, below, ..] = anchor.distance;
-            let band = Band {
-                top: rect.y - above,
-                bottom: rect.y + rect.height + below,
-                story,
-            };
-            unmodelled |= para.mode_15
-                && lines.iter().any(|(at, _, line)| {
-                    at.y < band.bottom - EPSILON && at.y + line.height > band.top + EPSILON
-                });
-            bands.push(band);
+            out.push((anchor, spot, para));
         }
+    }
+    out
+}
+
+/// The bands of the wrapping objects `anchored` on a story's `lines`, and
+/// whether text wraps around one otherwise than across the body's top or
+/// bottom: beside it, or from compatibility mode 15 around the story's own
+/// lines (`hw18`).
+fn bands(
+    model: &Model,
+    story: StoryId,
+    anchored: &[(&Anchor, Spot<'_>, &Para)],
+    lines: &[(Point, &Para, &Line)],
+) -> (Vec<Band>, bool) {
+    let mut bands = Vec::new();
+    let mut unmodelled = false;
+    for (anchor, spot, para) in anchored {
+        let object = &model.objects[anchor.object as usize];
+        let (rect, keeps) = anchor::furniture(anchor, object, spot);
+        if keeps != Keeps::Band {
+            unmodelled |= keeps == Keeps::Beside;
+            continue;
+        }
+        let [above, below, ..] = anchor.distance;
+        let band = Band {
+            top: rect.y - above,
+            bottom: rect.y + rect.height + below,
+            story,
+        };
+        unmodelled |= para.mode_15
+            && lines.iter().any(|(at, _, line)| {
+                at.y < band.bottom - EPSILON && at.y + line.height > band.top + EPSILON
+            });
+        bands.push(band);
     }
     (bands, unmodelled)
 }
