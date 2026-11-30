@@ -659,7 +659,7 @@ fn special_paragraph(block: Block) -> Block {
     }
 }
 
-/// Pandoc reads `H~2~O` and `x^2^` inside words; the parser only accepts
+/// Markdown converters read `H~2~O` and `x^2^` inside words; the parser only accepts
 /// `~sub~` and `^sup^` at word boundaries, so text runs are rescanned.
 fn intraword_scripts(block: Block) -> Block {
     match block {

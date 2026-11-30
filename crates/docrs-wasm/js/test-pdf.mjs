@@ -639,7 +639,7 @@ test("a large PDF is followed by a fresh instance, and small PDFs after it keep 
   for (const set of fonts) set.free();
 });
 
-// Tools that read a PDF as others will: qpdf, and PDFKit on macOS.
+// Tools that read a PDF as others will: qpdf, and the system PDF renderer on macOS.
 const { execFileSync } = require("node:child_process");
 const has = (tool) => {
   try {

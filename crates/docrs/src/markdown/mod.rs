@@ -1,12 +1,13 @@
 //! Markdown → DOCX: render Markdown into a document, styled by a reference
-//! document (pandoc's `--reference-doc` model).
+//! document (the reference-document model of Markdown converters).
 //!
 //! The reference document supplies every style, the list and page setup,
 //! headers and footers, the theme and the settings; the Markdown supplies
-//! the body. Elements take styles by *role* ([`Role`]) — pandoc's style
-//! names first, then Word's built-ins — so a pandoc reference document and
-//! an ordinary Word template both work. A conversion is one transaction:
-//! it commits completely or, on any refusal or error, not at all.
+//! the body. Elements take styles by *role* ([`Role`]) — the style names
+//! Markdown converters use first, then Word's built-ins — so a reference
+//! document made for such a converter and an ordinary Word template both
+//! work. A conversion is one transaction: it commits completely or, on any
+//! refusal or error, not at all.
 //!
 //! Supported: CommonMark plus GitHub tables, task lists, strikethrough,
 //! footnotes and alerts; definition lists, heading ids (`{#id}`),
@@ -581,7 +582,7 @@ pub fn convert(
 
 /// Markdown exercising every style role; converting it into the bundled
 /// blank document gives a starter reference document whose styles can be
-/// restyled in Word (pandoc's `reference.docx`).
+/// restyled in Word (as a Markdown converter's `reference.docx`).
 pub const REFERENCE_SAMPLE: &str = include_str!("reference_sample.md");
 
 /// A starter reference document: the bundled blank document with every

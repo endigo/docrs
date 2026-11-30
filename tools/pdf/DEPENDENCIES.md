@@ -69,9 +69,9 @@ bytes, then `gzip -9`.
   slow round per build, caused by the load from other jobs.
 
 For comparison, the reviews of PR #44 measured:
-- **Fable**, `showcase.md` × 20: fat LTO at opt 3 was about 15% faster, and
+- **An automated review**, `showcase.md` × 20: fat LTO at opt 3 was about 15% faster, and
   opt s about 15% slower.
-- **Codex**, 87 KB of HTML, 16 paired runs: opt s was 31.9% slower (82.46
+- **An independent review**, 87 KB of HTML, 16 paired runs: opt s was 31.9% slower (82.46
   against 108.78 ms), but without LTO, because the crate was still
   `cdylib + rlib`.
 

@@ -1,4 +1,4 @@
-//! TipTap document JSON (`editor.getJSON()`, ProseMirror's document
+//! TipTap document JSON (`editor.getJSON()`, the editor's document
 //! format) folded into the converter's blocks.
 //!
 //! The document is a tree of nodes, `{"type": "doc", "content": [...]}`,
@@ -139,7 +139,7 @@ fn nesting(source: &str) -> usize {
     deepest
 }
 
-/// A node as read: ProseMirror's `{type, attrs, content, marks, text}`.
+/// A node as read: the editor's `{type, attrs, content, marks, text}`.
 /// Marks have the same shape without content.
 struct Node<'a> {
     kind: &'a str,

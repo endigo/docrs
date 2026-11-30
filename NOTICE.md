@@ -49,7 +49,7 @@ or other glyph data. The numbers were measured from fonts installed with
 macOS and Microsoft Word for Mac and from Office's downloaded cloud fonts
 (as decided for this project on 2026-10-20), and from the Liberation Fonts
 2.1.5 (Copyright (c) 2012 Red Hat, Inc., SIL Open Font License 1.1), whose
-families LibreOffice-made templates name. The font names in the table are
+families templates made in another office suite name. The font names in the table are
 the families' names as documents refer to them; the fonts' trademarks
 belong to their owners.
 

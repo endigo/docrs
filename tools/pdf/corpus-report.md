@@ -8,7 +8,7 @@ The 93 cases of the `pr-proof` branch's `corpus/` (84 conversions of `tools/pdf/
 - Fonts, given with `--font-dir`: macOS's Arial, Times New Roman, Georgia, Courier New and Helvetica (the copies Word for Mac uses when both it and macOS have one); Word's Aptos, Calibri, Cambria, Consolas, Garamond, MS Gothic, Symbol and Wingdings; `tests/fixtures/fonts/inter`. Word's own `times.ttf` has no line gap, unlike macOS's, so supplying it moves Times lines (up to 50 pt in `pdf-memo-times-new-roman`).
 - With macOS's Symbol and Wingdings in place of Word's, 50 documents instead of 83 have no matched baseline over 0.5 pt off (a run in #87's review).
 - `pdflines.swift` on our PDF, then `linecompare.py` against `word.lines.json`; `rasterdiff.swift` per page.
-- Lines are those with a letter or digit, pieces PDFKit splits off on one baseline joined. "Same break" also counts lines PDFKit merges differently (table cells without margins, equations), so it is a lower bound. Δ is in points, over lines with the same text on the same page; where PDFKit merges text on several baselines into one line, it is taken at the baseline picked for Word's.
+- Lines are those with a letter or digit, pieces the system PDF renderer splits off on one baseline joined. "Same break" also counts lines it merges differently (table cells without margins, equations), so it is a lower bound. Δ is in points, over lines with the same text on the same page; where the system PDF renderer merges text on several baselines into one line, it is taken at the baseline picked for Word's.
 
 The figures assume Word's own Symbol and Wingdings are supplied.
 
@@ -40,7 +40,7 @@ The figures assume Word's own Symbol and Wingdings are supplied.
 | Text in a table with side borders sat half a border left of Word's: Word centres a border on its grid line, we draw it to the right of ours | 8 (`builtin-table-style-only`, `direct-formatted-table`) | left edges up to 0.36 pt off | 0.11 pt |
 | Superscripts and subscripts were shifted by a fixed share of the size; Word takes the font's OS/2 offset, no further than its ascent or descent | 21 documents had a superscript over 0.6 pt off (`paragraph-style`, `reference`, `sans-teal`, `serif-navy`, `us-letter` among them) | up to 2.3 pt, the script only | 200 of Word's 210 scripts matched (the rest in `rtl-arabic`), each within 0.6 pt; superscript median 0.50 → 0.10 pt |
 
-The 2.3 pt reported for a cell of `us-letter.showcase-md` ("tables done") was the comparison, not the layout: PDFKit reads the two cells as one line and reported the other cell's baseline for each PDF. Both baselines are within 0.1 pt of Word's.
+The 2.3 pt reported for a cell of `us-letter.showcase-md` ("tables done") was the comparison, not the layout: the system PDF renderer reads the two cells as one line and reported the other cell's baseline for each PDF. Both baselines are within 0.1 pt of Word's.
 
 #83, merged during this pass, removed the table drift the first run showed (contextual spacing across cells and merged-cell row heights, 2–6 pt).
 
@@ -53,9 +53,9 @@ Outside these, `memo-md`, `nested-json` and PDF-fixture cases have every matched
 | 1 | Equations are one line of text | 21 `showcase-md` | most of their unmatched lines; rasterdiff max about 0.8 | the beta's approximation |
 | 2 | Right-to-left and Arabic text | 4 `rtl-arabic` | lines and left edges differ throughout | English only in v1 |
 | 3 | A line break in compatibility mode 11 differs: "sits" after a 432 pt picture fits the line here, Word moves it on | 1 (`compat-word2003-legacy.showcase-md`) | the lines after it, 2.6 pt | one line in one document: the mode and five legacy flags differ from `compat-word2007`, which agrees; `strict` refuses it (`pdf_layout_feature_ignored`, spacing beside a picture under balanced byte widths) |
-| 4 | PDFKit shows a hairline where two rows' fills abut inside a filled vertically merged cell (Word's PDF shows none) | seen in `builtin-table-style-only.nested-json` | cosmetic, antialiasing | the fills abut exactly |
+| 4 | The system PDF renderer shows a hairline where two rows' fills abut inside a filled vertically merged cell (Word's PDF shows none) | seen in `builtin-table-style-only.nested-json` | cosmetic, antialiasing | the fills abut exactly |
 
-Unmeasured: whether small text under a larger paragraph mark holds the mark's height outside table cells. No body or footnote paragraph of the corpus has one, and its one-paragraph headers that do end too far above the body to show it. `builtin-table-style-only.showcase-md`'s same-break count is lower than its lines: PDFKit reads four rows of the narrow table cell by cell where it reads Word's as one line.
+Unmeasured: whether small text under a larger paragraph mark holds the mark's height outside table cells. No body or footnote paragraph of the corpus has one, and its one-paragraph headers that do end too far above the body to show it. `builtin-table-style-only.showcase-md`'s same-break count is lower than its lines: the system PDF renderer reads four rows of the narrow table cell by cell where it reads Word's as one line.
 
 ## Readers
 
@@ -64,11 +64,11 @@ Unmeasured: whether small text under a larger paragraph mark holds the mark's he
 | Reader | Result |
 | -- | -- |
 | `qpdf --check` | no errors (also on all 93) |
-| PDFKit | opens and renders; pages 6, 6, 2; links 16, 16, 3; outline items 9, 9, 2 |
-| `pdftotext` (Poppler) | no warnings (also on all 93); no private-use characters; as many "•" as Word's PDF |
+| System PDF renderer (macOS) | opens and renders; pages 6, 6, 2; links 16, 16, 3; outline items 9, 9, 2 |
+| `pdftotext` | no warnings (also on all 93); no private-use characters; as many "•" as Word's PDF |
 | `pdffonts` | every font embedded, subset, with `ToUnicode` |
 
-Notes: all-capitals formatting extracts as written ("Table of Contents"; Word's PDF gives "TABLE OF CONTENTS"); equations extract as their linear text; the PDFs are untagged. Chrome, Acrobat and Firefox were not checked.
+Notes: all-capitals formatting extracts as written ("Table of Contents"; Word's PDF gives "TABLE OF CONTENTS"); equations extract as their linear text; the PDFs are untagged. Browser PDF viewers and Acrobat were not checked.
 
 ## Cases
 

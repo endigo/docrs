@@ -12,8 +12,9 @@ JOIN = 4
 
 
 def joined(page):
-    """A page's lines with the pieces PDFKit splits one into (at a highlight or a font change)
-    put back: same baseline, each starting within JOIN of where the one before ends."""
+    """A page's lines with the pieces the system PDF renderer splits one into (at a highlight
+    or a font change) put back: same baseline, each starting within JOIN of where the one
+    before ends."""
     out = []
     for line in sorted(page["lines"], key=lambda l: (l["baseline"] or l["top"], l["x"])):
         last = out[-1] if out else None
@@ -70,9 +71,9 @@ def matches(ours, word):
 
 
 def baseline_gap(mine, theirs):
-    """Points between two lines' baselines. Where PDFKit merges text on several, such as two
-    cells' in one row, it picks the one it reports by how each PDF writes the spaces, so lines
-    with as many baselines are compared at the one picked for Word's."""
+    """Points between two lines' baselines. Where the system PDF renderer merges text on
+    several, such as two cells' in one row, it picks the one it reports by how each PDF writes
+    the spaces, so lines with as many baselines are compared at the one picked for Word's."""
     if mine[1] is None or theirs[1] is None:
         return 0.0
     at = mine[1]

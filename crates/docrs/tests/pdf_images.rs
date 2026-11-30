@@ -46,7 +46,7 @@ fn read(data: &[u8]) -> docrs::Result<(Vec<u8>, Vec<&'static str>)> {
         .map(|(pdf, mut warnings)| (pdf, warnings.remove(0)))
 }
 
-/// A case's PDF, checked by qpdf and kept for the PDFKit comparison.
+/// A case's PDF, checked by qpdf and kept for the comparison with the system PDF renderer.
 fn case(name: &str, source: &[u8], extension: &str) -> (Pdf, Vec<&'static str>) {
     let (bytes, warnings) = read(source).unwrap_or_else(|err| panic!("{name}: {err}"));
     assert_eq!(bytes, read(source).unwrap().0, "{name}: not deterministic");

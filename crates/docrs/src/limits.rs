@@ -69,10 +69,11 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// A profile for a serverless function with 256 MB of memory (Vercel's
-    /// smallest). Together with a caller's own caps on the source text and
-    /// image bytes, a conversion stays under about 200 MB of process memory
-    /// (measured in Node 24 with the WebAssembly build). Ordinary templates
+    /// A profile for a serverless function with 256 MB of memory (the
+    /// smallest a common serverless platform offers). Together with a
+    /// caller's own caps on the source text and image bytes, a conversion
+    /// stays under about 200 MB of process memory (measured in Node 24 with
+    /// the WebAssembly build). Ordinary templates
     /// (well under 2 MB, under 20,000 XML nodes) are far inside it.
     pub fn serverless() -> Self {
         Limits {

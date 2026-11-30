@@ -47,7 +47,7 @@ println!("{} warnings", report.warnings.len());
 # Ok::<(), docrs::Error>(())
 ```
 
-**What the template supplies:** every style, the lists' numbering, page setup, headers, footers and branding. Like pandoc's `--reference-doc`, but formatting the template shows only by hand in its sample content is lifted into proper styles.
+**What the template supplies:** every style, the lists' numbering, page setup, headers, footers and branding. Like the reference documents of other Markdown converters, but formatting the template shows only by hand in its sample content is lifted into proper styles.
 
 **Inputs:** CommonMark with GitHub tables, task lists, footnotes and alerts; definition lists, front matter and LaTeX math (as Word equations). `docrs::markdown::insert_html(&mut document, html, &options)` renders editor HTML into a document instead, and `insert_tiptap(&mut document, json, &options)` a TipTap document (`editor.getJSON()`) with its marks, text styles, tables, task lists, math and page breaks intact; nodes, marks and attributes with no Word equivalent are reported (`tiptap_node_dropped`, `tiptap_mark_dropped`, `tiptap_attribute_dropped`).
 

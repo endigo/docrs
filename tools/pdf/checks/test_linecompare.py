@@ -35,8 +35,8 @@ class LineCompare(unittest.TestCase):
 
     def test_a_merged_line_is_compared_baseline_by_baseline(self):
         # us-letter.showcase-md page 3: two cells of one row, "tables" in Consolas 10 and
-        # "done" in Cambria 12, read as one line. PDFKit reports the lower baseline for ours
-        # and the upper for Word's.
+        # "done" in Cambria 12, read as one line. The system PDF renderer reports the lower
+        # baseline for ours and the upper for Word's.
         ours = document([("tables done", 613.86, 77.4)])
         word = document([("tables done", 611.52, 77.28)])
         ours["pages"][0]["lines"][0]["baselines"] = [611.6, 613.86]

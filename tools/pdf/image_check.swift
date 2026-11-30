@@ -1,4 +1,4 @@
-// Compares each image test PDF, rendered by PDFKit at one pixel per point,
+// Compares each image test PDF, rendered by the system PDF renderer at one pixel per point,
 // with its source image decoded by ImageIO, both over white in sRGB.
 //
 //   DOCRS_IMAGE_CASES=DIR cargo test -p docrs --test pdf_images

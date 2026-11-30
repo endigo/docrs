@@ -59,7 +59,7 @@ editor HTML, TipTap JSON) and 9 PDF fixtures. Each was rendered from its
 | Documents with no matched baseline over 0.5 pt off | 83 of 93 |
 
 A line counts when it has a letter or digit, and breaks the same when a line
-of ours has the same letters and digits. Some lines that PDFKit, which reads
+of ours has the same letters and digits. Some lines that the system PDF renderer, which reads
 both PDFs, merges differently (table cells without margins, equations) count
 as different. The [corpus report](../tools/pdf/corpus-report.md) has the
 table of all 93 cases and the open disagreements, and
@@ -203,4 +203,4 @@ documents.
 - **`diagnose`** mirrors paper-docx's shallow check: it reports `broken-rel.docx` as readable while `open` refuses it.
 - **Markdown:** LaTeX outside the supported subset, SVG images and HTML outside the supported subset (unknown tags, reported by name; their text is kept) are not converted. Remote images are never fetched; local images are read only from the `resource_dir` the caller names (the CLI: the Markdown file's directory or `--resource-path`), never by an absolute, UNC or `file:` path or one leading out of it. A picture whose resolution is zero is sized at 96 dpi (`Image::layout_dimensions`); `Image::width` keeps upstream's `ZeroDivisionError` (`zero_division`). HTML browsers do not display (`head`, `title`, `style`, `script`, `template`, `noscript`, …) is dropped with its content (`html_element_skipped`). Tables are at most 63 columns, Word's limit: wider spans are cut back and cells past the last column are merged into it (`table_columns_clamped`). Sources nested deeper than 128 levels (`MAX_NESTING_DEPTH`) are refused (`resource_limit`, `markdown_nesting_too_deep`).
 - **Table of contents page numbers** estimate Word for Mac's layout. Word for Windows uses other font metrics, so its numbers can differ for some fonts (Aptos, Times New Roman). Footnotes, endnotes and sections are laid out; floating objects take no room in the text, and several columns are laid out as one.
-- **Platforms:** CI tests on Linux, macOS and Windows, and runs the independent LibreOffice loader check on Linux.
+- **Platforms:** CI tests on Linux, macOS and Windows, and runs the independent loader check, in another office suite, on Linux.
