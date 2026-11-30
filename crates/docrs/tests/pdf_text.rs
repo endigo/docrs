@@ -566,6 +566,38 @@ fn a_bar_tab_is_a_rule_and_not_a_stop() {
     }
 }
 
+/// Word for Mac draws a literal U+0009 in `w:t` as a tab, in a footer as in
+/// the body.
+#[test]
+fn a_tab_character_in_text_draws_as_a_tab_element_does() {
+    let stops = r#"<w:tabs><w:tab w:val="right" w:pos="9360"/></w:tabs>"#;
+    let drawn = |paragraph: &str| {
+        let section = format!(
+            r#"<w:sectPr><w:footerReference w:type="default" r:id="rfooter"/>{LETTER}</w:sectPr>"#
+        );
+        let document = package(
+            &format!("{paragraph}{section}"),
+            &[("footer", "footer", "ftr", paragraph)],
+        );
+        let mut options = PdfOptions::default();
+        options.fonts = fonts();
+        options.strict = true;
+        let pdf = render(&document, &options).unwrap().0;
+        glyphs(&Pdf::parse(&pdf).unwrap())
+            .remove(0)
+            .into_iter()
+            .map(|glyph| (glyph.text, glyph.x, glyph.y))
+            .collect::<Vec<_>>()
+    };
+    let literal = format!(
+        "<w:p><w:pPr>{stops}</w:pPr>{}</w:p>",
+        text("Pty Ltd\tABN 1")
+    );
+    let element = drawn(&tabbed(stops, "Pty Ltd\tABN 1"));
+    assert_eq!(drawn(&literal), element);
+    assert_eq!(element.iter().filter(|glyph| glyph.0 == "1").count(), 2);
+}
+
 /// A decimal tab ends the text before the point at its stop.
 #[test]
 fn a_decimal_tab_aligns_the_point() {

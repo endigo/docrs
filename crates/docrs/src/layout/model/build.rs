@@ -927,6 +927,13 @@ impl Builder<'_> {
                     for node in tree.children(child) {
                         if let NodeData::Text(text) = tree.data(*node) {
                             for ch in text.chars() {
+                                if ch == '\t' {
+                                    para.pieces.push(Piece::Tab {
+                                        metric: pen.measurer.metric,
+                                        look: pen.look,
+                                    });
+                                    continue;
+                                }
                                 if let Some(left) = previous {
                                     let kern = pen.measurer.kern(left, ch);
                                     if let (true, Some(Piece::Char { width, .. })) =

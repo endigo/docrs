@@ -6,6 +6,8 @@
 
 - Nested bulleted lists show • at level 1, ◦ at level 2 and ▪ at level 3, then ◦ and ▪ in turn, when Markdown, HTML or TipTap JSON is converted. This covers the bundled reference document, used when no reference is given (and so also `markdown-reference`'s output), and the converter's own list for a reference without bullets. Before, every level of the bundled reference showed •, and the converter's own list repeated • o ▪ from level 4. In the bundled reference, List Bullet, List Bullet 2 and List Bullet 3 are now levels 1-3 of one nine-level list, with the same indents as before. ◦ is U+25E6 in Courier New, and ▪ is Wingdings' U+F0A7, as Word writes it. A reference with its own bullet lists keeps them.
 - A PDF draws a list label's ◦ in Courier New with the built-in symbol font when Courier New is not supplied, as it already did for Word's `o`, Symbol's • and Wingdings' ▪.
+- A table style based on a style defined later in `styles.xml` takes that style's borders and cell margins when `settings.xml` has `w:clrSchemeMapping`, as Word for Mac does, in the PDF and the contents estimate. Without it, a table style with its own table properties takes nothing from a later base, at every link of the chain, and its unset cell margins are 0.
+- A tab character (U+0009) in text is a tab to the next stop, in the body, headers and footers, as Word draws it. The PDF refused it with `pdf_glyph_missing`.
 
 ## 1.1.0 (2026-11-30)
 
