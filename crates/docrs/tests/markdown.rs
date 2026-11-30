@@ -2711,7 +2711,7 @@ fn a_hand_formatted_sample_table_beats_an_empty_table_style() {
 }
 
 #[test]
-fn the_style_most_sample_tables_use_wins_over_the_pandoc_name() {
+fn the_style_most_sample_tables_use_wins_over_the_converter_default_name() {
     // "Table1": what a practice makes when Word will not let it name a
     // style "Table".
     let table1 = "<w:style w:type=\"table\" w:customStyle=\"1\" w:styleId=\"Table1\"><w:name w:val=\"Table1\"/><w:basedOn w:val=\"TableGrid\"/>\

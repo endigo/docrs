@@ -591,7 +591,7 @@ fn an_rgba_png_with_every_pixel_opaque_has_no_mask() {
 }
 
 #[test]
-fn a_transparent_logo_from_imageio_keeps_its_edges() {
+fn a_transparent_logo_png_keeps_its_edges() {
     let (pdf, warnings) = case("logo", &fixture("logo.png"), "png");
     assert!(warnings.is_empty());
     let (width, height, pixels) = rgba(&pdf);
