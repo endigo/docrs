@@ -613,12 +613,14 @@ impl Face {
         let ascender = f64::from(field(4)? as i16);
         let descender = -f64::from(field(6)? as i16);
         let line_gap = f64::from(field(8)? as i16);
-        let hhea_ascent = ascender + line_gap;
-        let line_gap = word_line_gap(
+        let (line_gap, hhea_ascent) = word_measured_copy(
             family,
             (bold, italic),
             [units_per_em, ascender, descender, line_gap],
-        );
+        )
+        .map_or((line_gap, ascender + line_gap), |face| {
+            (face.line_gap, face.hhea_ascent)
+        });
         let metrics = usize::from(field(34)?);
         let hmtx = ttf
             .table(b"hmtx")
@@ -1616,16 +1618,17 @@ fn index(faces: &[Arc<Face>]) -> HashMap<String, [Option<usize>; 4]> {
     out
 }
 
-/// The gap Word for Mac leads a font file with whose `hhea` gives exactly one
-/// em: Helvetica measures 1.2007 em. The bundled table has the measured gap
-/// of the same design (tools/layout/README.md).
-fn word_line_gap(
+/// The bundled face whose line Word for Mac takes for a font file with no
+/// `hhea` gap: Word measures the system copy, not the file it draws with
+/// (Helvetica's one-em file measures 1.2007 em; Word's own Times New Roman
+/// lacks the system copy's gap). See tools/layout/README.md.
+fn word_measured_copy(
     family: &str,
     (bold, italic): (bool, bool),
     [units_per_em, ascender, descender, line_gap]: [f64; 4],
-) -> f64 {
-    if line_gap != 0.0 || ascender + descender != units_per_em {
-        return line_gap;
+) -> Option<&'static Face> {
+    if line_gap != 0.0 {
+        return None;
     }
     builtin_index()
         .get(&family.to_lowercase())
@@ -1638,7 +1641,7 @@ fn word_line_gap(
                 && [face.units_per_em, face.ascender, face.descender]
                     == [units_per_em, ascender, descender]
         })
-        .map_or(line_gap, |face| face.line_gap)
+        .map(|face| &**face)
 }
 
 fn builtin_index() -> &'static HashMap<String, [Option<usize>; 4]> {
@@ -2568,6 +2571,27 @@ mod hostile {
         assert_eq!(face("Helvetica", 1577).hhea_ascent(), 1577.0 / 2048.0);
         assert_eq!(line("Helvetica", 1600), 1.0, "another design");
         assert_eq!(line("Test", 1577), 1.0, "a font Word did not measure");
+    }
+
+    #[test]
+    fn words_own_times_new_roman_takes_the_system_copys_gap() {
+        let face = |family, gap: i16| {
+            let mut tables = base_tables(
+                2,
+                format4(&[(65, 65, 1u16.wrapping_sub(65)), (0xFFFF, 0xFFFF, 1)]),
+                2,
+            );
+            tables[0].1[18..20].copy_from_slice(&2048u16.to_be_bytes());
+            tables[1].1[4..6].copy_from_slice(&1825i16.to_be_bytes());
+            tables[1].1[6..8].copy_from_slice(&(-443i16).to_be_bytes());
+            tables[1].1[8..10].copy_from_slice(&gap.to_be_bytes());
+            Face::try_parse(&sfnt(&tables), family, false, false).unwrap()
+        };
+        let words = face("Times New Roman", 0);
+        assert_eq!(words.line_height(), 2355.0 / 2048.0);
+        assert_eq!(words.hhea_ascent(), 1912.0 / 2048.0);
+        assert_eq!(face("Times New Roman", 40).line_height(), 2308.0 / 2048.0);
+        assert_eq!(face("Test", 0).line_height(), 2268.0 / 2048.0);
     }
 
     pub(super) fn format4(segments: &[(u16, u16, u16)]) -> Vec<u8> {
