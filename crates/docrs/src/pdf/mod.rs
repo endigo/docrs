@@ -51,9 +51,10 @@ use crate::coreprops::core_properties;
 use crate::layout::fonts::{FaceSource, FontBook, bundled};
 use crate::layout::model::{Model, Piece, StoryId};
 use crate::layout::{
-    FIELD_CACHED, FIELD_FORMAT_APPROXIMATED, FIELD_SWITCH_IGNORED, Face, FontSet, LayoutTarget,
-    PAGE_NUMBER_PAST_FORMAT, PAGE_ZERO_REFERENCE, PROPERTY_FIELD, STORY_OVERFLOW, Settled,
-    UNMEASURED_PROPERTY, model_of, settle, show_body_properties,
+    DECORATION_APPROXIMATED, FEATURE_IGNORED, FIELD_CACHED, FIELD_FORMAT_APPROXIMATED,
+    FIELD_SWITCH_IGNORED, Face, FontSet, LayoutTarget, PAGE_NUMBER_PAST_FORMAT,
+    PAGE_ZERO_REFERENCE, PROPERTY_FIELD, STORY_OVERFLOW, Settled, UNMEASURED_PROPERTY, model_of,
+    settle, show_body_properties,
 };
 use crate::package::rels::rt;
 use crate::txn::Txn;
@@ -124,7 +125,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         "pdf_layout_feature_ignored",
-        "a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on, a header's merged cell running into the rows below a repeated header, the clipping of text below an exact-height row, a page break beside a merged cell's hanging line, the line height of a font with Han, kana or Hangul glyphs that claims no East Asian code page, a picture's position in a table cell, the wider space Word leaves beside a picture under balanced single and double byte widths), or is drawn where Word was not measured (a row's set height cut by the bottom margin after a page break, a title page or vertical alignment of a section starting mid-page, the line height of PingFang or of a font with CFF outlines and East Asian glyphs) is ignored or approximated",
+        "a layout feature (page borders, line numbers, frames, drop caps, floating tables, cell spacing, rotated text, vertical page justification, automatic hyphenation, a merged cell's vertical alignment across pages, note separator placement Word was not measured on, a header's merged cell running into the rows below a repeated header, the clipping of text below an exact-height row, a page break beside a merged cell's hanging line, the line height of a font with Han, kana or Hangul glyphs that claims no East Asian code page, a picture's position in a table cell, the wider space Word leaves beside a picture under balanced single and double byte widths), or is drawn where Word was not measured (a row's set height cut by the bottom margin after a page break, a title page or vertical alignment of a section starting mid-page, the line height of PingFang or of a font with CFF outlines and East Asian glyphs, a positional tab laid out as a tab stop at its alignment) is ignored or approximated",
     ),
     (
         "pdf_revisions_flattened",
@@ -132,11 +133,11 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         FIELD_CACHED,
-        "a field shows the result saved in the document, not the one Word would compute, or a body document property field shows the current property where what Word shows is unmeasured, or an endnote's property field or one inside another field's result shows a saved result Word was not measured to keep",
+        "a field shows the result saved in the document, not the one Word would compute (a merge field and a linked picture field included), or a body document property field shows the current property where what Word shows is unmeasured, or an endnote's property field or one inside another field's result shows a saved result Word was not measured to keep",
     ),
     (
         "pdf_decoration_approximated",
-        "a border style the PDF does not draw is drawn as a single line, or a double or triple table border meets an unlike one in a join not drawn as Word draws it",
+        "a border style the PDF does not draw is drawn as a single line, a double or triple table border meets an unlike one in a join not drawn as Word draws it, or a paragraph border or shading in a table cell is drawn where Word was not measured in every case",
     ),
     (
         FIELD_SWITCH_IGNORED,
@@ -222,6 +223,15 @@ fn message(code: &str, subject: &str) -> &'static str {
         }
         (FIELD_CACHED, UNMEASURED_PROPERTY) => {
             "a body document property field that is marked dirty, is in a document that updates its fields on open, or has an empty saved result shows the current property (one whose result spans paragraphs keeps what is saved); what Word for Mac shows is unmeasured"
+        }
+        (FEATURE_IGNORED, preflight::POSITIONAL_TAB) => {
+            "a positional tab is laid out as a tab stop at its alignment between the margins or the indents, which Word was measured on for left, centred and right tabs, leaders, a table cell and text past the tab, not in every combination"
+        }
+        (DECORATION_APPROXIMATED, preflight::CELL_PARAGRAPH_BOX) => {
+            "a paragraph's border or shading in a table cell is drawn around its text inside the cell's margins and clipped to the cell, which Word was measured on for boxes, side borders, joined paragraphs, indents and split rows, not in every combination"
+        }
+        (FIELD_CACHED, "MERGEFIELD" | "INCLUDEPICTURE") => {
+            "a merge field or a linked picture field shows the result saved in the document, as Word does without merging or updating it"
         }
         (FIELD_CACHED, "page field in a note") => {
             "a page field in a note or separator is not computed: the PDF shows the number saved in the document"

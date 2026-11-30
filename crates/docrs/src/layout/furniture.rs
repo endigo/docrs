@@ -305,6 +305,7 @@ impl<'m> Furniture<'m> {
                     }
                     Item::Line(_, line) => line.height,
                     Item::Row(_, _, slice) => slice.height,
+                    Item::Box(_) => 0.0,
                 }
         };
         // Below compatibility mode 15, Word for Mac 16.115 ends a story
@@ -320,7 +321,7 @@ impl<'m> Furniture<'m> {
             .collect();
         let in_table = |drawn: &&Drawn<'_>| match drawn.item {
             Item::Line(para, _) => !paras.contains(&std::ptr::from_ref(para)),
-            Item::Row(..) => false,
+            Item::Row(..) | Item::Box(_) => false,
         };
         let past_half = |drawn: &&Drawn<'_>| {
             model.page_break_keeps_space && holds_object(drawn) && bottom(drawn, false) > half
@@ -368,6 +369,12 @@ impl<'m> Furniture<'m> {
             match &drawn.item {
                 Item::Line(para, line) => sink.line(point, para, line)?,
                 Item::Row(table, row, slice) => sink.row(point, table, *row, slice)?,
+                Item::Box(boxed) => {
+                    if let Some(boxed) = boxed.moved(point).within(f64::NEG_INFINITY, top + height)
+                    {
+                        sink.para_box(&boxed)?;
+                    }
+                }
             }
         }
         if layout.overrun {

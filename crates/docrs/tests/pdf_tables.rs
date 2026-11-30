@@ -333,10 +333,138 @@ fn a_paragraphs_border_or_shading_in_a_cell_is_reported() {
     assert_eq!(
         found,
         [(
-            "pdf_not_yet_drawn",
+            "pdf_decoration_approximated",
             "paragraph border or shading in a table cell",
             1
         )]
+    );
+}
+
+#[test]
+fn a_cell_paragraphs_shading_and_border_are_drawn_inside_the_cell_margins() {
+    let boxed = r#"<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="8" w:space="1" w:color="1F3A5F"/></w:pBdr><w:shd w:val="clear" w:fill="DCE6F0"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Inter" w:hAnsi="Inter"/></w:rPr><w:t>Option</w:t></w:r></w:p>"#;
+    let margins = r#"<w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>"#;
+    let body = table(
+        margins,
+        2,
+        &[row("", &[cell("", boxed), cell("", &para("fee"))])],
+    );
+    let document = document(&body);
+    let rows = row_records(&document);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (bytes, report) = render(&document, &options).unwrap();
+    let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(codes, ["pdf_decoration_approximated"]);
+    let page = &shapes(&bytes)[0];
+    let (cell, row) = (&rows[0].cells[0], &rows[0]);
+    let fills = coloured(page, 0xDCE6F0);
+    assert_eq!(fills.len(), 1, "{page:?}");
+    let fill = fills[0];
+    // Word for Mac: 1.44 pt outside the text, inside the cell's margins.
+    assert!(close(fill.left, cell.x + 5.4 - 1.44), "{fill:?}");
+    assert!(
+        close(fill.right, cell.x + cell.width - 5.4 + 1.44),
+        "{fill:?}"
+    );
+    assert!(close(fill.top, row.y), "{fill:?}");
+    assert!(fill.bottom < row.y + row.height, "{fill:?}");
+    let rules = coloured(page, 0x1F3A5F);
+    assert_eq!(rules.len(), 1, "{page:?}");
+    assert!(close(rules[0].top, fill.bottom), "{:?}", rules[0]);
+}
+
+/// A paragraph in Inter with `ppr` in its `w:pPr`.
+fn styled(ppr: &str, text: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr>{ppr}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Inter" w:hAnsi="Inter"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+    )
+}
+
+/// The PDF of a document whose only warning is its cell paragraph boxes.
+fn cell_boxes_pdf(document: &Document) -> Vec<u8> {
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (bytes, report) = render(document, &options).unwrap();
+    let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(codes, ["pdf_decoration_approximated"]);
+    bytes
+}
+
+fn red(sides: &[&str]) -> String {
+    let lines: String = sides
+        .iter()
+        .map(|side| format!(r#"<w:{side} w:val="single" w:sz="8" w:space="1" w:color="C00000"/>"#))
+        .collect();
+    format!("<w:pBdr>{lines}</w:pBdr>")
+}
+
+#[test]
+fn a_cell_paragraphs_box_is_clipped_to_its_cell() {
+    let boxed =
+        red(&["top", "left", "bottom", "right"]) + r#"<w:shd w:val="clear" w:fill="FFE699"/>"#;
+    let zero =
+        r#"<w:tcMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar>"#;
+    let body = table(
+        "",
+        2,
+        &[row(
+            "",
+            &[
+                cell("", &para("left")),
+                cell(zero, &styled(&boxed, "Boxed")),
+            ],
+        )],
+    );
+    let document = document(&body);
+    let cell = &row_records(&document)[0].cells[1];
+    let (left, right) = (cell.x, cell.x + cell.width);
+    let page = &shapes(&cell_boxes_pdf(&document))[0];
+    let fill = coloured(page, 0xFFE699);
+    assert_eq!(fill.len(), 1, "{page:?}");
+    assert!(
+        close(fill[0].left, left) && close(fill[0].right, right),
+        "{fill:?}"
+    );
+    // Word for Mac: the side lines fall outside the cell and are not seen.
+    assert!(down(page, 0xC00000).is_empty(), "{page:?}");
+    let lines = across(page, 0xC00000);
+    assert_eq!(lines.len(), 2, "{page:?}");
+    assert!(
+        lines
+            .iter()
+            .all(|line| close(line.left, left) && close(line.right, right))
+    );
+}
+
+#[test]
+fn a_cell_paragraph_fills_to_its_side_lines_and_not_above_a_between_line() {
+    let shade = |fill: &str| format!(r#"<w:shd w:val="clear" w:fill="{fill}"/>"#);
+    let sides = red(&["left", "right"]) + &shade("BDD7EE");
+    let joined = red(&["top", "left", "bottom", "right", "between"]) + &shade("C6E0B4");
+    let content = styled(&sides, "Sides") + &styled(&joined, "First") + &styled(&joined, "Second");
+    let margins = r#"<w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>"#;
+    let document = document(&table(margins, 1, &[row("", &[cell("", &content)])]));
+    let page = &shapes(&cell_boxes_pdf(&document))[0];
+    let lines = down(page, 0xC00000);
+    let sides = coloured(page, 0xBDD7EE);
+    assert_eq!(sides.len(), 1, "{page:?}");
+    // Word for Mac fills up to the side lines in a cell, closed or not.
+    let (left, right) = (&lines[0], &lines[lines.len() - 1]);
+    assert!(close(sides[0].left, left.right), "{sides:?} {left:?}");
+    assert!(close(sides[0].right, right.left), "{sides:?} {right:?}");
+    let fills = coloured(page, 0xC6E0B4);
+    let between = across(page, 0xC00000)[1];
+    assert_eq!(fills.len(), 2, "{page:?}");
+    // And leaves the between line's 1 pt space above it unfilled, without
+    // side lines.
+    let space = between.top - fills[0].bottom;
+    assert!((space - 1.0).abs() < 0.05, "{fills:?} {between:?}");
+    assert!(close(fills[1].top, between.bottom), "{fills:?} {between:?}");
+    let gap = (fills[0].bottom + between.top) / 2.0;
+    assert!(
+        !lines.iter().any(|line| line.top < gap && line.bottom > gap),
+        "{lines:?}"
     );
 }
 
@@ -878,6 +1006,17 @@ fn a_tables_fill_in_a_header_is_under_the_headers_text() {
     assert_eq!(fill.len(), 1, "{page:?}");
     assert!(!fill[0].over_text, "drawn before the header's text");
     assert!(coloured(page, 0x404040).iter().all(|line| line.over_text));
+    assert_eq!(page_texts(&bytes)[0], "LetterheadBody");
+}
+
+#[test]
+fn a_shaded_header_paragraphs_fill_is_under_its_text() {
+    let shaded = r#"<w:p><w:pPr><w:shd w:val="clear" w:fill="C6E0B4"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Inter" w:hAnsi="Inter"/></w:rPr><w:t>Letterhead</w:t></w:r></w:p>"#;
+    let bytes = pdf(&with_header(shaded));
+    let page = &shapes(&bytes)[0];
+    let fill = coloured(page, 0xC6E0B4);
+    assert_eq!(fill.len(), 1, "{page:?}");
+    assert!(!fill[0].over_text, "drawn before the header's text");
     assert_eq!(page_texts(&bytes)[0], "LetterheadBody");
 }
 

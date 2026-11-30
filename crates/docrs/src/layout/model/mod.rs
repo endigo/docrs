@@ -243,6 +243,51 @@ impl Leader {
     }
 }
 
+/// A positional tab's stop (`w:ptab`): its alignment's place between the
+/// margins, or between the indents.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Positional {
+    pub kind: TabKind,
+    pub indent: bool,
+    pub leader: Leader,
+}
+
+impl Positional {
+    pub(super) fn read(tree: &XmlTree, node: NodeId) -> Positional {
+        let kind = match w_attr(tree, node, "alignment") {
+            Some("center") => TabKind::Center,
+            Some("right") => TabKind::Right,
+            _ => TabKind::Left,
+        };
+        Positional {
+            kind,
+            indent: w_attr(tree, node, "relativeTo") == Some("indent"),
+            leader: Leader::read(w_attr(tree, node, "leader")),
+        }
+    }
+
+    /// The stop in `para`'s column `width` points wide. Word centres one
+    /// relative to the indents between the left indent and the right
+    /// margin (`probe1-ptab` P3).
+    pub(crate) fn stop(self, para: &Para, width: f64) -> TabStop {
+        let (from, to) = if self.indent {
+            (para.left, width - para.right)
+        } else {
+            (0.0, width)
+        };
+        let pos = match self.kind {
+            TabKind::Center => (from + width) / 2.0,
+            TabKind::Right => to,
+            _ => from,
+        };
+        TabStop {
+            pos,
+            kind: self.kind,
+            leader: self.leader,
+        }
+    }
+}
+
 /// A tab stop (`w:tab`), points from the text area's left edge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TabStop {
@@ -283,6 +328,7 @@ pub enum Piece {
     Tab {
         metric: u32,
         look: u32,
+        positional: Option<Positional>,
     },
     LineBreak {
         metric: u32,

@@ -8,8 +8,8 @@ use super::props::{BODY_TEXT, FontRef, RPr, length, number, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
-    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, RunFace, SOFT_HYPHEN, StoryId,
-    TabStop,
+    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, Positional, RunFace, SOFT_HYPHEN,
+    StoryId, TabStop,
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
@@ -931,6 +931,7 @@ impl Builder<'_> {
                                     para.pieces.push(Piece::Tab {
                                         metric: pen.measurer.metric,
                                         look: pen.look,
+                                        positional: None,
                                     });
                                     continue;
                                 }
@@ -954,11 +955,12 @@ impl Builder<'_> {
                     let pen = self.field_pen(&kind, &rpr, link);
                     LiveField::new(kind, para, pen).close(para);
                 }
-                "tab" | "ptab" => {
+                name @ ("tab" | "ptab") => {
                     let pen = self.pen(&mut pen, &rpr, link);
                     para.pieces.push(Piece::Tab {
                         metric: pen.measurer.metric,
                         look: pen.look,
+                        positional: (name == "ptab").then(|| Positional::read(tree, child)),
                     });
                 }
                 "br" => match w_attr(tree, child, "type") {

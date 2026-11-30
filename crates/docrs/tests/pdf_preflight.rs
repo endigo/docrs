@@ -1007,8 +1007,7 @@ fn constructs_word_draws_are_not_skipped_silently() {
         + r#"<w:altChunk r:id="rIdChunk"/>"#
         + &section(r#"<w:textDirection w:val="tbRl"/>"#);
     let report = report(&docx(&body, &[], &[]));
-    let not_drawn = subjects(&report, NOT_YET_DRAWN);
-    assert_eq!(not_drawn, [("positional tab", 1)]);
+    assert_eq!(subjects(&report, NOT_YET_DRAWN), []);
     assert_eq!(subjects(&report, "pdf_shape_skipped"), [("drawing", 1)]);
     assert_eq!(
         subjects(&report, "pdf_text_unsupported"),
@@ -1016,7 +1015,7 @@ fn constructs_word_draws_are_not_skipped_silently() {
     );
     assert_eq!(
         subjects(&report, "pdf_layout_feature_ignored"),
-        [("rotated text", 2)]
+        [("positional tab", 1), ("rotated text", 2)]
     );
     assert_eq!(
         subjects(&report, "pdf_object_skipped"),
@@ -1094,6 +1093,10 @@ fn fields_and_drawing_links_are_classified() {
             + &run(r#"<w:fldChar w:fldCharType="end"/>"#)
     };
     let body = para(&complex(r#"DATE\@ "d MMMM""#))
+        + &para(&complex(r#" MERGEFIELD ClientName \* MERGEFORMAT "#))
+        + &para(&complex(
+            r#" INCLUDEPICTURE "https://example.invalid/logo.png" "#,
+        ))
         + &para(&complex(r#" HYPERLINK "javascript:alert(1)" "#))
         + &para(&complex(r#" HYPERLINK \l "intro" "#))
         + &para(
@@ -1106,7 +1109,13 @@ fn fields_and_drawing_links_are_classified() {
     let report = report(&docx(&body, &[], &[("rIdL1", "file:///etc/passwd")]));
     assert_eq!(
         subjects(&report, "pdf_field_cached"),
-        [("DATE", 1), ("TIME", 1), ("field without an end", 1)]
+        [
+            ("DATE", 1),
+            ("MERGEFIELD", 1),
+            ("INCLUDEPICTURE", 1),
+            ("TIME", 1),
+            ("field without an end", 1)
+        ]
     );
     let messages: Vec<_> = report
         .warnings
@@ -1115,7 +1124,8 @@ fn fields_and_drawing_links_are_classified() {
         .map(|w| w.message.as_str())
         .collect();
     assert!(messages[0].starts_with("DATE (1): a date or time field"));
-    assert!(messages[2].starts_with("field without an end (1): a field without an end"));
+    assert!(messages[1].starts_with("MERGEFIELD (1): a merge field or a linked picture field"));
+    assert!(messages[4].starts_with("field without an end (1): a field without an end"));
     // A picture link is counted apart, so it cannot hide a text link that
     // only navigation drops.
     assert_eq!(
@@ -1650,14 +1660,14 @@ fn paragraph_boxes_in_bands_and_the_last_row_are_reported() {
     };
     let box_subject = [("paragraph border or shading in a table cell", 1)];
     assert_eq!(
-        subjects(&styled("Header"), NOT_YET_DRAWN),
+        subjects(&styled("Header"), "pdf_decoration_approximated"),
         box_subject,
         "the first row's is found by the scan's cascade"
     );
     assert_eq!(styled("Cleared").warnings, [], "nil shading draws nothing");
     for style in ["Banded", "Footed", "Inherited"] {
         assert_eq!(
-            subjects(&styled(style), NOT_YET_DRAWN),
+            subjects(&styled(style), "pdf_decoration_approximated"),
             box_subject,
             "{style}"
         );

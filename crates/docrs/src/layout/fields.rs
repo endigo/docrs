@@ -468,8 +468,8 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
     }
 }
 
-/// The page and date fields a PDF shows as saved when layout does not
-/// compute them, as subjects.
+/// The page, date, merge and picture fields a PDF shows as saved when
+/// layout does not compute them, as subjects.
 fn cached(command: &str) -> Option<&'static str> {
     [
         "PAGE",
@@ -479,6 +479,8 @@ fn cached(command: &str) -> Option<&'static str> {
         "DATE",
         "TIME",
         "PRINTDATE",
+        "MERGEFIELD",
+        "INCLUDEPICTURE",
     ]
     .into_iter()
     .find(|known| *known == command)

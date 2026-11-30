@@ -29,7 +29,23 @@ impl Shape {
     }
 }
 
-/// Each page's shapes, in drawing order.
+/// `rect` within `clip`; `None` when nothing of it shows.
+fn clipped(rect: Rect, clip: Option<Rect>) -> Option<Rect> {
+    let Some(clip) = clip else {
+        return Some(rect);
+    };
+    let shown = (
+        rect.0.max(clip.0),
+        rect.1.max(clip.1),
+        rect.2.min(clip.2),
+        rect.3.min(clip.3),
+    );
+    (shown.0 < shown.2 && shown.1 < shown.3).then_some(shown)
+}
+
+type Rect = (f64, f64, f64, f64);
+
+/// Each page's shapes, in drawing order, as far as their clip shows them.
 pub fn shapes(bytes: &[u8]) -> Vec<Vec<Shape>> {
     let pdf = Pdf::parse(bytes).unwrap();
     let heights: Vec<f64> = pdf.media_boxes().unwrap().iter().map(|b| b[3]).collect();
@@ -43,23 +59,36 @@ pub fn shapes(bytes: &[u8]) -> Vec<Vec<Shape>> {
             let (mut fill, mut stroke, mut width, mut dash) = ([0; 3], [0; 3], 1.0, None);
             let mut saved = Vec::new();
             let (mut rects, mut path) = (Vec::new(), Vec::new());
+            let (mut clip, mut clipping) = (None, false);
             let mut over_text = false;
             for op in tokenize_content(&content).unwrap() {
                 let n = |at: usize| op.operands[at].number().unwrap();
                 let rgb = || [0, 1, 2].map(|at| (n(at) * 255.0).round() as u8);
-                let shape = |colour, (left, top, right, bottom), stroked| Shape {
-                    colour,
-                    left,
-                    top,
-                    right,
-                    bottom,
-                    stroked,
-                    over_text,
-                    dash: dash.filter(|_| stroked),
+                let shape = |colour, rect, stroked| {
+                    let (left, top, right, bottom) = clipped(rect, clip)?;
+                    Some(Shape {
+                        colour,
+                        left,
+                        top,
+                        right,
+                        bottom,
+                        stroked,
+                        over_text,
+                        dash: dash.filter(|_| stroked),
+                    })
                 };
                 match op.operator.as_str() {
-                    "q" => saved.push((fill, stroke, width, dash)),
-                    "Q" => (fill, stroke, width, dash) = saved.pop().unwrap(),
+                    "q" => saved.push((fill, stroke, width, dash, clip)),
+                    "Q" => (fill, stroke, width, dash, clip) = saved.pop().unwrap(),
+                    "W" => clipping = true,
+                    "n" => {
+                        if std::mem::take(&mut clipping) {
+                            for rect in rects.drain(..) {
+                                clip = Some(clipped(rect, clip).unwrap_or_default());
+                            }
+                        }
+                        rects.clear();
+                    }
                     "d" => {
                         let lengths: Vec<f64> = match &op.operands[0] {
                             Value::Array(items) => items.iter().filter_map(Value::number).collect(),
@@ -72,7 +101,7 @@ pub fn shapes(bytes: &[u8]) -> Vec<Vec<Shape>> {
                     "w" => width = n(0),
                     "BT" => over_text = true,
                     "re" => rects.push((n(0), height - n(1) - n(3), n(0) + n(2), height - n(1))),
-                    "f" => out.extend(rects.drain(..).map(|r| shape(fill, r, false))),
+                    "f" => out.extend(rects.drain(..).filter_map(|r| shape(fill, r, false))),
                     "m" | "l" => path.push((n(0), height - n(1))),
                     "S" => {
                         let [(x0, y0), (x1, y1)] = [path[0], path[path.len() - 1]];
@@ -82,7 +111,7 @@ pub fn shapes(bytes: &[u8]) -> Vec<Vec<Shape>> {
                         } else {
                             (x0 - half, y0.min(y1), x0 + half, y0.max(y1))
                         };
-                        out.push(shape(stroke, bounds, true));
+                        out.extend(shape(stroke, bounds, true));
                         path.clear();
                     }
                     _ => {}

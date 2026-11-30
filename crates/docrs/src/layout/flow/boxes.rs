@@ -5,7 +5,8 @@
 //! the top border above the first, `between` above each of the others, the
 //! bottom border below the last.
 
-use crate::layout::model::{Block, Border, Para, Rgb};
+use super::{EPSILON, Point};
+use crate::layout::model::{Block, Border, Para, Rgb, StoryId};
 
 /// Word for Mac draws a paragraph's box this far outside its indents
 /// (measured: borders and fills alike, with or without side borders).
@@ -80,6 +81,7 @@ impl Joins {
 /// top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ParaBox {
+    pub story: StoryId,
     /// The outer edges of the lines drawn around the text.
     pub left: f64,
     pub right: f64,
@@ -93,6 +95,10 @@ pub(crate) struct ParaBox {
     /// spacing the paragraph shares with its neighbours (measured).
     pub sides: (f64, f64),
     pub fill: Option<Fill>,
+    /// The left and right edges of the cell holding the box, which Word
+    /// clips it to (measured).
+    pub clip: Option<(f64, f64)>,
+    in_cell: bool,
 }
 
 /// A paragraph's shading: its colour, its left and right edges, and its
@@ -149,6 +155,7 @@ impl ParaBox {
         });
         let offset = if opening { joins.lead(para).1 } else { 0.0 };
         Some(ParaBox {
+            story: para.story,
             left,
             right,
             top: top + offset,
@@ -159,7 +166,23 @@ impl ParaBox {
             right_line,
             sides: (top, bottom),
             fill,
+            clip: None,
+            in_cell: false,
         })
+    }
+
+    /// The box in a table cell, where Word fills up to the side lines and
+    /// leaves the space above a between line without fill or side lines
+    /// (measured).
+    pub(super) fn in_cell(mut self) -> ParaBox {
+        let inner = |line: Option<Border>| line.map_or(0.0, |b| b.thickness());
+        if let Some(fill) = &mut self.fill {
+            fill.left = self.left + inner(self.left_line);
+            fill.right = self.right - inner(self.right_line);
+        }
+        self.sides.0 = self.top;
+        self.in_cell = true;
+        self
     }
 
     /// Run the side lines up through `share` of the spacing above, unless a
@@ -179,7 +202,8 @@ impl ParaBox {
         match (&mut self.fill, next) {
             (Some(fill), Some(next)) if next.shade.is_some() => {
                 let between = next.borders.as_deref().and_then(|b| b.between);
-                fill.bottom += gap + between.map_or(0.0, |b| b.space);
+                let space = between.filter(|_| !self.in_cell).map_or(0.0, |b| b.space);
+                fill.bottom += gap + space;
                 self.sides.1 = self.bottom + gap;
             }
             (None, _) | (Some(_), Some(_)) if self.bottom_line.is_none() => self.sides.1 += after,
@@ -187,18 +211,41 @@ impl ParaBox {
         }
     }
 
-    /// The box `shift` lower down the page.
-    pub(super) fn moved_down(self, shift: f64) -> ParaBox {
+    /// The box moved right and down `by`.
+    pub(in crate::layout) fn moved(self, by: Point) -> ParaBox {
         ParaBox {
-            top: self.top + shift,
-            bottom: self.bottom + shift,
-            sides: (self.sides.0 + shift, self.sides.1 + shift),
+            left: self.left + by.x,
+            right: self.right + by.x,
+            top: self.top + by.y,
+            bottom: self.bottom + by.y,
+            sides: (self.sides.0 + by.y, self.sides.1 + by.y),
             fill: self.fill.map(|fill| Fill {
-                bottom: fill.bottom + shift,
+                left: fill.left + by.x,
+                right: fill.right + by.x,
+                bottom: fill.bottom + by.y,
                 ..fill
             }),
+            clip: self.clip.map(|(left, right)| (left + by.x, right + by.x)),
             ..self
         }
+    }
+
+    /// The part of the box from `from` down to `to`, without the lines at
+    /// the edges it is cut at; `None` when it lies outside.
+    pub(in crate::layout) fn within(mut self, from: f64, to: f64) -> Option<ParaBox> {
+        if self.sides.1.max(self.bottom) <= from + EPSILON || self.top >= to - EPSILON {
+            return None;
+        }
+        if self.top < from {
+            self.top = from;
+            self.top_line = None;
+        }
+        self.sides.0 = self.sides.0.max(from);
+        if self.bottom > to {
+            self.bottom_line = None;
+        }
+        self.end_by(to);
+        Some(self)
     }
 
     /// End the box, its side lines and its fill by `limit`.
@@ -214,7 +261,7 @@ impl ParaBox {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{METRICS, model, para};
-    use super::super::{Column, Line, PageStart, Point, Sink, Values, cell_layout, paginate};
+    use super::super::{Column, Item, Line, PageStart, Point, Sink, Values, cell_layout, paginate};
     use super::*;
     use crate::Result;
     use crate::layout::model::{BorderStyle, Colour, ParaBorders};
@@ -562,5 +609,18 @@ mod tests {
         let blocks = [with(ruled, para(1, 20.0)), with(ruled, para(1, 20.0))].map(Block::Para);
         let layout = cell_layout(&blocks, &METRICS, 100.0, 36.0, Column::Story);
         assert_eq!(layout.content, 21.75);
+        let boxes: Vec<_> = layout
+            .drawn
+            .iter()
+            .filter_map(|drawn| match &drawn.item {
+                Item::Box(boxed) => Some((drawn.offset, boxed.bottom, boxed.bottom_line)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            boxes,
+            [(0.0, 10.0, None), (10.0, 11.75, Some(line(0.75, 1.0)))],
+            "one group, ruled below its last paragraph"
+        );
     }
 }

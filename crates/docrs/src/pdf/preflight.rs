@@ -65,7 +65,8 @@ const RTL: &str = "right-to-left text";
 const TABLE_BORDER: &str = "table border";
 const DIAGONAL: &str = "diagonal cell border";
 const TABLE_SHADING: &str = "table shading";
-const CELL_PARAGRAPH_BOX: &str = "paragraph border or shading in a table cell";
+pub(super) const CELL_PARAGRAPH_BOX: &str = "paragraph border or shading in a table cell";
+pub(super) const POSITIONAL_TAB: &str = "positional tab";
 
 /// Subjects the painter draws; each painter PR adds its own.
 const DRAWN: &[&str] = &["text", "tab", "line break", "page break", "list", TEXT_LINK];
@@ -523,7 +524,7 @@ impl<'s, 'd> Scan<'s, 'd> {
                 self.toc_entry.ends_in_digit = false;
                 self.toc_entry.tab = true;
             }
-            "ptab" => self.note_once(NOT_YET_DRAWN, "positional tab"),
+            "ptab" => self.note_once(LAYOUT, POSITIONAL_TAB),
             "br" if matches!(w_attr(tree, node, "type"), Some("page" | "column")) => {
                 self.note(NOT_YET_DRAWN, "page break")
             }
@@ -639,7 +640,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             self.note(DECORATION_APPROXIMATED, "paragraph border");
         }
         if !self.tables.is_empty() && ppr.boxed() {
-            self.note(NOT_YET_DRAWN, CELL_PARAGRAPH_BOX);
+            self.note(DECORATION_APPROXIMATED, CELL_PARAGRAPH_BOX);
         }
         match ppr.frame {
             Some(Frame::DropCap) => self.note(LAYOUT, "drop caps"),
@@ -691,7 +692,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             self.note(DECORATION_APPROXIMATED, TABLE_SHADING);
         }
         if marks.boxed_paragraph {
-            self.note(NOT_YET_DRAWN, CELL_PARAGRAPH_BOX);
+            self.note(DECORATION_APPROXIMATED, CELL_PARAGRAPH_BOX);
         }
         if marks.floating {
             self.note(LAYOUT, "floating tables");

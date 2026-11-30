@@ -67,10 +67,26 @@ pub(super) fn fill(out: &mut Vec<u8>, boxed: &ParaBox, page_height: f64) -> Resu
         bottom: fill.bottom - inset(boxed.bottom_line),
     };
     out.extend_from_slice(b"q ");
+    clip(out, boxed, page_height)?;
     colour(out, fill.colour)?;
     out.extend_from_slice(b"rg ");
     rectangle(out, rect, page_height)?;
     out.extend_from_slice(b"f Q\n");
+    Ok(())
+}
+
+/// Clips what follows to `boxed`'s cell.
+fn clip(out: &mut Vec<u8>, boxed: &ParaBox, page_height: f64) -> Result<()> {
+    if let Some((left, right)) = boxed.clip {
+        let cell = Rect {
+            left,
+            top: 0.0,
+            right,
+            bottom: page_height,
+        };
+        rectangle(out, cell, page_height)?;
+        out.extend_from_slice(b"W n ");
+    }
     Ok(())
 }
 
@@ -83,6 +99,11 @@ pub(super) fn lines(out: &mut Vec<u8>, boxed: &ParaBox, page_height: f64) -> Res
         (boxed.left_line, true, boxed.left, 1.0, boxed.sides),
         (boxed.right_line, true, boxed.right, -1.0, boxed.sides),
     ];
+    let clipped = boxed.clip.is_some();
+    if clipped {
+        out.extend_from_slice(b"q ");
+    }
+    clip(out, boxed, page_height)?;
     for (line, side, at, inward, span) in edges {
         if let Some(border) = line {
             let edge = Edge {
@@ -102,6 +123,9 @@ pub(super) fn lines(out: &mut Vec<u8>, boxed: &ParaBox, page_height: f64) -> Res
             };
             draw(out, &border, edge, &bands, page_height)?;
         }
+    }
+    if clipped {
+        out.extend_from_slice(b"Q\n");
     }
     Ok(())
 }
