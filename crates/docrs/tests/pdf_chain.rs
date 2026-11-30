@@ -319,13 +319,13 @@ fn a_character_its_face_lacks_is_measured_and_drawn_by_the_next_face() {
     let document = html(&format!(
         "{}{}",
         para("Liberation Serif", "Plain line"),
-        para("Liberation Serif", "Checked \u{2713} line")
+        para("Liberation Serif", "Command \u{2318} line")
     ));
     let without = fonts(&[SERIF, INTER]);
     let error = render(&document, &options(&without)).unwrap_err();
     assert_eq!(error.reason(), "pdf_glyph_missing");
     assert!(
-        error.message().contains("U+2713 (Liberation Serif)"),
+        error.message().contains("U+2318 (Liberation Serif)"),
         "{}",
         error.message()
     );
@@ -333,28 +333,106 @@ fn a_character_its_face_lacks_is_measured_and_drawn_by_the_next_face() {
         b.fallback(FontKind::Sans, "Inter");
     });
     let (lines, _) = records_for(&document, &fallback, PDF);
-    let (plain, checked) = (&lines[0], &lines[1]);
+    let (plain, command) = (&lines[0], &lines[1]);
     let face = |path: &str| docrs::layout::Face::parse_file(&font(path)).remove(0);
     let (serif, sans) = (face(SERIF), face(INTER));
     let descent = |f: &docrs::layout::Face| f.line_height() - f.ascent();
     let mixed = serif.ascent().max(sans.ascent()) + descent(&serif).max(descent(&sans));
-    let ratio = checked.height / plain.height;
+    let ratio = command.height / plain.height;
     assert!(
         (ratio - mixed / serif.line_height()).abs() < 1e-6,
         "{} → {}: {ratio}",
         plain.height,
-        checked.height
+        command.height
     );
     let (_, report, drawn) = pdf(&document, &options(&fallback));
     assert_eq!(codes(&report), [("pdf_glyph_missing", 1)]);
     assert!(
         report.warnings[0]
             .message
-            .contains("U+2713 (Liberation Serif, drawn in Inter)")
+            .contains("U+2318 (Liberation Serif, drawn in Inter)")
+    );
+    let command = drawn.iter().find(|g| g.text == "\u{2318}").unwrap();
+    let letter = drawn.iter().find(|g| g.text == "C").unwrap();
+    assert_ne!(command.font, letter.font);
+}
+
+#[test]
+fn a_common_symbol_its_face_lacks_is_measured_as_ms_gothic_and_drawn_by_the_built_in_font() {
+    let document = html(&format!(
+        "{}{}",
+        para("Liberation Serif", "Plain line"),
+        para("Liberation Serif", "Done \u{2714} \u{2605} \u{25B6} line")
+    ));
+    let serif = fonts(&[SERIF]);
+    let (lines, _) = records_for(&document, &serif, PDF);
+    let (plain, symbols) = (&lines[0], &lines[1]);
+    let face = docrs::layout::Face::parse_file(&font(SERIF)).remove(0);
+    // MS Gothic's line: 1.3 em, its ascender (0.859 em) and 0.15 em above.
+    let (ascent, descent) = (220.0 / 256.0 + 0.15, 1.3 - 220.0 / 256.0 - 0.15);
+    let mixed = face.ascent().max(ascent) + (face.line_height() - face.ascent()).max(descent);
+    let ratio = symbols.height / plain.height;
+    assert!(
+        (ratio - mixed / face.line_height()).abs() < 1e-6,
+        "{} → {}: {ratio}",
+        plain.height,
+        symbols.height
+    );
+    let (_, report, drawn) = pdf(&document, &options(&serif));
+    assert_eq!(codes(&report), [("pdf_glyph_missing", 3)]);
+    assert!(
+        report.warnings[0]
+            .message
+            .contains("U+2714 (Liberation Serif, drawn in the built-in symbol font)"),
+        "{}",
+        report.warnings[0].message
+    );
+    let at = |text: &str| drawn.iter().position(|g| g.text == text).unwrap();
+    for symbol in ["\u{2714}", "\u{2605}", "\u{25B6}"] {
+        assert!(built_in(&drawn[at(symbol)].font), "{symbol}");
+    }
+    let size = 11.0;
+    let advance = |symbol| drawn[at(symbol) + 1].x - drawn[at(symbol)].x;
+    assert!((advance("\u{2714}") - size).abs() < 1e-3);
+    assert!((advance("\u{25B6}") - size / 2.0).abs() < 1e-3);
+}
+
+#[test]
+fn contents_numbers_measure_a_symbol_the_bundled_family_lacks_in_ms_gothic() {
+    let document = html(&format!(
+        "{}{}",
+        para("Cambria", "Plain line"),
+        para("Cambria", "Key \u{25CF} risk")
+    ));
+    let (lines, _) = records_for(&document, &FontSet::default(), WORD);
+    assert!(lines[1].height > lines[0].height);
+    let (text, origins) = &breaks(&document, &FontSet::default(), WORD)[1];
+    let at = text.chars().position(|ch| ch == '\u{25CF}').unwrap();
+    assert!((origins[at + 1] - origins[at] - 11.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_supplied_ms_gothic_draws_the_common_symbols_a_face_lacks() {
+    let document = html(&para("Liberation Serif", "Checked \u{2713} line"));
+    let gothic = set(
+        vec![font(SERIF), renamed(font(SOURCE_SANS), "MS Gothic")],
+        |_| {},
+    );
+    let (_, report, drawn) = pdf(&document, &options(&gothic));
+    assert!(
+        report.warnings[0]
+            .message
+            .contains("U+2713 (Liberation Serif, drawn in MS Gothic)"),
+        "{}",
+        report.warnings[0].message
     );
     let check = drawn.iter().find(|g| g.text == "\u{2713}").unwrap();
-    let letter = drawn.iter().find(|g| g.text == "C").unwrap();
-    assert_ne!(check.font, letter.font);
+    assert!(!built_in(&check.font));
+    assert!(sources(&report).contains(&(
+        "Liberation Serif".into(),
+        Some("MS Gothic".into()),
+        "glyph_fallback"
+    )));
 }
 
 /// `font` with its OS/2 `fsType` set to `fs_type`.
@@ -1095,7 +1173,7 @@ fn the_refusal_names_the_faces_of_notes_and_their_marks() {
 
 #[test]
 fn a_note_character_its_face_lacks_is_drawn_by_the_next_face_and_counted() {
-    let document = noted("", "", "", "Checked \u{2713} note.");
+    let document = noted("", "", "", "Command \u{2318} note.");
     let without = fonts(&[SERIF, INTER]);
     let error = render_unchecked_for_tests(&document, &options(&without)).unwrap_err();
     assert_eq!(error.reason(), "pdf_glyph_missing");
@@ -1106,9 +1184,9 @@ fn a_note_character_its_face_lacks_is_drawn_by_the_next_face_and_counted() {
     qpdf_check("notes.pdf", &bytes);
     assert_eq!(codes(&report), [("pdf_glyph_missing", 1)]);
     let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
-    let check = drawn.iter().find(|g| g.text == "\u{2713}").unwrap();
+    let command = drawn.iter().find(|g| g.text == "\u{2318}").unwrap();
     let letter = drawn.iter().find(|g| g.text == "C").unwrap();
-    assert_ne!(check.font, letter.font);
+    assert_ne!(command.font, letter.font);
     assert_eq!(drawn.iter().filter(|g| g.text == "1").count(), 2);
 }
 
@@ -1235,12 +1313,12 @@ fn equations_and_field_results_draw_a_character_their_face_lacks_in_the_next_fac
     let fallback = set(vec![font(SERIF), font(INTER)], |b| {
         b.fallback(FontKind::Sans, "Inter");
     });
-    for (equation, title) in [("x\u{2713}", "Title"), ("x", "Checked \u{2713}")] {
+    for (equation, title) in [("x\u{2318}", "Title"), ("x", "Command \u{2318}")] {
         let document = equation_and_title(equation, title);
         let error = render_unchecked_for_tests(&document, &options(&without)).unwrap_err();
         assert_eq!(error.reason(), "pdf_glyph_missing", "{}", error.message());
         assert!(
-            error.message().contains("U+2713 (Liberation Serif)"),
+            error.message().contains("U+2318 (Liberation Serif)"),
             "{}",
             error.message()
         );
@@ -1257,9 +1335,9 @@ fn equations_and_field_results_draw_a_character_their_face_lacks_in_the_next_fac
             &expected(&records_for(&document, &fallback, PDF)),
         );
         let drawn = drawn.concat();
-        let check = drawn.iter().find(|g| g.text == "\u{2713}").unwrap();
+        let command = drawn.iter().find(|g| g.text == "\u{2318}").unwrap();
         let letter = drawn.iter().find(|g| g.text == "P").unwrap();
-        assert_ne!(check.font, letter.font, "{equation} {title}");
+        assert_ne!(command.font, letter.font, "{equation} {title}");
         assert!(
             !drawn.iter().any(|g| g.text == "S"),
             "the stored result is replaced"
