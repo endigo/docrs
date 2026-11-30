@@ -32,7 +32,8 @@ module, stay on 1.1.x.
   both tarballs and loads them only by `await import()`: built with tsdown,
   mocked with vitest's `vi.mock` over `importOriginal`, and from Next.js 16
   (Turbopack) Route Handlers with `serverExternalPackages`, on the latest
-  Node 20, 22 and 24 (`crates/docrs-wasm/smoke.sh`).
+  Node 22 and 24, and from Next.js alone on Node 20, which tsdown and
+  vitest 5 do not support (`crates/docrs-wasm/smoke.sh`).
 
 ### Library
 
