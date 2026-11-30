@@ -475,3 +475,63 @@ fn a_continuous_section_after_a_centred_one_s_empty_break_centres_the_whole_page
     assert_eq!(tops[0].1, 72.0 + 126.0);
     assert_eq!(tops[32].1 + 12.0, 720.0 - 126.0);
 }
+
+/// Each line's page, story and left edge with mirror margins: left 90,
+/// right 36, gutter 54, as in the `mm` probes.
+fn mirrored_lines(page_start: &str) -> Vec<(u32, String, f64)> {
+    let margins = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="720" w:bottom="1440" w:left="1800" w:header="720" w:footer="720" w:gutter="1080"/>"#;
+    let doc = Doc {
+        body: body(
+            lines(LINES_PER_PAGE + 1),
+            sect_on(margins, &["header:default:h1"], page_start),
+        ),
+        stories: vec![("h1", para(&run("Header")))],
+        even_and_odd: false,
+    };
+    let document = doc.document_with("<w:mirrorMargins/>");
+    let txn = Txn::new(&document);
+    let main = document.package().main_part_name().to_string();
+    let mut out = Vec::new();
+    records_with(
+        &txn,
+        &main,
+        &FontSet::default(),
+        |_, _| Ok(()),
+        |record| {
+            if let Record::Line(line) = record
+                && !line.text.is_empty()
+            {
+                out.push((line.page, line.story, line.x));
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    out.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    out
+}
+
+/// Word for Mac 16.115 (`mm03`, `mm08`): the gutter is on the inside, and
+/// the number a page shows makes it odd or even.
+#[test]
+fn mirror_margins_swap_on_pages_showing_an_even_number() {
+    let at = |page: u32, story: &str, x: f64| (page, story.to_string(), x);
+    assert_eq!(
+        mirrored_lines(""),
+        [
+            at(1, "header1", 144.0),
+            at(1, "body", 144.0),
+            at(2, "header1", 36.0),
+            at(2, "body", 36.0),
+        ]
+    );
+    assert_eq!(
+        mirrored_lines(r#"<w:pgNumType w:start="2"/>"#),
+        [
+            at(1, "header1", 36.0),
+            at(1, "body", 36.0),
+            at(2, "header1", 144.0),
+            at(2, "body", 144.0),
+        ]
+    );
+}

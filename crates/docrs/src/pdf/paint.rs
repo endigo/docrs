@@ -231,8 +231,8 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(())
     }
 
-    fn geometry(&self, page: &PageStart) -> &'m model::Page {
-        &self.model.sections[page.section].page
+    fn geometry(&self, page: &PageStart) -> model::Page {
+        self.model.sections[page.section].page.on(page.odd)
     }
 
     /// The line's inline objects at their origins, `left` from the page's
@@ -301,8 +301,9 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             let character = origins
                 .get((anchor.piece - start) as usize)
                 .map_or(line.start + line.width, |x| *x);
+            let geometry = self.geometry(&page);
             let spot = Spot {
-                page: self.geometry(&page),
+                page: &geometry,
                 column: at.x,
                 odd: page.odd,
                 para_top,
@@ -757,10 +758,8 @@ impl Sink for Painter<'_, '_, '_, '_> {
         let geometry = self.geometry(page);
         check_page(geometry.width, geometry.height)?;
         if self.pages.is_empty() {
-            self.places.first_page(
-                geometry.left + geometry.gutter,
-                geometry.height - geometry.top,
-            );
+            self.places
+                .first_page(geometry.left, geometry.height - geometry.top);
         }
         self.page = Some(*page);
         self.para_top = None;

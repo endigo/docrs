@@ -115,6 +115,9 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
     if setting("autoHyphenation") {
         scan.note_at(LAYOUT, "automatic hyphenation", false, None);
     }
+    if setting("bookFoldPrinting") {
+        scan.note_at(LAYOUT, "book fold printing", false, None);
+    }
     if let Some(body) = body {
         scan.note_placement(tree, body, settings);
         scan.nested_notes(&txn, main, tree, body)?;

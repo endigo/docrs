@@ -84,6 +84,11 @@ impl Doc<'_> {
     }
 
     pub(super) fn document(&self) -> Document {
+        self.document_with("")
+    }
+
+    /// With `extra` in the settings part too.
+    pub(super) fn document_with(&self, extra: &str) -> Document {
         let mut doc = Document::new();
         let mut txn = Txn::new(&doc);
         let main = doc.package().main_part_name().to_string();
@@ -113,7 +118,7 @@ impl Doc<'_> {
             ""
         };
         *txn.tree_mut(&settings).unwrap() = parse_str(&format!(
-            "<w:settings xmlns:w=\"{W_NS}\">{even}</w:settings>"
+            "<w:settings xmlns:w=\"{W_NS}\">{extra}{even}</w:settings>"
         ))
         .unwrap();
         let staged = txn.finish().unwrap();

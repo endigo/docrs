@@ -1176,3 +1176,56 @@ fn a_nested_table_as_wide_as_its_bordered_cell_keeps_its_columns() {
         assert_eq!(inner.width(), 200.0);
     }
 }
+
+/// Left, right and top margins of a page showing an odd and an even number,
+/// with the `mm` probes' margins: left 90, right 36, top 72, gutter 54.
+fn margins(settings: &str, sect_extra: &str) -> [(f64, f64, f64); 2] {
+    let body = format!(
+        r#"<w:p/><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="720" w:bottom="1440" w:left="1800" w:header="720" w:footer="720" w:gutter="1080"/>{sect_extra}</w:sectPr>"#
+    );
+    let settings = format!(r#"<w:settings xmlns:w="{W}">{settings}</w:settings>"#);
+    let page = model_with(&body, "", &settings, Vec::new()).sections[0].page;
+    [true, false].map(|odd| {
+        let page = page.on(odd);
+        assert_eq!(page.text_width, 612.0 - page.left - page.right);
+        (page.left, page.right, page.top)
+    })
+}
+
+#[test]
+fn the_gutter_and_mirror_margins_place_the_margins_as_word_does() {
+    let even_odd = "<w:evenAndOddHeaders/>";
+    let rtl = "<w:rtlGutter/>";
+    // Word for Mac 16.115, probes `mm01` to `mm13`.
+    let cases = [
+        (even_odd, "", [(144.0, 36.0, 72.0), (90.0, 90.0, 72.0)]),
+        (even_odd, rtl, [(90.0, 90.0, 72.0), (144.0, 36.0, 72.0)]),
+        (
+            "<w:mirrorMargins/>",
+            "",
+            [(144.0, 36.0, 72.0), (36.0, 144.0, 72.0)],
+        ),
+        (
+            "<w:mirrorMargins/><w:evenAndOddHeaders/>",
+            rtl,
+            [(90.0, 90.0, 72.0), (90.0, 90.0, 72.0)],
+        ),
+        (
+            "<w:mirrorMargins/><w:gutterAtTop/><w:evenAndOddHeaders/>",
+            "",
+            [(90.0, 36.0, 126.0), (90.0, 36.0, 126.0)],
+        ),
+        (
+            "<w:gutterAtTop/><w:evenAndOddHeaders/>",
+            rtl,
+            [(90.0, 36.0, 126.0), (90.0, 36.0, 126.0)],
+        ),
+    ];
+    for (settings, sect_extra, expected) in cases {
+        assert_eq!(
+            margins(settings, sect_extra),
+            expected,
+            "{settings} {sect_extra}"
+        );
+    }
+}

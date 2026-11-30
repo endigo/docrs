@@ -1856,3 +1856,20 @@ fn a_header_s_text_box_layout_cannot_draw_as_word_does_is_skipped() {
         "unprobed style colour"
     );
 }
+
+/// Word for Mac 16.115 prints such a document as booklet sheets of two pages
+/// (`mm09`); the PDF has a page per page.
+#[test]
+fn book_fold_printing_is_reported() {
+    let settings = xml_part(
+        "word/settings.xml",
+        "settings",
+        "settings",
+        "<w:bookFoldPrinting/>",
+    );
+    let report = report(&docx(&para(&run("<w:t>Body</w:t>")), &[settings], &[]));
+    assert_eq!(
+        subjects(&report, "pdf_layout_feature_ignored"),
+        [("book fold printing", 1)]
+    );
+}

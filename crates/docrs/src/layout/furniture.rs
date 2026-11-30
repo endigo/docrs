@@ -32,6 +32,8 @@ pub(super) struct PageAt {
     pub section: usize,
     /// The section's first page.
     pub first: bool,
+    /// The page shows an odd number.
+    pub odd: bool,
     /// Added before an odd or even section start: Word draws nothing on it.
     pub blank: bool,
 }
@@ -151,7 +153,7 @@ impl<'m> Furniture<'m> {
         if at.blank {
             self.blank.push(at.page);
         }
-        let page = &section.page;
+        let page = section.page.on(at.odd);
         let context = Context {
             values: self.values,
             page: Some(number),
@@ -261,7 +263,7 @@ impl<'m> Furniture<'m> {
             });
         };
         let model = self.model;
-        let page = &model.sections[at.section].page;
+        let page = model.sections[at.section].page.on(at.odd);
         let story = &model.stories[index];
         let mut shown = Vec::new();
         let owned;
@@ -355,7 +357,7 @@ impl<'m> Furniture<'m> {
             Side::Header => page.header,
             Side::Footer(_) => page.height - page.footer - height,
         };
-        let left = page.left + page.gutter;
+        let left = page.left;
         let mut lines = Vec::new();
         for drawn in layout.drawn.iter().filter(shown) {
             let point = Point {
@@ -392,8 +394,7 @@ impl<'m> Furniture<'m> {
                 page: Some(at.page),
             });
         }
-        let odd = context.page.is_some_and(|n| n.shown.rem_euclid(2) == 1);
-        let anchored = anchored(page, odd, &lines);
+        let anchored = anchored(&page, at.odd, &lines);
         let (bands, unmodelled) = bands(model, story.id, &anchored, &lines);
         let text_boxes: Vec<_> = anchored
             .iter()
