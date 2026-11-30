@@ -167,8 +167,9 @@ family, bold, italic }`. Supply the files yourself: the package ships none.
 A bold or italic the family lacks entirely is synthesized, as Word does; a
 character its font lacks is drawn by another face of the family or its alias
 if one has it; a common symbol (check marks, crosses, arrows, geometric
-shapes and ballot boxes) by MS Gothic if supplied, else the built-in symbol
-font, measured as MS Gothic, as Word draws it; any other is refused
+shapes and ballot boxes) by the face Word for Mac takes it from (an emoji
+font, Times New Roman or Arial, Cambria Math or Segoe UI Symbol) if supplied,
+else the built-in symbol font, measured in that face; any other is refused
 (`pdf_glyph_missing`). A font whose licence
 forbids embedding counts as missing. An alias is reported as
 `pdf_font_substituted`, except the metric-compatible Liberation pairs (Arial
