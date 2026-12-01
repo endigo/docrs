@@ -503,7 +503,7 @@ impl Builder<'_> {
     /// as another family ([`word_reads_as`]).
     fn font_named(&self, font: &Option<FontRef>) -> FontName {
         let name = match font {
-            Some(FontRef::Name(name)) => name.clone(),
+            Some(FontRef::Name(name)) => name.to_string(),
             Some(FontRef::Theme(major)) => {
                 let theme = if *major {
                     &self.fmt.theme.major
@@ -770,7 +770,7 @@ impl Builder<'_> {
             ..Para::default()
         };
         let num = direct.num.clone().or_else(|| ppr.num.clone());
-        if let Some((id, ilvl)) = num.filter(|(id, _)| id != "0") {
+        if let Some((id, ilvl)) = num.filter(|(id, _)| &**id != "0") {
             let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
             if let Some(text) = self.fmt.numbering.label(&id, ilvl)
                 && self.charge_label(&text)
@@ -1103,7 +1103,7 @@ impl Builder<'_> {
                     };
                     let mut sym_rpr = rpr.clone();
                     if let Some(font) = w_attr(tree, child, "font") {
-                        sym_rpr.ascii = Some(FontRef::Name(font.to_string()));
+                        sym_rpr.ascii = Some(FontRef::Name(font.into()));
                         sym_rpr.hansi = sym_rpr.ascii.clone();
                     }
                     let mut sym_pen = None;

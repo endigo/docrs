@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use super::colour::{Colour, Palette, Rgb, highlight};
 use super::look::{Border, ParaBorders, Underline, VertAlign, read_border, read_underline};
 use super::numbering::list_id;
@@ -16,6 +18,9 @@ const FONT_SIZES: (f64, f64) = (1.0, 1638.0);
 const MAX_LINE: f64 = 31680.0;
 /// Tab stops one paragraph sets, and clears: `cTabs` in [MS-DOC] 2.9.179.
 const MAX_TABS: usize = 64;
+/// Bytes of a font name read: Word's own are at most 31 characters, and
+/// every style based on one shares it.
+const MAX_FONT_NAME: usize = 255;
 
 /// A paragraph frame (`w:framePr`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,8 +45,9 @@ pub(crate) struct PPr {
     pub(super) widow_control: Option<bool>,
     pub(super) contextual: Option<bool>,
     pub(super) align: Option<Align>,
-    pub(super) tabs: Vec<TabStop>,
-    pub(crate) num: Option<(String, Option<u8>)>,
+    /// Shared with the styles that inherit them.
+    pub(super) tabs: Rc<[TabStop]>,
+    pub(crate) num: Option<(Rc<str>, Option<u8>)>,
     pub(super) ilvl: Option<u8>,
     /// `Some(None)`: no fill.
     pub(super) shd: Option<Option<Rgb>>,
@@ -105,18 +111,39 @@ impl PPr {
             outline
         );
         merge_sides(&mut self.borders, &other.borders);
-        for tab in &other.tabs {
-            self.tabs.retain(|t| (t.pos - tab.pos).abs() > 0.01);
-            if tab.kind != TabKind::Clear && self.tabs.len() < MAX_TABS {
-                self.tabs.push(*tab);
+        if self.tabs.is_empty() && settled(&other.tabs) {
+            self.tabs = other.tabs.clone();
+        } else if !other.tabs.is_empty() {
+            let mut tabs = self.tabs.to_vec();
+            for tab in other.tabs.iter() {
+                tabs.retain(|t| !t.at(tab));
+                if tab.kind != TabKind::Clear && tabs.len() < MAX_TABS {
+                    tabs.push(*tab);
+                }
             }
+            self.tabs = tabs.into();
         }
+    }
+}
+
+/// Whether merging `tabs` over none keeps them as they are: no clear, and
+/// no two at one place.
+pub(super) fn settled(tabs: &[TabStop]) -> bool {
+    tabs.iter()
+        .enumerate()
+        .all(|(i, tab)| tab.kind != TabKind::Clear && !tabs[..i].iter().any(|t| t.at(tab)))
+}
+
+impl TabStop {
+    fn at(&self, other: &TabStop) -> bool {
+        (self.pos - other.pos).abs().partial_cmp(&0.01) != Some(std::cmp::Ordering::Greater)
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum FontRef {
-    Name(String),
+    /// Shared with the styles and runs that inherit it.
+    Name(Rc<str>),
     Theme(bool),
 }
 
@@ -328,6 +355,7 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
             "contextualSpacing" => out.contextual = Some(on_off(tree, child)),
             "jc" => out.align = Some(Align::read(w_attr(tree, child, "val"))),
             "tabs" => {
+                let mut tabs = out.tabs.to_vec();
                 for tab in w_children(tree, child, "tab") {
                     let Some(pos) = twips(tree, tab, "pos") else {
                         continue;
@@ -350,8 +378,9 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
                     }
                     *count += 1;
                     let leader = Leader::read(w_attr(tree, tab, "leader"));
-                    out.tabs.push(TabStop { pos, kind, leader });
+                    tabs.push(TabStop { pos, kind, leader });
                 }
+                out.tabs = tabs.into();
             }
             "numPr" => {
                 let ilvl = w_child(tree, child, "ilvl")
@@ -361,7 +390,7 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
                     .and_then(|n| w_attr(tree, n, "val"))
                     .and_then(list_id)
                 {
-                    out.num = Some((id.to_string(), ilvl));
+                    out.num = Some((id.into(), ilvl));
                 }
                 out.ilvl = ilvl;
             }
@@ -401,8 +430,11 @@ pub(super) fn read_rpr(tree: &XmlTree, rpr: Option<NodeId>, palette: &Palette) -
                 let theme = |name: &str| {
                     w_attr(tree, child, name).map(|v| FontRef::Theme(v.starts_with("major")))
                 };
-                let named =
-                    |name: &str| w_attr(tree, child, name).map(|v| FontRef::Name(v.to_string()));
+                let named = |name: &str| {
+                    w_attr(tree, child, name)
+                        .filter(|v| v.len() <= MAX_FONT_NAME)
+                        .map(|v| FontRef::Name(v.into()))
+                };
                 out.ascii = theme("asciiTheme").or_else(|| named("ascii"));
                 out.hansi = theme("hAnsiTheme").or_else(|| named("hAnsi"));
             }

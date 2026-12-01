@@ -7,7 +7,7 @@ use super::colour::{Palette, Rgb};
 use super::look::Edge;
 #[cfg(feature = "pdf")]
 use super::marks::TableMarks;
-use super::props::{FontRef, PPr, RPr, read_ppr, read_rpr, twips};
+use super::props::{FontRef, PPr, RPr, read_ppr, read_rpr, settled, twips};
 use super::table::{CellProps, margins, read_cell_props, read_edges};
 use super::theme::Theme;
 use super::{LineRule, TabKind};
@@ -160,7 +160,12 @@ impl Styles {
                 let mut ppr = read_ppr(tree, w_child(tree, paragraph, "pPr"), palette);
                 // As Word does (measured): nothing is below to clear, so a
                 // `clear` removes no stop set beside it.
-                ppr.tabs.retain(|tab| tab.kind != TabKind::Clear);
+                ppr.tabs = ppr
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.kind != TabKind::Clear)
+                    .copied()
+                    .collect();
                 styles.default_ppr.merge(&ppr);
             }
             None => styles.word_paragraph_defaults(),
@@ -210,7 +215,7 @@ impl Styles {
     /// What Word for Mac 16.115 gives a document with no `w:rPrDefault`:
     /// the theme's minor font (Aptos without one) 12 pt, kerned.
     fn word_run_defaults(&mut self, theme: &Theme) {
-        let font = FontRef::Name(theme.minor.clone().unwrap_or_else(|| "Aptos".to_string()));
+        let font = FontRef::Name(theme.minor.as_deref().unwrap_or("Aptos").into());
         self.default_rpr.ascii = Some(font.clone());
         self.default_rpr.hansi = Some(font);
         self.default_rpr.size = Some(12.0);
@@ -266,7 +271,13 @@ impl Styles {
                     match &mut style.parts[*part as usize] {
                         Some(_) if Rc::ptr_eq(look, &self.empty_part) => {}
                         Some(set) => Rc::make_mut(set).merge(look),
-                        slot => *slot = Some(look.clone()),
+                        slot if settled(&look.ppr.tabs) => *slot = Some(look.clone()),
+                        // Folding drops its clears: they clear no stop of the table's own.
+                        slot => {
+                            let mut folded = PartLook::default();
+                            folded.merge(look);
+                            *slot = Some(Rc::new(folded));
+                        }
                     }
                 }
             }

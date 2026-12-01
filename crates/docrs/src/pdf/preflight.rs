@@ -681,7 +681,7 @@ impl<'s, 'd> Scan<'s, 'd> {
         if ppr.page_break_before == Some(true) {
             self.note(NOT_YET_DRAWN, "page break");
         }
-        if ppr.num.as_ref().is_some_and(|(id, _)| id != "0") {
+        if ppr.num.as_ref().is_some_and(|(id, _)| &**id != "0") {
             self.note(NOT_YET_DRAWN, "list");
         }
         if ppr.barred() {

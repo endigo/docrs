@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use super::Styles;
 use crate::layout::model::cascade::Part;
+use crate::layout::model::props::FontRef;
 use crate::layout::model::theme::read_theme;
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -43,4 +44,46 @@ fn a_resolved_table_style_shares_its_bases_formats() {
         (merged.rpr.bold, merged.rpr.italic),
         (Some(true), Some(true))
     );
+}
+
+/// A format that clears a stop the table style sets leaves the stop, as
+/// before formats were shared: only a style below it holds the clear.
+#[test]
+fn a_formats_clear_tab_stop_keeps_the_table_styles_stop() {
+    let mut styles = styles(concat!(
+        r#"<w:style w:type="table" w:styleId="t"><w:pPr><w:tabs><w:tab w:val="left" w:pos="4000"/></w:tabs></w:pPr>"#,
+        r#"<w:tblStylePr w:type="firstRow"><w:pPr><w:tabs><w:tab w:val="clear" w:pos="4000"/></w:tabs></w:pPr></w:tblStylePr></w:style>"#,
+    ));
+    let style = styles.table_style(Some("t"));
+    let first = style.part(Part::FirstRow).unwrap();
+    assert!(first.ppr.tabs.is_empty());
+    let mut ppr = style.ppr.clone();
+    ppr.merge(&first.ppr);
+    assert_eq!(
+        ppr.tabs.iter().map(|tab| tab.pos).collect::<Vec<_>>(),
+        [200.0]
+    );
+}
+
+/// Styles based on one share its font name and tab stops; a font name
+/// longer than any font's is not read.
+#[test]
+fn derived_styles_share_their_bases_font_name_and_tab_stops() {
+    let long = "F".repeat(256);
+    let mut styles = styles(&format!(
+        concat!(
+            r#"<w:style w:styleId="base"><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:rPr><w:rFonts w:ascii="Base" w:hAnsi="{0}"/></w:rPr></w:style>"#,
+            r#"<w:style w:styleId="a"><w:basedOn w:val="base"/></w:style>"#,
+            r#"<w:style w:styleId="b"><w:basedOn w:val="base"/></w:style>"#,
+        ),
+        long
+    ));
+    let [a, b] = ["a", "b"].map(|id| styles.chain(id));
+    let (Some(FontRef::Name(x)), Some(FontRef::Name(y))) = (&a.1.ascii, &b.1.ascii) else {
+        panic!("a font name: {:?}", a.1.ascii);
+    };
+    assert_eq!(&**x, "Base");
+    assert!(Rc::ptr_eq(x, y));
+    assert!(Rc::ptr_eq(&a.0.tabs, &b.0.tabs));
+    assert_eq!(a.1.hansi, None);
 }
