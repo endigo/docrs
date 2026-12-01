@@ -48,7 +48,7 @@ docrs roundtrip input.docx --out copy.docx    # byte-identical when unchanged
 
 ## `layout --stories` (experimental)
 
-One JSON object: `schema` (`"docrs_layout_stories"`), `version` (`2`), `compatibility_mode` (the settings' `w:compatSetting compatibilityMode` as a number, or `null`), `line_fingerprints` (whether `--line-fingerprints` was given), `missing_fonts` (families measured with a substitute), `fonts_skipped` (how many `--font-dir` files were skipped) and `pages`. It holds numbers, part and story names, font family names (`part` and `missing_fonts` as the file writes them), keyed fingerprints and the values listed here, never document text, object names or descriptions, the salt or file paths. Positions are points from the page's top-left corner, rounded to 0.01 pt.
+One JSON object: `schema` (`"docrs_layout_stories"`), `version` (`2`), `compatibility_mode` (the settings' `w:compatSetting compatibilityMode` as a number, or `null`), `line_fingerprints` (whether `--line-fingerprints` was given), `missing_fonts` (families measured with a substitute), `fonts_skipped` (how many `--font-dir` files were skipped) and `pages`. It holds numbers, part and story names, font family names (`part` and `missing_fonts` as the file writes them), keyed fingerprints and the values listed here, never document text, object names or descriptions, the salt or file paths. Positions are points from the page's top-left corner, rounded to 0.01 pt. The report keeps at most 256 MiB of pages as compact JSON, a header's or footer's part name and objects counted again on every page, under every limits profile (`--trusted` included); past that it is refused with `max_stories_bytes` (exit code 4), naming the page.
 
 Each page:
 

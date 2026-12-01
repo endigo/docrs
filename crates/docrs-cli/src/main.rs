@@ -15,6 +15,8 @@ mod fingerprint;
 mod fingerprint_tests;
 mod fonts;
 mod paragraphs;
+#[cfg(test)]
+mod stories_tests;
 
 use std::process::ExitCode;
 
