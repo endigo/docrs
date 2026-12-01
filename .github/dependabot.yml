@@ -37,5 +37,15 @@ updates:
       cargo:
         patterns:
           - "*"
+    # skrifa moves only with subsetter: the PDF embeds with the skrifa that
+    # subsetter depends on, and Cargo.lock may hold only one
+    # (crates/docrs/tests/layout.rs, one_skrifa_measures_and_embeds). Patch
+    # releases stay automatic; move the minor version by hand when subsetter
+    # does.
+    ignore:
+      - dependency-name: skrifa
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
     commit-message:
       prefix: Dependencies
