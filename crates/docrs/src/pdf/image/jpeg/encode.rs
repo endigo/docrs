@@ -226,7 +226,12 @@ fn gather(
 /// inverse's basis.
 fn forward(block: &[f32; 64]) -> [f32; 64] {
     let mut rows = [0f32; 64];
-    for (out, samples) in rows.chunks_exact_mut(8).zip(block.chunks_exact(8)) {
+    for (out, samples) in rows
+        .as_chunks_mut::<8>()
+        .0
+        .iter_mut()
+        .zip(block.as_chunks::<8>().0.iter())
+    {
         for (u, value) in out.iter_mut().enumerate() {
             *value = samples
                 .iter()
@@ -236,7 +241,7 @@ fn forward(block: &[f32; 64]) -> [f32; 64] {
         }
     }
     let mut out = [0f32; 64];
-    for (v, row) in out.chunks_exact_mut(8).enumerate() {
+    for (v, row) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
         for (u, value) in row.iter_mut().enumerate() {
             *value = rows
                 .iter()

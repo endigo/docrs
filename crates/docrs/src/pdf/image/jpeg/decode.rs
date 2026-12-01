@@ -410,13 +410,18 @@ fn read_block(bits: &mut Bits, plane: &mut Plane) -> Result<[f32; 64]> {
 /// The block's samples, by the inverse DCT, at `x`, `y` in the plane.
 fn put_block(block: &[f32; 64], plane: &mut Plane, x: usize, y: usize) {
     let mut rows = [0f32; 64];
-    for (out, coefficients) in rows.chunks_exact_mut(8).zip(block.chunks_exact(8)) {
-        for (value, basis) in out.iter_mut().zip(IDCT.chunks_exact(8)) {
+    for (out, coefficients) in rows
+        .as_chunks_mut::<8>()
+        .0
+        .iter_mut()
+        .zip(block.as_chunks::<8>().0.iter())
+    {
+        for (value, basis) in out.iter_mut().zip(IDCT.as_chunks::<8>().0.iter()) {
             *value = coefficients.iter().zip(basis).map(|(c, b)| c * b).sum();
         }
     }
     for column in 0..8 {
-        for (row, basis) in IDCT.chunks_exact(8).enumerate() {
+        for (row, basis) in IDCT.as_chunks::<8>().0.iter().enumerate() {
             let value: f32 = rows
                 .iter()
                 .skip(column)

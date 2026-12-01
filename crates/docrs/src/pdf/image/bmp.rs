@@ -53,7 +53,7 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
             header.height as usize - 1 - y
         };
         let row = bytes(rows, stored * stride, stride)?;
-        for (x, pixel) in line.chunks_exact_mut(4).enumerate() {
+        for (x, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (rgb, alpha) = header.pixel(row, x)?;
             pixel.copy_from_slice(&[
                 rgb[0],

@@ -576,6 +576,7 @@ test("toPdf and every conversion with pdf draw a PDF, with or without the docx",
   assert.deepEqual(both.pdfReport, {
     schema_version: 1,
     warnings: [],
+    notes: [],
     pages: 1,
     fonts: [
       used("Inter", true, "Inter", "supplied"),

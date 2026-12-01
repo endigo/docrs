@@ -321,7 +321,7 @@ fn color(frame: &Frame, indices: &[u8], line: &mut [u8]) -> Result<()> {
         .ok_or_else(|| {
             Error::internal("pdf_image_pixel_outside", "a GIF frame outside its screen")
         })?;
-    for (pixel, &index) in span.chunks_exact_mut(4).zip(indices) {
+    for (pixel, &index) in span.as_chunks_mut::<4>().0.iter_mut().zip(indices) {
         if frame.transparent == Some(index) {
             continue;
         }
