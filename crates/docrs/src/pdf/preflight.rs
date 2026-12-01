@@ -251,6 +251,8 @@ struct Scan<'s, 'd> {
     in_paragraph: Vec<(&'static str, &'static str)>,
     para_rpr: RPr,
     tables: Vec<TableScan>,
+    /// Drawn text boxes being read.
+    text_boxes: u32,
     /// Rows times grid columns (and one) of the tables read.
     grid_slots: u64,
     fields: Vec<Field>,
@@ -285,6 +287,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             in_paragraph: Vec::new(),
             para_rpr: RPr::default(),
             tables: Vec::new(),
+            text_boxes: 0,
             grid_slots: 0,
             fields: Vec::new(),
             toc_entry: TocEntry::default(),
@@ -655,6 +658,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             Some(Frame::Frame(place))
                 if !(self.kind == "footer"
                     && self.tables.is_empty()
+                    && self.text_boxes == 0
                     && place.beside_footer_lines()) =>
             {
                 self.note(LAYOUT, "frames")
@@ -1013,7 +1017,9 @@ impl<'s, 'd> Scan<'s, 'd> {
         let para_rpr = std::mem::take(&mut self.para_rpr);
         let in_paragraph = std::mem::take(&mut self.in_paragraph);
         let fields = std::mem::take(&mut self.fields);
+        self.text_boxes += 1;
         self.walk(tree, content)?;
+        self.text_boxes -= 1;
         self.close_fields();
         self.para_rpr = para_rpr;
         self.in_paragraph = in_paragraph;

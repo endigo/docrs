@@ -602,6 +602,8 @@ pub struct FramePlace {
     /// A frame's `w:wrap`: `auto`, `notBeside`, `around`, `tight`,
     /// `through` or `none`.
     pub wrap: Option<&'static str>,
+    /// A frame's `w:w` or `w:h` is written.
+    pub sized: bool,
 }
 
 const ANCHORS: &[&str] = &["text", "margin", "page"];
@@ -612,13 +614,21 @@ const FRAME_WRAPS: &[&str] = &["auto", "notBeside", "around", "tight", "through"
 impl FramePlace {
     /// A frame from the text with no wrap, which a footer places beside
     /// its lines ([`Beside`]).
+    /// One with a written size or a vertical alignment is not: unmeasured
+    /// (`fr08`).
     pub(crate) fn beside_footer_lines(&self) -> bool {
-        self.from_y == Some("text") && self.wrap == Some("none")
+        self.from_y == Some("text")
+            && self.wrap == Some("none")
+            && !self.sized
+            && self.y_align.is_none()
     }
 
     pub(crate) fn frame(tree: &XmlTree, node: NodeId) -> FramePlace {
         FramePlace {
             wrap: written(tree, node, "wrap", FRAME_WRAPS),
+            sized: ["w", "h"]
+                .iter()
+                .any(|name| w_attr(tree, node, name).is_some()),
             ..FramePlace::read(
                 tree,
                 node,
@@ -649,6 +659,7 @@ impl FramePlace {
             x: props::twips(tree, node, x),
             x_align: written(tree, node, x_align, X_ALIGNS),
             wrap: None,
+            sized: false,
         }
     }
 }
@@ -795,43 +806,91 @@ pub struct Story {
     pub blocks: Vec<Block>,
     /// A footer's frames placed beside its lines, out of `blocks`.
     pub beside: Vec<Beside>,
+    /// A footer frame that would be placed beside its lines is laid out in
+    /// them, as where Word places it is unmeasured.
+    pub frames_flowed: bool,
     /// Holds a field whose value depends on the page, so it is laid out
     /// for each page; its property fields are shown already.
     pub fields: bool,
 }
 
-/// A footer's frame (`w:framePr`) from the text with no wrap: Word for Mac
-/// places it from the top of the paragraph after it, or the footer's end,
-/// and it takes no room (`ff01` to `ff04`, `fp02` to `fp05`).
+/// A footer's frame (`w:framePr`) from the text with no wrap, of one
+/// paragraph or several in a row with the same `w:framePr`: Word for Mac
+/// places it `w:y` below where the paragraph before it ends with its space
+/// after, or where the block after it starts, and it takes no room (`ff01`
+/// to `ff03`, `fp04`, `fr01` to `fr03`, `fr05` to `fr07`, `fr09`).
 #[derive(Debug, Clone)]
 pub struct Beside {
-    /// Its paragraph.
+    /// Its paragraphs.
     pub blocks: Vec<Block>,
     pub place: FramePlace,
-    /// Into the story's blocks: the one it is placed from, or their count.
-    pub before: usize,
+    pub from: BesideFrom,
 }
 
-/// Takes the frames placed beside a footer's lines out of `blocks`.
-fn take_beside(blocks: &mut Vec<Block>) -> Vec<Beside> {
-    let mut beside = Vec::new();
+/// What a [`Beside`] frame is placed from, into the story's blocks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BesideFrom {
+    /// The end of this paragraph and its space after.
+    After(usize),
+    /// The top of this block with no space before, or the story's end
+    /// when it is the blocks' count.
+    Before(usize),
+}
+
+impl BesideFrom {
+    pub(crate) fn index(self) -> usize {
+        match self {
+            BesideFrom::After(index) | BesideFrom::Before(index) => index,
+        }
+    }
+}
+
+/// Takes the frames placed beside a footer's lines out of `blocks`; gives
+/// them, and whether a frame that would be is left in them because where
+/// Word places it is unmeasured: after a table, or first with space before
+/// the paragraph after it (`fr04`).
+fn take_beside(blocks: &mut Vec<Block>) -> (Vec<Beside>, bool) {
+    let place = |block: &Block| match block {
+        Block::Para(para) => para.frame.filter(FramePlace::beside_footer_lines),
+        Block::Table(_) => None,
+    };
+    let mut beside: Vec<Beside> = Vec::new();
     let mut flowed = Vec::with_capacity(blocks.len());
-    for block in blocks.drain(..) {
-        let place = match &block {
-            Block::Para(para) => para.frame.filter(FramePlace::beside_footer_lines),
-            Block::Table(_) => None,
+    let mut unplaced = false;
+    let mut taken = std::mem::take(blocks).into_iter().peekable();
+    while let Some(block) = taken.next() {
+        let Some(frame) = place(&block) else {
+            flowed.push(block);
+            continue;
         };
-        match place {
-            Some(place) => beside.push(Beside {
-                blocks: vec![block],
-                place,
-                before: flowed.len(),
+        let mut group = vec![block];
+        while let Some(next) = taken.next_if(|b| place(b) == Some(frame)) {
+            group.push(next);
+        }
+        let from = match (flowed.last(), taken.peek()) {
+            (Some(Block::Para(_)), _) => Some(BesideFrom::After(flowed.len() - 1)),
+            (Some(Block::Table(_)), _) => None,
+            (None, Some(Block::Para(next)))
+                if next.opening_spacing() > 0.0 || next.frame.is_some() =>
+            {
+                None
+            }
+            (None, _) => Some(BesideFrom::Before(0)),
+        };
+        match from {
+            Some(from) => beside.push(Beside {
+                blocks: group,
+                place: frame,
+                from,
             }),
-            None => flowed.push(block),
+            None => {
+                unplaced = true;
+                flowed.extend(group);
+            }
         }
     }
     *blocks = flowed;
-    beside
+    (beside, unplaced)
 }
 
 #[derive(Debug, Clone)]
@@ -1090,18 +1149,20 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 let mut blocks = Vec::new();
                 builder.blocks(story, story.root(), None, &mut blocks);
                 show_properties(&mut blocks);
-                let beside = if kind == "footer" {
+                let (beside, frames_flowed) = if kind == "footer" {
                     take_beside(&mut blocks)
                 } else {
-                    Vec::new()
+                    (Vec::new(), false)
                 };
-                let per_page = |blocks: &[Block]| super::fields::per_page(blocks);
+                let fields = super::fields::per_page(&blocks)
+                    || beside.iter().any(|b| super::fields::per_page(&b.blocks));
                 stories.push(Story {
                     id: builder.story,
                     part: name.to_string(),
-                    fields: per_page(&blocks) || beside.iter().any(|b| per_page(&b.blocks)),
+                    fields,
                     blocks,
                     beside,
+                    frames_flowed,
                 });
                 stories.len() - 1
             });

@@ -11,8 +11,8 @@ use super::flow::{
     CellLayout, Drawn, EPSILON, Item, Line, MergeKey, Placement, Point, Sink, story_layout,
 };
 use super::model::{
-    Anchor, Beside, Block, BoxAlign, FramePlace, Model, ObjectKind, Page, Para, Piece, Relative,
-    Section, Slots, StoryId, Wrap,
+    Anchor, Beside, BesideFrom, Block, BoxAlign, FramePlace, Model, ObjectKind, Page, Para, Piece,
+    Relative, Section, Slots, StoryId, Wrap,
 };
 use super::{FEATURE_IGNORED, WRAP_IGNORED};
 use crate::Result;
@@ -625,16 +625,34 @@ impl<'m> Furniture<'m> {
             .beside
             .iter()
             .map(|beside| {
-                let from = match blocks.get(beside.before) {
-                    Some(Block::Para(para)) => lines
+                let from = match (beside.from, blocks.get(beside.from.index())) {
+                    (BesideFrom::After(_), Some(Block::Para(para))) => lines
+                        .iter()
+                        .rev()
+                        .find(|l| std::ptr::eq(l.para, para))
+                        .map(|l| l.at.y + l.line.height + para.after_spacing()),
+                    (BesideFrom::Before(_), Some(Block::Para(para))) => lines
                         .iter()
                         .find(|l| std::ptr::eq(l.para, para) && l.line.pieces.start == 0)
                         .map(|l| l.at.y - l.above),
+                    (BesideFrom::Before(_), Some(Block::Table(table))) => layout
+                        .drawn
+                        .iter()
+                        .find(|d| matches!(d.item, Item::Row(t, ..) if std::ptr::eq(t, table)))
+                        .map(|d| point(d).y),
                     _ => None,
                 };
                 from.unwrap_or(top + height)
             })
             .collect();
+        if story.frames_flowed {
+            self.warnings.push(LayoutWarning {
+                code: FEATURE_IGNORED,
+                subject: "frames",
+                story: story.id,
+                page: Some(at.page),
+            });
+        }
         if layout.overrun {
             self.warnings.push(LayoutWarning {
                 code: FEATURE_IGNORED,
@@ -787,7 +805,6 @@ impl<'m> Furniture<'m> {
     }
 }
 
-/// A story's line, row or paragraph box at `point`; a box is cut off at `bottom`.
 /// Where a frame `width` wide starts across the page: from the page, or
 /// else the margins, by `w:x` or `w:xAlign`.
 fn frame_x(place: &FramePlace, page: &Page, odd: bool, width: f64) -> f64 {
@@ -806,6 +823,7 @@ fn frame_x(place: &FramePlace, page: &Page, odd: bool, width: f64) -> f64 {
     }
 }
 
+/// A story's line, row or paragraph box at `point`; a box is cut off at `bottom`.
 fn emit<S: Sink>(sink: &mut S, point: Point, drawn: &Drawn<'_>, bottom: f64) -> Result<()> {
     match &drawn.item {
         Item::Line(para, line) => sink.line(point, para, line),
