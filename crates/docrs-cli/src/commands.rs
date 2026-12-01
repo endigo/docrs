@@ -1382,7 +1382,12 @@ fn table_lines(
             None => rows.push(vec![line]),
         }
     }
-    rows.sort_by(|a, b| a[0].top.total_cmp(&b[0].top));
+    let top = |row: &[&docrs::layout::StoryLine]| {
+        row.iter()
+            .map(|line| line.top)
+            .fold(f64::INFINITY, f64::min)
+    };
+    rows.sort_by(|a, b| top(a).total_cmp(&top(b)));
     rows.into_iter()
         .map(|mut row| {
             row.sort_by(|a, b| a.x.total_cmp(&b.x));
@@ -1391,12 +1396,8 @@ fn table_lines(
             };
             let text = joined(|line| line.text.as_deref());
             let word = joined(|line| line.word_text.as_deref().or(line.text.as_deref()));
-            let top = row
-                .iter()
-                .map(|line| line.top)
-                .fold(f64::INFINITY, f64::min);
             let mut fields = prints(salt, &text, (word != text).then_some(word.as_str()));
-            fields.insert("top".into(), json!(round(top)));
+            fields.insert("top".into(), json!(round(top(&row))));
             serde_json::Value::Object(fields)
         })
         .collect()
