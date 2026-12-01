@@ -10,7 +10,7 @@
 //
 // Prints one JSON object a line: page (from 1), top, height, x and width
 // (points from the page's top-left corner), letters and fingerprint, and,
-// when PDFKit gave the line in several pieces, `pieces` with each one's x,
+// when the system PDF renderer gave the line in several pieces, `pieces` with each one's x,
 // width, letters and fingerprint. Never prints the text or the salt.
 
 import CryptoKit
@@ -34,8 +34,8 @@ let key = SymmetricKey(data: salt)
 
 let invisible: Set<UInt32> = [0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF]
 let spelled: [UInt32: String] = [
-    0x2010: "-", 0x2011: "-", 0xA7: "\u{25AA}", 0xFB00: "ff", 0xFB01: "fi", 0xFB02: "fl",
-    0xFB03: "ffi", 0xFB04: "ffl", 0xFB05: "st", 0xFB06: "st",
+    0x2010: "-", 0x2011: "-", 0xFB00: "ff", 0xFB01: "fi", 0xFB02: "fl", 0xFB03: "ffi",
+    0xFB04: "ffl", 0xFB05: "st", 0xFB06: "st",
 ]
 let leaders: Set<Unicode.Scalar> = [".", "\u{B7}", "-", "_"]
 

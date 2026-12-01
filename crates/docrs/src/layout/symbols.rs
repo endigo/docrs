@@ -1,6 +1,6 @@
 //! What the characters of symbol fonts stand for.
 
-use super::fonts::symbol_font;
+use super::fonts::{symbol_encoded, symbol_font};
 
 /// The character `ch`, set in `family`, stands for: Symbol and Wingdings
 /// codes (U+0020-00FF, or U+F020-F0FF) through their tables, any other
@@ -30,6 +30,25 @@ pub(crate) fn pdf_text(family: &str, ch: char) -> char {
         meaning(family, ch).unwrap_or(ch)
     } else {
         ch
+    }
+}
+
+/// The character Word for Mac's PDFs carry for `ch` drawn in `family`: a
+/// symbol-encoded font's code as its low byte, but Symbol's bullet as `•`
+/// (probe `lb02`).
+pub(crate) fn word_pdf_text(family: &str, ch: char) -> char {
+    let low = match ch as u32 {
+        code @ 0x20..=0xFF => code,
+        code @ 0xF020..=0xF0FF => code & 0xFF,
+        _ => return ch,
+    };
+    match (
+        symbol_encoded(family),
+        family.trim().eq_ignore_ascii_case("symbol"),
+    ) {
+        (false, _) => ch,
+        (true, true) if low == 0xB7 => '\u{2022}',
+        (true, _) => char::from_u32(low).unwrap_or(ch),
     }
 }
 
@@ -118,5 +137,21 @@ mod tests {
         assert_eq!(pdf_text("Webdings", '\u{F021}'), '\u{F021}');
         assert_eq!(pdf_text("Calibri", '\u{F0B7}'), '\u{F0B7}');
         assert_eq!(pdf_text("Calibri", 'a'), 'a');
+    }
+
+    #[test]
+    fn word_s_pdf_carries_a_symbol_code_as_its_low_byte() {
+        let cases = [
+            ("Symbol", '\u{F0B7}', '\u{2022}'),
+            ("Symbol", '\u{F0A8}', '\u{A8}'),
+            ("Wingdings", '\u{F0A7}', '\u{A7}'),
+            ("Wingdings", '\u{F076}', 'v'),
+            ("Wingdings 3", '\u{F07D}', '}'),
+            ("MS Gothic", '\u{2610}', '\u{2610}'),
+            ("Arial", '\u{F0B7}', '\u{F0B7}'),
+        ];
+        for (family, ch, carried) in cases {
+            assert_eq!(word_pdf_text(family, ch), carried, "{family} {ch:?}");
+        }
     }
 }

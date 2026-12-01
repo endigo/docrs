@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 /// The fewest salt bytes accepted.
 const MIN_SALT: usize = 16;
 /// Hex digits of the HMAC kept.
-const DIGITS: usize = 16;
+pub(crate) const DIGITS: usize = 16;
 
 /// The caller's key. Never printed.
 pub struct Salt(Vec<u8>);
@@ -53,8 +53,8 @@ impl Salt {
 }
 
 /// Drops invisible characters and white space, spells out ligatures, makes
-/// Unicode hyphens ASCII, reads `§` as `▪` and drops leader runs of three
-/// or more `.`, `·`, `-` or `_`.
+/// Unicode hyphens ASCII and drops leader runs of three or more `.`, `·`,
+/// `-` or `_`.
 pub fn normalise(text: &str) -> String {
     let mut spelled = String::with_capacity(text.len());
     for c in text.chars() {
@@ -62,9 +62,6 @@ pub fn normalise(text: &str) -> String {
             '\u{AD}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}' => {}
             c if c.is_whitespace() => {}
             '\u{2010}' | '\u{2011}' => spelled.push('-'),
-            // Word for Mac's PDFs carry Wingdings' bullet U+F0A7 as its low
-            // byte; docrs' carry the ▪ it draws.
-            '\u{A7}' => spelled.push('\u{25AA}'),
             '\u{FB00}' => spelled.push_str("ff"),
             '\u{FB01}' => spelled.push_str("fi"),
             '\u{FB02}' => spelled.push_str("fl"),
@@ -88,7 +85,7 @@ pub fn normalise(text: &str) -> String {
     out
 }
 
-fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+pub(crate) fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     let mut block = [0u8; 64];
     if key.len() > block.len() {
         block[..32].copy_from_slice(&Sha256::digest(key));
@@ -105,53 +102,4 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
         .chain_update(inner)
         .finalize()
         .into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
-    }
-
-    /// RFC 4231 test cases 2 and 6 (a key longer than a block).
-    #[test]
-    fn hmac_matches_rfc_4231() {
-        assert_eq!(
-            hex(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")),
-            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
-        );
-        assert_eq!(
-            hex(&hmac_sha256(
-                &[0xaa; 131],
-                b"Test Using Larger Than Block-Size Key - Hash Key First"
-            )),
-            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
-        );
-    }
-
-    #[test]
-    fn normalising_drops_spacing_invisibles_and_leaders() {
-        assert_eq!(
-            normalise("1.\tIntro\u{AD}duc\u{2011}tion  \u{FB01}ne . . . . . 12\u{A0}"),
-            "1.Introduc-tionfine12"
-        );
-        assert_eq!(normalise("Wait... no—ok"), "Waitno—ok");
-        assert_eq!(normalise("a..b"), "a..b");
-        assert_eq!(normalise("\u{A7} item"), normalise("\u{25AA} item"));
-    }
-
-    #[test]
-    fn a_line_s_fingerprint_is_keyed_and_short() {
-        let salt = Salt(b"0123456789abcdef".to_vec());
-        let other = Salt(b"fedcba9876543210".to_vec());
-        let (letters, print) = salt.line("Hello  world");
-        assert_eq!(letters, 10);
-        let print = print.unwrap();
-        assert_eq!(print.len(), DIGITS);
-        assert_eq!(salt.line("Hello world").1.unwrap(), print);
-        assert_ne!(other.line("Hello world").1.unwrap(), print);
-        assert_eq!(salt.line(" \t"), (0, None));
-    }
 }

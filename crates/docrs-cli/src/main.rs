@@ -11,6 +11,8 @@
 
 mod commands;
 mod fingerprint;
+#[cfg(test)]
+mod fingerprint_tests;
 mod fonts;
 mod paragraphs;
 

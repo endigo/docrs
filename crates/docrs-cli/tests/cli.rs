@@ -822,7 +822,9 @@ fn stories_strings_are_allowed(value: &serde_json::Value, key: &str) {
                     "section",
                 ]
                 .contains(&text.as_str()),
-                "fingerprint" => text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit()),
+                "fingerprint" | "word_fingerprint" => {
+                    text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit())
+                }
                 _ => false,
             };
             assert!(allowed, "{key}: {text}");

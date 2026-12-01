@@ -1229,9 +1229,8 @@ fn page_json(
 ) -> serde_json::Value {
     let round = |v: f64| (v * 100.0).round() / 100.0;
     let print = |line: &docrs::layout::StoryLine| {
-        let (salt, text) = (salt?, line.text.as_deref()?);
-        let (letters, fingerprint) = salt.line(text);
-        Some(json!({"letters": letters, "fingerprint": fingerprint}))
+        let text = line.text.as_deref()?;
+        Some(prints(salt?, text, line.word_text.as_deref()))
     };
     let lines: Vec<_> = page
         .lines
@@ -1247,9 +1246,8 @@ fn page_json(
                 "space_after": line.space_after.map(round),
                 "in_table": line.in_table,
             });
-            if let Some(print) = print(line) {
-                value["letters"] = print["letters"].clone();
-                value["fingerprint"] = print["fingerprint"].clone();
+            if let (Some(fields), Some(print)) = (value.as_object_mut(), print(line)) {
+                fields.extend(print);
             }
             value
         })
@@ -1258,7 +1256,7 @@ fn page_json(
     let previous_last = previous.clone();
     let last = page.lines.iter().rev().find(|line| line.story == "body");
     if let Some(print) = last.and_then(print) {
-        *previous = Some(print);
+        *previous = Some(print.into());
     }
     let para = |para: &docrs::layout::ParaRecord| {
         json!({
@@ -1348,27 +1346,58 @@ fn page_json(
     })
 }
 
-/// The body's table lines at each top, their texts joined, as a PDF's
-/// text extraction reads a row across its cells.
+/// `text`'s `letters` and `fingerprint`, and `word_fingerprint` for
+/// `word`, the text as Word's PDF carries it when that differs.
+fn prints(
+    salt: &crate::fingerprint::Salt,
+    text: &str,
+    word: Option<&str>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let (letters, fingerprint) = salt.line(text);
+    let mut fields = serde_json::Map::new();
+    fields.insert("letters".into(), json!(letters));
+    fields.insert("fingerprint".into(), json!(fingerprint));
+    if let Some(word) = word {
+        fields.insert("word_fingerprint".into(), json!(salt.line(word).1));
+    }
+    fields
+}
+
+/// The body's table lines joined across a row as a PDF's text extraction
+/// and the PDF tool read it: lines whose boxes share at least half the
+/// smaller height, in x order.
 fn table_lines(
     salt: &crate::fingerprint::Salt,
     lines: &[docrs::layout::StoryLine],
     round: impl Fn(f64) -> f64,
 ) -> Vec<serde_json::Value> {
-    let mut rows: Vec<(f64, String)> = Vec::new();
+    let shares = |a: &docrs::layout::StoryLine, b: &docrs::layout::StoryLine| {
+        let overlap = (a.top + a.height).min(b.top + b.height) - a.top.max(b.top);
+        overlap >= a.height.min(b.height) / 2.0
+    };
+    let mut rows: Vec<Vec<&docrs::layout::StoryLine>> = Vec::new();
     for line in lines.iter().filter(|l| l.in_table && l.story == "body") {
-        let top = round(line.top);
-        let text = line.text.as_deref().unwrap_or_default();
-        match rows.iter_mut().find(|(t, _)| *t == top) {
-            Some((_, joined)) => joined.push_str(text),
-            None => rows.push((top, text.to_string())),
+        match rows.iter_mut().find(|row| shares(row[0], line)) {
+            Some(row) => row.push(line),
+            None => rows.push(vec![line]),
         }
     }
-    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.sort_by(|a, b| a[0].top.total_cmp(&b[0].top));
     rows.into_iter()
-        .map(|(top, text)| {
-            let (letters, fingerprint) = salt.line(&text);
-            json!({"top": top, "letters": letters, "fingerprint": fingerprint})
+        .map(|mut row| {
+            row.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let joined = |text: fn(&docrs::layout::StoryLine) -> Option<&str>| -> String {
+                row.iter().filter_map(|line| text(line)).collect()
+            };
+            let text = joined(|line| line.text.as_deref());
+            let word = joined(|line| line.word_text.as_deref().or(line.text.as_deref()));
+            let top = row
+                .iter()
+                .map(|line| line.top)
+                .fold(f64::INFINITY, f64::min);
+            let mut fields = prints(salt, &text, (word != text).then_some(word.as_str()));
+            fields.insert("top".into(), json!(round(top)));
+            serde_json::Value::Object(fields)
         })
         .collect()
 }

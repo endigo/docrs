@@ -64,8 +64,8 @@ Each page:
 
   and `text_box` (its paragraph anchors a text box). Look at it when `body_used.top` is above `margins.top`.
 - `first_paragraph`, `last_paragraph`: the paragraphs of the body's first and last lines on the page: `top`, `bottom` (of that line), `in_table`, `continued` (the first started on an earlier page; the last goes on to the next), `space_before`, `space_after`, `keep_next`, `keep_lines`, `widow_control`, `page_break_before`. Whether the space before was kept at the page top shows as `first_paragraph.top` below `body.top`.
-- `lines`: every story's lines in layout order: `story`, `top`, `height`, `x` (where its label or text starts), `width` (from `x` to the end of its last character that is not a space), `right` (the edge its text may reach: the right indent, or where a wrap stops it), `space_after` (its paragraph's, on the paragraph's last line, else `null`), `in_table` (body lines in a table cell); with `--line-fingerprints`, also `letters` and `fingerprint`.
-- With `--line-fingerprints`: `table_lines` (the body's table lines at each `top`, their texts joined across the row's cells, `letters` and `fingerprint`, as a PDF's text extraction reads a row) and `previous_last_line` (`letters` and `fingerprint` of the last body line before this page, `null` on the first).
+- `lines`: every story's lines in layout order: `story`, `top`, `height`, `x` (where its label or text starts), `width` (from `x` to the end of its last character that is not a space as laid out, before a justified line is spread: such a line is drawn out to `right`), `right` (its paragraph's right indent edge), `space_after` (its paragraph's, on the paragraph's last line, else `null`), `in_table` (body lines in a table cell); with `--line-fingerprints`, also `letters`, `fingerprint` and, when the line holds a symbol font's character, `word_fingerprint` (see below).
+- With `--line-fingerprints`: `table_lines` (the body's table lines joined across a row as the PDF tool joins pieces: lines whose boxes share at least half the smaller height, in x order; `top` (the highest), `letters`, `fingerprint` and `word_fingerprint`) and `previous_last_line` (`letters`, `fingerprint` and `word_fingerprint` of the last body line before this page, `null` on the first).
 - `objects`: every anchored object the PDF painter draws on the page, in any story, with `story` (`body`, `header1`, `footer1`, `footnotes`, `endnotes`…), `id` (`wp:docPr id`, or `null`), `kind` (`picture`, `text_box`, `rule`, `other`), `x`, `y`, `width`, `height`, `from` (`x` and `y`: the `relativeFrom` value, `page`, `margin`, `column`, `character`, `paragraph`, `line`, `leftMargin`, `rightMargin`, `topMargin`, `bottomMargin`, `insideMargin`, `outsideMargin`), `wrap` (`none`, `top_and_bottom`, `square`, `contour`), `wrap_text` (`wrapText`: `bothSides`, `left`, `right`, `largest` or `other`; `null` when not written), `polygon` (`wp:wrapPolygon`'s points as `[x, y]` on the page, scaled to the object's frame; empty without one), `distance` (`top`, `bottom`, `left`, `right`), `behind`, `keeps`, `nested` and `took_room`.
   - `keeps`: for a header's or footer's object, `band` (it keeps the body out of its height), `beside` (text would wrap beside it, which is not modelled) or `nothing`; `null` for the body's and notes', which take no room.
   - `nested`: a header's or footer's object anchored in a table cell or a text box, which the layout gives no band (`keeps` is `nothing`).
@@ -75,11 +75,16 @@ Each page:
 
 `--line-fingerprints SALT_FILE` keys each line's fingerprint with the file's bytes, less one trailing line end; it needs at least 16 bytes and is refused otherwise (`salt_too_short`). The salt stays with whoever runs the two tools and is never sent with their outputs: with it, anyone holding an output can test guesses at a short line's text.
 
-A line's text is its list label, a space and its text (note reference marks as numbered), as a PDF's text carries them: a Symbol or Wingdings code is the Unicode character it stands for, as docrs' PDFs map it (Word's bullet U+F0B7 in Symbol is `•` U+2022, U+F0A7 in Wingdings is `▪` U+25AA). It is normalised by:
+A line's text is its list label, a space and its text (note reference marks as numbered), as a PDF's text carries them. A Symbol, Wingdings or Webdings code (a list bullet, mostly) is carried differently by the two PDFs:
+
+- `fingerprint`: as docrs' PDFs carry it, the Unicode character it stands for (U+F0B7 in Symbol is `•`, U+F0A7 in Wingdings `▪`, U+F076 in Wingdings `❖`);
+- `word_fingerprint`, given only when it differs: as Word for Mac's PDFs carry it, the code's low byte, but Symbol's bullet U+F0B7 as `•` (U+F0A7 in Wingdings is `§`, U+F076 `v`; measured on Word's bullet library).
+
+Match a Word PDF line with either. The text is normalised by:
 
 1. dropping soft hyphens (U+00AD) and U+200B, U+200C, U+200D, U+2060 and U+FEFF;
 2. dropping every white space character (Unicode `White_Space`: spaces, tabs, no-break spaces, line ends);
-3. writing U+2010 and U+2011 as `-`, the ligatures U+FB00 to U+FB06 as their letters, and `§` as `▪` (Word for Mac's PDFs carry Wingdings' bullet U+F0A7 as `§`, its low byte);
+3. writing U+2010 and U+2011 as `-` and the ligatures U+FB00 to U+FB06 as their letters;
 4. dropping runs of three or more of the same `.`, `·`, `-` or `_` (tab leaders and ellipses).
 
 A hyphen at a line end is kept. `letters` counts the Unicode scalar values left; `fingerprint` is the first 16 hex digits of HMAC-SHA-256 of their UTF-8 with the salt as key, `null` when no letter is left.
@@ -94,8 +99,8 @@ swift tools/layout/pdf-line-fingerprints.swift word.pdf salt.txt > word.jsonl
 It reads each page's text in pieces with the system PDF renderer, which gives each piece's glyph box, a little below the line top docrs reports. A piece is not always a whole line: a list label before a tab can come apart from its text, and a table row comes back joined or cell by cell, depending on the gap between the cells. The tool therefore joins the pieces on one baseline into one line in x order, with `top`, `height`, `x` and `width` around them all, and, when it joined several, lists each one under `pieces` (`x`, `width`, `letters`, `fingerprint`). To compare:
 
 - a line outside a table with the `lines` that are not `in_table`;
-- a table row with `table_lines`, which joins the body's table lines at each `top` the same way;
-- the `pieces` of a row whose cells start at different heights (their first lines' tops differ) with the `in_table` lines one by one.
+- a table row with `table_lines`, which joins the body's table lines by the tool's rule, on docrs' line boxes;
+- the `pieces` of a row whose cells start well apart (by more than half a line) with the `in_table` lines one by one.
 
 ## License
 

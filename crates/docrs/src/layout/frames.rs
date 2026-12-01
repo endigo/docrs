@@ -8,7 +8,7 @@ use super::flow::{self, EPSILON, Line, PageCause, Point, RowSlice, Sink};
 use super::fonts::{FontSet, LayoutTarget};
 use super::furniture::{Extent, Floating, Frame};
 use super::model::{Anchor, FramePlace, Model, NoteId, ObjectKind, Para, StoryId, Table};
-use super::symbols::pdf_text;
+use super::symbols::{pdf_text, word_pdf_text};
 use super::{by_look, settle, story_name};
 use crate::Result;
 use crate::txn::Txn;
@@ -100,9 +100,12 @@ pub struct StoryLine {
     pub space_after: Option<f64>,
     /// In a table cell (only told apart in the body).
     pub in_table: bool,
-    /// Its list label and text, to fingerprint; filled only when asked
-    /// for, and never to be printed.
+    /// Its list label and text as docrs' PDF carries them, to fingerprint;
+    /// filled only when asked for, and never to be printed.
     pub text: Option<String>,
+    /// The same as Word for Mac's PDF carries it, when that differs: a
+    /// symbol font's codes as their low bytes.
+    pub word_text: Option<String>,
 }
 
 /// A page's margins in points. Experimental.
@@ -323,19 +326,24 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
     }
 
     fn line_record(&self, at: Point, para: &Para, line: &Line, origins: &[f64]) -> StoryLine {
-        let text = self.texts.as_ref().map(|marks| {
-            let text = |runs: Vec<super::RunRecord>| -> String {
-                runs.iter().map(|run| self.pdf_text(run)).collect()
-            };
+        let runs = self.texts.as_ref().map(|marks| {
             let (_, label_origins) = line.origins(para);
             let label = para
                 .label
                 .as_ref()
                 .filter(|_| line.label.is_some())
-                .map(|label| text(by_look(&label.pieces, &label_origins, 0.0, marks)));
-            let body = text(by_look(&line.drawn(para), origins, 0.0, marks));
-            label.map_or(body.clone(), |label| format!("{label} {body}"))
+                .map(|label| by_look(&label.pieces, &label_origins, 0.0, marks));
+            (label, by_look(&line.drawn(para), origins, 0.0, marks))
         });
+        let text = |carried: fn(&str, char) -> char| {
+            let (label, body) = runs.as_ref()?;
+            let body = self.carried_text(body, carried);
+            Some(match label {
+                Some(label) => format!("{} {body}", self.carried_text(label, carried)),
+                None => body,
+            })
+        };
+        let (text, word_text) = (text(pdf_text), text(word_pdf_text));
         let start = at.x + line.start;
         let x = line.label.map_or(start, |label| start.min(at.x + label));
         StoryLine {
@@ -347,6 +355,7 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
             right: at.x + line.right,
             space_after: ends_para(para, line).then(|| para.after_spacing()),
             in_table: para.story == StoryId::Body && at.y < self.row_bottom - EPSILON,
+            word_text: word_text.filter(|word| Some(word) != text.as_ref()),
             text,
         }
     }
@@ -372,12 +381,15 @@ fn para_record(para: &Para, line: &StoryLine, continued: bool) -> ParaRecord {
 }
 
 impl<F> FrameDump<'_, F> {
-    /// `run`'s characters as a PDF's text carries them.
-    fn pdf_text(&self, run: &super::RunRecord) -> String {
-        let look = &self.model.looks[run.look as usize];
-        run.text
-            .chars()
-            .map(|ch| pdf_text(&self.model.faces[look.face(ch) as usize].family, ch))
+    /// `runs`' characters as a PDF's text carries them, by `carried`.
+    fn carried_text(&self, runs: &[super::RunRecord], carried: fn(&str, char) -> char) -> String {
+        runs.iter()
+            .flat_map(|run| {
+                let look = &self.model.looks[run.look as usize];
+                run.text
+                    .chars()
+                    .map(move |ch| carried(&self.model.faces[look.face(ch) as usize].family, ch))
+            })
             .collect()
     }
 
