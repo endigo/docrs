@@ -71,7 +71,7 @@ pub(super) struct Chain<'b> {
     stand_in: bool,
     /// By face index, character, the character drawn, and label.
     decided: HashMap<(u32, char, char, bool), Option<Drawn>>,
-    /// By family and style, the name and candidates of the first run.
+    /// By name and style, the family it is drawn under and its candidates.
     missing: BTreeMap<(String, bool, bool), (String, Vec<String>)>,
     restricted: BTreeSet<String>,
     no_glyph: BTreeSet<String>,
@@ -203,27 +203,31 @@ impl<'b> Chain<'b> {
 
     fn refusal(&self) -> Option<Error> {
         if !self.missing.is_empty() {
-            let names: Vec<String> = self
+            let faces: BTreeSet<(&String, bool, bool)> = self
                 .missing
-                .keys()
+                .iter()
+                .map(|((_, bold, italic), (family, _))| (family, *bold, *italic))
+                .collect();
+            let names: Vec<String> = faces
+                .into_iter()
                 .map(|(family, bold, italic)| {
                     let restricted = if self.restricted.contains(family) {
                         " (its licence does not allow embedding)"
                     } else {
                         ""
                     };
-                    format!("{family} {}{restricted}", style_name(*bold, *italic))
+                    format!("{family} {}{restricted}", style_name(bold, italic))
                 })
                 .collect();
             let details = ErrorDetails {
                 missing_fonts: self
                     .missing
                     .iter()
-                    .map(|((family, bold, italic), (name, candidates))| MissingFont {
-                        family: family.clone(),
+                    .map(|((name, bold, italic), (family, candidates))| MissingFont {
+                        family: name.clone(),
                         bold: *bold,
                         italic: *italic,
-                        name: name.clone(),
+                        resolved: family.clone(),
                         candidates: candidates.clone(),
                     })
                     .collect(),
@@ -320,8 +324,8 @@ impl<'b> Chain<'b> {
             self.restricted.insert(run.family.clone());
         }
         self.missing
-            .entry((run.family.clone(), run.bold, run.italic))
-            .or_insert_with(|| (run.name.clone(), run.candidates.clone()));
+            .entry((run.name.clone(), run.bold, run.italic))
+            .or_insert_with(|| (run.family.clone(), run.candidates.clone()));
         None
     }
 

@@ -125,11 +125,12 @@ pub struct ErrorDetails {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct MissingFont {
+    /// The font as the document names it.
     pub family: String,
     pub bold: bool,
     pub italic: bool,
-    /// The font as the document names it.
-    pub name: String,
+    /// The family it is drawn under (as `UsedFont::resolved`).
+    pub resolved: String,
     /// The families any of which, supplied, draws it, in the order Word
     /// tries them (as `UsedFont::candidates`).
     pub candidates: Vec<String>,

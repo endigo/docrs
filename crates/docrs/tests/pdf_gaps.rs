@@ -1115,9 +1115,19 @@ fn list_and_converted_font_names_need_the_family_word_draws() {
     ]
     .concat();
     let document = document(&body, &Parts::default());
-    let families =
-        ["Arial", "Cambria", "Eurostile;Arial"].map(|family| (family.to_string(), false));
-    assert_eq!(needed(&document), families);
+    let resolved: Vec<(String, String)> = used_fonts(&document)
+        .unwrap()
+        .into_iter()
+        .filter(|u| u.family != "Liberation Serif")
+        .map(|u| (u.family, u.resolved))
+        .collect();
+    let expected = [
+        ("*Arial-Bold-Identity-H", "Cambria"),
+        ("Eurostile;Arial", "Eurostile;Arial"),
+        ("Arial-BoldMT", "Arial"),
+    ]
+    .map(|(name, family)| (name.to_string(), family.to_string()));
+    assert_eq!(resolved, expected);
     let error = render(&document, &PdfOptions::default()).unwrap_err();
     assert_eq!(error.reason(), "pdf_font_program_missing");
     assert!(error.to_string().contains("Eurostile;Arial"), "{error}");
@@ -1131,13 +1141,13 @@ fn font_entry(name: &str, alt: Option<&str>, family: &str) -> String {
     )
 }
 
-/// Each name's family, name and candidates, in the order used.
+/// Each name's resolved family and candidates, in the order used.
 fn candidates_of(document: &Document) -> Vec<(String, String, Vec<String>)> {
     used_fonts(document)
         .unwrap()
         .into_iter()
-        .filter(|u| u.name != "Liberation Serif")
-        .map(|u| (u.family, u.name, u.candidates))
+        .filter(|u| u.family != "Liberation Serif")
+        .map(|u| (u.family, u.resolved, u.candidates))
         .collect()
 }
 
@@ -1146,46 +1156,46 @@ fn used_fonts_name_the_families_word_tries_for_a_name_in_its_order() {
     // Word for Mac 16.115 draws each in the last candidate, none supplied.
     let cases = [
         (
-            "BRCandor-SemiBold;Calibri",
+            "Brand-SemiBold;Calibri",
             Some("Cambria"),
             "roman",
             "Cambria",
             &["Cambria"][..],
         ),
         (
-            "BRCandor;Calibri",
+            "Brand;Calibri",
             Some("Courier New"),
             "swiss",
             "Courier New",
             &["Courier New"],
         ),
         (
-            "BRCandor;Calibri",
+            "Brand;Calibri",
             None,
             "roman",
-            "BRCandor;Calibri",
+            "Brand;Calibri",
             &["Cambria"],
         ),
         (
-            "BRCandor;Calibri",
+            "Brand;Calibri",
             None,
             "swiss",
-            "BRCandor;Calibri",
+            "Brand;Calibri",
             &["Calibri"],
         ),
         (
-            "BRCandor;Georgia",
+            "Brand;Georgia",
             None,
             "swiss",
-            "BRCandor;Georgia",
+            "Brand;Georgia",
             &["Calibri"],
         ),
         (
-            "BRCandor",
+            "Brand",
             Some("Courier New"),
             "roman",
             "Courier New",
-            &["BRCandor", "Courier New"],
+            &["Brand", "Courier New"],
         ),
         (
             "Arial;Zqxi",
@@ -1196,11 +1206,11 @@ fn used_fonts_name_the_families_word_tries_for_a_name_in_its_order() {
         ),
         ("Arial;Zqxi", None, "roman", "Arial", &["Arial"]),
         (
-            "BRCandor",
+            "Brand",
             Some("Inter"),
             "swiss",
-            "BRCandor",
-            &["BRCandor", "Inter"],
+            "Brand",
+            &["Brand", "Inter"],
         ),
         ("Georgia", Some("Inter"), "roman", "Georgia", &["Georgia"]),
     ];
@@ -1216,7 +1226,7 @@ fn used_fonts_name_the_families_word_tries_for_a_name_in_its_order() {
         let candidates = candidates.iter().map(|c| c.to_string()).collect();
         assert_eq!(
             candidates_of(&document(&body, &parts)),
-            [(family.to_string(), name.to_string(), candidates)],
+            [(name.to_string(), family.to_string(), candidates)],
             "{name} {alt:?} {kind}"
         );
     }
@@ -1224,7 +1234,7 @@ fn used_fonts_name_the_families_word_tries_for_a_name_in_its_order() {
 
 #[test]
 fn a_font_list_draws_in_its_alt_name_and_refuses_naming_what_to_supply() {
-    let name = "BRCandor-SemiBold;Calibri";
+    let name = "Brand-SemiBold;Calibri";
     let body = paragraph(&in_font(
         &format!(r#"w:ascii="{name}" w:hAnsi="{name}""#),
         "Brand",
@@ -1241,9 +1251,9 @@ fn a_font_list_draws_in_its_alt_name_and_refuses_naming_what_to_supply() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|font| font["name"] == name)
+        .find(|font| font["family"] == name)
         .unwrap();
-    assert_eq!(list["family"], name);
+    assert_eq!(list["resolved"], name);
     assert_eq!(list["candidates"], serde_json::json!(["Inter", "Cambria"]));
 
     let mut options = PdfOptions::default();
@@ -1256,6 +1266,38 @@ fn a_font_list_draws_in_its_alt_name_and_refuses_naming_what_to_supply() {
         .map(|f| (f.requested_family.as_str(), f.source))
         .collect();
     assert!(drawn.contains(&("Inter", "supplied")), "{drawn:?}");
+}
+
+#[test]
+fn a_supplied_font_of_the_documents_own_name_comes_before_its_alt_name() {
+    let body = paragraph(&in_font(r#"w:ascii="Inter" w:hAnsi="Inter""#, "Brand"))
+        + &section(6000, 8000, "");
+    let parts = Parts {
+        font_table: Some(font_entry("Inter", Some("Courier New"), "roman")),
+        ..Parts::default()
+    };
+    let document = document(&body, &parts);
+    let courier = ["Inter", "Courier New"].map(String::from).to_vec();
+    assert_eq!(
+        candidates_of(&document),
+        [("Inter".to_string(), "Courier New".to_string(), courier)]
+    );
+    let error = render(&document, &PdfOptions::default()).unwrap_err();
+    let missing = &error.to_json()["error"]["details"]["missing_fonts"][0];
+    assert_eq!(
+        (&missing["family"], &missing["resolved"]),
+        (&"Inter".into(), &"Courier New".into())
+    );
+
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (_, report) = render(&document, &options).unwrap();
+    let drawn: Vec<_> = report
+        .fonts
+        .iter()
+        .map(|f| (f.requested_family.as_str(), f.source))
+        .collect();
+    assert_eq!(drawn, [("Inter", "supplied")]);
 }
 
 #[test]

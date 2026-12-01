@@ -270,7 +270,7 @@ const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 #[test]
 fn missing_fonts_name_the_families_word_tries_for_them() {
     let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    let runs: String = ["BRCandor-SemiBold;Calibri", "Brand;Calibri", "Brand"]
+    let runs: String = ["Brand-SemiBold;Calibri", "Brand;Calibri", "Brand"]
         .iter()
         .map(|name| {
             format!("<w:p><w:r><w:rPr><w:rFonts w:ascii=\"{name}\" w:hAnsi=\"{name}\"/></w:rPr><w:t>Text</w:t></w:r></w:p>")
@@ -280,7 +280,7 @@ fn missing_fonts_name_the_families_word_tries_for_them() {
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\"><w:body>{runs}</w:body></w:document>"
     );
     let font_table = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:fonts xmlns:w=\"{W}\"><w:font w:name=\"BRCandor-SemiBold;Calibri\"><w:altName w:val=\"Cambria\"/><w:family w:val=\"roman\"/></w:font><w:font w:name=\"Brand;Calibri\"><w:altName w:val=\"Brand Text\"/><w:family w:val=\"swiss\"/></w:font><w:font w:name=\"Brand\"><w:altName w:val=\"Brand Text\"/></w:font></w:fonts>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:fonts xmlns:w=\"{W}\"><w:font w:name=\"Brand-SemiBold;Calibri\"><w:altName w:val=\"Cambria\"/><w:family w:val=\"roman\"/></w:font><w:font w:name=\"Brand;Calibri\"><w:altName w:val=\"Brand Text\"/><w:family w:val=\"swiss\"/></w:font><w:font w:name=\"Brand\"><w:altName w:val=\"Brand Text\"/></w:font></w:fonts>"
     );
     let ct = CT_XML.replace(
         "</Types>",

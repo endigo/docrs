@@ -452,15 +452,14 @@ pub struct PdfFontUse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct UsedFont {
-    /// The family it is drawn under: the font the document names, unless
-    /// no font has that name and Word has its font table `w:altName` or the
-    /// family Word reads the name as, which it then is.
+    /// The font as the document names it.
     pub family: String,
     pub bold: bool,
     pub italic: bool,
-    /// The font as the document names it (the first such name, when
-    /// several are read as one family).
-    pub name: String,
+    /// The family it is drawn under with no fonts supplied: `family`,
+    /// unless no font has that name and Word has its font table
+    /// `w:altName` or the family Word reads the name as, which it then is.
+    pub resolved: String,
     /// The families any of which, supplied, draws it, in the order they
     /// are tried, as Word for Mac tries them: the name itself (not a list
     /// or a name Word reads as another family), its font table
@@ -700,14 +699,14 @@ fn add_used(model: &Model, used: &mut Vec<UsedFont>, (look, ch, label): (u32, ch
     let optional = chain::own_shape(run, look.caps.apply(ch, look.size).0, label).is_some();
     let known = used
         .iter_mut()
-        .find(|u| u.family == run.family && (u.bold, u.italic) == (run.bold, run.italic));
+        .find(|u| u.family == run.name && (u.bold, u.italic) == (run.bold, run.italic));
     match known {
         Some(font) => font.optional &= optional,
         None => used.push(UsedFont {
-            family: run.family.clone(),
+            family: run.name.clone(),
             bold: run.bold,
             italic: run.italic,
-            name: run.name.clone(),
+            resolved: run.family.clone(),
             candidates: run.candidates.clone(),
             embedded: run.source == FaceSource::Document,
             optional,

@@ -556,7 +556,7 @@ const ADVICE_JSON = JSON.stringify({
 const SERIF_ALIAS = { "Times New Roman": "Liberation Serif" };
 const tenantFonts = () => lib.loadFonts([INTER, SERIF], { aliases: SERIF_ALIAS });
 const isPdf = (bytes) => bytes instanceof Uint8Array && Buffer.from(bytes.subarray(0, 5)).toString("latin1") === "%PDF-";
-const face = (family, bold = false, italic = false) => ({ family, bold, italic, name: family, candidates: [family] });
+const face = (family, bold = false, italic = false) => ({ family, bold, italic, resolved: family, candidates: [family] });
 const ADVICE_FACES = [face("Inter"), face("Inter", true), face("Times New Roman")];
 const sorted = (result) => Object.keys(result).sort();
 
@@ -802,7 +802,7 @@ const drawn: ToPdfResult = toPdf(new Uint8Array(4), { fonts, strict: true, limit
 // @ts-expect-error toPdf has no docx
 drawn.docx;
 const used: UsedFont[] = usedFonts({ html: "<p>x</p>", reference: new Uint8Array(4) });
-const fetched: string[] = used.flatMap((face) => [face.name, ...face.candidates]);
+const fetched: string[] = used.flatMap((face) => [face.family, face.resolved, ...face.candidates]);
 usedFonts(new Uint8Array(4), { limits: "serverless" });
 // @ts-expect-error usedFonts needs a source
 usedFonts({ reference: new Uint8Array(4) });

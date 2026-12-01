@@ -183,8 +183,8 @@ pub(super) struct Pen {
 }
 
 /// A run's font as the document names it and the family it is read as.
-#[derive(Clone)]
-struct FontName {
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct FontName {
     name: String,
     family: String,
 }
@@ -591,16 +591,16 @@ impl Builder<'_> {
     }
 
     fn run_face(&mut self, font: FontName, style: Style, face: &Resolved) -> u32 {
-        let key = (font.family, style, Arc::as_ptr(&face.face) as usize);
+        let key = (font, style, Arc::as_ptr(&face.face) as usize);
         if let Some(index) = self.face_index.get(&key) {
             return *index;
         }
         let index = self.faces.len() as u32;
-        let candidates = self.table.candidates(&font.name);
+        let FontName { name, family } = key.0.clone();
         self.faces.push(RunFace {
-            family: key.0.clone(),
-            name: font.name,
-            candidates,
+            family,
+            candidates: self.table.candidates(&name),
+            name,
             bold: style.weight >= 600,
             italic: style.italic,
             face: face.face.clone(),

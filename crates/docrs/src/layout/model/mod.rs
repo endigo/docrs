@@ -880,7 +880,7 @@ pub(super) struct Builder<'a> {
     looks: HashMap<Appearance, u32>,
     faces: Vec<RunFace>,
     /// By the family asked for, the style, and the measuring face.
-    face_index: HashMap<(String, Style, usize), u32>,
+    face_index: HashMap<(build::FontName, Style, usize), u32>,
     /// A look's measurer and look in a face that draws what its own lacks.
     glyph_pens: HashMap<(u32, usize), (build::Measurer, u32)>,
     /// Each list of tab stops a paragraph has.
