@@ -17,13 +17,15 @@ esac
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 pack=$1
 
-# package OUT JS PROFILE CARGO_FLAGS BINDGEN_FLAGS
+# package OUT JS PROFILE CARGO_FLAGS
 package() {
   out=$1 js=$2 profile=$3
   cargo build --manifest-path "$root/Cargo.toml" --locked --profile "$profile" -p docrs-wasm \
     --target wasm32-unknown-unknown $4
   rm -rf "$out"
-  wasm-bindgen --target nodejs $5 --out-dir "$out" --out-name docrs \
+  # The name section only names functions in stack traces; panic messages keep
+  # their text without it.
+  wasm-bindgen --target nodejs --remove-name-section --out-dir "$out" --out-name docrs \
     "$root/target/wasm32-unknown-unknown/$profile/docrs_wasm.wasm"
   node -e 'const [src, out, version] = process.argv.slice(1); const p = require(src);
     require("fs").writeFileSync(out, JSON.stringify({ name: p.name, version, ...p }, null, 2) + "\n");' \
@@ -43,7 +45,5 @@ package() {
   fi
 }
 
-# The name section only names functions in stack traces; panic messages keep
-# their text without it.
-package "$here/pkg" "$here/js" wasm --no-default-features --remove-name-section
-package "$here/pkg-pdf" "$here/js/pdf" wasm-pdf "--features pdf" --remove-name-section
+package "$here/pkg" "$here/js" wasm --no-default-features
+package "$here/pkg-pdf" "$here/js/pdf" wasm-pdf "--features pdf"
