@@ -610,6 +610,61 @@ fn a_mode_15_header_s_lines_start_below_its_band() {
     );
 }
 
+/// `hm01` to `hm04`, `ee01` to `ee05` (Word for Mac 16.115): an object's
+/// effect extent keeps header text out too, so a 5 pt one below the
+/// picture moves the header line and the body 5 pt down, and one above it
+/// reaches the line before.
+#[test]
+fn a_header_object_s_effect_extent_widens_its_band() {
+    let effect = |object: String| {
+        object.replace(
+            r#"cy="914400"/>"#,
+            r#"cy="914400"/><wp:effectExtent l="0" t="0" r="0" b="63500"/>"#,
+        )
+    };
+    let tb = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
+    assert_eq!(
+        mode_15_header(para(&(run("Header") + &effect(tb)))),
+        (vec![119.0], 131.0, false)
+    );
+    let spanning = floating(
+        "wrapSquare wrapText=\"bothSides\"",
+        "paragraph",
+        0.0,
+        -72.0,
+        612.0,
+    );
+    assert_eq!(
+        mode_15_header(para(&(run("Header") + &effect(spanning)))),
+        (vec![119.0], 131.0, false)
+    );
+    // The band, from 6 pt above the picture at 55 pt, clears line One
+    // (36 to 48 pt) but for the 5 pt effect extent above the picture.
+    let from_page = floating("wrapTopAndBottom", "page", 55.0, 300.0, 100.0).replace(
+        r#"cy="914400"/>"#,
+        r#"cy="914400"/><wp:effectExtent l="0" t="63500" r="0" b="0"/>"#,
+    );
+    let two = para(&run("One")) + &para(&(run("Two") + &from_page));
+    assert_eq!(mode_15_header(two), (vec![133.0, 145.0], 157.0, false));
+}
+
+/// `ee10` (Word for Mac 16.115): a footer object's effect extent above it
+/// ends the body that much higher.
+#[test]
+fn a_footer_object_s_effect_extent_ends_the_body_higher() {
+    // The logo moved up to 720 pt as in `hw12`, its effect extent 12 pt
+    // above it and its distance from text 6 pt above that.
+    let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0).replace(
+        r#"cy="914400"/>"#,
+        r#"cy="914400"/><wp:effectExtent l="0" t="152400" r="0" b="0"/>"#,
+    );
+    let stories = vec![("f1", para(&(run("Footer") + &logo)))];
+    assert_eq!(
+        wrapped_body(&["footer:default:f1"], stories),
+        (72.0, ((702.0 - 72.0) / 12.0) as usize, false)
+    );
+}
+
 /// A 612 × 153 pt picture across the page from 36 pt above its paragraph,
 /// 9 pt from text beside it, behind the text and wrapped by `wrap`
 /// (`hc01`).
@@ -940,8 +995,9 @@ fn a_mode_15_header_s_line_under_an_object_from_the_margin_is_reported() {
     );
 }
 
-/// `e06`: a top-and-bottom object wholly in a side margin takes no room;
-/// one that only its distance from text brings into the column is reported.
+/// `e06`, `ee06` and `ee07` (Word for Mac 16.115): a top-and-bottom object
+/// wholly in a side margin takes no room; one that its distance from text
+/// or its effect extent brings into the column keeps a band.
 #[test]
 fn a_top_and_bottom_object_in_a_side_margin_takes_no_room() {
     let header = |object: String| {
@@ -950,8 +1006,14 @@ fn a_top_and_bottom_object_in_a_side_margin_takes_no_room() {
     };
     let in_margin = floating("wrapTopAndBottom", "page", 40.0, -60.0, 40.0);
     assert_eq!(header(in_margin.clone()), (72.0, LINES_PER_PAGE, false));
+    let band = (118.0, ((720.0 - 118.0) / 12.0) as usize, false);
     let near = in_margin.replace(r#"distR="0""#, r#"distR="381000""#);
-    assert_eq!(header(near), (72.0, LINES_PER_PAGE, true));
+    assert_eq!(header(near), band);
+    let effect = in_margin.replace(
+        r#"cy="914400"/>"#,
+        r#"cy="914400"/><wp:effectExtent l="0" t="0" r="381000" b="0"/>"#,
+    );
+    assert_eq!(header(effect), band);
 }
 
 /// `e01` and `e07`: a band reaching to or past the body's bottom leaves

@@ -202,7 +202,7 @@ impl Keeps {
 /// leaves others where they are (`e04`).
 pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (Rect, Keeps) {
     let rect = place(anchor, object, spot);
-    let keeps = keeps(anchor, rect, spot.page);
+    let keeps = keeps(anchor, rect, with_effect(rect, object), spot.page);
     if keeps != Keeps::Band {
         return (rect, keeps);
     }
@@ -210,20 +210,31 @@ pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (R
     (Rect { y, ..rect }, keeps)
 }
 
-/// A top-and-bottom object keeps a band when it overlaps the column, a
-/// square one when it and its distance from text span it, a contour one
-/// when its polygon crosses it; one wholly in a side margin keeps nothing
-/// (`e06`).
-fn keeps(anchor: &Anchor, rect: Rect, page: &Page) -> Keeps {
+/// `rect` grown by the object's effect extent, which Word for Mac keeps
+/// text out of as it does the extent (`hm02`, `hm04`).
+pub(crate) fn with_effect(rect: Rect, object: &Object) -> Rect {
+    let [left, top, right, bottom] = object.effect;
+    Rect {
+        x: rect.x - left,
+        y: rect.y - top,
+        width: rect.width + left + right,
+        height: rect.height + top + bottom,
+    }
+}
+
+/// A top-and-bottom object keeps a band when it or its distance from text
+/// overlaps the column (`e06`, `ee06`), a square one when they span it, a
+/// contour one when its polygon crosses it. `bounds` is `rect` with its
+/// effect extent.
+fn keeps(anchor: &Anchor, rect: Rect, bounds: Rect, page: &Page) -> Keeps {
     let left = page.left;
     let right = left + page.text_width;
     let [_, _, before, after] = anchor.distance;
-    let overlaps = |before: f64, after: f64| {
-        rect.x - before < right - EPSILON && rect.x + rect.width + after > left + EPSILON
-    };
+    let overlaps =
+        bounds.x - before < right - EPSILON && bounds.x + bounds.width + after > left + EPSILON;
     let spans = anchor.x.from != Relative::Character
-        && rect.x - before <= left + EPSILON
-        && rect.x + rect.width + after >= right - EPSILON;
+        && bounds.x - before <= left + EPSILON
+        && bounds.x + bounds.width + after >= right - EPSILON;
     match anchor.wrap {
         Wrap::None => Keeps::Nothing,
         Wrap::Contour => {
@@ -235,9 +246,9 @@ fn keeps(anchor: &Anchor, rect: Rect, page: &Page) -> Keeps {
                 _ => Keeps::Nothing,
             }
         }
-        Wrap::TopAndBottom if overlaps(0.0, 0.0) => Keeps::Band,
+        Wrap::TopAndBottom if overlaps => Keeps::Band,
         Wrap::Square if spans => Keeps::Band,
-        Wrap::TopAndBottom | Wrap::Square if overlaps(before, after) => Keeps::Beside,
+        Wrap::Square if overlaps => Keeps::Beside,
         Wrap::TopAndBottom | Wrap::Square => Keeps::Nothing,
     }
 }
