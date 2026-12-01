@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 
 use flate2::{Decompress, FlushDecompress, Status};
 
-use super::content_types::parse_content_types;
+use super::content_types::parse_content_types_within;
 use crate::unicode::casefold;
 use crate::{Error, Limits, Result};
 
@@ -824,7 +824,7 @@ fn read_members(
         let entry = &members[index];
         let start = validate_local_header(archive, entry, boundaries[&entry.header_offset])?;
         let data = inflate_member(archive, entry, start, limits, &mut actual_total)?;
-        parse_content_types(&data)?;
+        parse_content_types_within(&data, limits)?;
         if keep {
             inflated[index] = data;
         }

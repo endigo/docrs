@@ -37,10 +37,8 @@ fn malformed(reason: &'static str, message: impl Into<String>) -> Error {
     Error::malformed(reason, message)
 }
 
-pub(crate) fn parse_tree(data: &[u8]) -> Result<XmlTree> {
-    // Content types are validated with default XML limits regardless of the
-    // caller's profile: they are small by construction.
-    xml::parse(data, &Limits::default()).map_err(|err| match err {
+pub(crate) fn parse_tree(data: &[u8], limits: &Limits) -> Result<XmlTree> {
+    xml::parse(data, limits).map_err(|err| match err {
         xml::XmlError::Malformed {
             reason: "dtd_prohibited",
             ..
@@ -58,7 +56,12 @@ pub(crate) fn parse_tree(data: &[u8]) -> Result<XmlTree> {
 
 /// Validate `[Content_Types].xml` bytes.
 pub fn parse_content_types(data: &[u8]) -> Result<ContentTypes> {
-    let tree = parse_tree(data)?;
+    parse_content_types_within(data, &Limits::default())
+}
+
+/// [`parse_content_types`] under `limits`.
+pub(crate) fn parse_content_types_within(data: &[u8], limits: &Limits) -> Result<ContentTypes> {
+    let tree = parse_tree(data, limits)?;
     let root = tree.root();
     if !tree.is(root, CT_NS, "Types") {
         return Err(malformed(

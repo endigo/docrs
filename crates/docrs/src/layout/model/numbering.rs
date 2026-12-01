@@ -30,8 +30,8 @@ pub(super) struct Level {
     format: String,
     text: String,
     start: i64,
-    pub(super) ppr: PPr,
-    pub(super) rpr: RPr,
+    /// Its paragraph and run properties; `None` when it has neither.
+    pub(super) look: Option<Box<(PPr, RPr)>>,
     pub(super) suffix: String,
     pub(super) align: Align,
 }
@@ -64,8 +64,13 @@ fn read_level(tree: &XmlTree, lvl: NodeId, palette: &Palette) -> Level {
         format: val("numFmt").unwrap_or("decimal").to_string(),
         text: capped(val("lvlText").unwrap_or("")),
         start: val("start").and_then(read_start).unwrap_or(1),
-        ppr: read_ppr(tree, w_child(tree, lvl, "pPr"), palette),
-        rpr: read_rpr(tree, w_child(tree, lvl, "rPr"), palette),
+        look: match (w_child(tree, lvl, "pPr"), w_child(tree, lvl, "rPr")) {
+            (None, None) => None,
+            (ppr, rpr) => Some(Box::new((
+                read_ppr(tree, ppr, palette),
+                read_rpr(tree, rpr, palette),
+            ))),
+        },
         suffix: val("suff").unwrap_or("tab").to_string(),
         align: match val("lvlJc") {
             Some("center") => Align::Center,

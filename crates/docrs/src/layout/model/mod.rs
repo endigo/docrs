@@ -1081,9 +1081,21 @@ pub(super) struct Builder<'a> {
     display: Option<equation::Display>,
 }
 
-fn part<'t>(txn: &'t Txn<'_>, main: &str, rel: &str) -> Option<&'t XmlTree> {
-    let name = txn.part_related_by(main, rel).ok().flatten()?;
-    txn.tree(&name).ok()
+fn part<'t>(txn: &'t Txn<'_>, main: &str, rel: &str) -> Result<Option<&'t XmlTree>> {
+    let Some(name) = readable(txn.part_related_by(main, rel))?.flatten() else {
+        return Ok(None);
+    };
+    readable(txn.tree(&name))
+}
+
+/// What a part layout reads gives, `None` when it cannot be read; a budget
+/// it passes refuses the layout instead of leaving the part out.
+pub(crate) fn readable<T>(read: Result<T>) -> Result<Option<T>> {
+    match read {
+        Ok(found) => Ok(Some(found)),
+        Err(err) if err.kind() == crate::ErrorKind::ResourceLimit => Err(err),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Writes the values a story has before layout: document properties.
@@ -1100,7 +1112,8 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     let tree = txn.tree(main)?;
     let body = w_child(tree, tree.root(), "body");
     let sects = body.map_or_else(Vec::new, |body| section_properties(tree, body));
-    let note_settings = NoteSettings::document(part(txn, main, rt::SETTINGS));
+    let settings = part(txn, main, rt::SETTINGS)?;
+    let note_settings = NoteSettings::document(settings);
     let mut section_notes: Vec<NoteSettings> = sects
         .iter()
         .map(|sect| note_settings.section(tree, *sect))
@@ -1108,7 +1121,6 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     if section_notes.is_empty() {
         section_notes.push(note_settings);
     }
-    let settings = part(txn, main, rt::SETTINGS);
     let compatibility_mode = settings.and_then(crate::wml::compatibility_mode);
     let compat = |name: &str| {
         settings.is_some_and(|s| {
@@ -1117,16 +1129,17 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 .is_some_and(|n| on_off(s, n))
         })
     };
-    let mut table = FontTable::read(part(txn, main, rt::FONT_TABLE));
-    if part(txn, main, rt::STYLES).is_none() {
+    let styles = part(txn, main, rt::STYLES)?;
+    let mut table = FontTable::read(part(txn, main, rt::FONT_TABLE)?);
+    if styles.is_none() {
         // The Aptos such a package gets is a sans face, listed or not.
         table.kind_unless_listed("Aptos", FontKind::Sans);
     }
     let mut builder = Builder {
         fmt: Formatting::read(
-            part(txn, main, rt::STYLES),
-            part(txn, main, rt::NUMBERING),
-            part(txn, main, rt::THEME),
+            styles,
+            part(txn, main, rt::NUMBERING)?,
+            part(txn, main, rt::THEME)?,
             settings,
         ),
         table,
@@ -1146,10 +1159,10 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         link: None,
         sections_seen: 0,
         story: StoryId::Body,
-        notes: notes::NoteState::read(txn, main, settings, section_notes.clone()),
+        notes: notes::NoteState::read(txn, main, settings, section_notes.clone())?,
         loose: Vec::new(),
         depth: 0,
-        properties: super::fields::properties(txn),
+        properties: super::fields::properties(txn)?,
         unmeasured: Unmeasured::read(tree, settings),
         property_text: 0,
         label_text: 0,
@@ -1182,7 +1195,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             part: name,
         } in story_references(tree, *sect, &rels)
         {
-            let Ok(story) = txn.tree(name) else {
+            let Some(story) = readable(txn.tree(name))? else {
                 continue;
             };
             let index = *by_part.entry(name).or_insert_with(|| {

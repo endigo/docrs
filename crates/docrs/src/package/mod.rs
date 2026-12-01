@@ -26,8 +26,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use content_types::{ContentTypes, content_type_matches, parse_content_types};
-use rels::{Relationship, is_relationship_type, parse_relationships, rels_member_for, rt};
+use content_types::{ContentTypes, content_type_matches, parse_content_types_within};
+use rels::{Relationship, is_relationship_type, parse_relationships_within, rels_member_for, rt};
 
 use crate::unicode::casefold;
 use crate::xml::{self, XmlTree};
@@ -419,7 +419,7 @@ impl Package {
             }
         }
         content_types
-            .map(|tree| parse_content_types(&xml::serialize(tree)))
+            .map(|tree| parse_content_types_within(&xml::serialize(tree), &self.limits))
             .transpose()
     }
 
@@ -448,7 +448,10 @@ impl Package {
                 "required part '[Content_Types].xml' is missing",
             )
         })?;
-        let types = parse_content_types(self.parts[content_types_index].original().unwrap_or(&[]))?;
+        let types = parse_content_types_within(
+            self.parts[content_types_index].original().unwrap_or(&[]),
+            &self.limits,
+        )?;
         self.content_types = types;
 
         let package_rels = self.relationships_at("/")?;
@@ -583,7 +586,7 @@ impl Package {
         match self.member_by_fold(&rels_member) {
             Some(index) if !self.parts[index].removed => {
                 let bytes = self.parts[index].current_bytes();
-                parse_relationships(&bytes, rels::base_uri(part_name))
+                parse_relationships_within(&bytes, rels::base_uri(part_name), &self.limits)
             }
             _ => Ok(Vec::new()),
         }
@@ -736,3 +739,7 @@ fn validate_target_content_type(rel_type: &str, content_type: &str, part_name: &
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "units_tests.rs"]
+mod units_tests;

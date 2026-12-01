@@ -108,8 +108,12 @@ impl Formatting {
         let num = direct.num.clone().or_else(|| ppr.num.clone());
         if let Some((id, ilvl)) = num {
             let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
-            if let Some(level) = self.numbering.level(&id, ilvl) {
-                ppr.merge(&level.ppr);
+            if let Some((level_ppr, _)) = self
+                .numbering
+                .level(&id, ilvl)
+                .and_then(|level| level.look.as_deref())
+            {
+                ppr.merge(level_ppr);
             }
         }
         ppr.merge(direct);

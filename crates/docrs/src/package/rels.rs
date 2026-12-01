@@ -214,7 +214,16 @@ fn malformed(reason: &'static str, message: impl Into<String>) -> Error {
 
 /// Validate and parse a relationships part.
 pub fn parse_relationships(data: &[u8], base: &str) -> Result<Vec<Relationship>> {
-    let tree = xml::parse(data, &Limits::default()).map_err(|err| match err {
+    parse_relationships_within(data, base, &Limits::default())
+}
+
+/// [`parse_relationships`] under `limits`.
+pub(crate) fn parse_relationships_within(
+    data: &[u8],
+    base: &str,
+    limits: &Limits,
+) -> Result<Vec<Relationship>> {
+    let tree = xml::parse(data, limits).map_err(|err| match err {
         xml::XmlError::Malformed {
             reason: "dtd_prohibited",
             ..

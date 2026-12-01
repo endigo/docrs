@@ -16,6 +16,18 @@ use crate::xml::{NodeId, XmlTree};
 
 pub(super) struct StyleDef {
     based_on: Option<String>,
+    /// Position in the styles part.
+    order: usize,
+    /// A table style with table properties of its own (`w:tblPr` content
+    /// or conditional formatting).
+    table_props: bool,
+    /// `None` for a style without properties, which reads as the defaults:
+    /// a large styles part costs what its nodes cost.
+    look: Option<Box<StyleLook>>,
+}
+
+#[derive(Default)]
+struct StyleLook {
     ppr: PPr,
     rpr: RPr,
     /// Table styles: whole-table indent, cell margins, borders, fill and
@@ -30,12 +42,10 @@ pub(super) struct StyleDef {
     marks: TableMarks,
     /// Table styles: whole-table cell properties (`w:tcPr`).
     cell: CellProps,
-    /// Position in the styles part.
-    order: usize,
-    /// A table style with table properties of its own (`w:tblPr` content
-    /// or conditional formatting).
-    table_props: bool,
 }
+
+/// The children of a `w:style` that give it properties.
+const STYLE_PROPS: &[&str] = &["pPr", "rPr", "tcPr", "tblPr", "tblStylePr", "trPr"];
 
 pub(super) struct Styles {
     pub(super) defs: HashMap<String, StyleDef>,
@@ -162,63 +172,25 @@ impl Styles {
                 styles.default_table = Some(id.to_string());
             }
             let tbl_ppr = w_child(tree, style, "tblPr");
-            let mut whole = PartLook {
-                ppr: style_ppr(tree, style, palette),
-                rpr: read_rpr(tree, w_child(tree, style, "rPr"), palette),
-                cell: read_cell_props(tree, w_child(tree, style, "tcPr"), palette),
-            };
-            let mut parts = Vec::new();
-            for conditional in w_children(tree, style, "tblStylePr") {
-                let look = PartLook {
-                    ppr: read_ppr(tree, w_child(tree, conditional, "pPr"), palette),
-                    rpr: read_rpr(tree, w_child(tree, conditional, "rPr"), palette),
-                    cell: read_cell_props(tree, w_child(tree, conditional, "tcPr"), palette),
-                };
-                match w_attr(tree, conditional, "type") {
-                    Some("wholeTable") => whole.merge(&look),
-                    Some(name) => parts.extend(Part::read(name).map(|part| (part, look))),
-                    None => {}
-                }
-            }
-            #[cfg(feature = "pdf")]
-            let marks = TableMarks {
-                boxed_paragraph: parts
+            let heading = w_child(tree, style, "name")
+                .and_then(|name| w_attr(tree, name, "val"))
+                .and_then(heading_level)
+                .is_some();
+            let look = (heading
+                || STYLE_PROPS
                     .iter()
-                    .any(|(part, look)| *part != Part::FirstRow && look.ppr.boxed()),
-                ..TableMarks::read(tree, style)
-            };
+                    .any(|name| w_child(tree, style, name).is_some()))
+            .then(|| Box::new(style_look(tree, style, palette)));
             styles.defs.insert(
                 id.to_string(),
                 StyleDef {
                     based_on: w_child(tree, style, "basedOn")
                         .and_then(|b| w_attr(tree, b, "val"))
                         .map(str::to_string),
-                    ppr: whole.ppr,
-                    rpr: whole.rpr,
-                    indent: tbl_ppr.and_then(|t| indent(tree, t)),
-                    cell_margins: margins(
-                        tree,
-                        tbl_ppr.and_then(|t| w_child(tree, t, "tblCellMar")),
-                    ),
-                    borders: read_edges(
-                        tree,
-                        tbl_ppr.and_then(|t| w_child(tree, t, "tblBorders")),
-                        palette,
-                    ),
-                    fill: tbl_ppr
-                        .and_then(|t| w_child(tree, t, "shd"))
-                        .map(|shd| palette.shading(tree, shd)),
-                    bands: (
-                        band_size(tree, tbl_ppr, "tblStyleRowBandSize"),
-                        band_size(tree, tbl_ppr, "tblStyleColBandSize"),
-                    ),
-                    parts,
-                    #[cfg(feature = "pdf")]
-                    marks,
-                    cell: whole.cell,
                     order,
                     table_props: tbl_ppr.is_some_and(|t| tree.child_elements(t).next().is_some())
                         || w_child(tree, style, "tblStylePr").is_some(),
+                    look,
                 },
             );
         }
@@ -295,7 +267,7 @@ impl Styles {
             style.cell.clear_borders();
             style.fill = lineage.iter().find_map(|def| def.fill);
             style.indent = lineage.iter().find_map(|def| def.indent);
-            let size = |pick: fn(&StyleDef) -> Option<usize>| {
+            let size = |pick: fn(&StyleLook) -> Option<usize>| {
                 lineage.iter().find_map(|def| pick(def)).unwrap_or(1)
             };
             style.bands = (size(|def| def.bands.0), size(|def| def.bands.1));
@@ -331,7 +303,8 @@ impl Styles {
         self.lineage_ids(id).into_iter().find(|id| {
             self.defs
                 .get(*id)
-                .is_some_and(|def| pick(&def.ppr, &def.rpr))
+                .and_then(|def| def.look.as_deref())
+                .is_some_and(|look| pick(&look.ppr, &look.rpr))
         })
     }
 
@@ -340,11 +313,12 @@ impl Styles {
         self.lineage_ids(id).contains(&base)
     }
 
-    /// The style and its bases, nearest first.
-    fn lineage(&self, id: &str) -> Vec<&StyleDef> {
+    /// The properties of the style and its bases, nearest first; a style
+    /// without properties has none to give.
+    fn lineage(&self, id: &str) -> Vec<&StyleLook> {
         self.lineage_ids(id)
             .iter()
-            .filter_map(|id| self.defs.get(*id))
+            .filter_map(|id| self.defs.get(*id)?.look.as_deref())
             .collect()
     }
 
@@ -371,14 +345,16 @@ impl Styles {
             let Some(def) = self.defs.get(&cur) else {
                 break;
             };
-            for (slot, value) in margins.iter_mut().zip(def.cell_margins) {
-                if slot.is_none() {
-                    *slot = value;
+            if let Some(look) = &def.look {
+                for (slot, value) in margins.iter_mut().zip(look.cell_margins) {
+                    if slot.is_none() {
+                        *slot = value;
+                    }
                 }
-            }
-            for (slot, value) in borders.iter_mut().zip(def.borders) {
-                if slot.is_none() {
-                    *slot = value;
+                for (slot, value) in borders.iter_mut().zip(look.borders) {
+                    if slot.is_none() {
+                        *slot = value;
+                    }
                 }
             }
             // Word for Mac ignores a later base unless settings.xml has w:clrSchemeMapping.
@@ -400,6 +376,58 @@ impl Styles {
             }
         }
         (margins, borders)
+    }
+}
+
+/// A style's own properties, its conditional table formats merged by part.
+fn style_look(tree: &XmlTree, style: NodeId, palette: &Palette) -> StyleLook {
+    let tbl_ppr = w_child(tree, style, "tblPr");
+    let mut whole = PartLook {
+        ppr: style_ppr(tree, style, palette),
+        rpr: read_rpr(tree, w_child(tree, style, "rPr"), palette),
+        cell: read_cell_props(tree, w_child(tree, style, "tcPr"), palette),
+    };
+    let mut parts = Vec::new();
+    for conditional in w_children(tree, style, "tblStylePr") {
+        let look = PartLook {
+            ppr: read_ppr(tree, w_child(tree, conditional, "pPr"), palette),
+            rpr: read_rpr(tree, w_child(tree, conditional, "rPr"), palette),
+            cell: read_cell_props(tree, w_child(tree, conditional, "tcPr"), palette),
+        };
+        match w_attr(tree, conditional, "type") {
+            Some("wholeTable") => whole.merge(&look),
+            Some(name) => parts.extend(Part::read(name).map(|part| (part, look))),
+            None => {}
+        }
+    }
+    #[cfg(feature = "pdf")]
+    let marks = TableMarks {
+        boxed_paragraph: parts
+            .iter()
+            .any(|(part, look)| *part != Part::FirstRow && look.ppr.boxed()),
+        ..TableMarks::read(tree, style)
+    };
+    StyleLook {
+        ppr: whole.ppr,
+        rpr: whole.rpr,
+        indent: tbl_ppr.and_then(|t| indent(tree, t)),
+        cell_margins: margins(tree, tbl_ppr.and_then(|t| w_child(tree, t, "tblCellMar"))),
+        borders: read_edges(
+            tree,
+            tbl_ppr.and_then(|t| w_child(tree, t, "tblBorders")),
+            palette,
+        ),
+        fill: tbl_ppr
+            .and_then(|t| w_child(tree, t, "shd"))
+            .map(|shd| palette.shading(tree, shd)),
+        bands: (
+            band_size(tree, tbl_ppr, "tblStyleRowBandSize"),
+            band_size(tree, tbl_ppr, "tblStyleColBandSize"),
+        ),
+        parts,
+        #[cfg(feature = "pdf")]
+        marks,
+        cell: whole.cell,
     }
 }
 

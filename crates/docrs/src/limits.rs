@@ -10,8 +10,9 @@
 //! Every budget failure is reported as [`crate::ErrorKind::ResourceLimit`]
 //! naming the field below — a *policy* outcome distinct from malformed input.
 //! [`Limits::default`] mirrors lxml's effective XML limits, sets generous
-//! package ceilings and bounds the XML a package holds to about 2 GB once
-//! laid out; [`Limits::trusted`] is for local, trusted input.
+//! package ceilings and bounds what a package's XML takes once laid out to
+//! about 2 GB (its other parts are bounded by their bytes alone);
+//! [`Limits::trusted`] is for local, trusted input.
 //!
 //! These defaults are a documented policy difference from upstream, not a
 //! claim that larger documents are invalid.

@@ -778,7 +778,10 @@ impl Builder<'_> {
                 let level = self.fmt.numbering.level(&id, ilvl);
                 let suffix = level.map_or("tab".to_string(), |l| l.suffix.clone());
                 let align = level.map_or(Align::Left, |l| l.align);
-                let level_rpr = level.map(|l| l.rpr.clone()).unwrap_or_default();
+                let level_rpr = level
+                    .and_then(|l| l.look.as_deref())
+                    .map(|(_, rpr)| rpr.clone())
+                    .unwrap_or_default();
                 let mut label_rpr = mark_rpr.clone();
                 label_rpr.merge(&level_rpr);
                 let measurer = self.measurer(&label_rpr);

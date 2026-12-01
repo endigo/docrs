@@ -89,7 +89,7 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
         related(&txn, main, rt::THEME)?,
         settings,
     );
-    let mut scan = Scan::new(&txn, formatting);
+    let mut scan = Scan::new(&txn, formatting)?;
     scan.balances_byte_widths =
         settings.is_some_and(|s| compat_on(s, "balanceSingleByteDoubleByteWidth"));
     scan.html_spacing = !settings.is_some_and(|s| compat_on(s, "doNotUseHTMLParagraphAutoSpacing"));
@@ -282,11 +282,11 @@ struct Scan<'s, 'd> {
 }
 
 impl<'s, 'd> Scan<'s, 'd> {
-    fn new(txn: &'s Txn<'d>, formatting: Formatting) -> Self {
-        Scan {
+    fn new(txn: &'s Txn<'d>, formatting: Formatting) -> Result<Self> {
+        Ok(Scan {
             txn,
             formatting,
-            properties: field_properties(txn),
+            properties: field_properties(txn)?,
             unmeasured: Unmeasured::default(),
             balances_byte_widths: false,
             html_spacing: true,
@@ -309,7 +309,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             chapters: false,
             note_ids: [HashSet::new(), HashSet::new()],
             tally: Tally::default(),
-        }
+        })
     }
 
     fn story(

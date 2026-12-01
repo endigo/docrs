@@ -334,17 +334,16 @@ impl<'t> NoteState<'t> {
         main: &str,
         settings: Option<&XmlTree>,
         sections: Vec<NoteSettings>,
-    ) -> Self {
-        let read = |rel: &str| {
-            let name = txn.part_related_by(main, rel).ok().flatten()?;
-            let tree = txn.tree(&name).ok()?;
-            Some(NotePart::read(
-                tree,
-                hyperlinks(txn, &name),
-                related_parts(txn, &name),
-            ))
+    ) -> crate::Result<Self> {
+        let read = |rel: &str| -> crate::Result<Option<NotePart>> {
+            let Some(name) = super::readable(txn.part_related_by(main, rel))?.flatten() else {
+                return Ok(None);
+            };
+            Ok(super::readable(txn.tree(&name))?.map(|tree| {
+                NotePart::read(tree, hyperlinks(txn, &name), related_parts(txn, &name))
+            }))
         };
-        let mut parts = [read(rt::FOOTNOTES), read(rt::ENDNOTES)];
+        let mut parts = [read(rt::FOOTNOTES)?, read(rt::ENDNOTES)?];
         let names = [("footnotePr", "footnote"), ("endnotePr", "endnote")];
         for (part, (pr, note)) in parts.iter_mut().zip(names) {
             if let Some(part) = part {
@@ -354,7 +353,7 @@ impl<'t> NoteState<'t> {
             }
         }
         let sized = |slot: usize| parts[slot].as_ref().map_or(0, |p| p.notes.len());
-        NoteState {
+        Ok(NoteState {
             marks: [vec![None; sized(0)], vec![None; sized(1)]],
             custom: [vec![false; sized(0)], vec![false; sized(1)]],
             counter: sections.first().map(NoteCounter::new).unwrap_or_default(),
@@ -363,7 +362,7 @@ impl<'t> NoteState<'t> {
             sections,
             parts,
             current: None,
-        }
+        })
     }
 
     fn settings(&self, section: usize) -> Option<&NoteSettings> {
