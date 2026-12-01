@@ -512,6 +512,7 @@ impl Builder<'_> {
             self.blocks(tree, note, None, &mut blocks);
             super::show_properties(&mut blocks);
         }
+        blocks.shrink_to_fit();
         blocks
     }
 

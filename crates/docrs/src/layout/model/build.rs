@@ -1229,6 +1229,7 @@ impl Builder<'_> {
         );
         let mut blocks = Vec::new();
         self.blocks(tree, content, None, &mut blocks);
+        blocks.shrink_to_fit();
         (self.link, self.display, self.loose) = outer;
         super::show_properties(&mut blocks);
         Some(TextBox { frame, blocks })

@@ -37,7 +37,7 @@ struct StyleLook {
     borders: [Option<Edge>; 6],
     fill: Option<Option<Rgb>>,
     bands: (Option<usize>, Option<usize>),
-    parts: Box<[(Part, PartLook)]>,
+    parts: Box<[(Part, Rc<PartLook>)]>,
     #[cfg(feature = "pdf")]
     marks: TableMarks,
     /// Table styles: whole-table cell properties (`w:tcPr`).
@@ -58,6 +58,8 @@ pub(super) struct Styles {
     pub(super) default_rpr: RPr,
     chains: HashMap<String, Rc<(PPr, RPr)>>,
     tables: HashMap<Option<String>, Rc<TableStyle>>,
+    /// Every conditional format that sets nothing.
+    empty_part: Rc<PartLook>,
     /// Resolved once: its id may be long, and every unstyled table asks.
     default_table_style: Option<Rc<TableStyle>>,
     /// Whether a table style takes from a `basedOn` style defined after it.
@@ -73,7 +75,8 @@ pub(crate) struct TableStyle {
     /// (MS-OI29500 §2.1.255).
     pub(super) cell: CellProps,
     /// By `Part`, base styles' first.
-    parts: [Option<Box<PartLook>>; 12],
+    /// Shared with the styles that set them, copied only where two do.
+    parts: [Option<Rc<PartLook>>; 12],
     pub(super) indent: Option<f64>,
     pub(super) margins: [Option<f64>; 4],
     pub(super) borders: [Option<Edge>; 6],
@@ -133,6 +136,7 @@ impl Styles {
             tables: HashMap::new(),
             default_table_style: None,
             later_bases,
+            empty_part: Rc::default(),
         };
         let Some(tree) = tree else {
             styles.word_paragraph_defaults();
@@ -180,7 +184,7 @@ impl Styles {
                 || STYLE_PROPS
                     .iter()
                     .any(|name| w_child(tree, style, name).is_some()))
-            .then(|| Box::new(style_look(tree, style, palette)));
+            .then(|| Box::new(style_look(tree, style, palette, &styles.empty_part)));
             styles.defs.insert(
                 id.to_string(),
                 StyleDef {
@@ -259,9 +263,11 @@ impl Styles {
             for def in lineage.iter().rev() {
                 style.cell.merge(&def.cell);
                 for (part, look) in &def.parts {
-                    style.parts[*part as usize]
-                        .get_or_insert_with(Box::default)
-                        .merge(look);
+                    match &mut style.parts[*part as usize] {
+                        Some(_) if Rc::ptr_eq(look, &self.empty_part) => {}
+                        Some(set) => Rc::make_mut(set).merge(look),
+                        slot => *slot = Some(look.clone()),
+                    }
                 }
             }
             style.cell.clear_borders();
@@ -380,7 +386,7 @@ impl Styles {
 }
 
 /// A style's own properties, its conditional table formats merged by part.
-fn style_look(tree: &XmlTree, style: NodeId, palette: &Palette) -> StyleLook {
+fn style_look(tree: &XmlTree, style: NodeId, palette: &Palette, empty: &Rc<PartLook>) -> StyleLook {
     let tbl_ppr = w_child(tree, style, "tblPr");
     let mut whole = PartLook {
         ppr: style_ppr(tree, style, palette),
@@ -389,10 +395,19 @@ fn style_look(tree: &XmlTree, style: NodeId, palette: &Palette) -> StyleLook {
     };
     let mut parts = Vec::new();
     for conditional in w_children(tree, style, "tblStylePr") {
-        let look = PartLook {
-            ppr: read_ppr(tree, w_child(tree, conditional, "pPr"), palette),
-            rpr: read_rpr(tree, w_child(tree, conditional, "rPr"), palette),
-            cell: read_cell_props(tree, w_child(tree, conditional, "tcPr"), palette),
+        let (ppr, rpr, tc_pr) = (
+            w_child(tree, conditional, "pPr"),
+            w_child(tree, conditional, "rPr"),
+            w_child(tree, conditional, "tcPr"),
+        );
+        let look = if ppr.is_none() && rpr.is_none() && tc_pr.is_none() {
+            empty.clone()
+        } else {
+            Rc::new(PartLook {
+                ppr: read_ppr(tree, ppr, palette),
+                rpr: read_rpr(tree, rpr, palette),
+                cell: read_cell_props(tree, tc_pr, palette),
+            })
         };
         match w_attr(tree, conditional, "type") {
             Some("wholeTable") => whole.merge(&look),
@@ -452,3 +467,7 @@ fn heading_level(name: &str) -> Option<u8> {
         .ok()?;
     (1..=9).contains(&level).then(|| level - 1)
 }
+
+#[cfg(test)]
+#[path = "styles_tests.rs"]
+mod tests;
