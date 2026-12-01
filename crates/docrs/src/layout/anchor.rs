@@ -39,6 +39,9 @@ pub(crate) struct Spot<'a> {
     pub character: f64,
     /// The story is laid out in compatibility mode 15 or later.
     pub mode_15: bool,
+    /// Where the margin an object is placed from starts: see
+    /// [`Placer::margin_from`].
+    pub margin_top: f64,
 }
 
 /// The paragraph's anchors whose piece is on `line`: the last line also
@@ -72,6 +75,7 @@ pub(crate) struct Placer {
     /// How far the story's lines are drawn below where their objects are
     /// placed from.
     moved: f64,
+    margin_top: Option<f64>,
 }
 
 /// The paragraph whose lines are being placed on the page.
@@ -92,6 +96,14 @@ struct ParaTop {
 impl Placer {
     pub(crate) fn new_page(&mut self) {
         self.para_top = None;
+        self.margin_top = None;
+    }
+
+    /// Word for Mac places an object from the margin from where the header
+    /// leaves the body, below the top margin when the header runs past it
+    /// (`t2p01` to `t2p05`).
+    pub(crate) fn margin_from(&mut self, top: f64) {
+        self.margin_top = Some(top);
     }
 
     pub(crate) fn lines_moved(&mut self, by: f64) {
@@ -146,6 +158,7 @@ impl Placer {
                     line_height: line.height,
                     character: at.x + character,
                     mode_15: para.mode_15,
+                    margin_top: self.margin_top.unwrap_or(page.top),
                 };
                 let object = &objects[anchor.object as usize];
                 let rect = if furniture {
@@ -381,7 +394,7 @@ fn vertical(from: Relative, odd: bool, spot: &Spot<'_>) -> (f64, f64) {
         Relative::InsideMargin if odd => top_margin,
         Relative::OutsideMargin if !odd => top_margin,
         Relative::InsideMargin | Relative::OutsideMargin => bottom_margin,
-        _ => (page.top, height - page.top - page.bottom),
+        _ => (spot.margin_top, height - spot.margin_top - page.bottom),
     }
 }
 

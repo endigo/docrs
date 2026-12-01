@@ -1814,6 +1814,12 @@ pub(crate) trait Sink {
         Ok(())
     }
 
+    /// Objects placed from the margin on this page start from `top`
+    /// ([`Placer::margin_from`](super::anchor::Placer::margin_from)).
+    fn margin_from(&mut self, _top: f64) -> Result<()> {
+        Ok(())
+    }
+
     /// Body paragraphs and row ends only.
     fn placed(&mut self, _placed: Placed) -> Result<()> {
         Ok(())

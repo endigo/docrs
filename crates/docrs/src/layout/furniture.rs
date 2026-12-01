@@ -308,7 +308,8 @@ impl<'m> Furniture<'m> {
         // most its bottom, where one line goes on each page (`e01`, `e07`).
         let top = page.top.max(page.header + header.height);
         let room = page.height - page.footer - top - MIN_BODY;
-        let footer = self.place(footer_story, Side::Footer(room), at, &context, sink, charge)?;
+        let side = Side::Footer { room, top };
+        let footer = self.place(footer_story, side, at, &context, sink, charge)?;
         let bottom = page.height - page.bottom.max(page.footer + footer.height);
         let shift = header.floating.len();
         let footer_bands = footer.bands.iter().map(|band| Band {
@@ -490,7 +491,7 @@ impl<'m> Furniture<'m> {
         let cap = half - STORY_CAP_MARGIN;
         let room = match side {
             Side::Header => f64::INFINITY,
-            Side::Footer(room) => room.max(0.0),
+            Side::Footer { room, .. } => room.max(0.0),
         };
         let bottom = |drawn: &Drawn<'_>, after: bool| {
             drawn.offset
@@ -547,7 +548,7 @@ impl<'m> Furniture<'m> {
         .min(room);
         let top = match side {
             Side::Header => page.header,
-            Side::Footer(_) => page.height - page.footer - height,
+            Side::Footer { .. } => page.height - page.footer - height,
         };
         let point = |drawn: &Drawn<'_>| Point {
             x: page.left + drawn.x,
@@ -579,7 +580,12 @@ impl<'m> Furniture<'m> {
                 }
             })
             .collect();
-        let anchored = anchored(&page, at.odd, &lines);
+        let margin_top = match side {
+            Side::Header => page.top.max(page.header + height),
+            Side::Footer { top, .. } => top,
+        };
+        sink.margin_from(margin_top)?;
+        let anchored = anchored(&page, at.odd, &lines, margin_top);
         let floating: Vec<Floating> = anchored
             .iter()
             .map(|(anchor, spot, _)| {
@@ -604,7 +610,7 @@ impl<'m> Furniture<'m> {
         let column = (page.left, page.left + page.text_width);
         let moves = match side {
             Side::Header => below_bands(&lines, &bands, column, charge)?,
-            Side::Footer(_) => Moves::default(),
+            Side::Footer { .. } => Moves::default(),
         };
         let height = height + moves.total();
         let mut moved = 0.0;
@@ -850,6 +856,7 @@ fn anchored<'a>(
     page: &'a Page,
     odd: bool,
     lines: &[StoryLine<'a>],
+    margin_top: f64,
 ) -> Vec<(&'a Anchor, Spot<'a>, &'a Para)> {
     let mut out = Vec::new();
     let mut para_top = 0.0;
@@ -873,6 +880,7 @@ fn anchored<'a>(
                 line_height: line.height,
                 character: point.x + line.start,
                 mode_15: para.mode_15,
+                margin_top,
             };
             out.push((anchor, spot, para));
         }
@@ -1030,6 +1038,9 @@ fn holds_object(drawn: &Drawn<'_>) -> bool {
 #[derive(Clone, Copy)]
 enum Side {
     Header,
-    /// The most height it may take.
-    Footer(f64),
+    /// The most height it may take, and where the header leaves the body.
+    Footer {
+        room: f64,
+        top: f64,
+    },
 }

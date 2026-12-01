@@ -1305,6 +1305,34 @@ fn a_footer_s_wrapping_object_ends_the_body_above_it() {
     );
 }
 
+/// `t2p01` to `t2p05` (Word for Mac 16.115): an object is placed from the
+/// margin from where the header leaves the body, so a 24 pt footer picture
+/// 630 pt below the margin falls below the body when the header runs 60 pt
+/// past the top margin, and takes no room.
+#[test]
+fn an_object_from_the_margin_is_placed_below_a_long_header() {
+    let picture = floating(
+        "wrapSquare wrapText=\"bothSides\"",
+        "margin",
+        630.0,
+        -72.0,
+        612.0,
+    )
+    .replace(r#"cy="914400""#, r#"cy="304800""#);
+    let footer = ("f1", para(&(run("Footer") + &picture)));
+    let short = wrapped_body(&["footer:default:f1"], vec![footer.clone()]);
+    // From the 72 pt margin the picture's band starts at 696 pt.
+    assert_eq!(short, (72.0, ((696.0 - 72.0) / 12.0) as usize, false));
+    // Eight header lines from 36 pt leave the body at 132 pt; the picture
+    // then starts at 762 pt, below the body's 720 pt bottom.
+    let header = ("h1", lines(8));
+    let long = wrapped_body(
+        &["header:default:h1", "footer:default:f1"],
+        vec![header, footer],
+    );
+    assert_eq!(long, (132.0, ((720.0 - 132.0) / 12.0) as usize, false));
+}
+
 /// `hw11`: only the pages showing the header with the object lose room.
 #[test]
 fn only_pages_whose_header_holds_the_object_lose_room() {
