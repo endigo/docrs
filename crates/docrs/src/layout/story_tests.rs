@@ -78,7 +78,12 @@ pub(super) struct Doc<'a> {
 
 impl Doc<'_> {
     pub(super) fn with<T>(&self, f: impl FnOnce(&Txn<'_>, &str) -> T) -> T {
-        let doc = self.document();
+        self.with_settings("", f)
+    }
+
+    /// With `extra` in the settings part.
+    fn with_settings<T>(&self, extra: &str, f: impl FnOnce(&Txn<'_>, &str) -> T) -> T {
+        let doc = self.document_with(extra);
         let main = doc.package().main_part_name().to_string();
         f(&Txn::new(&doc), &main)
     }
@@ -127,15 +132,23 @@ impl Doc<'_> {
     }
 
     pub(super) fn settle(&self) -> Result<Settled> {
-        self.with(|txn, main| {
+        self.settle_with("")
+    }
+
+    fn settle_with(&self, extra: &str) -> Result<Settled> {
+        self.with_settings(extra, |txn, main| {
             settle(txn, main, &FontSet::default(), LayoutTarget::Word).map(|(settled, _)| settled)
         })
     }
 
     /// Each line: page, story, top, text.
     pub(super) fn lines(&self) -> Vec<(u32, String, f64, String)> {
+        self.lines_with("")
+    }
+
+    fn lines_with(&self, extra: &str) -> Vec<(u32, String, f64, String)> {
         let mut out = Vec::new();
-        self.with(|txn, main| {
+        self.with_settings(extra, |txn, main| {
             records_with(
                 txn,
                 main,
@@ -534,6 +547,73 @@ fn a_header_s_wrapping_object_starts_the_body_below_it() {
     ] {
         assert_eq!(header(unmodelled), (72.0, LINES_PER_PAGE, true));
     }
+}
+
+const MODE_15: &str = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+
+/// Page 1's header line tops and body top, and whether text wrap is
+/// reported, in compatibility mode 15.
+fn mode_15_header(header: String) -> (Vec<f64>, f64, bool) {
+    let doc = Doc {
+        body: body(lines(2 * LINES_PER_PAGE), sect(&["header:default:h1"], "")),
+        stories: vec![("h1", header)],
+        even_and_odd: false,
+    };
+    let lines = doc.lines_with(MODE_15);
+    let on_page_1 = |story: &str| {
+        lines
+            .iter()
+            .filter(|l| l.0 == 1 && l.1 == story)
+            .map(|l| l.2)
+            .collect::<Vec<_>>()
+    };
+    let warned = doc
+        .settle_with(MODE_15)
+        .unwrap()
+        .warnings
+        .iter()
+        .any(|w| w.code == super::WRAP_IGNORED);
+    (on_page_1("header1"), on_page_1("body")[0], warned)
+}
+
+/// `ha01` to `ha21` (Word for Mac 16.115): from compatibility mode 15 a
+/// header's line that a band crosses starts at its bottom, the lines after
+/// it follow and the body starts below them. Below mode 15 the line stays
+/// under the band (`a_header_s_wrapping_object_starts_the_body_below_it`).
+#[test]
+fn a_mode_15_header_s_lines_start_below_its_band() {
+    let anchored = |v: f64| {
+        para(&(run("Header") + &floating("wrapTopAndBottom", "paragraph", v, 300.0, 100.0)))
+    };
+    // The band runs from 6 pt above the logo to 6 pt below it.
+    assert_eq!(mode_15_header(anchored(0.0)), (vec![114.0], 126.0, false));
+    assert_eq!(mode_15_header(anchored(6.0)), (vec![120.0], 132.0, false));
+    let from_page = floating("wrapTopAndBottom", "page", 30.0, 300.0, 100.0);
+    let two = para(&run("One")) + &para(&(run("Two") + &from_page));
+    assert_eq!(mode_15_header(two), (vec![108.0, 120.0], 132.0, false));
+    let spanning = floating(
+        "wrapSquare wrapText=\"bothSides\"",
+        "paragraph",
+        0.0,
+        -72.0,
+        612.0,
+    );
+    assert_eq!(
+        mode_15_header(para(&(run("Header") + &spanning))),
+        (vec![114.0], 126.0, false)
+    );
+}
+
+/// `ha09`, `ha19`, `ha20`: Word for Mac leaves a mode 15 header's line
+/// under an object placed from the margin, and puts the object elsewhere
+/// than its position: reported.
+#[test]
+fn a_mode_15_header_s_line_under_an_object_from_the_margin_is_reported() {
+    let logo = floating("wrapTopAndBottom", "margin", -36.0, 300.0, 100.0);
+    assert_eq!(
+        mode_15_header(para(&(run("Header") + &logo))),
+        (vec![36.0], 114.0, true)
+    );
 }
 
 /// `e06`: a top-and-bottom object wholly in a side margin takes no room;

@@ -96,6 +96,7 @@ impl Package<'_> {
             let kind = match *root {
                 "hdr" => "header",
                 "ftr" => "footer",
+                "settings" => "settings",
                 _ => "footnotes",
             };
             types.push_str(&format!(
@@ -1443,6 +1444,50 @@ fn a_header_s_and_footer_s_wrapping_logos_take_room_from_the_body() {
     assert!((body[0] - 108.0).abs() < 0.01, "{body:?}");
     let last = body.last().unwrap();
     assert!(*last < 720.0 && *last > 690.0, "{body:?}");
+}
+
+#[test]
+fn a_mode_15_header_s_line_starts_below_its_logo_which_stays() {
+    // `ha01` (Word for Mac 16.115): the logo stays at its paragraph's top
+    // and the header's line starts below it and its 6 pt distance.
+    let wrapped = anchor(
+        100.0,
+        72.0,
+        r#"relativeHeight="1""#,
+        &offset("H", "column", 300.0),
+        &offset("V", "paragraph", 0.0),
+    )
+    .replace(r#"distT="0" distB="0""#, r#"distT="76200" distB="76200""#)
+    .replace("<wp:wrapNone/>", "<wp:wrapTopAndBottom/>");
+    let mode_15 = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+    let package = Package {
+        body: format!(
+            r#"{}<w:sectPr><w:headerReference w:type="default" r:id="rIdS1"/>{SECTION}</w:sectPr>"#,
+            para(&text("Words."))
+        ),
+        stories: vec![
+            ("header1.xml", "hdr", para(&(text("Header") + &wrapped))),
+            ("settings.xml", "settings", mode_15.to_string()),
+        ],
+        media: vec![("logo.png", logo())],
+    };
+    let document = package.document();
+    let (pdf, report) = rendered(&document);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let pages = page_images(&pdf);
+    let [(_, header)] = &pages[0][..] else {
+        panic!("{:?}", pages[0]);
+    };
+    assert_near(*header, [390.0, 36.0, 490.0, 108.0], "logo");
+    let tops = |story: &str| -> Vec<f64> {
+        lines(&document)
+            .iter()
+            .filter(|l| l.page == 1 && l.story == story)
+            .map(|l| l.y)
+            .collect()
+    };
+    assert_eq!(tops("header1"), [114.0]);
+    assert!(tops("body")[0] > 114.0, "{:?}", tops("body"));
 }
 
 #[test]

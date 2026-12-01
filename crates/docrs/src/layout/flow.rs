@@ -1611,7 +1611,7 @@ pub(crate) struct Point {
 }
 
 impl Point {
-    fn moved_down(self, by: f64) -> Point {
+    pub(super) fn moved_down(self, by: f64) -> Point {
         Point {
             y: self.y + by,
             ..self
@@ -1737,6 +1737,12 @@ pub(crate) trait Sink {
         _row: usize,
         _slice: &RowSlice,
     ) -> Result<()> {
+        Ok(())
+    }
+
+    /// The story's lines from here on are drawn `by` below where their
+    /// anchored objects are placed from, which stay put.
+    fn lines_moved(&mut self, _by: f64) -> Result<()> {
         Ok(())
     }
 
