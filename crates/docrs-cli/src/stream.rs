@@ -16,7 +16,7 @@ struct Streamed<I> {
     items: Cell<Option<I>>,
 }
 
-impl<I: Iterator<Item = Value>> Serialize for Streamed<I> {
+impl<I: Iterator<Item: Serialize>> Serialize for Streamed<I> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         let mut items = self.items.take();
         let mut map = serializer.serialize_map(Some(self.head.len() + 1))?;
@@ -37,9 +37,23 @@ impl<I: Iterator<Item = Value>> Serialize for Streamed<I> {
 
 struct Array<I>(Cell<Option<I>>);
 
-impl<I: Iterator<Item = Value>> Serialize for Array<I> {
+impl<I: Iterator<Item: Serialize>> Serialize for Array<I> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         serializer.collect_seq(self.0.take().into_iter().flatten())
+    }
+}
+
+/// `head`'s fields with `key` holding `items`, serialized as a whole
+/// `Value` of them would be, building one item at a time.
+pub fn object<I: Iterator<Item: Serialize>>(
+    head: Map<String, Value>,
+    key: &'static str,
+    items: I,
+) -> impl Serialize {
+    Streamed {
+        head,
+        key,
+        items: Cell::new(Some(items)),
     }
 }
 
@@ -71,11 +85,7 @@ fn write(
     if json_mode {
         head.insert("schema_version".into(), Value::from(1));
     }
-    let object = Streamed {
-        head,
-        key,
-        items: Cell::new(Some(items)),
-    };
+    let object = object(head, key, items);
     if json_mode {
         serde_json::to_writer(&mut out, &object)?;
     } else {
