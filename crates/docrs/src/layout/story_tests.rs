@@ -1854,13 +1854,16 @@ fn object_tops(record: &PageRecord) -> Vec<(u64, f64)> {
 /// `t2p01` to `t2p05`, `mp01` to `mp06` (Word for Mac 16.115): as layout
 /// and the painter place them, a header's, the body's and a footer's
 /// objects placed from the margin start where eight header lines leave
-/// the body (132 pt), aligned in it too, and the top margin ends there.
+/// the body (132 pt), aligned in it too (the margin then runs to 720 pt),
+/// and the top margin ends there.
 #[test]
 fn objects_from_the_margin_are_placed_below_a_long_header() {
     let header = para(&(run("Header") + &unwrapped(1, "margin", "-60", false))) + &lines(7);
     let body_objects = unwrapped(2, "margin", "200", false)
         + &unwrapped(3, "margin", "top", false)
-        + &unwrapped(4, "topMargin", "bottom", false);
+        + &unwrapped(4, "topMargin", "bottom", false)
+        + &unwrapped(6, "margin", "center", false)
+        + &unwrapped(7, "margin", "bottom", false);
     let doc = Doc {
         body: body(
             para(&(run("Body") + &body_objects)) + &lines(10),
@@ -1878,7 +1881,15 @@ fn objects_from_the_margin_are_placed_below_a_long_header() {
     let records = page_records_of(&doc);
     assert_eq!(
         object_tops(&records[0]),
-        [(1, 72.0), (2, 332.0), (3, 132.0), (4, 60.0), (5, 762.0)]
+        [
+            (1, 72.0),
+            (2, 332.0),
+            (3, 132.0),
+            (4, 60.0),
+            (5, 762.0),
+            (6, 390.0),
+            (7, 648.0)
+        ]
     );
 }
 
