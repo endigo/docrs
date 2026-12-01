@@ -667,6 +667,10 @@ pub(crate) fn leaves_toc_to_word(error: &Error) -> bool {
             | "max_label_text"
             | "max_xml_nodes"
             | "max_xml_units"
+            | "max_xml_depth"
+            | "max_xml_attributes"
+            | "max_namespace_declarations"
+            | "max_text_node_bytes"
             | NOT_CONVERGED
     )
 }

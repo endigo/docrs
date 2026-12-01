@@ -586,7 +586,8 @@ impl Package {
         match self.member_by_fold(&rels_member) {
             Some(index) if !self.parts[index].removed => {
                 let bytes = self.parts[index].current_bytes();
-                parse_relationships_within(&bytes, rels::base_uri(part_name), &self.limits)
+                let what = format!("parsing XML part {:?}", self.parts[index].name);
+                parse_relationships_within(&bytes, rels::base_uri(part_name), &what, &self.limits)
             }
             _ => Ok(Vec::new()),
         }

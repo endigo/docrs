@@ -146,7 +146,8 @@ pub fn diagnose_bytes(path: &str, bytes: &[u8], limits: &Limits) -> PackageDiagn
         .collect();
     let mut main_part = "word/document.xml".to_string();
     if let Some(rels) = contents.get("_rels/.rels")
-        && let Ok(rels) = parse_relationships_within(rels, "/", limits)
+        && let Ok(rels) =
+            parse_relationships_within(rels, "/", "parsing XML part \"_rels/.rels\"", limits)
     {
         let mut sorted = rels.clone();
         sorted

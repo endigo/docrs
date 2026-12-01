@@ -214,13 +214,16 @@ fn malformed(reason: &'static str, message: impl Into<String>) -> Error {
 
 /// Validate and parse a relationships part.
 pub fn parse_relationships(data: &[u8], base: &str) -> Result<Vec<Relationship>> {
-    parse_relationships_within(data, base, &Limits::default())
+    let what = format!("relationships for {base:?}");
+    parse_relationships_within(data, base, &what, &Limits::default())
 }
 
-/// [`parse_relationships`] under `limits`.
+/// [`parse_relationships`] under `limits`; `what` names the part in a
+/// budget's error.
 pub(crate) fn parse_relationships_within(
     data: &[u8],
     base: &str,
+    what: &str,
     limits: &Limits,
 ) -> Result<Vec<Relationship>> {
     let tree = xml::parse(data, limits).map_err(|err| match err {
@@ -235,7 +238,7 @@ pub(crate) fn parse_relationships_within(
             "relationships_malformed",
             format!("relationships for {base:?} are malformed"),
         ),
-        xml::XmlError::Limit(error) => error.context(format!("relationships for {base:?}")),
+        xml::XmlError::Limit(error) => error.context(what.to_string()),
     })?;
     relationships_from_tree(&tree, base)
 }

@@ -37,6 +37,16 @@ fn a_node_eight_attributes_and_sixteen_bytes_of_text_are_a_unit_each() {
 /// A document of `sections` sections, each with its own header part of
 /// `paragraphs` empty paragraphs.
 fn headers(sections: usize, paragraphs: usize) -> Vec<u8> {
+    let header = format!(
+        "<w:hdr xmlns:w=\"{W}\">{}</w:hdr>",
+        "<w:p/>".repeat(paragraphs)
+    );
+    build_zip(&header_members(sections, &header))
+}
+
+/// The members of a document of `sections` sections, each with its own
+/// header part holding `header`.
+fn header_members(sections: usize, header: &str) -> Vec<RawMember> {
     let overrides: String = (0..sections)
         .map(|i| format!("<Override PartName=\"/word/header{i}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>"))
         .collect();
@@ -52,10 +62,6 @@ fn headers(sections: usize, paragraphs: usize) -> Vec<u8> {
     let document = format!(
         "<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\"><w:body>{body}<w:p/>{}</w:body></w:document>",
         sect(sections - 1)
-    );
-    let header = format!(
-        "<w:hdr xmlns:w=\"{W}\">{}</w:hdr>",
-        "<w:p/>".repeat(paragraphs)
     );
     let types = CT_XML.replace("</Types>", &format!("{overrides}</Types>"));
     let rels = format!(
@@ -73,7 +79,7 @@ fn headers(sections: usize, paragraphs: usize) -> Vec<u8> {
             header.as_bytes(),
         ));
     }
-    build_zip(&members)
+    members
 }
 
 fn lay_out(bytes: &[u8], limits: &Limits) -> docrs::Result<()> {
@@ -121,9 +127,13 @@ const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
 /// A one-paragraph document whose theme part holds `filler` extra elements.
 fn with_theme(filler: usize) -> Vec<u8> {
+    theme_package(&"<a:ext/>".repeat(filler))
+}
+
+/// A one-paragraph document whose theme part's `a:extLst` holds `extra`.
+fn theme_package(extra: &str) -> Vec<u8> {
     let theme = format!(
-        "<a:theme xmlns:a=\"{A}\" name=\"T\"><a:themeElements><a:fontScheme name=\"F\"><a:majorFont><a:latin typeface=\"Major\"/></a:majorFont><a:minorFont><a:latin typeface=\"Minor\"/></a:minorFont></a:fontScheme></a:themeElements><a:extLst>{}</a:extLst></a:theme>",
-        "<a:ext/>".repeat(filler)
+        "<a:theme xmlns:a=\"{A}\" name=\"T\"><a:themeElements><a:fontScheme name=\"F\"><a:majorFont><a:latin typeface=\"Major\"/></a:majorFont><a:minorFont><a:latin typeface=\"Minor\"/></a:minorFont></a:fontScheme></a:themeElements><a:extLst>{extra}</a:extLst></a:theme>"
     );
     let types = CT_XML.replace(
         "</Types>",
@@ -172,7 +182,7 @@ fn relationship_and_content_type_parts_take_the_callers_limits() {
                 RawMember::new("word/document.xml", DOCUMENT_XML.as_bytes()),
                 RawMember::new("word/_rels/document.xml.rels", rels.as_bytes()),
             ],
-            "relationships",
+            "word/_rels/document.xml.rels",
         ),
         (
             vec![
@@ -193,4 +203,63 @@ fn relationship_and_content_type_parts_take_the_callers_limits() {
         assert!(err.to_string().contains(part), "{err}");
         Document::open_bytes(&bytes, &Limits::trusted()).unwrap();
     }
+}
+
+/// Two sections, each with a header whose relationships part holds
+/// `links` hyperlinks, one of them used.
+fn headers_with_links(links: usize) -> Vec<u8> {
+    let rel = |i: usize| {
+        format!(
+            "<Relationship Id=\"l{i}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"https://example.org/{i}\" TargetMode=\"External\"/>"
+        )
+    };
+    let header_rels = format!(
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{}</Relationships>",
+        (0..links).map(rel).collect::<String>()
+    );
+    let header = format!(
+        "<w:hdr xmlns:w=\"{W}\" xmlns:r=\"{R}\"><w:p><w:hyperlink r:id=\"l0\"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p></w:hdr>"
+    );
+    let mut members = header_members(2, &header);
+    for i in 0..2 {
+        members.push(RawMember::new(
+            &format!("word/_rels/header{i}.xml.rels"),
+            header_rels.as_bytes(),
+        ));
+    }
+    build_zip(&members)
+}
+
+/// Each header's relationships part fits on its own when the package
+/// opens; read for layout, they are charged together and refuse it.
+#[test]
+fn a_header_relationships_part_over_the_budget_refuses_the_layout() {
+    let bytes = headers_with_links(60);
+    let err = lay_out(&bytes, &units(1_000)).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{err}");
+    assert!(err.to_string().contains("max_xml_units"), "{err}");
+    assert!(err.to_string().contains("word/_rels/header"), "{err}");
+    lay_out(&bytes, &units(10_000)).unwrap();
+}
+
+/// A reference part layout reads only for the contents page that passes
+/// any XML budget leaves the page numbers to Word.
+#[test]
+fn a_contents_page_left_to_word_by_a_deep_theme() {
+    let deep = format!("{}{}", "<a:ext>".repeat(300), "</a:ext>".repeat(300));
+    let reference = Document::open_bytes(&theme_package(&deep), &Limits::default()).unwrap();
+    let options = docrs::markdown::MarkdownOptions {
+        toc: Some(true),
+        ..Default::default()
+    };
+    let (_, report) =
+        docrs::markdown::convert("# One\n\nText\n", Some(reference), &options).unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.code == "toc_page_numbers_skipped"),
+        "{:?}",
+        report.warnings
+    );
 }

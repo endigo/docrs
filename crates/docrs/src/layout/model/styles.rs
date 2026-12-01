@@ -37,7 +37,7 @@ struct StyleLook {
     borders: [Option<Edge>; 6],
     fill: Option<Option<Rgb>>,
     bands: (Option<usize>, Option<usize>),
-    parts: Vec<(Part, PartLook)>,
+    parts: Box<[(Part, PartLook)]>,
     #[cfg(feature = "pdf")]
     marks: TableMarks,
     /// Table styles: whole-table cell properties (`w:tcPr`).
@@ -73,7 +73,7 @@ pub(crate) struct TableStyle {
     /// (MS-OI29500 §2.1.255).
     pub(super) cell: CellProps,
     /// By `Part`, base styles' first.
-    parts: [Option<PartLook>; 12],
+    parts: [Option<Box<PartLook>>; 12],
     pub(super) indent: Option<f64>,
     pub(super) margins: [Option<f64>; 4],
     pub(super) borders: [Option<Edge>; 6],
@@ -87,7 +87,7 @@ pub(crate) struct TableStyle {
 
 impl TableStyle {
     pub(super) fn part(&self, part: Part) -> Option<&PartLook> {
-        self.parts[part as usize].as_ref()
+        self.parts[part as usize].as_deref()
     }
 
     /// Paragraph and run properties of a cell `parts` reach: the whole
@@ -260,7 +260,7 @@ impl Styles {
                 style.cell.merge(&def.cell);
                 for (part, look) in &def.parts {
                     style.parts[*part as usize]
-                        .get_or_insert_with(PartLook::default)
+                        .get_or_insert_with(Box::default)
                         .merge(look);
                 }
             }
@@ -424,7 +424,7 @@ fn style_look(tree: &XmlTree, style: NodeId, palette: &Palette) -> StyleLook {
             band_size(tree, tbl_ppr, "tblStyleRowBandSize"),
             band_size(tree, tbl_ppr, "tblStyleColBandSize"),
         ),
-        parts,
+        parts: parts.into_boxed_slice(),
         #[cfg(feature = "pdf")]
         marks,
         cell: whole.cell,

@@ -339,9 +339,14 @@ impl<'t> NoteState<'t> {
             let Some(name) = super::readable(txn.part_related_by(main, rel))?.flatten() else {
                 return Ok(None);
             };
-            Ok(super::readable(txn.tree(&name))?.map(|tree| {
-                NotePart::read(tree, hyperlinks(txn, &name), related_parts(txn, &name))
-            }))
+            let Some(tree) = super::readable(txn.tree(&name))? else {
+                return Ok(None);
+            };
+            Ok(Some(NotePart::read(
+                tree,
+                hyperlinks(txn, &name)?,
+                related_parts(txn, &name)?,
+            )))
         };
         let mut parts = [read(rt::FOOTNOTES)?, read(rt::ENDNOTES)?];
         let names = [("footnotePr", "footnote"), ("endnotePr", "endnote")];

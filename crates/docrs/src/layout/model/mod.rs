@@ -1198,6 +1198,10 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             let Some(story) = readable(txn.tree(name))? else {
                 continue;
             };
+            if !by_part.contains_key(name) {
+                builder.hyperlinks = hyperlinks(txn, name)?;
+                builder.parts = related_parts(txn, name)?;
+            }
             let index = *by_part.entry(name).or_insert_with(|| {
                 let count = stories
                     .iter()
@@ -1208,9 +1212,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 } else {
                     StoryId::Footer(n)
                 };
-                builder.hyperlinks = hyperlinks(txn, name);
                 builder.loose.clear();
-                builder.parts = related_parts(txn, name);
                 let mut blocks = Vec::new();
                 builder.blocks(story, story.root(), None, &mut blocks);
                 show_properties(&mut blocks);
@@ -1284,9 +1286,9 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         });
     }
     builder.story = StoryId::Body;
-    builder.hyperlinks = hyperlinks(txn, main);
+    builder.hyperlinks = hyperlinks(txn, main)?;
     builder.loose.clear();
-    builder.parts = related_parts(txn, main);
+    builder.parts = related_parts(txn, main)?;
     let mut blocks = Vec::new();
     if let Some(body) = body {
         builder.blocks(tree, body, None, &mut blocks);
@@ -1419,13 +1421,13 @@ fn in_order<T>(indexed: HashMap<T, u32>) -> Vec<T> {
     items.into_iter().map(|(item, _)| item).collect()
 }
 
-fn hyperlinks(txn: &Txn<'_>, part: &str) -> HashMap<String, String> {
-    txn.relationships(part)
+fn hyperlinks(txn: &Txn<'_>, part: &str) -> Result<HashMap<String, String>> {
+    Ok(readable(txn.relationships(part))?
         .unwrap_or_default()
         .into_iter()
         .filter(|rel| rel.rel_type == rt::HYPERLINK)
         .map(|rel| (rel.id, rel.target))
-        .collect()
+        .collect())
 }
 
 fn section_start(tree: &XmlTree, sect: NodeId) -> SectionStart {
@@ -1436,12 +1438,12 @@ fn section_start(tree: &XmlTree, sect: NodeId) -> SectionStart {
     }
 }
 
-fn related_parts(txn: &Txn<'_>, part: &str) -> HashMap<String, String> {
-    txn.resolved_relationships(part)
+fn related_parts(txn: &Txn<'_>, part: &str) -> Result<HashMap<String, String>> {
+    Ok(readable(txn.resolved_relationships(part))?
         .unwrap_or_default()
         .into_iter()
         .map(|(rel, member)| (rel.id, member))
-        .collect()
+        .collect())
 }
 
 /// Section properties in body order: those ending a section inside a
