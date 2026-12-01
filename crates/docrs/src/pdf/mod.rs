@@ -188,10 +188,22 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
 ];
 
+/// The code of a picture drawn at fewer pixels than it has.
+pub const IMAGE_DOWNSAMPLED: &str = "pdf_image_downsampled";
+
+/// Every note code, described as [`WARNING_CODES`]. A note is a change
+/// that does not alter what the page shows enough to refuse, `strict`
+/// included.
+pub const NOTE_CODES: &[(&str, &str)] = &[(
+    IMAGE_DOWNSAMPLED,
+    "a picture over the per-image pixel budget is drawn with fewer pixels, the most at its shape the budget allows, at the size and place Word draws it",
+)];
+
 /// The fixed description of `code`.
 fn description(code: &str) -> &'static str {
     WARNING_CODES
         .iter()
+        .chain(NOTE_CODES)
         .find(|(known, _)| *known == code)
         .map_or(
             "the PDF would not show something faithfully",
@@ -408,6 +420,9 @@ impl Tally {
 pub struct PdfReport {
     /// In order of first occurrence.
     pub warnings: Vec<PdfWarning>,
+    /// Changes no check refuses ([`NOTE_CODES`]), in order of first
+    /// occurrence.
+    pub notes: Vec<PdfWarning>,
     /// Pages written; `None` from [`preflight`].
     pub pages: Option<u32>,
     /// What drew each family and style, in order of first use; empty from
@@ -599,6 +614,7 @@ fn paint(
         resources.set("XObject", images);
     }
     let warnings = painter.pictures.tally.finish();
+    report.notes.extend(painter.pictures.notes.finish());
     let info = info(document)?;
     let (bytes, navigation) = write_document(
         writer,
@@ -707,7 +723,7 @@ impl PdfReport {
     /// family name the bundled metrics table does not hold with
     /// `redacted`, so the report holds nothing from the input.
     pub fn redact(&mut self) {
-        for warning in &mut self.warnings {
+        for warning in self.warnings.iter_mut().chain(&mut self.notes) {
             warning.message = message(warning.code, warning.subject).to_string();
             for location in &mut warning.locations {
                 location.story = location.kind.to_string();

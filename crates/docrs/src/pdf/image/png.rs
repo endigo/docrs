@@ -1,14 +1,17 @@
 //! PNG (ISO/IEC 15948). Passed through when PDF's Flate predictor reads the
 //! data as it is: 8-bit grey, RGB or palette, no transparency, not
-//! interlaced. Everything else is decoded into 8-bit colour plus alpha.
+//! interlaced. Everything else is decoded into 8-bit colour plus alpha;
+//! one over the pixel budget is reduced as its rows decode, unless it is
+//! interlaced.
 
 use std::io::{self, Read};
 
 use flate2::read::ZlibDecoder;
 
+use super::reduce::Canvas;
 use super::{
-    ANIMATED, Budget, Image, PROFILE_IGNORED, Samples, Space, be32, byte, bytes, malformed,
-    too_large, unsupported, zeroed,
+    ANIMATED, Budget, Image, PROFILE_IGNORED, Samples, Space, Unreduced, be32, byte, bytes,
+    malformed, paeth, too_large, unsupported, zeroed,
 };
 use crate::{Error, Result};
 
@@ -24,6 +27,8 @@ struct Header {
     depth: u8,
     color: u8,
     interlaced: bool,
+    /// The size to draw it at, within the pixel budget.
+    size: [u32; 2],
 }
 
 /// What the chunks hold, in file order.
@@ -42,6 +47,7 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
         && matches!(header.color, GREY | RGB | PALETTE)
         && chunks.transparency.is_none()
         && !header.interlaced
+        && header.size == [header.width, header.height]
     {
         let stream = check_rows(&header, &chunks)?;
         chunks.data.truncate(stream);
@@ -57,6 +63,7 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
             inverted: false,
             alpha: None,
             warnings: Vec::new(),
+            reduced_from: None,
         }
     } else {
         decode(&header, &chunks)?
@@ -98,8 +105,13 @@ fn read_chunks<'a>(data: &'a [u8], budget: &Budget) -> Result<(Header, Chunks<'a
         }
         match kind {
             b"IHDR" if header.is_none() => {
-                let read = read_header(body)?;
-                budget.check(read.width, read.height)?;
+                let mut read = read_header(body)?;
+                read.size = if read.interlaced {
+                    budget.check_whole(read.width, read.height, Unreduced::InterlacedPng)?;
+                    [read.width, read.height]
+                } else {
+                    budget.check(read.width, read.height)?
+                };
                 header = Some(read);
             }
             b"PLTE" => chunks.palette = Some(body),
@@ -130,6 +142,7 @@ fn read_header(body: &[u8]) -> Result<Header> {
         depth: byte(body, 8)?,
         color: byte(body, 9)?,
         interlaced: byte(body, 12)? == 1,
+        size: [0, 0],
     };
     let depth_allowed: &[u8] = match header.color {
         GREY => &[1, 2, 4, 8, 16],
@@ -243,7 +256,7 @@ const MAX_DEFLATE_RATIO: u64 = 1_033;
 
 /// The longest row decoded, filter byte excluded: 4 MiB, which is 524,288
 /// pixels of 16-bit RGBA and 4,194,304 of 8-bit grey.
-const MAX_ROW_BYTES: usize = 4 << 20;
+pub(super) const MAX_ROW_BYTES: usize = 4 << 20;
 
 /// Inflates and unfilters each row of every pass in turn, holding two rows
 /// at a time; returns the decoder after the last row.
@@ -309,42 +322,49 @@ fn check_rows(header: &Header, chunks: &Chunks) -> Result<usize> {
 }
 
 /// What a decoded pixel becomes.
-struct Target<'a> {
+struct Colors<'a> {
     header: &'a Header,
     palette: &'a [u8],
     transparency: Option<&'a [u8]>,
     components: usize,
-    /// Rows from the top, as many as the data has reached.
-    color: Vec<u8>,
-    alpha: Vec<u8>,
 }
 
 fn decode(header: &Header, chunks: &Chunks) -> Result<Image> {
     let grey = matches!(header.color, GREY | GREY_ALPHA);
-    let components = if grey { 1 } else { 3 };
-    let mut target = Target {
+    let colors = Colors {
         header,
         palette: chunks.palette.unwrap_or_default(),
         transparency: chunks.transparency,
-        components,
-        color: Vec::new(),
-        alpha: Vec::new(),
+        components: if grey { 1 } else { 3 },
     };
-    each_row(header, &chunks.data, |pass, row, line| {
-        let y = pass.y + row * pass.dy;
-        target.cover(y + 1)?;
-        (0..pass.width)
-            .try_for_each(|column| target.put(pass.x + column * pass.dx, y, line, column))
+    let stride = colors.components + 1;
+    let mut canvas = Canvas::new(
+        [header.width, header.height],
+        header.size,
+        colors.components,
+    )?;
+    let mut row = if canvas.reduces() {
+        zeroed(header.width as usize * stride)?
+    } else {
+        Vec::new()
+    };
+    each_row(header, &chunks.data, |pass, index, line| {
+        let y = pass.y + index * pass.dy;
+        if canvas.reduces() {
+            for (column, pixel) in row.chunks_exact_mut(stride).enumerate() {
+                colors.pixel(line, column as u32, pixel)?;
+            }
+            return canvas.row(y, &row);
+        }
+        canvas.cover(y + 1)?;
+        let mut pixel = [0; 4];
+        let pixel = pixel.get_mut(..stride).unwrap_or_default();
+        (0..pass.width).try_for_each(|column| {
+            colors.pixel(line, column, pixel)?;
+            canvas.put(pass.x + column * pass.dx, y, pixel)
+        })
     })?;
-    target.cover(header.height)?;
-    let space = if grey { Space::Gray } else { Space::Rgb };
-    Ok(Image::decoded(
-        header.width,
-        header.height,
-        space,
-        target.color,
-        Some(target.alpha),
-    ))
+    canvas.finish(if grey { Space::Gray } else { Space::Rgb })
 }
 
 fn unfilter(filter: u8, line: &mut [u8], previous: &[u8], bpp: usize) -> Result<()> {
@@ -370,39 +390,10 @@ fn unfilter(filter: u8, line: &mut [u8], previous: &[u8], bpp: usize) -> Result<
     Ok(())
 }
 
-fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let p = i16::from(a) + i16::from(b) - i16::from(c);
-    let (pa, pb, pc) = (
-        (p - i16::from(a)).abs(),
-        (p - i16::from(b)).abs(),
-        (p - i16::from(c)).abs(),
-    );
-    if pa <= pb && pa <= pc {
-        a
-    } else if pb <= pc {
-        b
-    } else {
-        c
-    }
-}
-
-impl Target<'_> {
-    /// Grows the planes to hold the first `rows` rows, so that memory follows
-    /// the data read and not the size the header claims.
-    fn cover(&mut self, rows: u32) -> Result<()> {
-        let pixels = |rows: u32| {
-            (self.header.width as usize)
-                .checked_mul(rows.min(self.header.height) as usize)
-                .ok_or_else(too_large)
-        };
-        let (len, full) = (pixels(rows)?, pixels(self.header.height)?);
-        let scale = |n: usize| n.checked_mul(self.components).ok_or_else(too_large);
-        grow(&mut self.alpha, len, full)?;
-        grow(&mut self.color, scale(len)?, scale(full)?)
-    }
-
-    /// Pixel `column` of an unfiltered `line`, placed at `x`, `y`.
-    fn put(&mut self, x: u32, y: u32, line: &[u8], column: u32) -> Result<()> {
+impl Colors<'_> {
+    /// Pixel `column` of an unfiltered `line` as its colour samples and
+    /// opacity.
+    fn pixel(&self, line: &[u8], column: u32, out: &mut [u8]) -> Result<()> {
         let header = self.header;
         let channels = channels(header.color);
         let mut samples = [0u16; 4];
@@ -448,39 +439,14 @@ impl Target<'_> {
                 to_byte(fourth, header.depth),
             ),
         };
-        let pixel = y as usize * header.width as usize + x as usize;
-        for (i, value) in color.iter().take(self.components).enumerate() {
-            set(&mut self.color, pixel * self.components + i, *value)?;
+        for (slot, value) in out.iter_mut().zip(color.iter().take(self.components)) {
+            *slot = *value;
         }
-        set(&mut self.alpha, pixel, alpha)
+        if let Some(slot) = out.get_mut(self.components) {
+            *slot = alpha;
+        }
+        Ok(())
     }
-}
-
-/// `plane` zero-extended to `len`, its capacity at most doubling and never
-/// past `full`.
-fn grow(plane: &mut Vec<u8>, len: usize, full: usize) -> Result<()> {
-    if plane.len() >= len {
-        return Ok(());
-    }
-    if plane.capacity() < len {
-        let capacity = len.max(plane.capacity() * 2).min(full);
-        plane
-            .try_reserve_exact(capacity - plane.len())
-            .map_err(|_| Error::out_of_memory(format_args!("{capacity} bytes")))?;
-    }
-    plane.resize(len, 0);
-    Ok(())
-}
-
-fn set(plane: &mut [u8], at: usize, value: u8) -> Result<()> {
-    let slot = plane.get_mut(at).ok_or_else(|| {
-        Error::internal(
-            "pdf_image_pixel_outside",
-            "a decoded pixel outside its image",
-        )
-    })?;
-    *slot = value;
-    Ok(())
 }
 
 /// Sample `index` of a row of `depth`-bit samples, packed from the high bit.

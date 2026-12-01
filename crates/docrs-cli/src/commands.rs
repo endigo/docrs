@@ -826,11 +826,12 @@ fn pdf_text(report: &docrs::pdf::PdfReport, out: &Path) -> String {
 }
 
 fn pdf_warnings_text(report: &docrs::pdf::PdfReport) -> String {
-    report
-        .warnings
-        .iter()
-        .map(|warning| format!("\n  warning: {}: {}", warning.code, warning.message))
-        .collect()
+    let lines = |kind: &str, list: &[docrs::pdf::PdfWarning]| -> String {
+        list.iter()
+            .map(|item| format!("\n  {kind}: {}: {}", item.code, item.message))
+            .collect()
+    };
+    lines("warning", &report.warnings) + &lines("note", &report.notes)
 }
 
 fn preflight_text(report: &docrs::pdf::PdfReport, set_aside: &[String]) -> String {

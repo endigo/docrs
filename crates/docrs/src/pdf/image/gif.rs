@@ -1,7 +1,10 @@
 //! GIF (GIF89a): the first frame, on the logical screen, with its
-//! transparent colour as alpha. Later frames are only counted.
+//! transparent colour as alpha. Later frames are only counted. A frame
+//! over the pixel budget is reduced as its rows decode, unless it is
+//! interlaced.
 
-use super::{ANIMATED, Budget, Image, Space, byte, bytes, le16, malformed, plane};
+use super::reduce::Canvas;
+use super::{ANIMATED, Budget, Image, Space, Unreduced, byte, bytes, le16, malformed, zeroed};
 use crate::{Error, Result};
 
 const MAX_CODES: usize = 4096;
@@ -36,12 +39,40 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
     };
     let width = screen(6, frame.left + frame.width)?;
     let height = screen(8, frame.top + frame.height)?;
-    budget.check(width, height)?;
+    let size = if frame.interlaced {
+        budget.check_whole(width, height, Unreduced::InterlacedGif)?;
+        [width, height]
+    } else {
+        budget.check(width, height)?
+    };
     if frame.left + frame.width > width || frame.top + frame.height > height {
         return Err(malformed("the first GIF frame lies outside the image"));
     }
-    let (indices, after) = decompress(data, data_at, &frame)?;
-    let mut image = compose(width, height, &frame, &indices)?;
+    let mut canvas = Canvas::new([width, height], size, 3)?;
+    let mut line = zeroed(width as usize * 4)?;
+    let rows = stored_rows(frame.height, frame.interlaced);
+    let mut next = 0;
+    let after = decompress(data, data_at, &frame, |stored, indices| {
+        let y = frame.top + rows.get(stored).copied().unwrap_or(0);
+        line.fill(0);
+        if !frame.interlaced {
+            while next < y {
+                canvas.row(next, &line)?;
+                next += 1;
+            }
+        }
+        color(&frame, indices, &mut line)?;
+        canvas.row(y, &line)?;
+        next = y + 1;
+        Ok(())
+    })?;
+    if !frame.interlaced {
+        line.fill(0);
+        for y in next..height {
+            canvas.row(y, &line)?;
+        }
+    }
+    let mut image = canvas.finish(Space::Rgb)?;
     if later_frame(data, after) {
         image.warn(ANIMATED);
     }
@@ -119,14 +150,22 @@ fn later_frame(data: &[u8], mut at: usize) -> bool {
     }
 }
 
-/// The frame's colour indices in stored row order, and where its data ends.
-/// Decoding stops at the frame's last pixel, so the work is bounded by the
-/// pixels and the input, whatever the codes after it.
-fn decompress(data: &[u8], mut at: usize, frame: &Frame) -> Result<(Vec<u8>, usize)> {
+/// Passes each row of the frame's colour indices to `row` in stored order,
+/// with its index, and returns where the data ends. Decoding stops at the
+/// frame's last pixel, so the work is bounded by the pixels and the input,
+/// whatever the codes after it.
+fn decompress(
+    data: &[u8],
+    mut at: usize,
+    frame: &Frame,
+    mut row: impl FnMut(usize, &[u8]) -> Result<()>,
+) -> Result<usize> {
     if !(2..=8).contains(&frame.min_code) {
         return Err(malformed("an invalid GIF code size"));
     }
-    let total = frame.width as usize * frame.height as usize;
+    let width = frame.width as usize;
+    let total = width * frame.height as usize;
+    let mut done = 0;
     let mut out = Vec::new();
     let mut lzw = Lzw::new(frame.min_code);
     let mut bits = 0u32;
@@ -148,15 +187,21 @@ fn decompress(data: &[u8], mut at: usize, frame: &Frame) -> Result<(Vec<u8>, usi
                 let code = (held & ((1 << lzw.width) - 1)) as u16;
                 held >>= lzw.width;
                 bits -= u32::from(lzw.width);
-                ended = !lzw.code(code, &mut out, total)? || out.len() >= total;
+                ended = !lzw.code(code, &mut out, total - done * width)?;
+                while width > 0 && out.len() >= width {
+                    row(done, out.get(..width).unwrap_or_default())?;
+                    out.drain(..width);
+                    done += 1;
+                }
+                ended |= done * width >= total;
             }
         }
         at += size;
     }
-    if out.len() < total {
+    if done * width < total {
         return Err(malformed("the GIF image data ends early"));
     }
-    Ok((out, at))
+    Ok(at)
 }
 
 /// GIF's variable-width LZW: each code is a prefix code plus one index.
@@ -267,46 +312,24 @@ impl Lzw {
     }
 }
 
-/// The frame drawn onto the logical screen, which it fits; outside it is
-/// transparent.
-fn compose(width: u32, height: u32, frame: &Frame, indices: &[u8]) -> Result<Image> {
-    let mut color = plane(width, height, 3)?;
-    let mut alpha = plane(width, height, 1)?;
-    let rows = stored_rows(frame.height, frame.interlaced);
-    for (stored, &row) in rows.iter().enumerate() {
-        let y = frame.top + row;
-        for column in 0..frame.width {
-            let x = frame.left + column;
-            let index = indices
-                .get(stored * frame.width as usize + column as usize)
-                .copied()
-                .unwrap_or(0);
-            if frame.transparent == Some(index) {
-                continue;
-            }
-            let entry = bytes(frame.palette, usize::from(index) * 3, 3)
-                .map_err(|_| malformed("a GIF pixel outside its colour table"))?;
-            let pixel = y as usize * width as usize + x as usize;
-            let slot = color
-                .get_mut(pixel * 3..pixel * 3 + 3)
-                .zip(alpha.get_mut(pixel))
-                .ok_or_else(|| {
-                    Error::internal(
-                        "pdf_image_pixel_outside",
-                        "a decoded pixel outside its image",
-                    )
-                })?;
-            slot.0.copy_from_slice(entry);
-            *slot.1 = u8::MAX;
+/// The frame's row of `indices` as colours and opacities in `line`, a row
+/// of the logical screen.
+fn color(frame: &Frame, indices: &[u8], line: &mut [u8]) -> Result<()> {
+    let start = frame.left as usize * 4;
+    let span = line
+        .get_mut(start..start + indices.len() * 4)
+        .ok_or_else(|| {
+            Error::internal("pdf_image_pixel_outside", "a GIF frame outside its screen")
+        })?;
+    for (pixel, &index) in span.as_chunks_mut::<4>().0.iter_mut().zip(indices) {
+        if frame.transparent == Some(index) {
+            continue;
         }
+        let entry = bytes(frame.palette, usize::from(index) * 3, 3)
+            .map_err(|_| malformed("a GIF pixel outside its colour table"))?;
+        pixel.copy_from_slice(&[byte(entry, 0)?, byte(entry, 1)?, byte(entry, 2)?, u8::MAX]);
     }
-    Ok(Image::decoded(
-        width,
-        height,
-        Space::Rgb,
-        color,
-        Some(alpha),
-    ))
+    Ok(())
 }
 
 /// The image row each stored row is: in order, or in GIF's four

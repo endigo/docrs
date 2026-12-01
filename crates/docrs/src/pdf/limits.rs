@@ -7,7 +7,8 @@ pub struct PdfLimits {
     pub max_pages: u32,
     /// Bytes of the PDF file, enforced while writing.
     pub max_output_bytes: u64,
-    /// Decoded pixels in one image.
+    /// Pixels one image is drawn with: an image of up to four times as
+    /// many is reduced to fit, and one past that refused.
     pub max_image_pixels: u64,
     /// Decoded pixels of all the images of one document together.
     pub max_document_pixels: u64,

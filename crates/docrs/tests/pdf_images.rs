@@ -154,7 +154,11 @@ fn rgba(pdf: &Pdf) -> (u32, u32, Vec<[u8; 4]>) {
     let alpha = mask.map(|mask| {
         assert_eq!(name(pdf, mask, "ColorSpace"), "DeviceGray");
         assert_eq!(number(pdf, mask, "Width"), f64::from(width));
-        pdf.stream_data(stream(pdf, mask)).unwrap()
+        let data = pdf.stream_data(stream(pdf, mask)).unwrap();
+        match pdf.get(mask, "DecodeParms").dict() {
+            Some(_) => unpredict(&data, width as usize, 1),
+            None => data,
+        }
     });
     let pixels = (0..(width * height) as usize)
         .map(|i| {
@@ -1599,4 +1603,225 @@ proptest! {
             prop_assert!(!matches!(err.kind(), ErrorKind::Internal), "{err}");
         }
     }
+}
+
+/// A picture read with `max_image_pixels` set to `budget`.
+fn reduced(name: &str, source: &[u8], budget: u64) -> docrs::Result<(Pdf, Vec<&'static str>)> {
+    let mut limits = PdfLimits::default();
+    limits.max_image_pixels = budget;
+    let (bytes, mut warnings) = document_with(&[("word/media/image1", source)], &limits)?;
+    qpdf_check(name, &bytes);
+    Ok((Pdf::parse(&bytes).unwrap(), warnings.remove(0)))
+}
+
+/// Each output pixel the average of the source area it covers, colour
+/// weighed by opacity, written apart from the library's reducer.
+fn area_average(pixels: &[[u8; 4]], from: (u32, u32), to: (u32, u32)) -> Vec<[u8; 4]> {
+    let (sx, sy) = (
+        f64::from(from.0) / f64::from(to.0),
+        f64::from(from.1) / f64::from(to.1),
+    );
+    let overlap = |i: u32, scale: f64, s: u32| {
+        let (start, end) = (f64::from(i) * scale, f64::from(i + 1) * scale);
+        (end.min(f64::from(s + 1)) - start.max(f64::from(s))).max(0.0)
+    };
+    let mut out = Vec::new();
+    for oy in 0..to.1 {
+        for ox in 0..to.0 {
+            let (mut area, mut opacity, mut colour) = (0.0, 0.0, [0.0; 3]);
+            for y in 0..from.1 {
+                for x in 0..from.0 {
+                    let w = overlap(ox, sx, x) * overlap(oy, sy, y);
+                    if w == 0.0 {
+                        continue;
+                    }
+                    let p = pixels[(y * from.0 + x) as usize];
+                    let a = f64::from(p[3]);
+                    area += w;
+                    opacity += w * a;
+                    for c in 0..3 {
+                        colour[c] += w * a * f64::from(p[c]);
+                    }
+                }
+            }
+            let c = |v: f64| {
+                if opacity > 0.0 {
+                    (v / opacity).round() as u8
+                } else {
+                    0
+                }
+            };
+            out.push([
+                c(colour[0]),
+                c(colour[1]),
+                c(colour[2]),
+                (opacity / area).round() as u8,
+            ]);
+        }
+    }
+    out
+}
+
+fn assert_close(name: &str, got: &[[u8; 4]], want: &[[u8; 4]]) {
+    assert_eq!(got.len(), want.len(), "{name}");
+    for (i, (got, want)) in got.iter().zip(want).enumerate() {
+        let colour = want[3] > 0;
+        let close =
+            (0..4).all(|c| (c == 3 || colour) && got[c].abs_diff(want[c]) <= 1 || c < 3 && !colour);
+        assert!(close, "{name}: pixel {i}: {got:?} for {want:?}");
+    }
+}
+
+/// A case's name, file, size and pixels.
+type Case = (&'static str, Vec<u8>, (u32, u32), Vec<[u8; 4]>);
+
+#[test]
+fn pictures_over_the_budget_are_reduced_by_area_averaging() {
+    let mut palette = Png::pattern(12, 9, 8, PALETTE, false);
+    palette.transparency = Some(vec![0, 128, 255, 40]);
+    let mut gif_framed = Gif::pattern(20, 12, false);
+    gif_framed.frame = (4, 3, 10, 6);
+    gif_framed.indices.truncate(60);
+    gif_framed.transparent = Some(3);
+    let mut bmp_alpha = Bmp::pattern(9, 5, 32, false);
+    bmp_alpha.alpha = Some((0..45).map(|i| (i * 40 % 256) as u8).collect());
+    let pngs = [
+        ("png-rgba", Png::pattern(12, 9, 8, RGBA, false)),
+        ("png-grey-16", Png::pattern(12, 9, 16, GREY, false)),
+        ("png-rgb", Png::pattern(12, 9, 8, RGB, false)),
+        ("png-palette", palette),
+    ];
+    let mut cases: Vec<Case> = pngs
+        .into_iter()
+        .map(|(name, png)| (name, png.encode(), (12, 9), png.expected()))
+        .collect();
+    for (name, spec) in [
+        ("gif-framed", gif_framed),
+        ("gif-plain", Gif::pattern(20, 12, false)),
+    ] {
+        cases.push((name, gif(&spec), (20, 12), spec.expected()));
+    }
+    for (name, spec) in [
+        ("bmp-24", Bmp::pattern(9, 5, 24, false)),
+        ("bmp-32-alpha", bmp_alpha),
+    ] {
+        cases.push((name, bmp(&spec), (9, 5), spec.expected()));
+    }
+    for (name, file, source, pixels) in cases {
+        let budget = u64::from(source.0 * source.1) / 3;
+        let (pdf, warnings) = reduced(name, &file, budget).unwrap();
+        assert!(warnings.is_empty(), "{name}: {warnings:?}");
+        let (image, mask) = xobject(&pdf);
+        for dict in std::iter::once(image).chain(mask) {
+            let parms = pdf.get(dict, "DecodeParms").dict().unwrap();
+            assert_eq!(number(&pdf, parms, "Predictor"), 15.0, "{name}");
+        }
+        let (width, height, got) = rgba(&pdf);
+        assert!(u64::from(width * height) <= budget, "{name}");
+        assert!(width < source.0 && height < source.1, "{name}");
+        assert_close(name, &got, &area_average(&pixels, source, (width, height)));
+    }
+}
+
+#[test]
+fn a_reduced_picture_halves_exactly() {
+    let png = Png::pattern(8, 6, 8, RGBA, false);
+    let (pdf, _) = reduced("png-half", &png.encode(), 12).unwrap();
+    let (width, height, got) = rgba(&pdf);
+    assert_eq!((width, height), (4, 3));
+    assert_close(
+        "png-half",
+        &got,
+        &area_average(&png.expected(), (8, 6), (4, 3)),
+    );
+}
+
+#[test]
+fn pictures_past_four_times_the_budget_or_not_reducible_are_refused() {
+    let refused = |file: &[u8], budget: u64, cause: &str| {
+        let Err(err) = reduced("refused", file, budget) else {
+            panic!("not refused");
+        };
+        assert_eq!(err.reason(), "max_image_pixels", "{err}");
+        assert!(err.message().contains(cause), "{err}");
+        (
+            err.limit_exceeded().unwrap().allowed,
+            err.details().unwrap().shrink_to,
+        )
+    };
+    let png = Png::pattern(12, 10, 8, RGB, false).encode();
+    let past = "more than 4 times the 29 a picture may have";
+    assert_eq!(refused(&png, 29, past), (116, Some([5, 4])));
+    assert!(reduced("fits", &png, 30).is_ok());
+    let interlaced = Png::pattern(12, 10, 8, RGB, true).encode();
+    let cause = "it is an interlaced PNG; save it without interlacing";
+    assert_eq!(refused(&interlaced, 60, cause), (60, Some([8, 7])));
+    let gif = gif(&Gif::pattern(12, 10, true));
+    let cause = "it is an interlaced GIF; save it without interlacing";
+    assert_eq!(refused(&gif, 60, cause), (60, Some([8, 7])));
+    let progressive = fixture("photo-progressive.jpg");
+    let cause = "it is a progressive JPEG; save it as a baseline JPEG";
+    assert_eq!(refused(&progressive, 1000, cause), (1000, Some([38, 25])));
+}
+
+/// A PNG of `width` × `height` RGBA pixels with no image data.
+fn png_header(width: u32, height: u32) -> Vec<u8> {
+    let mut png = b"\x89PNG\r\n\x1A\n".to_vec();
+    let mut ihdr = width.to_be_bytes().to_vec();
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(&mut png, b"IHDR", &ihdr);
+    chunk(&mut png, b"IEND", &[]);
+    png
+}
+
+#[test]
+fn a_picture_too_wide_to_reduce_is_refused_from_its_header() {
+    let wide = "it is wider than 65,535 pixels; shrink it";
+    let mut bmp = bmp(&Bmp::pattern(8, 1, 1, false));
+    bmp[18..22].copy_from_slice(&16_000_000u32.to_le_bytes());
+    for (file, budget, suggested) in [
+        (png_header(16_000_000, 1), 4_000_000, [524_288, 1]),
+        (bmp, 4_000_000, [524_288, 1]),
+        (png_header(128_000_000, 1), 32_000_000, [524_288, 1]),
+        (png_header(65_536, 100), 4_000_000, [51_200, 78]),
+    ] {
+        let Err(err) = reduced("too-wide", &file, budget) else {
+            panic!("not refused");
+        };
+        assert_eq!(err.reason(), "max_image_pixels", "{err}");
+        assert!(err.message().contains(wide), "{err}");
+        assert_eq!(err.details().unwrap().shrink_to, Some(suggested));
+    }
+    let widest = Png {
+        samples: vec![0; 524_288 * 4],
+        ..Png::pattern(524_288, 1, 16, RGBA, false)
+    };
+    let (pdf, warnings) = reduced("widest", &widest.encode(), 4_000_000).unwrap();
+    assert!(
+        warnings.is_empty(),
+        "the suggested size decodes: {warnings:?}"
+    );
+    assert_eq!(number(&pdf, xobject(&pdf).0, "Width"), 524_288.0);
+    let err = reduced("tall", &png_header(1, 16_000_000), 4_000_000)
+        .err()
+        .unwrap();
+    assert_eq!(
+        err.reason(),
+        "pdf_image_malformed",
+        "a tall picture is read: {err}"
+    );
+}
+
+#[test]
+fn a_tall_picture_is_reduced_down_its_rows() {
+    let png = Png::pattern(2, 28_000, 8, RGBA, false);
+    let (pdf, _) = reduced("png-tall", &png.encode(), 14_000).unwrap();
+    let (width, height, got) = rgba(&pdf);
+    assert_eq!((width, height), (1, 14_000));
+    assert_close(
+        "png-tall",
+        &got,
+        &area_average(&png.expected(), (2, 28_000), (1, 14_000)),
+    );
 }

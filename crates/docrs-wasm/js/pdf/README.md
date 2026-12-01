@@ -172,9 +172,13 @@ them as options of its own. A cap only ever lowers the `limits` profile's:
 | output bytes | 256 MiB | 32 MiB |
 | decoded pixels per picture / per document | 32 M / 256 M | 4 M / 32 M |
 
-A picture over the per-picture cap refuses with `max_image_pixels`; the
-message names its part and the size to shrink it to, which
-`error.details.shrink_to` holds as `[width, height]`.
+A picture over the per-picture cap, up to four times as many pixels, is
+reduced to fit it, and `report.notes` holds `pdf_image_downsampled` naming
+its part and both sizes; `strict` does not refuse a note. A picture past
+four times the cap, or an interlaced PNG or GIF, a progressive JPEG or a
+picture wider than 65,535 pixels over it, refuses with `max_image_pixels`;
+the message names its part, why it is not reduced and the size to shrink it
+to, which `error.details.shrink_to` holds as `[width, height]`.
 
 Each character is drawn in the face that measured it: a font the document
 embeds, else one of `fonts`. A family and style with neither refuses with
