@@ -1793,8 +1793,13 @@ fn a_continuous_section_restarts_numbering_from_the_next_page() {
 }
 
 fn page_records_of(doc: &Doc<'_>) -> Vec<PageRecord> {
+    page_records_with(doc, "")
+}
+
+/// With `settings` in the settings part.
+fn page_records_with(doc: &Doc<'_>, settings: &str) -> Vec<PageRecord> {
     let mut out = Vec::new();
-    doc.with(|txn, main| {
+    doc.with_settings(settings, |txn, main| {
         page_records(
             txn,
             main,
@@ -1809,6 +1814,91 @@ fn page_records_of(doc: &Doc<'_>) -> Vec<PageRecord> {
     })
     .unwrap();
     out
+}
+
+/// An object without wrap, 100 × 72 pt (24 pt tall when `short`), with
+/// `id`, placed down the page from `from` by `place`: points below it, or
+/// an `align` value.
+fn unwrapped(id: u32, from: &str, place: &str, short: bool) -> String {
+    let at = match place.parse::<f64>() {
+        Ok(points) => format!(
+            "<wp:posOffset>{}</wp:posOffset>",
+            (points * 12_700.0) as i64
+        ),
+        Err(_) => format!("<wp:align>{place}</wp:align>"),
+    };
+    let object = floating("wrapNone", from, 0.0, 300.0, 100.0)
+        .replace(
+            "<wp:posOffset>0</wp:posOffset></wp:positionV>",
+            &format!("{at}</wp:positionV>"),
+        )
+        .replace(r#"id="1""#, &format!(r#"id="{id}""#));
+    if short {
+        object.replace(r#"cy="914400""#, r#"cy="304800""#)
+    } else {
+        object
+    }
+}
+
+/// The tops of a page's objects by id.
+fn object_tops(record: &PageRecord) -> Vec<(u64, f64)> {
+    let mut tops: Vec<_> = record
+        .objects
+        .iter()
+        .map(|o| (o.id.unwrap_or(0) as u64, o.y))
+        .collect();
+    tops.sort_by_key(|t| t.0);
+    tops
+}
+
+/// `t2p01` to `t2p05`, `mp01` to `mp06` (Word for Mac 16.115): as layout
+/// and the painter place them, a header's, the body's and a footer's
+/// objects placed from the margin start where eight header lines leave
+/// the body (132 pt), aligned in it too, and the top margin ends there.
+#[test]
+fn objects_from_the_margin_are_placed_below_a_long_header() {
+    let header = para(&(run("Header") + &unwrapped(1, "margin", "-60", false))) + &lines(7);
+    let body_objects = unwrapped(2, "margin", "200", false)
+        + &unwrapped(3, "margin", "top", false)
+        + &unwrapped(4, "topMargin", "bottom", false);
+    let doc = Doc {
+        body: body(
+            para(&(run("Body") + &body_objects)) + &lines(10),
+            sect(&["header:default:h1", "footer:default:f1"], ""),
+        ),
+        stories: vec![
+            ("h1", header),
+            (
+                "f1",
+                para(&(run("Footer") + &unwrapped(5, "margin", "630", true))),
+            ),
+        ],
+        even_and_odd: false,
+    };
+    let records = page_records_of(&doc);
+    assert_eq!(
+        object_tops(&records[0]),
+        [(1, 72.0), (2, 332.0), (3, 132.0), (4, 60.0), (5, 762.0)]
+    );
+}
+
+/// `mp07` (Word for Mac 16.115): in compatibility mode 15 a header line a
+/// band moves down moves the margin with it, with or without a footer.
+#[test]
+fn a_moved_header_line_moves_the_margin_without_a_footer() {
+    // The band runs from 24 to 108 pt; line One moves to 108 and ends at 120.
+    let band =
+        floating("wrapTopAndBottom", "page", 30.0, 300.0, 100.0).replace(r#"id="1""#, r#"id="9""#);
+    let doc = Doc {
+        body: body(
+            para(&(run("Body") + &unwrapped(2, "margin", "200", false))) + &lines(10),
+            sect(&["header:default:h1"], ""),
+        ),
+        stories: vec![("h1", para(&(run("One") + &band)))],
+        even_and_odd: false,
+    };
+    let records = page_records_with(&doc, MODE_15);
+    assert_eq!(object_tops(&records[0]), [(2, 320.0), (9, 30.0)]);
 }
 
 /// `hw01`'s geometry: the header's lines end at 60 pt, its logo with its

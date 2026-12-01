@@ -307,6 +307,7 @@ impl<'m> Furniture<'m> {
         // objects at its edge move it further (`hw01` to `hw14`), to at
         // most its bottom, where one line goes on each page (`e01`, `e07`).
         let top = page.top.max(page.header + header.height);
+        sink.margin_from(top)?;
         let room = page.height - page.footer - top - MIN_BODY;
         let side = Side::Footer { room, top };
         let footer = self.place(footer_story, side, at, &context, sink, charge)?;

@@ -100,8 +100,8 @@ impl Placer {
     }
 
     /// Word for Mac places an object from the margin from where the header
-    /// leaves the body, below the top margin when the header runs past it
-    /// (`t2p01` to `t2p05`).
+    /// leaves the body, below the top margin when the header runs past it,
+    /// and ends the top margin there (`t2p01` to `t2p05`, `mp01` to `mp07`).
     pub(crate) fn margin_from(&mut self, top: f64) {
         self.margin_top = Some(top);
     }
@@ -383,7 +383,7 @@ fn horizontal(from: Relative, odd: bool, spot: &Spot<'_>) -> (f64, f64) {
 fn vertical(from: Relative, odd: bool, spot: &Spot<'_>) -> (f64, f64) {
     let page = spot.page;
     let height = page.height;
-    let top_margin = (0.0, page.top);
+    let top_margin = (0.0, spot.margin_top);
     let bottom_margin = (height - page.bottom, page.bottom);
     match from {
         Relative::Page => (0.0, height),
