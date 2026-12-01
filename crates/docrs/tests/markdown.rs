@@ -248,6 +248,30 @@ fn external_links_are_hyperlink_relationships() {
 }
 
 #[test]
+fn twenty_thousand_distinct_links_convert_in_linear_time() {
+    const LINKS: usize = 20_000;
+    let mut markdown: String = (0..LINKS)
+        .map(|i| format!("- [link {i}](https://example.com/page/{i})\n"))
+        .collect();
+    markdown.push_str("\n[again](https://example.com/page/0)\n");
+    let started = std::time::Instant::now();
+    let (doc, report) = convert(&markdown, None, &MarkdownOptions::default()).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed.as_secs() < 20, "{LINKS} links took {elapsed:?}");
+    assert_eq!(report.counts.links, LINKS + 1);
+    let rels = part_xml(&doc, "word/_rels/document.xml.rels");
+    assert_eq!(count(&rels, "TargetMode=\"External\""), LINKS);
+    let body = part_xml(&doc, "word/document.xml");
+    let first = rels
+        .split("<Relationship ")
+        .find(|rel| rel.contains("Target=\"https://example.com/page/0\""))
+        .and_then(|rel| rel.split("Id=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .unwrap();
+    assert_eq!(count(&body, &format!("r:id=\"{first}\"")), 2);
+}
+
+#[test]
 fn internal_links_point_to_heading_bookmarks() {
     let out = export(
         "06-internal-links",

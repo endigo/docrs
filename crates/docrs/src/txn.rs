@@ -7,7 +7,7 @@
 //! until [`Document::commit`] applies a [`Staged`] set, after every staged
 //! tree was validated; a refusal or error simply drops the transaction.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::package::content_types::{CT_NS, extension};
 use crate::package::rels::{
@@ -64,6 +64,59 @@ pub enum RelTarget<'a> {
     External(&'a str),
 }
 
+/// What [`Txn::relate_to`] matches a relationship on: type, mode and target
+/// (an internal target as its case-folded member name).
+type RelKey = (String, bool, String);
+
+/// One relationships part's ids and first relationship per [`RelKey`], so
+/// adding a relationship does not rescan the part.
+#[derive(Debug, Default)]
+struct RelIndex {
+    ids: HashSet<String>,
+    first: HashMap<RelKey, String>,
+    lowest_free: usize,
+}
+
+impl RelIndex {
+    fn new(relationships: Vec<Relationship>, base: &str) -> Self {
+        let mut index = RelIndex {
+            lowest_free: 1,
+            ..RelIndex::default()
+        };
+        for rel in relationships {
+            let target = if rel.external {
+                rel.target.clone()
+            } else {
+                casefold(rel.target_part_name(base).trim_start_matches('/'))
+            };
+            index
+                .first
+                .entry((rel.rel_type, rel.external, target))
+                .or_insert_with(|| rel.id.clone());
+            index.ids.insert(rel.id);
+        }
+        index
+    }
+
+    /// Claim the lowest unused `rIdN`.
+    fn claim(&mut self, key: RelKey) -> String {
+        while self.ids.contains(&format!("rId{}", self.lowest_free)) {
+            self.lowest_free += 1;
+        }
+        let r_id = format!("rId{}", self.lowest_free);
+        self.ids.insert(r_id.clone());
+        self.first.insert(key, r_id.clone());
+        r_id
+    }
+}
+
+fn rel_key(rel_type: &str, target: RelTarget<'_>) -> RelKey {
+    match target {
+        RelTarget::External(url) => (rel_type.to_string(), true, url.to_string()),
+        RelTarget::Part(member) => (rel_type.to_string(), false, casefold(member)),
+    }
+}
+
 /// A staged change set ready for [`Document::commit`].
 #[derive(Debug, Default)]
 pub struct Staged {
@@ -106,6 +159,9 @@ pub struct Txn<'d> {
     new_parts: Vec<(String, String)>,
     binaries: BTreeMap<String, Vec<u8>>,
     removed: BTreeSet<String>,
+    new_part_folds: HashMap<String, String>,
+    rel_indexes: HashMap<String, RelIndex>,
+    digests: HashMap<String, String>,
 }
 
 impl<'d> Txn<'d> {
@@ -117,6 +173,9 @@ impl<'d> Txn<'d> {
             new_parts: Vec::new(),
             binaries: BTreeMap::new(),
             removed: BTreeSet::new(),
+            new_part_folds: HashMap::new(),
+            rel_indexes: HashMap::new(),
+            digests: HashMap::new(),
         }
     }
 
@@ -128,8 +187,7 @@ impl<'d> Txn<'d> {
     /// Actual member name for `name` (case-insensitive, staged parts included).
     pub fn resolve(&self, name: &str) -> Option<String> {
         let bare = name.trim_start_matches('/');
-        let folded = casefold(bare);
-        if let Some((existing, _)) = self.new_parts.iter().find(|(n, _)| casefold(n) == folded) {
+        if let Some(existing) = self.new_part_folds.get(&casefold(bare)) {
             return Some(existing.clone());
         }
         self.doc
@@ -164,8 +222,10 @@ impl<'d> Txn<'d> {
         self.drop_content_type_override(&member)?;
         self.trees.remove(&member);
         self.binaries.remove(&member);
+        self.digests.remove(&member);
         self.removed.insert(member);
         if let Some(rels) = self.resolve(&rels_member) {
+            self.rel_indexes.remove(&rels);
             self.trees.remove(&rels);
             self.removed.insert(rels);
         }
@@ -182,6 +242,11 @@ impl<'d> Txn<'d> {
 
     /// Mutable staged tree of `part` (cloned on first write).
     pub fn tree_mut(&mut self, part: &str) -> Result<&mut XmlTree> {
+        self.rel_indexes.remove(part);
+        self.staged_tree_mut(part)
+    }
+
+    fn staged_tree_mut(&mut self, part: &str) -> Result<&mut XmlTree> {
         if !self.trees.contains_key(part) {
             let tree = self.doc.package().xml(part)?.clone();
             self.trees.insert(part.to_string(), tree);
@@ -287,8 +352,7 @@ impl<'d> Txn<'d> {
         }
         self.declare_content_type(name, content_type)?;
         self.trees.insert(name.to_string(), tree);
-        self.new_parts
-            .push((name.to_string(), content_type.to_string()));
+        self.record_new_part(name, content_type);
         Ok(())
     }
 
@@ -308,9 +372,15 @@ impl<'d> Txn<'d> {
         }
         self.declare_content_type(name, content_type)?;
         self.binaries.insert(name.to_string(), bytes);
+        self.record_new_part(name, content_type);
+        Ok(())
+    }
+
+    fn record_new_part(&mut self, name: &str, content_type: &str) {
+        self.digests.remove(name);
+        self.new_part_folds.insert(casefold(name), name.to_string());
         self.new_parts
             .push((name.to_string(), content_type.to_string()));
-        Ok(())
     }
 
     /// Current bytes of a part (staged binary or live), `None` when absent.
@@ -319,6 +389,16 @@ impl<'d> Txn<'d> {
             return Some(std::borrow::Cow::Borrowed(bytes.as_slice()));
         }
         self.doc.package().part(part).map(|p| p.current_bytes())
+    }
+
+    /// SHA-1 (hex) of a part's current bytes, computed once per part.
+    pub fn part_sha1(&mut self, part: &str) -> Option<String> {
+        if let Some(digest) = self.digests.get(part) {
+            return Some(digest.clone());
+        }
+        let digest = crate::image::sha1_hex(&self.binary(part)?);
+        self.digests.insert(part.to_string(), digest.clone());
+        Some(digest)
     }
 
     /// Detach every `Override` for `member` from `[Content_Types].xml`.
@@ -381,32 +461,6 @@ impl<'d> Txn<'d> {
     ) -> Result<String> {
         let source_name = source_part_name(source);
         let base = base_uri(&source_name).to_string();
-        let existing = self.relationships(source)?;
-        let matches = |rel: &Relationship| {
-            if rel.rel_type != rel_type {
-                return false;
-            }
-            match target {
-                RelTarget::External(url) => rel.external && rel.target == url,
-                RelTarget::Part(member) => {
-                    !rel.external
-                        && casefold(rel.target_part_name(&base).trim_start_matches('/'))
-                            == casefold(member)
-                }
-            }
-        };
-        if let Some(rel) = existing.iter().find(|rel| matches(rel)) {
-            return Ok(rel.id.clone());
-        }
-        let taken: HashSet<&str> = existing.iter().map(|rel| rel.id.as_str()).collect();
-        let r_id = (1..=existing.len() + 1)
-            .map(|n| format!("rId{n}"))
-            .find(|candidate| !taken.contains(candidate.as_str()))
-            .unwrap_or_else(|| format!("rId{}", existing.len() + 1));
-        let (target_ref, external) = match target {
-            RelTarget::External(url) => (url.to_string(), true),
-            RelTarget::Part(member) => (relative_ref(&format!("/{member}"), &base), false),
-        };
         let rels_member = rels_member_for(&source_name);
         let member = match self.resolve(&rels_member) {
             Some(member) => member,
@@ -417,7 +471,24 @@ impl<'d> Txn<'d> {
                 rels_member
             }
         };
-        let tree = self.tree_mut(&member)?;
+        if !self.rel_indexes.contains_key(&member) {
+            let index = RelIndex::new(self.relationships(source)?, &base);
+            self.rel_indexes.insert(member.clone(), index);
+        }
+        let key = rel_key(rel_type, target);
+        let index = self
+            .rel_indexes
+            .get_mut(&member)
+            .ok_or_else(|| Error::internal("txn_rel_index", "relationship index vanished"))?;
+        if let Some(r_id) = index.first.get(&key) {
+            return Ok(r_id.clone());
+        }
+        let r_id = index.claim(key);
+        let (target_ref, external) = match target {
+            RelTarget::External(url) => (url.to_string(), true),
+            RelTarget::Part(member) => (relative_ref(&format!("/{member}"), &base), false),
+        };
+        let tree = self.staged_tree_mut(&member)?;
         let root = tree.root();
         let rel = tree.create_element(root, RELS_NS, "Relationship")?;
         tree.set_attr(rel, None, "Id", &r_id)?;
@@ -546,5 +617,42 @@ mod tests {
         assert!(doc.commit(staged).is_err());
         assert!(!doc.package().is_modified());
         assert_eq!(doc.patch_bytes().unwrap().0, before);
+    }
+
+    #[test]
+    fn relate_to_reuses_matches_and_fills_ids_freed_by_an_edit() {
+        let doc = Document::new();
+        let mut txn = Txn::new(&doc);
+        let main = txn.resolve("word/document.xml").unwrap();
+        let link = |n: u32| format!("https://example.com/{n}");
+        let first = txn
+            .relate_to(&main, "t", RelTarget::External(&link(1)))
+            .unwrap();
+        let second = txn
+            .relate_to(&main, "t", RelTarget::External(&link(2)))
+            .unwrap();
+        assert_ne!(first, second);
+        assert_eq!(
+            txn.relate_to(&main, "t", RelTarget::External(&link(1)))
+                .unwrap(),
+            first
+        );
+        let rels = txn.resolve("word/_rels/document.xml.rels").unwrap();
+        let tree = txn.tree_mut(&rels).unwrap();
+        let node = tree
+            .child_elements(tree.root())
+            .find(|node| tree.attr(*node, None, "Id") == Some(first.as_str()))
+            .unwrap();
+        tree.detach(node).unwrap();
+        assert_eq!(
+            txn.relate_to(&main, "t", RelTarget::External(&link(3)))
+                .unwrap(),
+            first
+        );
+        assert_eq!(
+            txn.relate_to(&main, "t", RelTarget::External(&link(2)))
+                .unwrap(),
+            second
+        );
     }
 }

@@ -24,7 +24,9 @@ use crate::fields::{fld_char_run, instr_text_run, set_update_fields_on_open};
 use crate::image::Image;
 use crate::layout::FontSet;
 use crate::numbering::{add_previous, get_or_create_numbering, import_fragment, next_free_ids};
-use crate::oxml::{add_t, append, insert_before_successors, set_w, w_el};
+use crate::oxml::{
+    add_t, append, insert_all_before_successors, insert_before_successors, set_w, w_el,
+};
 use crate::package::rels::rt;
 use crate::styles::StyleType;
 use crate::txn::{RelTarget, Txn};
@@ -481,9 +483,7 @@ pub(crate) fn render(
         let tree = renderer.txn.tree_mut(&main)?;
         match anchor {
             Anchor::End => {
-                for node in nodes {
-                    insert_before_successors(tree, body_node, node, &["sectPr"])?;
-                }
+                insert_all_before_successors(tree, body_node, nodes, &["sectPr"])?;
             }
             Anchor::Replace(placeholder) => {
                 for node in nodes {

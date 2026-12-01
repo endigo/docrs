@@ -16,6 +16,8 @@
 //! Like upstream, these inherited operations are not gated by document
 //! protection (only paper-docx's own operations are).
 
+use std::collections::HashSet;
+
 use crate::image::Image;
 use crate::links::append_moving;
 use crate::oxml::{
@@ -738,24 +740,22 @@ pub(crate) fn image_parts(txn: &Txn<'_>) -> Result<Vec<String>> {
     fn walk(
         txn: &Txn<'_>,
         source: &str,
-        visited: &mut Vec<String>,
+        visited: &mut HashSet<String>,
+        seen: &mut HashSet<String>,
         out: &mut Vec<String>,
     ) -> Result<()> {
         for (rel, member) in txn.resolved_relationships(source)? {
-            if rel.rel_type == rt::IMAGE && !out.contains(&member) {
+            if rel.rel_type == rt::IMAGE && seen.insert(member.clone()) {
                 out.push(member.clone());
             }
-            if visited.contains(&member) {
-                continue;
+            if visited.insert(member.clone()) {
+                walk(txn, &member, visited, seen, out)?;
             }
-            visited.push(member.clone());
-            walk(txn, &member, visited, out)?;
         }
         Ok(())
     }
-    let mut visited = Vec::new();
     let mut out = Vec::new();
-    walk(txn, "/", &mut visited, &mut out)?;
+    walk(txn, "/", &mut HashSet::new(), &mut HashSet::new(), &mut out)?;
     Ok(out)
 }
 
@@ -789,11 +789,9 @@ pub(crate) fn add_image_part(txn: &mut Txn<'_>, image: &Image) -> Result<String>
 /// name's extension for an image loaded from a path).
 fn add_image_part_ext(txn: &mut Txn<'_>, image: &Image, ext: &str) -> Result<String> {
     let parts = image_parts(txn)?;
-    let used: Vec<Option<u64>> = parts.iter().map(|p| partname_idx(p)).collect();
+    let used: HashSet<u64> = parts.iter().filter_map(|p| partname_idx(p)).collect();
     let count = parts.len() as u64;
-    let n = (1..=count)
-        .find(|n| !used.contains(&Some(*n)))
-        .unwrap_or(count + 1);
+    let n = (1..=count).find(|n| !used.contains(n)).unwrap_or(count + 1);
     let name = format!("word/media/image{n}.{ext}");
     if txn.resolve(&name).is_some() {
         return Err(Error::refusal(
@@ -816,10 +814,7 @@ pub(crate) fn get_or_add_image_part(
     ext: Option<&str>,
 ) -> Result<(String, bool)> {
     for part in image_parts(txn)? {
-        let matches = txn
-            .binary(&part)
-            .is_some_and(|bytes| crate::image::sha1_hex(&bytes) == image.sha1());
-        if matches {
+        if txn.part_sha1(&part).as_deref() == Some(image.sha1()) {
             return Ok((part, true));
         }
     }
