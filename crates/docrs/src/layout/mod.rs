@@ -20,6 +20,7 @@ pub(crate) mod anchor;
 mod fields;
 pub(crate) mod flow;
 pub mod fonts;
+mod frames;
 mod furniture;
 pub(crate) mod model;
 #[cfg(test)]
@@ -33,6 +34,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 pub use flow::Placed;
 #[cfg(test)]
 pub(crate) use flow::TEST_LAYOUT_WORK;
+#[doc(hidden)]
+pub use frames::{
+    DocumentRecord, ItemRecord, Margins, ObjectRecord, PageRecord, ParaRecord, StoryLine,
+    StoryRecord, page_records,
+};
 
 /// Lay out with this work bound instead of the default on this thread
 /// (`test-support` feature).

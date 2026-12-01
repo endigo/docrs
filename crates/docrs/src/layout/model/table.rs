@@ -7,7 +7,7 @@ use super::edges::{Edges, GridCell};
 use super::look::{Border, EDGE_SIDES, Edge, VAlign, read_edge};
 use super::props::{side, twips};
 use super::styles::{self, TableStyle, band_size};
-use super::{Block, Builder, Cell, Formatting, Row, Table, TableAlign};
+use super::{Block, Builder, Cell, Formatting, Row, Table, TableAlign, VAnchor};
 use crate::layout::DECORATION_APPROXIMATED;
 use crate::layout::fields::LayoutWarning;
 use crate::wml::{W, w_attr, w_child, w_children};
@@ -612,6 +612,7 @@ impl Builder<'_> {
             shift,
             align,
             edges,
+            floating: pr("tblpPr").map(|p| VAnchor::read(tree, p, "vertAnchor", "tblpY")),
         }
     }
 }

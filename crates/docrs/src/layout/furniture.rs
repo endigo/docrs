@@ -5,7 +5,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use super::anchor::{self, Framed, Keeps, Spot};
+use super::anchor::{self, Framed, Keeps, Rect, Spot};
 use super::fields::{self, Context, LayoutWarning, Number, Values};
 use super::flow::{
     CellLayout, Drawn, EPSILON, Item, Line, MergeKey, Placement, Point, Sink, story_layout,
@@ -41,31 +41,37 @@ pub(super) struct PageAt {
 
 /// The page's body area, from the page top.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Body {
+pub(crate) struct Body {
     pub top: f64,
     pub bottom: f64,
 }
 
 impl Body {
     /// Moves the top below the bands across it and the bottom above
-    /// those across it that start below the top.
-    fn clear(mut self, bands: &[Band]) -> Body {
-        let mut bands = bands.to_vec();
-        bands.sort_by(|a, b| a.top.total_cmp(&b.top));
-        for band in &bands {
+    /// those across it that start below the top; gives the bands that
+    /// moved them.
+    fn clear(mut self, bands: &[Band]) -> (Body, Vec<usize>) {
+        let mut order: Vec<usize> = (0..bands.len()).collect();
+        order.sort_by(|&a, &b| bands[a].top.total_cmp(&bands[b].top));
+        let mut moved = Vec::new();
+        for &index in &order {
+            let band = &bands[index];
             if band.top <= self.top + EPSILON && band.bottom > self.top {
                 self.top = band.bottom;
+                moved.push(index);
             }
         }
-        for band in bands.iter().rev() {
+        for &index in order.iter().rev() {
+            let band = &bands[index];
             if band.bottom >= self.bottom - EPSILON
                 && band.top < self.bottom
                 && band.top >= self.top
             {
                 self.bottom = band.top;
+                moved.push(index);
             }
         }
-        self
+        (self, moved)
     }
 
     fn crosses(&self, band: &Band) -> bool {
@@ -82,6 +88,8 @@ struct Band {
     story: StoryId,
     /// From compatibility mode 15, a header's lines it crosses move below it.
     moves_lines: bool,
+    /// Into the page's floating objects.
+    floating: usize,
 }
 
 impl Band {
@@ -90,10 +98,63 @@ impl Band {
     }
 }
 
-/// A story's height on the page and the bands its objects keep clear.
+/// A story's top and height on the page and the bands its objects keep
+/// clear.
 struct Room {
+    top: f64,
     height: f64,
     bands: Vec<Band>,
+    floating: Vec<Floating>,
+}
+
+impl Room {
+    fn none() -> Self {
+        Room {
+            top: 0.0,
+            height: 0.0,
+            bands: Vec::new(),
+            floating: Vec::new(),
+        }
+    }
+}
+
+/// A header's or footer's anchored object where it is placed, and what it
+/// keeps text out of.
+#[derive(Debug, Clone)]
+pub(crate) struct Floating {
+    pub anchor: Anchor,
+    pub rect: Rect,
+    pub keeps: Keeps,
+    /// Its band moved the body's top or bottom.
+    pub took_room: bool,
+}
+
+impl Floating {
+    /// Its extent with its distance from text, top and bottom.
+    pub(crate) fn reach(&self) -> (f64, f64) {
+        let [above, below, ..] = self.anchor.distance;
+        (self.rect.y - above, self.rect.y + self.rect.height + below)
+    }
+}
+
+/// The height a header's or footer's lines take on the page, from the
+/// page top: their content height with paragraph spacing, or the shown
+/// lines' when it is cut short.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Extent {
+    pub story: StoryId,
+    pub top: f64,
+    pub bottom: f64,
+}
+
+/// What a page's header and footer leave the body.
+pub(crate) struct Frame<'a> {
+    pub header: Option<Extent>,
+    pub footer: Option<Extent>,
+    /// The body area the stories' lines leave, before their objects' bands.
+    pub open: Body,
+    pub body: Body,
+    pub floating: &'a [(StoryId, Floating)],
 }
 
 /// What a pass gives the next: every page's number and the warnings.
@@ -167,9 +228,9 @@ impl<'m> Furniture<'m> {
             values: self.values,
             page: Some(number),
         };
-        let header = self.pick(section.headers, at, number);
-        let footer = self.pick(section.footers, at, number);
-        let header = self.place(header, Side::Header, at, &context, sink, charge)?;
+        let header_story = self.pick(section.headers, at, number);
+        let footer_story = self.pick(section.footers, at, number);
+        let header = self.place(header_story, Side::Header, at, &context, sink, charge)?;
         // Word pushes the body down (up) when the header (footer) runs past
         // the top (bottom) margin. A footer leaves the body at least its
         // least height below the header. The bands of their wrapping
@@ -177,21 +238,55 @@ impl<'m> Furniture<'m> {
         // most its bottom, where one line goes on each page (`e01`, `e07`).
         let top = page.top.max(page.header + header.height);
         let room = page.height - page.footer - top - MIN_BODY;
-        let footer = self.place(footer, Side::Footer(room), at, &context, sink, charge)?;
+        let footer = self.place(footer_story, Side::Footer(room), at, &context, sink, charge)?;
         let bottom = page.height - page.bottom.max(page.footer + footer.height);
-        let bands = [header.bands, footer.bands].concat();
-        let body = Body {
+        let shift = header.floating.len();
+        let footer_bands = footer.bands.iter().map(|band| Band {
+            floating: band.floating + shift,
+            ..*band
+        });
+        let bands: Vec<Band> = header.bands.iter().copied().chain(footer_bands).collect();
+        let open = Body {
             top,
             bottom: bottom.max(top + MIN_BODY),
-        }
-        .clear(&bands);
+        };
+        let (body, moved) = open.clear(&bands);
         for band in bands.iter().filter(|band| body.crosses(band)) {
             self.warn_wrap(band.story, at);
         }
-        Ok(Body {
+        let body = Body {
             top: body.top.min(body.bottom),
             ..body
-        })
+        };
+        let extent = |index: Option<usize>, room: &Room| {
+            index.map(|index| Extent {
+                story: self.model.stories[index].id,
+                top: room.top,
+                bottom: room.top + room.height,
+            })
+        };
+        let (header_extent, footer_extent) =
+            (extent(header_story, &header), extent(footer_story, &footer));
+        let stories = [
+            (header_story, header.floating),
+            (footer_story, footer.floating),
+        ];
+        let mut floating: Vec<_> = stories
+            .into_iter()
+            .filter_map(|(index, floating)| Some((self.model.stories[index?].id, floating)))
+            .flat_map(|(story, floating)| floating.into_iter().map(move |f| (story, f)))
+            .collect();
+        for index in moved {
+            floating[bands[index].floating].1.took_room = true;
+        }
+        sink.frame(&Frame {
+            header: header_extent,
+            footer: footer_extent,
+            open,
+            body,
+            floating: &floating,
+        })?;
+        Ok(body)
     }
 
     fn warn_wrap(&mut self, story: StoryId, at: PageAt) {
@@ -266,10 +361,7 @@ impl<'m> Furniture<'m> {
         charge: &mut dyn FnMut(u64) -> Result<()>,
     ) -> Result<Room> {
         let Some(index) = story else {
-            return Ok(Room {
-                height: 0.0,
-                bands: Vec::new(),
-            });
+            return Ok(Room::none());
         };
         let model = self.model;
         let page = model.sections[at.section].page.on(at.odd);
@@ -381,7 +473,20 @@ impl<'m> Furniture<'m> {
             })
             .collect();
         let anchored = anchored(&page, at.odd, &lines);
-        let bands = bands(model, story.id, &anchored);
+        let floating: Vec<Floating> = anchored
+            .iter()
+            .map(|(anchor, spot, _)| {
+                let object = &model.objects[anchor.object as usize];
+                let (rect, keeps) = anchor::furniture(anchor, object, spot);
+                Floating {
+                    anchor: (*anchor).clone(),
+                    rect,
+                    keeps,
+                    took_room: false,
+                }
+            })
+            .collect();
+        let bands = bands(story.id, &floating);
         let moves = match side {
             Side::Header => below_bands(&lines, &bands),
             Side::Footer(_) => Moves::default(),
@@ -423,7 +528,7 @@ impl<'m> Furniture<'m> {
                 page: Some(at.page),
             });
         }
-        let unmodelled = beside(model, &anchored) || wraps_over(&lines, &bands, &moves);
+        let unmodelled = beside(&floating) || wraps_over(&lines, &bands, &moves);
         let text_boxes: Vec<_> = anchored
             .iter()
             .filter_map(|(anchor, spot, _)| {
@@ -446,7 +551,12 @@ impl<'m> Furniture<'m> {
         for (blocks, framed) in text_boxes {
             self.text_box(blocks, framed, story.id, at, context, sink, charge)?;
         }
-        Ok(Room { height, bands })
+        Ok(Room {
+            top,
+            height,
+            bands,
+            floating,
+        })
     }
 
     /// A text box's lines inside its insets, with its fields' values on
@@ -542,30 +652,30 @@ fn anchored<'a>(
     out
 }
 
-/// The bands of the wrapping objects `anchored` on a story's lines.
-fn bands(model: &Model, story: StoryId, anchored: &[(&Anchor, Spot<'_>, &Para)]) -> Vec<Band> {
-    anchored
+/// The bands of a story's wrapping objects.
+fn bands(story: StoryId, floating: &[Floating]) -> Vec<Band> {
+    floating
         .iter()
-        .filter_map(|(anchor, spot, _)| {
-            let object = &model.objects[anchor.object as usize];
-            let (rect, keeps) = anchor::furniture(anchor, object, spot);
-            let [above, below, ..] = anchor.distance;
-            (keeps == Keeps::Band).then(|| Band {
-                top: rect.y - above,
-                bottom: rect.y + rect.height + below,
+        .enumerate()
+        .filter(|(_, floating)| floating.keeps == Keeps::Band)
+        .map(|(index, floating)| {
+            let (top, bottom) = floating.reach();
+            Band {
+                top,
+                bottom,
                 story,
-                moves_lines: moves_lines(anchor),
-            })
+                moves_lines: moves_lines(&floating.anchor),
+                floating: index,
+            }
         })
         .collect()
 }
 
-/// Whether a story's object, anchored as given, keeps text beside it.
-fn beside(model: &Model, anchored: &[(&Anchor, Spot<'_>, &Para)]) -> bool {
-    anchored.iter().any(|(anchor, spot, _)| {
-        let object = &model.objects[anchor.object as usize];
-        anchor::furniture(anchor, object, spot).1 == Keeps::Beside
-    })
+/// Whether one of a story's objects keeps text beside it.
+fn beside(floating: &[Floating]) -> bool {
+    floating
+        .iter()
+        .any(|floating| floating.keeps == Keeps::Beside)
 }
 
 /// How far a header's lines move down: each from compatibility mode 15

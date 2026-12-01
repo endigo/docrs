@@ -62,6 +62,7 @@ docrs markdown-reference --out reference.docx   # starter template to restyle
 docrs markdown-styles template.docx             # which style each element takes
 docrs markdown-inspect template.docx            # what a conversion takes from it
 docrs layout input.docx                         # estimated page of each paragraph
+docrs layout input.docx --stories               # header, footer, body and floating object extents per page (no text)
 docrs pdf input.docx --out out.pdf --font-dir fonts   # experimental
 docrs diff a.docx b.docx
 docrs roundtrip input.docx --out copy.docx

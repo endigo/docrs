@@ -856,6 +856,7 @@ fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
     };
     para.anchors.push(Anchor {
         object: 0,
+        id: None,
         piece: end - 1,
         x: at,
         y: at,

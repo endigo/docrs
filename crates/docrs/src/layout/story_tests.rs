@@ -1116,3 +1116,243 @@ fn a_continuous_section_restarts_numbering_from_the_next_page() {
         .collect();
     assert_eq!(shown, ["1", "6", "7"]);
 }
+
+fn page_records_of(doc: &Doc<'_>) -> Vec<PageRecord> {
+    let mut out = Vec::new();
+    doc.with(|txn, main| {
+        page_records(
+            txn,
+            main,
+            &FontSet::default(),
+            LayoutTarget::Word,
+            true,
+            |r| {
+                out.push(r);
+                Ok(())
+            },
+        )
+    })
+    .unwrap();
+    out
+}
+
+/// `hw01`'s geometry: the header's lines end at 60 pt, its logo with its
+/// distance from text reaches 34 to 118 pt, and its band starts the body
+/// at 118 pt; a body object is placed and takes no room.
+#[test]
+fn page_records_give_the_header_s_extent_and_its_object_s_band() {
+    let logo = floating("wrapTopAndBottom", "page", 40.0, 300.0, 100.0);
+    let body_logo =
+        floating("wrapSquare", "paragraph", 12.0, 10.0, 50.0).replace(r#"id="1""#, r#"id="7""#);
+    let doc = Doc {
+        body: body(
+            para(&(run("Body") + &body_logo)) + &lines(LINES_PER_PAGE),
+            sect(&["header:default:h1"], ""),
+        ),
+        stories: vec![("h1", para(&run("Header")) + &para(&logo))],
+        even_and_odd: false,
+    };
+    let records = page_records_of(&doc);
+    let first = &records[0];
+    let header = first.header.as_ref().unwrap();
+    assert_eq!(
+        (header.part.as_str(), header.room, header.extent),
+        ("word/h1.xml", (36.0, 60.0), (34.0, 118.0))
+    );
+    assert_eq!(first.footer, None);
+    let line = &first.lines[0];
+    assert_eq!(
+        (line.story.as_str(), line.top, line.height, line.space_after),
+        ("header1", 36.0, 12.0, Some(0.0))
+    );
+    assert_eq!(line.text.as_deref(), Some("Header"));
+    assert_eq!(first.body_without_objects, (72.0, 720.0));
+    assert_eq!(first.body, (118.0, 720.0));
+    assert_eq!(first.body_used.unwrap().0, 118.0);
+    let [band, placed] = &first.objects[..] else {
+        panic!("{:?}", first.objects)
+    };
+    assert_eq!(
+        (
+            band.story.as_str(),
+            band.id,
+            band.kind,
+            band.wrap,
+            band.from
+        ),
+        (
+            "header1",
+            Some(1),
+            "other",
+            "top_and_bottom",
+            ("column", "page")
+        )
+    );
+    assert_eq!(
+        (band.x, band.y, band.width, band.height),
+        (372.0, 40.0, 100.0, 72.0)
+    );
+    assert_eq!((band.keeps, band.took_room), (Some("band"), true));
+    assert_eq!(band.distance, [6.0, 6.0, 0.0, 0.0]);
+    assert_eq!(
+        (
+            placed.story.as_str(),
+            placed.id,
+            placed.keeps,
+            placed.took_room
+        ),
+        ("body", Some(7), None, false)
+    );
+    assert_eq!((placed.x, placed.y), (82.0, 130.0));
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1].page, 2);
+}
+
+/// A paragraph continued from the page before is placed against its first
+/// line on this page, as the painter places it.
+#[test]
+fn a_continued_paragraph_s_object_is_placed_from_its_top_on_the_page() {
+    let breaks: String = (0..60)
+        .map(|n| run(&format!("Part {n}")) + "<w:r><w:br/></w:r>")
+        .collect();
+    let logo = floating("wrapNone", "paragraph", 0.0, 10.0, 50.0);
+    let content = breaks + &run("End") + &logo;
+    let doc = Doc {
+        body: body(lines(20) + &para(&content), sect(&[], "")),
+        stories: Vec::new(),
+        even_and_odd: false,
+    };
+    let records = page_records_of(&doc);
+    assert!(records[0].objects.is_empty());
+    let second = &records[1];
+    let [object] = &second.objects[..] else {
+        panic!("{:?}", second.objects)
+    };
+    assert_eq!(object.from.1, "paragraph");
+    assert_eq!(object.y, second.body_used.unwrap().0);
+    assert_eq!(object.y, 72.0);
+    let (last, first) = (
+        records[0].last_paragraph.unwrap(),
+        second.first_paragraph.unwrap(),
+    );
+    assert_eq!((last.continued, first.continued), (true, true));
+    assert_eq!(
+        (first.top, first.widow_control, first.keep_next),
+        (72.0, true, false)
+    );
+    assert_eq!(second.cause, Some("overflow"));
+}
+
+/// An object in a header's table cell is reported where it is drawn,
+/// although the layout gives it no band.
+#[test]
+fn a_header_table_cell_s_object_is_reported_without_a_band() {
+    let logo = floating("wrapTopAndBottom", "page", 40.0, 300.0, 100.0);
+    let table = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr></w:tbl>"#,
+        para(&(run("Header") + &logo))
+    );
+    let doc = Doc {
+        body: body(lines(2), sect(&["header:default:h1"], "")),
+        stories: vec![("h1", table + &para(""))],
+        even_and_odd: false,
+    };
+    let first = &page_records_of(&doc)[0];
+    let [object] = &first.objects[..] else {
+        panic!("{:?}", first.objects)
+    };
+    assert_eq!(
+        (
+            object.story.as_str(),
+            object.keeps,
+            object.nested,
+            object.took_room
+        ),
+        ("header1", Some("nothing"), true, false)
+    );
+    assert_eq!(object.y, 40.0);
+    assert_eq!(first.body.0, 72.0);
+}
+
+/// Two bands that chain both move the body's top.
+#[test]
+fn chained_bands_both_take_room() {
+    let first = floating("wrapTopAndBottom", "page", 40.0, 300.0, 100.0);
+    let second =
+        floating("wrapTopAndBottom", "page", 118.0, 300.0, 100.0).replace(r#"id="1""#, r#"id="2""#);
+    let doc = Doc {
+        body: body(lines(2), sect(&["header:default:h1"], "")),
+        stories: vec![("h1", para(&(first + &second)))],
+        even_and_odd: false,
+    };
+    let page = &page_records_of(&doc)[0];
+    assert_eq!(page.body.0, 196.0);
+    let took: Vec<_> = page.objects.iter().map(|o| (o.id, o.took_room)).collect();
+    assert_eq!(took, [(Some(1), true), (Some(2), true)]);
+}
+
+/// What ended each page before: a page break, `w:pageBreakBefore`, a
+/// section break, a full page and a paragraph kept on one page.
+#[test]
+fn each_page_gives_what_ended_the_page_before() {
+    let page_break = run("Break") + r#"<w:r><w:br w:type="page"/></w:r>"#;
+    let kept = (0..3)
+        .map(|n| run(&format!("Kept {n}")) + "<w:r><w:br/></w:r>")
+        .collect::<String>()
+        + &run("End");
+    let content = para(&page_break)
+        + &para(&run("After the break"))
+        + &para_with("<w:pageBreakBefore/>", &run("Before"))
+        + &break_para(&sect(&[], ""))
+        + &lines(LINES_PER_PAGE + 1)
+        + &lines(LINES_PER_PAGE - 3)
+        + &para_with("<w:keepLines/>", &kept);
+    let doc = Doc {
+        body: body(content, sect(&[], "")),
+        stories: Vec::new(),
+        even_and_odd: false,
+    };
+    let causes: Vec<_> = page_records_of(&doc).iter().map(|r| r.cause).collect();
+    assert_eq!(
+        causes,
+        [
+            None,
+            Some("manual"),
+            Some("page_break_before"),
+            Some("section"),
+            Some("overflow"),
+            Some("keep_lines")
+        ]
+    );
+}
+
+/// A page's first item: a frame or a floating table with its placement
+/// down the page as written, whose lines are in a table.
+#[test]
+fn a_page_s_first_item_is_a_frame_or_a_floating_table() {
+    let framed = para_with(
+        r#"<w:framePr w:vAnchor="page" w:y="720"/>"#,
+        &(run("Framed") + r#"<w:r><w:br w:type="page"/></w:r>"#),
+    );
+    let table = format!(
+        r#"<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="margin" w:tblpY="1440"/><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid><w:tr><w:tc>{}</w:tc><w:tc>{}</w:tc></w:tr></w:tbl>"#,
+        para(&run("Left")),
+        para(&run("Right"))
+    );
+    let doc = Doc {
+        body: body(framed + &table + &para(&run("Below")), sect(&[], "")),
+        stories: Vec::new(),
+        even_and_odd: false,
+    };
+    let records = page_records_of(&doc);
+    let item = |page: usize| {
+        let item = records[page].first_item.unwrap();
+        (item.kind, item.from_y, item.y)
+    };
+    assert_eq!(item(0), ("frame", Some("page"), Some(36.0)));
+    assert_eq!(item(1), ("floating_table", Some("margin"), Some(72.0)));
+    let in_table: Vec<_> = records[1].lines.iter().map(|l| l.in_table).collect();
+    assert_eq!(in_table, [true, true, false]);
+    assert!(records[1].first_paragraph.unwrap().in_table);
+    assert!(!records[1].last_paragraph.unwrap().in_table);
+}

@@ -10,6 +10,7 @@
 //! only after the output file has been atomically committed.
 
 mod commands;
+mod fingerprint;
 mod fonts;
 mod paragraphs;
 
@@ -280,6 +281,29 @@ enum Command {
         /// metrics.
         #[arg(long, requires = "lines")]
         pdf: bool,
+        /// Print, as JSON, the document's compatibility mode and each
+        /// page's lines' tops and heights, what ended the page before, its
+        /// first item and the paragraphs at its top and bottom, and its
+        /// header and footer instead: their part, the height their
+        /// lines take from the header (footer) distance (`room`) and with
+        /// their anchored objects and those objects' distances from text
+        /// (`extent`); the body area before and after the objects' bands
+        /// and the top and bottom of the body's lines on the page
+        /// (`body_used`); and every anchored object the PDF painter draws,
+        /// in any story: its frame, what it is positioned from, wrap,
+        /// distances, whether it is behind text, what it keeps the body out
+        /// of and whether it took room. Points from the page's top-left
+        /// corner. Holds no document text. Fields: crates/docrs-cli/README.md.
+        /// Experimental.
+        #[arg(long, conflicts_with = "lines")]
+        stories: bool,
+        /// With --stories, add each line's letter count and a fingerprint
+        /// of its normalised text: HMAC-SHA-256 keyed with this file's
+        /// bytes (16 or more), its first 16 hex digits. Neither the text
+        /// nor the salt is printed. Normalisation, and the tool that
+        /// fingerprints a PDF's lines the same way: crates/docrs-cli/README.md.
+        #[arg(long, value_name = "SALT_FILE", requires = "stories")]
+        line_fingerprints: Option<std::path::PathBuf>,
     },
     /// What a conversion will take from a reference document: role styles,
     /// lifted branding, the section kept, headers and footers, cover page,

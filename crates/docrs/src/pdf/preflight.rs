@@ -652,7 +652,7 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
         match ppr.frame {
             Some(Frame::DropCap) => self.note(LAYOUT, "drop caps"),
-            Some(Frame::Frame) => self.note(LAYOUT, "frames"),
+            Some(Frame::Frame(_)) => self.note(LAYOUT, "frames"),
             None => {}
         }
         if ppr.bidi == Some(true) {

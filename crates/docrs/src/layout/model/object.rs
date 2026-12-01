@@ -67,6 +67,8 @@ pub struct Picture {
 pub struct Anchor {
     /// Into `Model.objects`.
     pub object: u32,
+    /// `wp:docPr id`.
+    pub id: Option<u32>,
     /// The pieces before it in its paragraph.
     pub piece: u32,
     pub x: Position,
@@ -89,6 +91,17 @@ pub enum Wrap {
     Square,
     /// `wp:wrapTight` or `wp:wrapThrough`: around its wrap polygon.
     Contour,
+}
+
+impl Wrap {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Wrap::None => "none",
+            Wrap::TopAndBottom => "top_and_bottom",
+            Wrap::Square => "square",
+            Wrap::Contour => "contour",
+        }
+    }
 }
 
 /// `wp:positionH` or `wp:positionV`.
@@ -115,6 +128,26 @@ pub enum Relative {
     OutsideMargin,
 }
 
+impl Relative {
+    /// Its `relativeFrom` value.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Relative::Page => "page",
+            Relative::Margin => "margin",
+            Relative::Column => "column",
+            Relative::Character => "character",
+            Relative::Paragraph => "paragraph",
+            Relative::Line => "line",
+            Relative::LeftMargin => "leftMargin",
+            Relative::RightMargin => "rightMargin",
+            Relative::TopMargin => "topMargin",
+            Relative::BottomMargin => "bottomMargin",
+            Relative::InsideMargin => "insideMargin",
+            Relative::OutsideMargin => "outsideMargin",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Place {
     /// Points from the frame's start.
@@ -137,6 +170,7 @@ pub(super) struct Drawing {
 }
 
 pub(super) struct Placement {
+    pub id: Option<u32>,
     pub x: Position,
     pub y: Position,
     pub behind: bool,
@@ -259,6 +293,10 @@ fn placement(tree: &XmlTree, anchor: NodeId) -> Placement {
     .find(|(name, _)| tree.first_child_named(anchor, WP, name).is_some())
     .map_or(Wrap::None, |(_, wrap)| wrap);
     Placement {
+        id: tree
+            .first_child_named(anchor, WP, "docPr")
+            .and_then(|d| tree.attr(d, None, "id"))
+            .and_then(|id| id.parse().ok()),
         x,
         y,
         behind: on("behindDoc"),

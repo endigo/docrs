@@ -493,6 +493,8 @@ pub struct Para {
     pub right: f64,
     /// First-line indent (negative: hanging).
     pub first: f64,
+    /// `w:framePr`'s placement down the page, but for a drop cap.
+    pub frame: Option<VAnchor>,
     pub keep_next: bool,
     pub keep_lines: bool,
     pub page_break_before: bool,
@@ -579,6 +581,30 @@ pub struct Row {
     pub node: Option<NodeId>,
 }
 
+/// Where a frame (`w:framePr`) or a floating table (`w:tblpPr`) is placed
+/// down the page; docrs lays both out in the text's flow.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct VAnchor {
+    /// `text`, `margin` or `page`, as written.
+    pub from: Option<&'static str>,
+    /// Points from it, as written.
+    pub y: Option<f64>,
+}
+
+impl VAnchor {
+    pub(crate) fn read(tree: &XmlTree, node: NodeId, from: &str, y: &str) -> VAnchor {
+        VAnchor {
+            from: w_attr(tree, node, from).map(|value| match value {
+                "text" => "text",
+                "margin" => "margin",
+                "page" => "page",
+                _ => "other",
+            }),
+            y: props::twips(tree, node, y),
+        }
+    }
+}
+
 /// A table's horizontal alignment (`w:jc` in `w:tblPr`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TableAlign {
@@ -605,6 +631,8 @@ pub struct Table {
     /// Neither a fixed layout nor a preferred width.
     pub auto_width: bool,
     pub edges: Edges,
+    /// `w:tblpPr`'s placement down the page.
+    pub floating: Option<VAnchor>,
 }
 
 impl Table {
@@ -699,10 +727,6 @@ pub struct Slots {
 pub struct Story {
     pub id: StoryId,
     /// Its part (`word/header1.xml`, …).
-    #[cfg_attr(
-        not(feature = "pdf"),
-        allow(dead_code, reason = "the PDF report names it")
-    )]
     pub part: String,
     pub blocks: Vec<Block>,
     /// Holds a field whose value depends on the page, so it is laid out
@@ -775,6 +799,8 @@ pub struct Model {
     /// Before Word 2013 (compatibility mode under 15, or none), a paragraph
     /// `pageBreakBefore` moves to a new page keeps some space before.
     pub page_break_keeps_space: bool,
+    /// The settings' `w:compatSetting compatibilityMode`.
+    pub compatibility_mode: Option<i64>,
     pub notes: Notes,
 }
 
@@ -861,6 +887,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         section_notes.push(note_settings);
     }
     let settings = part(txn, main, rt::SETTINGS);
+    let compatibility_mode = settings.and_then(crate::wml::compatibility_mode);
     let compat = |name: &str| {
         settings.is_some_and(|s| {
             w_child(s, s.root(), "compat")
@@ -912,9 +939,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             MAX_LABEL_TEXT
         },
         warnings: Vec::new(),
-        legacy: settings
-            .and_then(crate::wml::compatibility_mode)
-            .is_none_or(|mode| mode < 15),
+        legacy: compatibility_mode.is_none_or(|mode| mode < 15),
         spread_breaks: !compat("doNotExpandShiftReturn"),
         display: None,
     };
@@ -1060,6 +1085,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         default_tab,
         warnings: builder.warnings,
         page_break_keeps_space: builder.legacy,
+        compatibility_mode,
         notes,
     };
     model.warn_number_format();

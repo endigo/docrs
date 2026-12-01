@@ -80,3 +80,11 @@ Accuracy on 84 documents (21 reference templates × 4 inputs, 1,344 TOC entries)
 The remaining misses are in the 54-entry demo, where a row or line overflows the page bottom by less than a point after rounding drift.
 
 That run's document list was not kept. `tools/pdf/corpus.tsv` is a manifest of the same shape (21 templates × 4 inputs, hashed) built from files in the repository, whose layout is snapshotted under `tests/fixtures/layout/corpus`; see `tools/pdf/README.md`.
+
+## PDF line fingerprints
+
+`pdf-line-fingerprints.swift` (macOS, PDFKit) prints each line of a PDF's text as `page`, `top`, `height`, `letters` and a fingerprint keyed with a salt file, normalised as `docrs layout --stories --line-fingerprints` does (see `crates/docrs-cli/README.md`), to match Word's PDF of a document with docrs' layout without the text:
+
+```bash
+swift tools/layout/pdf-line-fingerprints.swift word.pdf salt.txt > word.jsonl
+```
