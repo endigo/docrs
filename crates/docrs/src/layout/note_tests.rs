@@ -484,6 +484,33 @@ fn endnotes_follow_the_last_block_numbered_in_roman() {
     assert_eq!(estimate(&doc).placed.len(), 1);
 }
 
+/// `an03`, `an09`: an endnote opens without automatic (HTML) space before.
+#[test]
+fn an_endnote_opens_without_automatic_space_before() {
+    let body = format!(
+        r#"<w:p><w:r><w:t>End</w:t></w:r>{}</w:p>"#,
+        reference("endnoteReference", 1)
+    );
+    let endnote = format!(
+        r#"<w:endnote w:id="1">{}</w:endnote>"#,
+        note_para("An endnote.", Some("endnoteRef")).replace(
+            "<w:pPr>",
+            r#"<w:pPr><w:spacing w:before="100" w:beforeAutospacing="1"/>"#
+        )
+    );
+    let doc = document(Parts {
+        body: &body,
+        endnotes: &endnote,
+        ..NONE
+    });
+    let records = records(&doc);
+    let endnotes = of_story(&records, "endnotes");
+    let [separator, note] = endnotes[..] else {
+        panic!("{endnotes:#?}")
+    };
+    assert!(close(note.y, separator.y + separator.height));
+}
+
 #[test]
 fn footnote_numbers_restart_on_each_page_when_settings_say_so() {
     let body =

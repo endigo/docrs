@@ -734,8 +734,8 @@ impl Builder<'_> {
             node: Some(p),
             before: ppr.before.unwrap_or(0.0),
             after: ppr.after.unwrap_or(0.0),
-            before_auto: ppr.before_auto.unwrap_or(false),
-            after_auto: ppr.after_auto.unwrap_or(false),
+            before_auto: self.html_spacing && ppr.before_auto.unwrap_or(false),
+            after_auto: self.html_spacing && ppr.after_auto.unwrap_or(false),
             line: match ppr.line {
                 None => LineSpacing::Multiple(1.0),
                 Some((line, LineRule::Auto)) => LineSpacing::Multiple(line / 240.0),

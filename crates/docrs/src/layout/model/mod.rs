@@ -916,6 +916,10 @@ pub(super) struct Builder<'a> {
     /// Compatibility mode under 15, or none: before Word 2013.
     legacy: bool,
     spread_breaks: bool,
+    /// Automatic (HTML) paragraph spacing applies: without
+    /// `w:doNotUseHTMLParagraphAutoSpacing`, under which Word takes the
+    /// written space (`an06`, `an12`).
+    html_spacing: bool,
     /// The last display equation of the paragraph being read.
     display: Option<equation::Display>,
 }
@@ -1002,6 +1006,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         warnings: Vec::new(),
         legacy: compatibility_mode.is_none_or(|mode| mode < 15),
         spread_breaks: !compat("doNotExpandShiftReturn"),
+        html_spacing: !compat("doNotUseHTMLParagraphAutoSpacing"),
         display: None,
     };
     let default_tab = settings

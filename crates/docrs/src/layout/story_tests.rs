@@ -785,6 +785,18 @@ fn contour_pages(body_xml: String, header: String, settings: &str) -> (f64, u32,
     (body[0].2, body.last().unwrap().0, pages)
 }
 
+/// `an06`, `an12`: with `w:doNotUseHTMLParagraphAutoSpacing` Word takes
+/// the written space before (5 pt).
+#[test]
+fn without_html_spacing_a_header_takes_its_written_space_before() {
+    let header = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="100" w:beforeAutospacing="1" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>{}</w:p>"#,
+        run("One")
+    );
+    let settings = "<w:compat><w:doNotUseHTMLParagraphAutoSpacing/></w:compat>";
+    assert_eq!(header_page(header, settings), (vec![41.0], 72.0, false));
+}
+
 /// A contour reaching the body's bottom (unmeasured) stops the first line
 /// there, as a band does, and is reported; so is one ending within a step
 /// of it, and in mode 15 one whose header lines leave the body no room.
@@ -797,6 +809,12 @@ fn a_contour_past_the_body_s_bottom_stops_its_first_line_there() {
     assert_eq!(
         contour_pages(lines(3), from_page_top(715.0), ""),
         (720.0, 3, vec![1, 2, 3])
+    );
+    // 14 pt lines step from 72 to 716, whose bottom is past the body's.
+    let tall = r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="280" w:lineRule="exact"/></w:pPr><w:r><w:t>Line</w:t></w:r></w:p>"#;
+    assert_eq!(
+        contour_pages(tall.repeat(3), from_page_top(705.0), ""),
+        (716.0, 3, vec![1, 2, 3])
     );
     let (_, _, pages) = contour_pages(lines(3), from_page_top(792.0), MODE_15);
     assert!(pages.contains(&1), "{pages:?}");
@@ -846,8 +864,9 @@ fn testing_lines_against_a_contour_is_charged_its_points() {
     let header = |right: u32, extra: usize, points: u32| {
         one_point_lines(contour_header(0, &polygon(points, right)), extra)
     };
-    // Lines stepping past it, and 60 lines staying beside a 20 pt gap.
-    for (right, extra) in [(21_600, 0), (18_045, 60)] {
+    // Lines stepping past it, 60 lines staying beside a 20 pt gap, and 60
+    // beside one wholly in the left margin.
+    for (right, extra) in [(21_600, 0), (18_045, 60), (1_000, 60)] {
         let header = |points| header(right, extra, points);
         assert!(settled(header(4)).is_ok());
         let Err(error) = settled(header(20_000)) else {

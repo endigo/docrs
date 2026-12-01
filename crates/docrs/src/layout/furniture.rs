@@ -12,7 +12,7 @@ use super::flow::{
 };
 use super::model::{
     Anchor, Block, BoxAlign, Model, ObjectKind, Page, Para, Piece, Relative, Section, Slots,
-    StoryId,
+    StoryId, Wrap,
 };
 use super::{FEATURE_IGNORED, WRAP_IGNORED};
 use crate::Result;
@@ -590,10 +590,11 @@ impl<'m> Furniture<'m> {
             })
             .collect();
         let bands = bands(story.id, &floating);
-        // Placing a contour, and testing each line against it, walks its points.
+        // Placing a contour, kept or not, and testing each line against it,
+        // walks its points.
         let walks = 3 + lines.len() as u64;
-        for contour in bands.iter().filter_map(|band| band.contour.as_ref()) {
-            charge(walks * contour.points())?;
+        for floating in floating.iter().filter(|f| f.anchor.wrap == Wrap::Contour) {
+            charge(walks * floating.anchor.polygon.len().max(4) as u64)?;
         }
         let column = (page.left, page.left + page.text_width);
         let moves = match side {

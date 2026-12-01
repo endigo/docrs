@@ -1020,8 +1020,9 @@ impl Para {
         if self.before_auto { 14.0 } else { self.before }
     }
 
-    /// Its space before at the start of the document, a header or a
-    /// footer, where Word adds no automatic (HTML) spacing (`tr03`, `tr07`).
+    /// Its space before at the start of the document or another story (a
+    /// header, footer, note or text box), where Word adds no automatic
+    /// (HTML) spacing (`tr03`, `tr07`, `an01` to `an11`).
     pub(crate) fn opening_spacing(&self) -> f64 {
         if self.before_auto { 0.0 } else { self.before }
     }
@@ -2023,8 +2024,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     /// Where a page's first line goes, `y` holding the space above it and
     /// `height` its single height: down by both until they clear the
-    /// contour, at most to the body's bottom, which is reported. Multiple
-    /// spacing's extra does not count (`tt01`, `tt07`).
+    /// contour, at most to the body's bottom; a line it moves past that
+    /// is reported. Multiple spacing's extra does not count (`tt01`, `tt07`).
     fn past_contour(&mut self, y: f64, height: f64) -> f64 {
         let Some(contour) = self.contour else {
             return y;
@@ -2038,7 +2039,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         {
             start += step;
         }
-        if start >= self.bottom - EPSILON {
+        let moved = start > self.top + EPSILON;
+        if moved && start + step > self.bottom + EPSILON {
             self.furniture.warn_wrap(contour.story, self.page);
         }
         start.min(self.bottom) + above

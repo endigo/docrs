@@ -475,8 +475,12 @@ impl Builder<'_> {
                     index: index as u32,
                 };
                 self.notes.current = Some(note);
+                let mut blocks = self.note_blocks(tree, Some(*node));
+                if kind == NoteKind::Endnote {
+                    drop_automatic_space_before(&mut blocks);
+                }
                 story.notes.push(Note {
-                    blocks: self.note_blocks(tree, Some(*node)),
+                    blocks,
                     custom: self.notes.custom[slot][index],
                     mark: self.notes.mark(note),
                 });
@@ -586,6 +590,17 @@ fn take_spacing(separator: &[Block], continuation: &mut [Block]) {
     if let Some(last) = paras.last_mut() {
         last.after = after;
         last.after_auto = after_auto;
+    }
+}
+
+/// An endnote, like a footnote, opens without automatic (HTML) space
+/// before (Word for Mac, `an03`, `an09`).
+fn drop_automatic_space_before(blocks: &mut [Block]) {
+    if let Some(Block::Para(para)) = blocks.first_mut()
+        && para.before_auto
+    {
+        para.before = 0.0;
+        para.before_auto = false;
     }
 }
 
