@@ -270,24 +270,28 @@ const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 #[test]
 fn missing_fonts_name_the_families_word_tries_for_them() {
     let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    let runs: String = ["Brand-SemiBold;Calibri", "Brand;Calibri", "Brand"]
-        .iter()
-        .map(|name| {
-            format!("<w:p><w:r><w:rPr><w:rFonts w:ascii=\"{name}\" w:hAnsi=\"{name}\"/></w:rPr><w:t>Text</w:t></w:r></w:p>")
-        })
-        .collect();
+    let runs: String = [
+        "w:ascii=\"Brand-SemiBold;Calibri\"",
+        "w:ascii=\"Brand;Calibri\"",
+        "w:ascii=\"Brand\"",
+        "w:asciiTheme=\"majorHAnsi\"",
+    ]
+    .iter()
+    .map(|font| format!("<w:p><w:r><w:rPr><w:rFonts {font}/></w:rPr><w:t>Text</w:t></w:r></w:p>"))
+    .collect();
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\"><w:body>{runs}</w:body></w:document>"
     );
     let font_table = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:fonts xmlns:w=\"{W}\"><w:font w:name=\"Brand-SemiBold;Calibri\"><w:altName w:val=\"Cambria\"/><w:family w:val=\"roman\"/></w:font><w:font w:name=\"Brand;Calibri\"><w:altName w:val=\"Brand Text\"/><w:family w:val=\"swiss\"/></w:font><w:font w:name=\"Brand\"><w:altName w:val=\"Brand Text\"/></w:font></w:fonts>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:fonts xmlns:w=\"{W}\"><w:font w:name=\"Brand-SemiBold;Calibri\"><w:altName w:val=\"Cambria\"/><w:family w:val=\"roman\"/></w:font><w:font w:name=\"Brand;Calibri\"><w:altName w:val=\"Brand Text\"/><w:family w:val=\"swiss\"/></w:font><w:font w:name=\"Brand\"><w:altName w:val=\"Brand Text\"/></w:font><w:font w:name=\"Brand Theme\"><w:altName w:val=\"Brand Text\"/></w:font></w:fonts>"
     );
+    let theme = "<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:themeElements><a:fontScheme name=\"t\"><a:majorFont><a:latin typeface=\"Brand Theme\"/></a:majorFont><a:minorFont><a:latin typeface=\"Arial\"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>";
     let ct = CT_XML.replace(
         "</Types>",
-        "<Override PartName=\"/word/fontTable.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml\"/></Types>",
+        "<Override PartName=\"/word/fontTable.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml\"/><Override PartName=\"/word/theme.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/></Types>",
     );
     let document_rels = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/fontTable\" Target=\"fontTable.xml\"/></Relationships>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/fontTable\" Target=\"fontTable.xml\"/><Relationship Id=\"rId2\" Type=\"{r}/theme\" Target=\"theme.xml\"/></Relationships>"
     );
     let package = build_zip(&[
         RawMember::new("[Content_Types].xml", ct.as_bytes()),
@@ -295,9 +299,13 @@ fn missing_fonts_name_the_families_word_tries_for_them() {
         RawMember::new("word/document.xml", document.as_bytes()),
         RawMember::new("word/_rels/document.xml.rels", document_rels.as_bytes()),
         RawMember::new("word/fontTable.xml", font_table.as_bytes()),
+        RawMember::new("word/theme.xml", theme.as_bytes()),
     ]);
     let estimate = layout_of(&package);
-    assert_eq!(estimate.missing_fonts, ["Brand;Calibri", "Brand"]);
+    assert_eq!(
+        estimate.missing_fonts,
+        ["Brand;Calibri", "Brand", "Brand Theme"]
+    );
     let candidates: Vec<(&str, Vec<&str>)> = estimate
         .missing_font_candidates
         .iter()
@@ -314,6 +322,7 @@ fn missing_fonts_name_the_families_word_tries_for_them() {
                 vec!["Brand;Calibri", "Brand Text", "Calibri"]
             ),
             ("Brand", vec!["Brand", "Brand Text"]),
+            ("Brand Theme", vec!["Brand Theme"]),
         ]
     );
 }

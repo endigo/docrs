@@ -107,7 +107,8 @@ pub struct Layout {
 /// supplied, measures or draws it, in the order Word for Mac tries them:
 /// the name itself, its font table `w:altName`, then the family Word reads the name as, or
 /// for a list Word picks by class Word's substitute (Cambria, or Calibri for
-/// a font the font table declares sans or fixed-pitch).
+/// a font the font table declares sans or fixed-pitch). A theme font's only
+/// candidate is its name.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct FontCandidates {
@@ -235,7 +236,7 @@ pub fn layout_with(txn: &Txn<'_>, main: &str, fonts: &FontSet) -> Result<Layout>
         placed: record.placed,
         pages: pages.count,
         first_page_number: first_page_number(&model),
-        missing_font_candidates: font_candidates(&missing, &model.font_table),
+        missing_font_candidates: font_candidates(&missing, &model),
         missing_fonts: missing,
         embedded_fonts: embedded_names,
         numbers: pages.numbers,
@@ -368,7 +369,7 @@ pub(crate) fn settle(
                 placed: record.placed,
                 pages: pages.count,
                 first_page_number: first_page_number(&model),
-                missing_font_candidates: font_candidates(&missing, &model.font_table),
+                missing_font_candidates: font_candidates(&missing, &model),
                 missing_fonts: missing,
                 embedded_fonts: embedded_names,
                 numbers: pages.numbers,
@@ -540,12 +541,21 @@ impl flow::Sink for PassRecord {
     }
 }
 
-fn font_candidates(names: &[String], table: &model::FontTable) -> Vec<FontCandidates> {
+/// A run's font keeps its face's candidates, so a theme font has only its
+/// own name.
+fn font_candidates(names: &[String], model: &model::Model) -> Vec<FontCandidates> {
     names
         .iter()
         .map(|name| FontCandidates {
             name: name.clone(),
-            candidates: table.candidates(name),
+            candidates: model
+                .faces
+                .iter()
+                .find(|face| face.family.eq_ignore_ascii_case(name))
+                .map_or_else(
+                    || model.font_table.candidates(name),
+                    |face| face.candidates.clone(),
+                ),
         })
         .collect()
 }

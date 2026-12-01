@@ -57,6 +57,8 @@ struct Parts {
     settings: Option<String>,
     /// The content of the font table.
     font_table: Option<String>,
+    /// The theme's minor font.
+    minor_font: Option<&'static str>,
 }
 
 fn document(body: &str, parts: &Parts) -> Document {
@@ -103,6 +105,18 @@ fn document(body: &str, parts: &Parts) -> Document {
     }
     if let Some(table) = &parts.font_table {
         part("fontTable", "fontTable", "w:fonts", table);
+    }
+    if let Some(font) = parts.minor_font {
+        types.push_str(r#"<Override PartName="/word/theme.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#);
+        rels.push_str(&format!(
+            r#"<Relationship Id="theme" Type="{RELS}/theme" Target="theme.xml"/>"#
+        ));
+        members.push((
+            "word/theme.xml".to_string(),
+            format!(
+                r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:fontScheme name="t"><a:minorFont><a:latin typeface="{font}"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#
+            ),
+        ));
     }
     members.push((
         "word/styles.xml".to_string(),
@@ -1551,6 +1565,28 @@ fn a_title_page_or_alignment_starting_mid_page_is_warned_of() {
     assert!(warned(&format!("{first}<w:titlePg/>")));
     assert!(!warned(first));
     assert!(!warned("<w:titlePg/>"));
+}
+
+#[test]
+fn a_theme_font_s_only_candidate_is_its_name() {
+    let body = paragraph(&in_font(
+        r#"w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi""#,
+        "Brand",
+    )) + &section(6000, 8000, "");
+    let parts = Parts {
+        font_table: Some(font_entry("Brand", Some("Courier New"), "roman")),
+        minor_font: Some("Brand"),
+        ..Parts::default()
+    };
+    let document = document(&body, &parts);
+    assert_eq!(
+        candidates_of(&document),
+        [(
+            "Brand".to_string(),
+            "Brand".to_string(),
+            vec!["Brand".to_string()]
+        )]
+    );
 }
 
 #[test]

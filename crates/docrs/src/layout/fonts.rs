@@ -1977,15 +1977,16 @@ impl FontBook {
             return *found;
         }
         let by_class = word_picks_by_class(&key);
-        if by_class {
+        let own = self
+            .direct(&key)
+            .map(|slots| (Found::Direct, slots))
+            .or_else(|| self.alias(&key));
+        if own.is_none() && by_class {
             self.note_missing(family);
         }
         let declared = self.fonts.0.fallbacks[kind as usize].as_deref();
         let for_pdf = self.target != LayoutTarget::Word;
-        let found = self
-            .direct(&key)
-            .map(|slots| (Found::Direct, slots))
-            .or_else(|| self.alias(&key))
+        let found = own
             .or_else(|| {
                 let substitute = substitute_family(kind).to_lowercase();
                 (by_class && for_pdf).then_some(())?;
@@ -3429,6 +3430,27 @@ mod font_set {
         );
         assert_eq!(book.missing, ["Eurostile;Arial"]);
         assert_eq!(word.missing, ["Eurostile;Arial"]);
+    }
+
+    #[test]
+    fn a_list_word_picks_by_class_with_an_alias_or_its_own_font_is_not_missing() {
+        let mut aliased = FontSet::builder();
+        aliased
+            .add(family_font("Cambria", "Regular", vec![]))
+            .unwrap();
+        aliased.alias("Eurostile;Arial", "Cambria");
+        let mut own = FontSet::builder();
+        own.add(family_font("Eurostile;Arial", "Regular", vec![]))
+            .unwrap();
+        for (fonts, source) in [
+            (aliased.build(), FaceSource::Alias { tested: false }),
+            (own.build(), FaceSource::Supplied),
+        ] {
+            let mut book = FontBook::with_fonts(Vec::new(), &fonts).with_target(PDF);
+            let list = resolve(&mut book, "Eurostile;Arial", false, FontKind::Serif);
+            assert_eq!(list.source, source);
+            assert_eq!(book.missing, Vec::<String>::new());
+        }
     }
 
     #[test]

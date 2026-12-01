@@ -464,8 +464,9 @@ pub struct UsedFont {
     /// are tried, as Word for Mac tries them: the name itself, its font
     /// table `w:altName`, then the family Word reads the name as, or for a list
     /// Word picks by class Word's substitute (Cambria, or Calibri for a
-    /// font the font table declares sans or fixed-pitch). With none of
-    /// them, a declared fallback (`--fallback`) stands in.
+    /// font the font table declares sans or fixed-pitch). A theme font's
+    /// only candidate is its name. With none of them, a declared fallback
+    /// (`--fallback`) stands in.
     pub candidates: Vec<String>,
     /// The document embeds a font program for it.
     pub embedded: bool,

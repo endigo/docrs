@@ -278,6 +278,9 @@ the engine tries them, which is the order Word for Mac tries them:
    Word's substitute: Cambria, or Calibri when the font table declares the
    font sans or fixed-pitch.
 
+A theme font (`w:asciiTheme`) is drawn only by its own name, so that is its
+only candidate.
+
 Word never draws a list's later members. A family Word has itself (Cambria,
 Calibri, Arial, Georgia, ...) ends the list, since the run resolves to it
 whether you supply it or not (a PDF still needs its file). `resolved` is the
