@@ -272,6 +272,48 @@ fn twenty_thousand_distinct_links_convert_in_linear_time() {
 }
 
 #[test]
+fn four_thousand_distinct_pictures_convert_in_linear_time() {
+    const PICTURES: usize = 4_000;
+    let picture = |i: usize| {
+        let mut png = png_150dpi();
+        png.extend_from_slice(&i.to_le_bytes());
+        format!("![p{i}](data:image/png;base64,{})\n\n", base64(&png))
+    };
+    let mut markdown: String = (0..PICTURES).map(picture).collect();
+    markdown.push_str(&picture(0));
+    let started = std::time::Instant::now();
+    let (doc, report) = convert(&markdown, None, &MarkdownOptions::default()).unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed.as_secs() < 20,
+        "{PICTURES} pictures took {elapsed:?}"
+    );
+    assert_eq!(report.counts.images, PICTURES + 1);
+    let media = doc
+        .package()
+        .parts()
+        .filter(|part| part.name().starts_with("word/media/"))
+        .count();
+    assert_eq!(media, PICTURES);
+    assert!(doc.package().part("word/media/image4000.png").is_some());
+}
+
+#[test]
+fn forty_thousand_footnotes_convert_in_linear_time() {
+    const NOTES: usize = 40_000;
+    let mut markdown: String = (0..NOTES).map(|i| format!("P{i}[^n{i}]\n\n")).collect();
+    markdown.extend((0..NOTES).map(|i| format!("[^n{i}]: Note {i}.\n")));
+    let started = std::time::Instant::now();
+    let (doc, report) = convert(&markdown, None, &MarkdownOptions::default()).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed.as_secs() < 20, "{NOTES} footnotes took {elapsed:?}");
+    assert_eq!(report.counts.footnotes, NOTES);
+    let notes = part_xml(&doc, "word/footnotes.xml");
+    assert!(notes.contains(&format!("w:id=\"{NOTES}\"")));
+    assert!(!notes.contains(&format!("w:id=\"{}\"", NOTES + 1)));
+}
+
+#[test]
 fn internal_links_point_to_heading_bookmarks() {
     let out = export(
         "06-internal-links",

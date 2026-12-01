@@ -16,8 +16,6 @@
 //! Like upstream, these inherited operations are not gated by document
 //! protection (only paper-docx's own operations are).
 
-use std::collections::HashSet;
-
 use crate::image::Image;
 use crate::links::append_moving;
 use crate::oxml::{
@@ -734,51 +732,6 @@ pub(crate) fn staged_handle(txn: &Txn<'_>, part: &str, element: NodeId) -> Resul
     Ok(Handle::capture(txn.document(), part, tree, element))
 }
 
-/// Upstream `ImageParts`: image parts reached by `IMAGE` relationships in a
-/// depth-first walk of the relationship graph, in first-encounter order.
-pub(crate) fn image_parts(txn: &Txn<'_>) -> Result<Vec<String>> {
-    fn walk(
-        txn: &Txn<'_>,
-        source: &str,
-        visited: &mut HashSet<String>,
-        seen: &mut HashSet<String>,
-        out: &mut Vec<String>,
-    ) -> Result<()> {
-        for (rel, member) in txn.resolved_relationships(source)? {
-            if rel.rel_type == rt::IMAGE && seen.insert(member.clone()) {
-                out.push(member.clone());
-            }
-            if visited.insert(member.clone()) {
-                walk(txn, &member, visited, seen, out)?;
-            }
-        }
-        Ok(())
-    }
-    let mut out = Vec::new();
-    walk(txn, "/", &mut HashSet::new(), &mut HashSet::new(), &mut out)?;
-    Ok(out)
-}
-
-/// `PackURI.idx`: trailing number of `[a-zA-Z]+[1-9][0-9]*` at the start of
-/// the extension-less file name.
-fn partname_idx(member: &str) -> Option<u64> {
-    let filename = member.rsplit('/').next().unwrap_or(member);
-    let stem = match filename.rfind('.') {
-        Some(dot) if filename[..dot].chars().any(|c| c != '.') => &filename[..dot],
-        _ => filename,
-    };
-    let letters = stem.chars().take_while(|c| c.is_ascii_alphabetic()).count();
-    if letters == 0 {
-        return None;
-    }
-    let rest = &stem[letters..];
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() || digits.starts_with('0') {
-        return None;
-    }
-    digits.parse().ok()
-}
-
 /// `ImageParts._add_image_part(image)`: a new part at the next
 /// `word/media/image%d.<ext>`.
 pub(crate) fn add_image_part(txn: &mut Txn<'_>, image: &Image) -> Result<String> {
@@ -788,10 +741,7 @@ pub(crate) fn add_image_part(txn: &mut Txn<'_>, image: &Image) -> Result<String>
 /// [`add_image_part`] with an explicit extension (`Image.ext` is the file
 /// name's extension for an image loaded from a path).
 fn add_image_part_ext(txn: &mut Txn<'_>, image: &Image, ext: &str) -> Result<String> {
-    let parts = image_parts(txn)?;
-    let used: HashSet<u64> = parts.iter().filter_map(|p| partname_idx(p)).collect();
-    let count = parts.len() as u64;
-    let n = (1..=count).find(|n| !used.contains(n)).unwrap_or(count + 1);
+    let n = txn.next_image_number()?;
     let name = format!("word/media/image{n}.{ext}");
     if txn.resolve(&name).is_some() {
         return Err(Error::refusal(
@@ -813,10 +763,8 @@ pub(crate) fn get_or_add_image_part(
     image: &Image,
     ext: Option<&str>,
 ) -> Result<(String, bool)> {
-    for part in image_parts(txn)? {
-        if txn.part_sha1(&part).as_deref() == Some(image.sha1()) {
-            return Ok((part, true));
-        }
+    if let Some(part) = txn.image_part_with_sha1(image.sha1())? {
+        return Ok((part, true));
     }
     let part = match ext {
         Some(ext) => add_image_part_ext(txn, image, ext)?,
@@ -5020,15 +4968,6 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn partname_idx_follows_packuri() {
-        assert_eq!(partname_idx("word/media/image3.png"), Some(3));
-        assert_eq!(partname_idx("word/media/image.png"), None);
-        assert_eq!(partname_idx("word/media/image01.png"), None);
-        assert_eq!(partname_idx("word/media/img2x.png"), Some(2));
-        assert_eq!(partname_idx("word/media/2image.png"), None);
-    }
 
     #[test]
     fn universal_measures_convert_like_python() {

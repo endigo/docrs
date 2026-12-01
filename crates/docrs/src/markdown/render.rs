@@ -358,6 +358,9 @@ pub(crate) struct Renderer<'t, 'd, 'p> {
     toc_title_source: &'static str,
     /// The styles part, once ensured.
     styles_part: Option<String>,
+    /// The footnotes part and the id the next footnote takes, once known:
+    /// every note this renderer adds has the highest id so far.
+    next_footnote: Option<(String, i64)>,
 }
 
 struct TocState {
@@ -441,6 +444,7 @@ pub(crate) fn render(
         toc_title,
         toc_title_source,
         styles_part: None,
+        next_footnote: None,
     };
     if matches!(options.placement, Placement::ReplaceBody) {
         drop_replaced_body_leftovers(renderer.txn, &main)?;
@@ -2410,7 +2414,11 @@ impl<'p> Renderer<'_, '_, 'p> {
         };
         let reference_style = self.style(Role::FootnoteReference)?;
         let text_style = self.style(Role::FootnoteText)?;
-        let (notes, id) = crate::notes::footnotes_part_and_next_id(self.txn)?;
+        let (notes, id) = match self.next_footnote.take() {
+            Some(next) => next,
+            None => crate::notes::footnotes_part_and_next_id(self.txn)?,
+        };
+        self.next_footnote = Some((notes.clone(), id + 1));
         self.report.counts.footnotes += 1;
         let note = {
             let tree = self.txn.tree_mut(&notes)?;

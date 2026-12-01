@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::package::content_types::{CT_NS, extension};
 use crate::package::rels::{
     RELS_CONTENT_TYPE, RELS_NS, Relationship, base_uri, relationships_from_tree, relative_ref,
-    rels_member_for, single_target, source_part_name,
+    rels_member_for, rt, single_target, source_part_name,
 };
 use crate::unicode::casefold;
 use crate::xml::{self, XmlTree};
@@ -117,6 +117,46 @@ fn rel_key(rel_type: &str, target: RelTarget<'_>) -> RelKey {
     }
 }
 
+/// What the reference implementation's `ImageParts` walk finds: a
+/// depth-first walk of the relationship graph from the package, listing the
+/// parts reached by `IMAGE` relationships. Only what picture reuse and
+/// numbering read is kept, so a new picture can be added without walking
+/// again.
+#[derive(Debug)]
+struct ImageWalk {
+    visited: HashSet<String>,
+    listed: HashSet<String>,
+    first_by_sha1: HashMap<String, String>,
+    numbers: HashSet<u64>,
+    lowest_free: u64,
+    /// Case-folded targets of reached relationships that name no part.
+    dangling: HashSet<String>,
+}
+
+fn is_rels(part: &str) -> bool {
+    casefold(part).ends_with(".rels")
+}
+
+/// `PackURI.idx`: trailing number of `[a-zA-Z]+[1-9][0-9]*` at the start of
+/// the extension-less file name.
+fn partname_idx(member: &str) -> Option<u64> {
+    let filename = member.rsplit('/').next().unwrap_or(member);
+    let stem = match filename.rfind('.') {
+        Some(dot) if filename[..dot].chars().any(|c| c != '.') => &filename[..dot],
+        _ => filename,
+    };
+    let letters = stem.chars().take_while(|c| c.is_ascii_alphabetic()).count();
+    if letters == 0 {
+        return None;
+    }
+    let rest = &stem[letters..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() || digits.starts_with('0') {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 /// A staged change set ready for [`Document::commit`].
 #[derive(Debug, Default)]
 pub struct Staged {
@@ -162,6 +202,7 @@ pub struct Txn<'d> {
     new_part_folds: HashMap<String, String>,
     rel_indexes: HashMap<String, RelIndex>,
     digests: HashMap<String, String>,
+    image_walk: Option<ImageWalk>,
 }
 
 impl<'d> Txn<'d> {
@@ -176,6 +217,7 @@ impl<'d> Txn<'d> {
             new_part_folds: HashMap::new(),
             rel_indexes: HashMap::new(),
             digests: HashMap::new(),
+            image_walk: None,
         }
     }
 
@@ -223,6 +265,8 @@ impl<'d> Txn<'d> {
         self.trees.remove(&member);
         self.binaries.remove(&member);
         self.digests.remove(&member);
+        self.rel_indexes.remove(&member);
+        self.image_walk = None;
         self.removed.insert(member);
         if let Some(rels) = self.resolve(&rels_member) {
             self.rel_indexes.remove(&rels);
@@ -243,6 +287,9 @@ impl<'d> Txn<'d> {
     /// Mutable staged tree of `part` (cloned on first write).
     pub fn tree_mut(&mut self, part: &str) -> Result<&mut XmlTree> {
         self.rel_indexes.remove(part);
+        if self.image_walk.is_some() && is_rels(part) {
+            self.image_walk = None;
+        }
         self.staged_tree_mut(part)
     }
 
@@ -378,7 +425,15 @@ impl<'d> Txn<'d> {
 
     fn record_new_part(&mut self, name: &str, content_type: &str) {
         self.digests.remove(name);
-        self.new_part_folds.insert(casefold(name), name.to_string());
+        let folded = casefold(name);
+        if self
+            .image_walk
+            .as_ref()
+            .is_some_and(|walk| walk.dangling.contains(&folded) || is_rels(name))
+        {
+            self.image_walk = None;
+        }
+        self.new_part_folds.insert(folded, name.to_string());
         self.new_parts
             .push((name.to_string(), content_type.to_string()));
     }
@@ -399,6 +454,126 @@ impl<'d> Txn<'d> {
         let digest = crate::image::sha1_hex(&self.binary(part)?);
         self.digests.insert(part.to_string(), digest.clone());
         Some(digest)
+    }
+
+    /// A part with the SHA-1 `sha1` reached by an `IMAGE` relationship, the
+    /// first in the walk's order.
+    pub(crate) fn image_part_with_sha1(&mut self, sha1: &str) -> Result<Option<String>> {
+        Ok(self.image_walk()?.first_by_sha1.get(sha1).cloned())
+    }
+
+    /// The reference implementation's next image part number: the lowest
+    /// that no part reached by an `IMAGE` relationship carries.
+    pub(crate) fn next_image_number(&mut self) -> Result<u64> {
+        let walk = self.image_walk()?;
+        while walk.numbers.contains(&walk.lowest_free) {
+            walk.lowest_free += 1;
+        }
+        Ok(walk.lowest_free)
+    }
+
+    fn image_walk(&mut self) -> Result<&mut ImageWalk> {
+        if self.image_walk.is_none() {
+            let walk = self.walk_images()?;
+            self.image_walk = Some(walk);
+        }
+        self.image_walk
+            .as_mut()
+            .ok_or_else(|| Error::internal("txn_image_walk", "image walk vanished"))
+    }
+
+    fn walk_images(&mut self) -> Result<ImageWalk> {
+        let mut walk = ImageWalk {
+            visited: HashSet::new(),
+            listed: HashSet::new(),
+            first_by_sha1: HashMap::new(),
+            numbers: HashSet::new(),
+            lowest_free: 1,
+            dangling: HashSet::new(),
+        };
+        let mut order = Vec::new();
+        self.walk_from("/", &mut walk, &mut order)?;
+        for part in order {
+            self.list_image(&mut walk, part);
+        }
+        Ok(walk)
+    }
+
+    fn walk_from(&self, source: &str, walk: &mut ImageWalk, order: &mut Vec<String>) -> Result<()> {
+        let base = base_uri(&source_part_name(source)).to_string();
+        for rel in self.relationships(source)? {
+            if rel.external {
+                continue;
+            }
+            let target = rel.target_part_name(&base);
+            let Some(member) = self.resolve(&target) else {
+                walk.dangling
+                    .insert(casefold(target.trim_start_matches('/')));
+                continue;
+            };
+            if rel.rel_type == rt::IMAGE && walk.listed.insert(member.clone()) {
+                order.push(member.clone());
+            }
+            if walk.visited.insert(member.clone()) {
+                self.walk_from(&member, walk, order)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn list_image(&mut self, walk: &mut ImageWalk, part: String) {
+        if let Some(sha1) = self.part_sha1(&part) {
+            walk.first_by_sha1
+                .entry(sha1)
+                .or_insert_with(|| part.clone());
+        }
+        walk.numbers.extend(partname_idx(&part));
+        walk.listed.insert(part);
+    }
+
+    /// Keep the image walk after `relate_to` added `source → target`, when
+    /// the new relationship cannot change what reuse and numbering read;
+    /// otherwise drop it.
+    fn extend_image_walk(&mut self, source: &str, rel_type: &str, target: &str) {
+        let Some(mut walk) = self.image_walk.take() else {
+            return;
+        };
+        let source_reached = source == "/"
+            || self
+                .resolve(source)
+                .is_some_and(|member| walk.visited.contains(&member));
+        let Some(member) = self.resolve(target) else {
+            return;
+        };
+        let has_relationships = self
+            .resolve(&rels_member_for(&format!("/{member}")))
+            .is_some();
+        if !source_reached || has_relationships {
+            return;
+        }
+        let is_image = rel_type == rt::IMAGE;
+        if walk.visited.contains(&member) {
+            let unchanged = !is_image
+                || walk.listed.contains(&member)
+                    && self
+                        .part_sha1(&member)
+                        .is_none_or(|sha1| walk.first_by_sha1.get(&sha1) == Some(&member));
+            if unchanged {
+                self.image_walk = Some(walk);
+            }
+            return;
+        }
+        walk.visited.insert(member.clone());
+        if is_image {
+            if self
+                .part_sha1(&member)
+                .is_some_and(|sha1| walk.first_by_sha1.contains_key(&sha1))
+            {
+                return;
+            }
+            self.list_image(&mut walk, member);
+        }
+        self.image_walk = Some(walk);
     }
 
     /// Detach every `Override` for `member` from `[Content_Types].xml`.
@@ -459,6 +634,13 @@ impl<'d> Txn<'d> {
         rel_type: &str,
         target: RelTarget<'_>,
     ) -> Result<String> {
+        let (RelTarget::Part(target_name) | RelTarget::External(target_name)) = target;
+        if rel_type.is_empty() || target_name.is_empty() {
+            return Err(Error::invalid_argument(
+                "relationship_missing_field",
+                "a relationship needs a type and a target",
+            ));
+        }
         let source_name = source_part_name(source);
         let base = base_uri(&source_name).to_string();
         let rels_member = rels_member_for(&source_name);
@@ -499,6 +681,9 @@ impl<'d> Txn<'d> {
         }
         let end = tree.children(root).len();
         tree.insert(root, end, rel)?;
+        if let RelTarget::Part(target) = target {
+            self.extend_image_walk(source, rel_type, target);
+        }
         Ok(r_id)
     }
 
@@ -653,6 +838,38 @@ mod tests {
             txn.relate_to(&main, "t", RelTarget::External(&link(2)))
                 .unwrap(),
             second
+        );
+    }
+    #[test]
+    fn partname_idx_follows_packuri() {
+        assert_eq!(partname_idx("word/media/image3.png"), Some(3));
+        assert_eq!(partname_idx("word/media/image.png"), None);
+        assert_eq!(partname_idx("word/media/image01.png"), None);
+        assert_eq!(partname_idx("word/media/img2x.png"), Some(2));
+        assert_eq!(partname_idx("word/media/2image.png"), None);
+    }
+
+    #[test]
+    fn relate_to_after_removing_the_relationships_part_starts_again() {
+        let doc = Document::new();
+        let mut txn = Txn::new(&doc);
+        let main = txn.resolve("word/document.xml").unwrap();
+        let target = RelTarget::External("https://example.com/a");
+        txn.relate_to(&main, "t", target).unwrap();
+        txn.remove_part("word/_rels/document.xml.rels").unwrap();
+        assert_eq!(txn.relate_to(&main, "t", target).unwrap(), "rId1");
+        assert_eq!(txn.relationships(&main).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn relate_to_refuses_an_empty_target() {
+        let doc = Document::new();
+        let mut txn = Txn::new(&doc);
+        let main = txn.resolve("word/document.xml").unwrap();
+        assert!(txn.relate_to(&main, "t", RelTarget::External("")).is_err());
+        assert!(
+            txn.relate_to(&main, "", RelTarget::Part("word/styles.xml"))
+                .is_err()
         );
     }
 }
