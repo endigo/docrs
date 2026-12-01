@@ -142,7 +142,7 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 stream::print(true, head, "blocks", blocks.iter().map(|b| b.to_json()))?;
                 return Ok(0);
             }
-            println!("{}", {
+            stream::print_text(&{
                 let mut out = String::new();
                 for block in &outline.blocks {
                     out.push_str(&format!(
@@ -165,7 +165,7 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                     }
                 ));
                 out
-            });
+            })?;
             Ok(0)
         }
         Command::Find {

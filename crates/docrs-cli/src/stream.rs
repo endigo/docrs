@@ -57,6 +57,12 @@ pub fn object<I: Iterator<Item: Serialize>>(
     }
 }
 
+/// Prints `text` and a newline on stdout; a closed stdout ends it quietly.
+pub fn print_text(text: &str) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    quiet_on_closed(writeln!(out, "{text}").and_then(|()| out.flush()))
+}
+
 /// Prints `head` with `key` holding `items` on stdout, compact with
 /// `schema_version` under `--json`, else pretty. A closed stdout ends the
 /// output quietly, as `layout --lines` does.
@@ -67,7 +73,11 @@ pub fn print(
     items: impl Iterator<Item = Value>,
 ) -> Result<()> {
     let out = std::io::BufWriter::new(std::io::stdout().lock());
-    match write(out, json_mode, head, key, items) {
+    quiet_on_closed(write(out, json_mode, head, key, items))
+}
+
+fn quiet_on_closed(written: std::io::Result<()>) -> Result<()> {
+    match written {
         Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         written => {
             written.map_err(|err| Error::io("write_failed", format!("writing stdout: {err}"), err))
