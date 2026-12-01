@@ -64,13 +64,15 @@ pub(crate) struct PPr {
 pub(super) const BODY_TEXT: u8 = 9;
 
 impl PPr {
-    /// It opens a story with space before: written, not automatic.
+    /// It opens a story with space before: written, or automatic only
+    /// when `html_spacing` is off (`w:doNotUseHTMLParagraphAutoSpacing`),
+    /// as [`Para::opening_spacing`](super::Para::opening_spacing) gives it.
     #[cfg_attr(
         not(feature = "pdf"),
         expect(dead_code, reason = "only PDF preflight reads it")
     )]
-    pub(crate) fn opens_with_space(&self) -> bool {
-        !self.before_auto.unwrap_or(false) && self.before.unwrap_or(0.0) > 0.0
+    pub(crate) fn opens_with_space(&self, html_spacing: bool) -> bool {
+        !(html_spacing && self.before_auto.unwrap_or(false)) && self.before.unwrap_or(0.0) > 0.0
     }
 
     pub(super) fn merge(&mut self, other: &PPr) {
