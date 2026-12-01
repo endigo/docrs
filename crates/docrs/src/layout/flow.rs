@@ -1033,16 +1033,19 @@ impl Para {
     }
 }
 
-/// The gap between `previous` and `para`: Word adds the previous
-/// paragraph's space after and what of this one's space before it does not
-/// cover, unless the two add up whole.
+/// The gap between `previous` and `para`: the larger of the previous
+/// paragraph's space after and this one's space before, unless they add up.
+/// A space after contextual spacing removed still covers the space before.
 fn gap(previous: Option<&Para>, para: &Para) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let (after, before) = spacing(previous, para);
+        let covered = covered(previous, para);
         if para.adds_spacing {
             after + before
+        } else if covered > after {
+            after + (before - covered).max(0.0)
         } else {
-            after + (before - covered(previous, para)).max(0.0)
+            after.max(before)
         }
     })
 }
@@ -2905,6 +2908,37 @@ mod tests {
         let mut summed = spaced("Body", 6.0, 0.0, false);
         summed.adds_spacing = true;
         assert_eq!(gap(Some(&spaced("Body", 0.0, 10.0, true)), &summed), 6.0);
+    }
+
+    #[test]
+    fn a_removed_automatic_space_after_still_covers_14_points() {
+        let auto = |mut para: Para| {
+            para.before_auto = true;
+            para.after_auto = true;
+            para
+        };
+        let contextual = auto(spaced("Body", 0.0, 0.0, true));
+        let plain = |before| spaced("Body", before, 0.0, false);
+        assert_eq!(gap(Some(&contextual), &plain(6.0)), 0.0);
+        assert_eq!(gap(Some(&contextual), &plain(20.0)), 6.0);
+        assert_eq!(gap(Some(&contextual), &auto(plain(0.0))), 0.0);
+        let written = spaced("Body", 0.0, 10.0, true);
+        assert_eq!(gap(Some(&written), &auto(plain(0.0))), 4.0);
+    }
+
+    #[test]
+    fn a_list_item_s_dropped_automatic_space_after_covers_nothing() {
+        let item = |before, after_auto| {
+            let mut para = spaced("List", before, 0.0, false);
+            para.after_auto = after_auto;
+            para.label = Some(Label::default());
+            para
+        };
+        assert_eq!(gap(Some(&item(0.0, true)), &item(20.0, false)), 20.0);
+        assert_eq!(
+            space_after_break(Some(&item(0.0, true)), &item(20.0, false)),
+            20.0
+        );
     }
 
     fn stop(pos: f64, kind: TabKind) -> TabStop {
