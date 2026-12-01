@@ -1241,6 +1241,9 @@ fn page_json(
                 "story": line.story,
                 "top": round(line.top),
                 "height": round(line.height),
+                "x": round(line.x),
+                "width": round(line.width),
+                "right": round(line.right),
                 "space_after": line.space_after.map(round),
                 "in_table": line.in_table,
             });
@@ -1272,10 +1275,16 @@ fn page_json(
         })
     };
     let item = |item: &docrs::layout::ItemRecord| {
+        let place = item.place.unwrap_or_default();
         json!({
             "kind": item.kind,
-            "from_y": item.from_y,
-            "y": item.y.map(round),
+            "from_y": place.from_y,
+            "y": place.y.map(round),
+            "y_align": place.y_align,
+            "from_x": place.from_x,
+            "x": place.x.map(round),
+            "x_align": place.x_align,
+            "wrap": place.wrap,
             "text_box": item.text_box,
         })
     };
@@ -1286,6 +1295,7 @@ fn page_json(
             "part": story.part,
             "room": span(story.room),
             "extent": span(story.extent),
+            "first_item": story.first_item.as_ref().map(item),
         })
     };
     let margins = &page.margins;
@@ -1326,6 +1336,8 @@ fn page_json(
                 "height": round(object.height),
                 "from": {"x": object.from.0, "y": object.from.1},
                 "wrap": object.wrap,
+                "wrap_text": object.wrap_text,
+                "polygon": object.polygon.iter().map(|&(x, y)| [round(x), round(y)]).collect::<Vec<_>>(),
                 "distance": {"top": top, "bottom": bottom, "left": left, "right": right},
                 "behind": object.behind,
                 "keeps": object.keeps,

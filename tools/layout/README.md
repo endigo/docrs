@@ -83,7 +83,7 @@ That run's document list was not kept. `tools/pdf/corpus.tsv` is a manifest of t
 
 ## PDF line fingerprints
 
-`pdf-line-fingerprints.swift` (macOS, PDFKit) prints each line of a PDF's text as `page`, `top`, `height`, `letters` and a fingerprint keyed with a salt file, normalised as `docrs layout --stories --line-fingerprints` does (see `crates/docrs-cli/README.md`), to match Word's PDF of a document with docrs' layout without the text:
+`pdf-line-fingerprints.swift` (macOS) prints each line of a PDF's text, its pieces on one baseline joined, as `page`, `top`, `height`, `x`, `width`, `letters` and a fingerprint keyed with a salt file, normalised as `docrs layout --stories --line-fingerprints` does (see `crates/docrs-cli/README.md`), to match Word's PDF of a document with docrs' layout without the text:
 
 ```bash
 swift tools/layout/pdf-line-fingerprints.swift word.pdf salt.txt > word.jsonl

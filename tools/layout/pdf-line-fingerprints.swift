@@ -1,13 +1,17 @@
 // Fingerprints each text line of a PDF the way `docrs layout --stories
 // --line-fingerprints` does a document's, to match Word's PDF with docrs'
-// layout without the text. macOS only: lines are PDFKit's (`selectionsByLine`
-// of each page's text), in its reading order.
+// layout without the text. macOS only: pieces are the system PDF renderer's
+// (`selectionsByLine` of each page's text); pieces whose boxes share most
+// of their height are on one baseline and make one line, in x order, as a
+// list label and its text do in docrs' `lines` and a table row's cells in
+// its `table_lines`.
 //
 //   swift tools/layout/pdf-line-fingerprints.swift FILE.pdf SALT_FILE
 //
-// Prints one JSON object a line: page (from 1), top and height (points from
-// the page's top-left corner), letters and fingerprint. Never prints the
-// text or the salt.
+// Prints one JSON object a line: page (from 1), top, height, x and width
+// (points from the page's top-left corner), letters and fingerprint, and,
+// when PDFKit gave the line in several pieces, `pieces` with each one's x,
+// width, letters and fingerprint. Never prints the text or the salt.
 
 import CryptoKit
 import Foundation
@@ -30,8 +34,8 @@ let key = SymmetricKey(data: salt)
 
 let invisible: Set<UInt32> = [0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF]
 let spelled: [UInt32: String] = [
-    0x2010: "-", 0x2011: "-", 0xFB00: "ff", 0xFB01: "fi", 0xFB02: "fl", 0xFB03: "ffi",
-    0xFB04: "ffl", 0xFB05: "st", 0xFB06: "st",
+    0x2010: "-", 0x2011: "-", 0xA7: "\u{25AA}", 0xFB00: "ff", 0xFB01: "fi", 0xFB02: "fl",
+    0xFB03: "ffi", 0xFB04: "ffl", 0xFB05: "st", 0xFB06: "st",
 ]
 let leaders: Set<Unicode.Scalar> = [".", "\u{B7}", "-", "_"]
 
@@ -61,23 +65,63 @@ func normalise(_ text: String) -> [Unicode.Scalar] {
 
 func round(_ value: CGFloat) -> Double { (Double(value) * 100).rounded() / 100 }
 
+struct Piece {
+    let text: String
+    let top: CGFloat
+    let bottom: CGFloat
+    let x: CGFloat
+    let right: CGFloat
+
+    /// On `other`'s baseline: their boxes share at least half the smaller height.
+    func shares(_ other: Piece) -> Bool {
+        let overlap = min(bottom, other.bottom) - max(top, other.top)
+        return overlap >= min(bottom - top, other.bottom - other.top) / 2
+    }
+}
+
+/// The letters and fingerprint fields of `text`.
+func textFields(_ text: String) -> String {
+    let scalars = normalise(text)
+    var fingerprint = "null"
+    if !scalars.isEmpty {
+        var kept = String.UnicodeScalarView()
+        kept.append(contentsOf: scalars)
+        let code = HMAC<SHA256>.authenticationCode(for: Data(String(kept).utf8), using: key)
+        fingerprint = "\"\(code.map { String(format: "%02x", $0) }.joined().prefix(16))\""
+    }
+    return "\"letters\":\(scalars.count),\"fingerprint\":\(fingerprint)"
+}
+
+func across(_ x: CGFloat, _ right: CGFloat) -> String {
+    "\"x\":\(round(x)),\"width\":\(round(right - x))"
+}
+
 for index in 0..<pdf.pageCount {
     guard let page = pdf.page(at: index) else { continue }
     let box = page.bounds(for: .mediaBox)
-    let lines = page.selection(for: box)?.selectionsByLine() ?? []
-    for line in lines {
-        let scalars = normalise(line.string ?? "")
-        var text = String.UnicodeScalarView()
-        text.append(contentsOf: scalars)
-        let letters = scalars.count
-        var fingerprint = "null"
-        if letters > 0 {
-            let code = HMAC<SHA256>.authenticationCode(for: Data(String(text).utf8), using: key)
-            let hex = code.map { String(format: "%02x", $0) }.joined()
-            fingerprint = "\"\(hex.prefix(16))\""
+    var lines: [[Piece]] = []
+    for selection in page.selection(for: box)?.selectionsByLine() ?? [] {
+        let bounds = selection.bounds(for: page)
+        let piece = Piece(
+            text: selection.string ?? "", top: box.maxY - bounds.maxY, bottom: box.maxY - bounds.minY,
+            x: bounds.minX, right: bounds.maxX)
+        if let at = lines.firstIndex(where: { $0[0].shares(piece) }) {
+            lines[at].append(piece)
+        } else {
+            lines.append([piece])
         }
-        let bounds = line.bounds(for: page)
-        let top = box.maxY - bounds.maxY
-        print("{\"page\":\(index + 1),\"top\":\(round(top)),\"height\":\(round(bounds.height)),\"letters\":\(letters),\"fingerprint\":\(fingerprint)}")
+    }
+    for line in lines.map({ $0.sorted { $0.x < $1.x } }).sorted(by: { $0[0].top < $1[0].top }) {
+        let top = line.map(\.top).min()!
+        let bottom = line.map(\.bottom).max()!
+        let x = line[0].x
+        let right = line.map(\.right).max()!
+        var fields = "\"page\":\(index + 1),\"top\":\(round(top)),\"height\":\(round(bottom - top)),"
+        fields += "\(across(x, right)),\(textFields(line.map(\.text).joined()))"
+        if line.count > 1 {
+            let pieces = line.map { "{\(across($0.x, $0.right)),\(textFields($0.text))}" }
+            fields += ",\"pieces\":[\(pieces.joined(separator: ","))]"
+        }
+        print("{\(fields)}")
     }
 }

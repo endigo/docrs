@@ -1327,15 +1327,15 @@ fn each_page_gives_what_ended_the_page_before() {
 }
 
 /// A page's first item: a frame or a floating table with its placement
-/// down the page as written, whose lines are in a table.
+/// as written, whose lines are in a table.
 #[test]
 fn a_page_s_first_item_is_a_frame_or_a_floating_table() {
     let framed = para_with(
-        r#"<w:framePr w:vAnchor="page" w:y="720"/>"#,
+        r#"<w:framePr w:vAnchor="page" w:y="720" w:hAnchor="margin" w:xAlign="center" w:wrap="around"/>"#,
         &(run("Framed") + r#"<w:r><w:br w:type="page"/></w:r>"#),
     );
     let table = format!(
-        r#"<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="margin" w:tblpY="1440"/><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid><w:tr><w:tc>{}</w:tc><w:tc>{}</w:tc></w:tr></w:tbl>"#,
+        r#"<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="margin" w:tblpY="1440" w:horzAnchor="page" w:tblpX="360" w:tblpYSpec="top"/><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid><w:tr><w:tc>{}</w:tc><w:tc>{}</w:tc></w:tr></w:tbl>"#,
         para(&run("Left")),
         para(&run("Right"))
     );
@@ -1347,12 +1347,123 @@ fn a_page_s_first_item_is_a_frame_or_a_floating_table() {
     let records = page_records_of(&doc);
     let item = |page: usize| {
         let item = records[page].first_item.unwrap();
-        (item.kind, item.from_y, item.y)
+        (item.kind, item.place.unwrap())
     };
-    assert_eq!(item(0), ("frame", Some("page"), Some(36.0)));
-    assert_eq!(item(1), ("floating_table", Some("margin"), Some(72.0)));
+    let frame = FramePlace {
+        from_y: Some("page"),
+        y: Some(36.0),
+        from_x: Some("margin"),
+        x_align: Some("center"),
+        wrap: Some("around"),
+        ..FramePlace::default()
+    };
+    assert_eq!(item(0), ("frame", frame));
+    let table = FramePlace {
+        from_y: Some("margin"),
+        y: Some(72.0),
+        y_align: Some("top"),
+        from_x: Some("page"),
+        x: Some(18.0),
+        ..FramePlace::default()
+    };
+    assert_eq!(item(1), ("floating_table", table));
     let in_table: Vec<_> = records[1].lines.iter().map(|l| l.in_table).collect();
     assert_eq!(in_table, [true, true, false]);
     assert!(records[1].first_paragraph.unwrap().in_table);
     assert!(!records[1].last_paragraph.unwrap().in_table);
+}
+
+/// A header's and a footer's first item on each page, as the body's.
+#[test]
+fn a_header_s_and_footer_s_first_items_are_reported() {
+    let framed = para_with(
+        r#"<w:framePr w:vAnchor="text" w:hAnchor="page" w:x="1440" w:yAlign="top" w:wrap="notBeside"/>"#,
+        &run("Header"),
+    );
+    let doc = Doc {
+        body: body(
+            lines(LINES_PER_PAGE + 1),
+            sect(&["header:default:h1", "footer:default:f1"], ""),
+        ),
+        stories: vec![
+            ("h1", framed + &para(&run("Second"))),
+            ("f1", para(&run("Footer"))),
+        ],
+        even_and_odd: false,
+    };
+    let records = page_records_of(&doc);
+    for record in &records {
+        let header = record.header.as_ref().unwrap().first_item.unwrap();
+        let place = header.place.unwrap();
+        assert_eq!(header.kind, "frame");
+        assert_eq!(
+            (
+                place.from_y,
+                place.y_align,
+                place.from_x,
+                place.x,
+                place.wrap
+            ),
+            (
+                Some("text"),
+                Some("top"),
+                Some("page"),
+                Some(72.0),
+                Some("notBeside")
+            )
+        );
+        let footer = record.footer.as_ref().unwrap().first_item.unwrap();
+        assert_eq!((footer.kind, footer.place), ("paragraph", None));
+    }
+    assert_eq!(records.len(), 2);
+}
+
+/// A line's left, the width to its text's end and the edge it may reach.
+#[test]
+fn a_line_reports_its_left_width_and_right_edge() {
+    let doc = Doc {
+        body: body(
+            para(&run("Left"))
+                + &para_with(
+                    r#"<w:jc w:val="center"/><w:ind w:right="1440"/>"#,
+                    &run("Mid"),
+                ),
+            sect(&[], ""),
+        ),
+        stories: Vec::new(),
+        even_and_odd: false,
+    };
+    let records = page_records_of(&doc);
+    let [left, centred] = &records[0].lines[..] else {
+        panic!("{:?}", records[0].lines)
+    };
+    assert_eq!((left.x, left.right), (72.0, 540.0));
+    assert!(left.width > 0.0);
+    assert_eq!(centred.right, 468.0);
+    assert!((centred.x - (72.0 + (396.0 - centred.width) / 2.0)).abs() < 1e-9);
+}
+
+/// A contour-wrapped object's wrap polygon, on the page.
+#[test]
+fn an_object_s_wrap_polygon_is_reported_on_the_page() {
+    let polygon = r#"<wp:wrapTight wrapText="largest"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="10800" y="21600"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"#;
+    let logo =
+        floating("wrapTight", "page", 40.0, 300.0, 100.0).replace("<wp:wrapTight/>", polygon);
+    let doc = Doc {
+        body: body(lines(1), sect(&["header:default:h1"], "")),
+        stories: vec![("h1", para(&(run("Header") + &logo)))],
+        even_and_odd: false,
+    };
+    let records = page_records_of(&doc);
+    let [object] = &records[0].objects[..] else {
+        panic!("{:?}", records[0].objects)
+    };
+    assert_eq!(
+        (object.wrap, object.wrap_text),
+        ("contour", Some("largest"))
+    );
+    assert_eq!(
+        object.polygon,
+        [(372.0, 40.0), (472.0, 40.0), (422.0, 112.0), (372.0, 40.0)]
+    );
 }

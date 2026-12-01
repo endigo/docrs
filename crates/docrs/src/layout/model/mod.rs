@@ -493,8 +493,8 @@ pub struct Para {
     pub right: f64,
     /// First-line indent (negative: hanging).
     pub first: f64,
-    /// `w:framePr`'s placement down the page, but for a drop cap.
-    pub frame: Option<VAnchor>,
+    /// `w:framePr`'s placement, but for a drop cap.
+    pub frame: Option<FramePlace>,
     pub keep_next: bool,
     pub keep_lines: bool,
     pub page_break_before: bool,
@@ -581,28 +581,82 @@ pub struct Row {
     pub node: Option<NodeId>,
 }
 
-/// Where a frame (`w:framePr`) or a floating table (`w:tblpPr`) is placed
-/// down the page; docrs lays both out in the text's flow.
+/// Where a frame (`w:framePr`) or a floating table (`w:tblpPr`) is placed,
+/// as written; docrs lays both out in the text's flow.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct VAnchor {
-    /// `text`, `margin` or `page`, as written.
-    pub from: Option<&'static str>,
-    /// Points from it, as written.
+pub struct FramePlace {
+    /// `text`, `margin` or `page`.
+    pub from_y: Option<&'static str>,
+    /// Points.
     pub y: Option<f64>,
+    /// `inline`, `top`, `center`, `bottom`, `inside` or `outside`.
+    pub y_align: Option<&'static str>,
+    pub from_x: Option<&'static str>,
+    pub x: Option<f64>,
+    /// `left`, `center`, `right`, `inside` or `outside`.
+    pub x_align: Option<&'static str>,
+    /// A frame's `w:wrap`: `auto`, `notBeside`, `around`, `tight`,
+    /// `through` or `none`.
+    pub wrap: Option<&'static str>,
 }
 
-impl VAnchor {
-    pub(crate) fn read(tree: &XmlTree, node: NodeId, from: &str, y: &str) -> VAnchor {
-        VAnchor {
-            from: w_attr(tree, node, from).map(|value| match value {
-                "text" => "text",
-                "margin" => "margin",
-                "page" => "page",
-                _ => "other",
-            }),
-            y: props::twips(tree, node, y),
+const ANCHORS: &[&str] = &["text", "margin", "page"];
+const Y_ALIGNS: &[&str] = &["inline", "top", "center", "bottom", "inside", "outside"];
+const X_ALIGNS: &[&str] = &["left", "center", "right", "inside", "outside"];
+const FRAME_WRAPS: &[&str] = &["auto", "notBeside", "around", "tight", "through", "none"];
+
+impl FramePlace {
+    pub(crate) fn frame(tree: &XmlTree, node: NodeId) -> FramePlace {
+        FramePlace {
+            wrap: written(tree, node, "wrap", FRAME_WRAPS),
+            ..FramePlace::read(
+                tree,
+                node,
+                ["vAnchor", "y", "yAlign", "hAnchor", "x", "xAlign"],
+            )
         }
     }
+
+    pub(crate) fn table(tree: &XmlTree, node: NodeId) -> FramePlace {
+        let names = [
+            "vertAnchor",
+            "tblpY",
+            "tblpYSpec",
+            "horzAnchor",
+            "tblpX",
+            "tblpXSpec",
+        ];
+        FramePlace::read(tree, node, names)
+    }
+
+    fn read(tree: &XmlTree, node: NodeId, names: [&str; 6]) -> FramePlace {
+        let [from_y, y, y_align, from_x, x, x_align] = names;
+        FramePlace {
+            from_y: written(tree, node, from_y, ANCHORS),
+            y: props::twips(tree, node, y),
+            y_align: written(tree, node, y_align, Y_ALIGNS),
+            from_x: written(tree, node, from_x, ANCHORS),
+            x: props::twips(tree, node, x),
+            x_align: written(tree, node, x_align, X_ALIGNS),
+            wrap: None,
+        }
+    }
+}
+
+/// `node`'s `name` when one of `known`, `other` when another value.
+fn written(
+    tree: &XmlTree,
+    node: NodeId,
+    name: &str,
+    known: &[&'static str],
+) -> Option<&'static str> {
+    w_attr(tree, node, name).map(|value| {
+        known
+            .iter()
+            .copied()
+            .find(|k| *k == value)
+            .unwrap_or("other")
+    })
 }
 
 /// A table's horizontal alignment (`w:jc` in `w:tblPr`).
@@ -632,7 +686,7 @@ pub struct Table {
     pub auto_width: bool,
     pub edges: Edges,
     /// `w:tblpPr`'s placement down the page.
-    pub floating: Option<VAnchor>,
+    pub floating: Option<FramePlace>,
 }
 
 impl Table {

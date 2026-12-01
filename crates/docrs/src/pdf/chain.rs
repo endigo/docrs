@@ -8,7 +8,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::font::{Shape, win_ansi};
-use super::symbols::meaning;
 use super::{PdfFontUse, PdfWarning};
 use crate::layout::NumberFormat;
 use crate::layout::fonts::{
@@ -19,6 +18,7 @@ use crate::layout::model::{
     Appearance, Block, Model, NoteId, NoteKind, NoteNumbering, Para, Piece, Restart, RunFace,
     read_as,
 };
+use crate::layout::symbols::meaning;
 use crate::layout::variation::Style;
 use crate::{Error, ErrorDetails, MissingFont, Result};
 

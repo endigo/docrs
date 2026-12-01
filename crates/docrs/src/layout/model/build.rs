@@ -1130,6 +1130,8 @@ impl Builder<'_> {
                 behind,
                 order,
                 wrap,
+                wrap_text,
+                polygon,
                 distance,
             }) => para.anchors.push(Anchor {
                 object: index,
@@ -1140,6 +1142,8 @@ impl Builder<'_> {
                 behind,
                 order,
                 wrap,
+                wrap_text,
+                polygon,
                 distance,
             }),
         }

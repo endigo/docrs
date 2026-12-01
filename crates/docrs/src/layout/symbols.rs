@@ -1,11 +1,12 @@
-//! What the characters of symbol fonts stand for, and which of them the
-//! converter writes itself.
+//! What the characters of symbol fonts stand for.
+
+use super::fonts::symbol_font;
 
 /// The character `ch`, set in `family`, stands for: Symbol and Wingdings
 /// codes (U+0020-00FF, or U+F020-F0FF) through their tables, any other
 /// character as itself; `None` for a code of another symbol font, a
 /// private-use code of a text font, or a table without an entry.
-pub(super) fn meaning(family: &str, ch: char) -> Option<char> {
+pub(crate) fn meaning(family: &str, ch: char) -> Option<char> {
     let code = ch as u32;
     let low = match code {
         0x20..=0xFF => code,
@@ -21,6 +22,15 @@ pub(super) fn meaning(family: &str, ch: char) -> Option<char> {
         _ => 0,
     };
     char::from_u32(mapped).filter(|_| mapped != 0)
+}
+
+/// The character a PDF's text carries for `ch` drawn in `family`.
+pub(crate) fn pdf_text(family: &str, ch: char) -> char {
+    if symbol_font(family) {
+        meaning(family, ch).unwrap_or(ch)
+    } else {
+        ch
+    }
 }
 
 /// Symbol's codes U+0020-00FF, from the Adobe Glyph List names of Word's
@@ -99,5 +109,14 @@ mod tests {
         assert_eq!(meaning("Webdings", '\u{F021}'), None);
         assert_eq!(meaning("Courier New", 'o'), Some('o'));
         assert_eq!(meaning("Courier New", '\u{F06F}'), None);
+    }
+
+    #[test]
+    fn a_pdf_s_text_maps_only_symbol_fonts() {
+        assert_eq!(pdf_text("Symbol", '\u{F0B7}'), '\u{2022}');
+        assert_eq!(pdf_text("Wingdings", '\u{F0A7}'), '\u{25AA}');
+        assert_eq!(pdf_text("Webdings", '\u{F021}'), '\u{F021}');
+        assert_eq!(pdf_text("Calibri", '\u{F0B7}'), '\u{F0B7}');
+        assert_eq!(pdf_text("Calibri", 'a'), 'a');
     }
 }

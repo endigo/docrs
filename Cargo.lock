@@ -302,6 +302,7 @@ version = "1.1.0"
 dependencies = [
  "clap",
  "docrs",
+ "flate2",
  "same-file",
  "serde",
  "serde_json",

@@ -48,32 +48,38 @@ docrs roundtrip input.docx --out copy.docx    # byte-identical when unchanged
 
 ## `layout --stories` (experimental)
 
-One JSON object: `schema` (`"docrs_layout_stories"`), `version` (`2`), `compatibility_mode` (the settings' `w:compatSetting compatibilityMode` as a number, or `null`), `line_fingerprints` (whether `--line-fingerprints` was given), `missing_fonts` (families measured with a substitute), `fonts_skipped` (how many `--font-dir` files were skipped) and `pages`. It holds numbers, part and story names, font family names, keyed fingerprints and the values listed here, never document text, object names or descriptions, the salt or file paths. Positions are points from the page's top-left corner, rounded to 0.01 pt.
+One JSON object: `schema` (`"docrs_layout_stories"`), `version` (`2`), `compatibility_mode` (the settings' `w:compatSetting compatibilityMode` as a number, or `null`), `line_fingerprints` (whether `--line-fingerprints` was given), `missing_fonts` (families measured with a substitute), `fonts_skipped` (how many `--font-dir` files were skipped) and `pages`. It holds numbers, part and story names, font family names (`part` and `missing_fonts` as the file writes them), keyed fingerprints and the values listed here, never document text, object names or descriptions, the salt or file paths. Positions are points from the page's top-left corner, rounded to 0.01 pt.
 
 Each page:
 
 - `page` (physical page, from 1), `section` (from 0), `page_width`, `page_height`, `margins` (`top`, `bottom`, `header`, `footer` as `w:pgMar` gives them, and the page's `left` and `right`).
 - `cause`: what ended the page before: `overflow` (the body ran out of room, or kept a paragraph or row with the next), `manual` (a page or column break; docrs lays out one column), `page_break_before`, `keep_lines` or `section`; `null` on the first page.
-- `header`, `footer`: `null` when the page has none, otherwise `story` (`header1`, `footer2`…), `part` (`word/header1.xml`…), `room` (`top`, `bottom`: the height its lines take from the header or footer distance, paragraph spacing included, as it pushes the body) and `extent` (`room` with its banded objects and their distance from text).
+- `header`, `footer`: `null` when the page has none, otherwise `story` (`header1`, `footer2`…), `part` (`word/header1.xml`…), `room` (`top`, `bottom`: the height its lines take from the header or footer distance, paragraph spacing included, as it pushes the body), `extent` (`room` with its banded objects and their distance from text) and `first_item` (its first line or row part on the page, as the body's below).
 - `body_without_objects` (the body area the header's and footer's lines leave), `body` (once their objects' bands are cleared) and `body_used` (the top of the body's first line or row part and the bottom of its last; `null` when the page has none).
-- `first_item`: what holds the body's first line or row part, `null` when the page has none: `kind` (`paragraph`, `frame` for `w:framePr`, `table`, `floating_table` for `w:tblpPr`; docrs lays frames and floating tables out in the flow), `from_y` and `y` (a frame's `w:vAnchor` and `w:y`, a floating table's `w:vertAnchor` and `w:tblpY` in points, as written: `text`, `margin`, `page` or `other`, `null` when not written) and `text_box` (its paragraph anchors a text box). Look at it when `body_used.top` is above `margins.top`.
+- `first_item`: what holds the body's first line or row part, `null` when the page has none: `kind` (`paragraph`, `frame` for `w:framePr`, `table`, `floating_table` for `w:tblpPr`; docrs lays frames and floating tables out in the flow), its placement as written, each `null` when not written or not a frame or floating table:
+  - `from_y` and `from_x` (a frame's `w:vAnchor` and `w:hAnchor`, a floating table's `w:vertAnchor` and `w:horzAnchor`: `text`, `margin`, `page` or `other`);
+  - `y` and `x` in points (`w:y` and `w:x`, or `w:tblpY` and `w:tblpX`);
+  - `y_align` (`w:yAlign` or `w:tblpYSpec`: `inline`, `top`, `center`, `bottom`, `inside`, `outside` or `other`) and `x_align` (`w:xAlign` or `w:tblpXSpec`: `left`, `center`, `right`, `inside`, `outside` or `other`);
+  - `wrap` (a frame's `w:wrap`: `auto`, `notBeside`, `around`, `tight`, `through`, `none` or `other`);
+
+  and `text_box` (its paragraph anchors a text box). Look at it when `body_used.top` is above `margins.top`.
 - `first_paragraph`, `last_paragraph`: the paragraphs of the body's first and last lines on the page: `top`, `bottom` (of that line), `in_table`, `continued` (the first started on an earlier page; the last goes on to the next), `space_before`, `space_after`, `keep_next`, `keep_lines`, `widow_control`, `page_break_before`. Whether the space before was kept at the page top shows as `first_paragraph.top` below `body.top`.
-- `lines`: every story's lines in layout order: `story`, `top`, `height`, `space_after` (its paragraph's, on the paragraph's last line, else `null`), `in_table` (body lines in a table cell); with `--line-fingerprints`, also `letters` and `fingerprint`.
+- `lines`: every story's lines in layout order: `story`, `top`, `height`, `x` (where its label or text starts), `width` (from `x` to the end of its last character that is not a space), `right` (the edge its text may reach: the right indent, or where a wrap stops it), `space_after` (its paragraph's, on the paragraph's last line, else `null`), `in_table` (body lines in a table cell); with `--line-fingerprints`, also `letters` and `fingerprint`.
 - With `--line-fingerprints`: `table_lines` (the body's table lines at each `top`, their texts joined across the row's cells, `letters` and `fingerprint`, as a PDF's text extraction reads a row) and `previous_last_line` (`letters` and `fingerprint` of the last body line before this page, `null` on the first).
-- `objects`: every anchored object the PDF painter draws on the page, in any story, with `story` (`body`, `header1`, `footer1`, `footnotes`, `endnotes`…), `id` (`wp:docPr id`, or `null`), `kind` (`picture`, `text_box`, `rule`, `other`), `x`, `y`, `width`, `height`, `from` (`x` and `y`: the `relativeFrom` value, `page`, `margin`, `column`, `character`, `paragraph`, `line`, `leftMargin`, `rightMargin`, `topMargin`, `bottomMargin`, `insideMargin`, `outsideMargin`), `wrap` (`none`, `top_and_bottom`, `square`, `contour`), `distance` (`top`, `bottom`, `left`, `right`), `behind`, `keeps`, `nested` and `took_room`.
+- `objects`: every anchored object the PDF painter draws on the page, in any story, with `story` (`body`, `header1`, `footer1`, `footnotes`, `endnotes`…), `id` (`wp:docPr id`, or `null`), `kind` (`picture`, `text_box`, `rule`, `other`), `x`, `y`, `width`, `height`, `from` (`x` and `y`: the `relativeFrom` value, `page`, `margin`, `column`, `character`, `paragraph`, `line`, `leftMargin`, `rightMargin`, `topMargin`, `bottomMargin`, `insideMargin`, `outsideMargin`), `wrap` (`none`, `top_and_bottom`, `square`, `contour`), `wrap_text` (`wrapText`: `bothSides`, `left`, `right`, `largest` or `other`; `null` when not written), `polygon` (`wp:wrapPolygon`'s points as `[x, y]` on the page, scaled to the object's frame; empty without one), `distance` (`top`, `bottom`, `left`, `right`), `behind`, `keeps`, `nested` and `took_room`.
   - `keeps`: for a header's or footer's object, `band` (it keeps the body out of its height), `beside` (text would wrap beside it, which is not modelled) or `nothing`; `null` for the body's and notes', which take no room.
   - `nested`: a header's or footer's object anchored in a table cell or a text box, which the layout gives no band (`keeps` is `nothing`).
   - `took_room`: its band moved the body's top or bottom.
 
 ### Line fingerprints
 
-`--line-fingerprints SALT_FILE` keys each line's fingerprint with the file's bytes, less one trailing line end; it needs at least 16 bytes and is refused otherwise (`salt_too_short`). Keep the salt with the report's reader, not with the report: without it a fingerprint cannot be checked against a guess.
+`--line-fingerprints SALT_FILE` keys each line's fingerprint with the file's bytes, less one trailing line end; it needs at least 16 bytes and is refused otherwise (`salt_too_short`). The salt stays with whoever runs the two tools and is never sent with their outputs: with it, anyone holding an output can test guesses at a short line's text.
 
-A line's text is its list label, a space and its text (note reference marks as numbered). It is normalised by:
+A line's text is its list label, a space and its text (note reference marks as numbered), as a PDF's text carries them: a Symbol or Wingdings code is the Unicode character it stands for, as docrs' PDFs map it (Word's bullet U+F0B7 in Symbol is `•` U+2022, U+F0A7 in Wingdings is `▪` U+25AA). It is normalised by:
 
 1. dropping soft hyphens (U+00AD) and U+200B, U+200C, U+200D, U+2060 and U+FEFF;
 2. dropping every white space character (Unicode `White_Space`: spaces, tabs, no-break spaces, line ends);
-3. writing U+2010 and U+2011 as `-` and the ligatures U+FB00 to U+FB06 as their letters;
+3. writing U+2010 and U+2011 as `-`, the ligatures U+FB00 to U+FB06 as their letters, and `§` as `▪` (Word for Mac's PDFs carry Wingdings' bullet U+F0A7 as `§`, its low byte);
 4. dropping runs of three or more of the same `.`, `·`, `-` or `_` (tab leaders and ellipses).
 
 A hyphen at a line end is kept. `letters` counts the Unicode scalar values left; `fingerprint` is the first 16 hex digits of HMAC-SHA-256 of their UTF-8 with the salt as key, `null` when no letter is left.
@@ -85,7 +91,11 @@ docrs layout --stories --line-fingerprints salt.txt --font-dir fonts input.docx 
 swift tools/layout/pdf-line-fingerprints.swift word.pdf salt.txt > word.jsonl
 ```
 
-It reads each page's lines with PDFKit (`PDFSelection.selectionsByLine`), which joins a table row's cells into one line (compare with `table_lines`) and gives each line's glyph box, a little below the line top docrs reports.
+It reads each page's text in pieces with the system PDF renderer, which gives each piece's glyph box, a little below the line top docrs reports. A piece is not always a whole line: a list label before a tab can come apart from its text, and a table row comes back joined or cell by cell, depending on the gap between the cells. The tool therefore joins the pieces on one baseline into one line in x order, with `top`, `height`, `x` and `width` around them all, and, when it joined several, lists each one under `pieces` (`x`, `width`, `letters`, `fingerprint`). To compare:
+
+- a line outside a table with the `lines` that are not `in_table`;
+- a table row with `table_lines`, which joins the body's table lines at each `top` the same way;
+- the `pieces` of a row whose cells start at different heights (their first lines' tops differ) with the `in_table` lines one by one.
 
 ## License
 

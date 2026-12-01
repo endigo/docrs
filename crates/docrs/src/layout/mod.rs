@@ -26,6 +26,7 @@ pub(crate) mod model;
 #[cfg(test)]
 mod note_tests;
 pub(crate) mod strokes;
+pub(crate) mod symbols;
 pub(crate) mod variation;
 
 use std::collections::{HashMap, HashSet};
@@ -52,7 +53,8 @@ pub use fonts::{
 };
 #[doc(hidden)]
 pub use model::{
-    Appearance, Border, BorderStyle, Caps, Colour, Link, Rgb, Strike, Underline, UnderlineStyle,
+    Appearance, Border, BorderStyle, Caps, Colour, FramePlace, Link, Rgb, Strike, Underline,
+    UnderlineStyle,
 };
 
 use fonts::{FontError, Parsed};

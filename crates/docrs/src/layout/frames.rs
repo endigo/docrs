@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use super::flow::{self, EPSILON, Line, PageCause, Point, RowSlice, Sink};
 use super::fonts::{FontSet, LayoutTarget};
 use super::furniture::{Extent, Floating, Frame};
-use super::model::{Anchor, Model, NoteId, ObjectKind, Para, StoryId, Table};
+use super::model::{Anchor, FramePlace, Model, NoteId, ObjectKind, Para, StoryId, Table};
+use super::symbols::pdf_text;
 use super::{by_look, settle, story_name};
 use crate::Result;
 use crate::txn::Txn;
@@ -49,7 +50,7 @@ pub struct PageRecord {
     pub lines: Vec<StoryLine>,
 }
 
-/// What holds the body's first line or row part on a page. Experimental.
+/// What holds a story's first line or row part on a page. Experimental.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
@@ -57,10 +58,8 @@ pub struct ItemRecord {
     /// `paragraph`, `frame` (`w:framePr`), `table` or `floating_table`
     /// (`w:tblpPr`); docrs lays frames and floating tables out in the flow.
     pub kind: &'static str,
-    /// A frame's or floating table's `w:vAnchor` or `w:vertAnchor` and
-    /// `w:y` or `w:tblpY` in points, as written.
-    pub from_y: Option<&'static str>,
-    pub y: Option<f64>,
+    /// A frame's or floating table's placement.
+    pub place: Option<FramePlace>,
     /// Its paragraph anchors a text box.
     pub text_box: bool,
 }
@@ -92,6 +91,11 @@ pub struct StoryLine {
     pub story: String,
     pub top: f64,
     pub height: f64,
+    /// Its label's or text's left, the width to the end of its text, and
+    /// the right edge its text may reach.
+    pub x: f64,
+    pub width: f64,
+    pub right: f64,
     /// Its paragraph's space after, on its last line.
     pub space_after: Option<f64>,
     /// In a table cell (only told apart in the body).
@@ -128,6 +132,8 @@ pub struct StoryRecord {
     pub room: (f64, f64),
     /// `room` and its anchored objects with their distance from text.
     pub extent: (f64, f64),
+    /// Its first line or row part on the page.
+    pub first_item: Option<ItemRecord>,
 }
 
 /// An anchored object on a page, where the PDF painter draws it.
@@ -150,6 +156,10 @@ pub struct ObjectRecord {
     pub from: (&'static str, &'static str),
     /// `none`, `top_and_bottom`, `square` or `contour`.
     pub wrap: &'static str,
+    /// `wrapText`: `bothSides`, `left`, `right` or `largest`.
+    pub wrap_text: Option<&'static str>,
+    /// `wp:wrapPolygon`'s points on the page.
+    pub polygon: Vec<(f64, f64)>,
     /// `distT`, `distB`, `distL` and `distR` in points.
     pub distance: [f64; 4],
     pub behind: bool,
@@ -194,6 +204,7 @@ pub fn page_records(
         furniture: Vec::new(),
         placer: Placer::default(),
         lines: Vec::new(),
+        furniture_items: Vec::new(),
         row_bottom: f64::NEG_INFINITY,
         texts: texts.then(HashMap::new),
         each,
@@ -215,6 +226,8 @@ struct FrameDump<'m, F> {
     placer: Placer,
     /// The page's header and footer lines, before its frame.
     lines: Vec<StoryLine>,
+    /// Their first items.
+    furniture_items: Vec<(StoryId, ItemRecord)>,
     /// The bottom of the page's lowest body row part.
     row_bottom: f64,
     /// Each note's mark, when lines' texts are asked for.
@@ -249,6 +262,11 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
             part,
             room: (extent.top, extent.bottom),
             extent: (top, bottom),
+            first_item: self
+                .furniture_items
+                .iter()
+                .find(|(story, _)| *story == extent.story)
+                .map(|(_, item)| *item),
         }
     }
 
@@ -269,6 +287,12 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
             height: rect.height,
             from: (anchor.x.from.name(), anchor.y.from.name()),
             wrap: anchor.wrap.name(),
+            wrap_text: anchor.wrap_text,
+            polygon: anchor
+                .polygon
+                .iter()
+                .map(|(x, y)| (rect.x + x * rect.width, rect.y + y * rect.height))
+                .collect(),
             distance: anchor.distance,
             behind: anchor.behind,
             keeps: None,
@@ -277,9 +301,15 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
         }
     }
 
-    /// The body's line or row part from `top` to `bottom`, `item` when it
-    /// is the page's first.
+    /// A line or row part from `top` to `bottom` of `story`, `item` when
+    /// it is the story's first on the page.
     fn used(&mut self, story: StoryId, top: f64, bottom: f64, item: ItemRecord) {
+        if matches!(story, StoryId::Header(_) | StoryId::Footer(_)) {
+            if !self.furniture_items.iter().any(|(s, _)| *s == story) {
+                self.furniture_items.push((story, item));
+            }
+            return;
+        }
         let Some(record) = self.open.as_mut().filter(|_| story == StoryId::Body) else {
             return;
         };
@@ -295,7 +325,7 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
     fn line_record(&self, at: Point, para: &Para, line: &Line, origins: &[f64]) -> StoryLine {
         let text = self.texts.as_ref().map(|marks| {
             let text = |runs: Vec<super::RunRecord>| -> String {
-                runs.into_iter().map(|run| run.text).collect()
+                runs.iter().map(|run| self.pdf_text(run)).collect()
             };
             let (_, label_origins) = line.origins(para);
             let label = para
@@ -306,10 +336,15 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
             let body = text(by_look(&line.drawn(para), origins, 0.0, marks));
             label.map_or(body.clone(), |label| format!("{label} {body}"))
         });
+        let start = at.x + line.start;
+        let x = line.label.map_or(start, |label| start.min(at.x + label));
         StoryLine {
             story: story_name(para.story),
             top: at.y,
             height: line.height,
+            x,
+            width: start + line.width - x,
+            right: at.x + line.right,
             space_after: ends_para(para, line).then(|| para.after_spacing()),
             in_table: para.story == StoryId::Body && at.y < self.row_bottom - EPSILON,
             text,
@@ -337,6 +372,15 @@ fn para_record(para: &Para, line: &StoryLine, continued: bool) -> ParaRecord {
 }
 
 impl<F> FrameDump<'_, F> {
+    /// `run`'s characters as a PDF's text carries them.
+    fn pdf_text(&self, run: &super::RunRecord) -> String {
+        let look = &self.model.looks[run.look as usize];
+        run.text
+            .chars()
+            .map(|ch| pdf_text(&self.model.faces[look.face(ch) as usize].family, ch))
+            .collect()
+    }
+
     fn holds_text_box(&self, para: &Para) -> bool {
         para.anchors.iter().any(|anchor| {
             matches!(
@@ -354,6 +398,7 @@ impl<F: FnMut(PageRecord) -> Result<()>> Sink for FrameDump<'_, F> {
         self.placer.new_page();
         self.furniture.clear();
         self.lines.clear();
+        self.furniture_items.clear();
         self.row_bottom = f64::NEG_INFINITY;
         Ok(())
     }
@@ -431,8 +476,7 @@ impl<F: FnMut(PageRecord) -> Result<()>> Sink for FrameDump<'_, F> {
             } else {
                 "paragraph"
             },
-            from_y: para.frame.and_then(|frame| frame.from),
-            y: para.frame.and_then(|frame| frame.y),
+            place: para.frame,
             text_box: self.holds_text_box(para),
         };
         self.used(para.story, at.y, at.y + line.height, item);
@@ -483,8 +527,7 @@ impl<F: FnMut(PageRecord) -> Result<()>> Sink for FrameDump<'_, F> {
             } else {
                 "table"
             },
-            from_y: table.floating.and_then(|floating| floating.from),
-            y: table.floating.and_then(|floating| floating.y),
+            place: table.floating,
             text_box: false,
         };
         self.used(table.story, origin.y, bottom, item);

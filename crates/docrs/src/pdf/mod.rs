@@ -22,7 +22,6 @@ mod paint;
 mod picture;
 mod places;
 mod preflight;
-mod symbols;
 mod table;
 mod writer;
 

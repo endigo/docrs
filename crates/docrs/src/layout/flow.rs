@@ -106,6 +106,8 @@ pub(crate) struct Line {
     /// The width left over before alignment: the width available less
     /// the content's extent.
     pub slack: f64,
+    /// The right edge the text may reach.
+    pub right: f64,
     /// Spaces between words after the last tab: the spaces a justified
     /// line may shrink.
     pub gaps: u32,
@@ -700,6 +702,7 @@ impl Breaker<'_> {
             start: open.start + offset,
             width: end.content - open.start,
             slack,
+            right: self.right_limit,
             gaps: end.gaps,
             tabs,
             rules,

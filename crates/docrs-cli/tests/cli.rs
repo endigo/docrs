@@ -749,18 +749,7 @@ fn layout_lines_prints_one_json_object_a_line() {
 /// Every string in a `layout --stories` report is a part or story name, a
 /// missing font family or a fixed value: never document text.
 fn stories_strings_are_allowed(value: &serde_json::Value, key: &str) {
-    const ENUMS: [&str; 26] = [
-        "picture",
-        "text_box",
-        "rule",
-        "other",
-        "none",
-        "top_and_bottom",
-        "square",
-        "contour",
-        "band",
-        "beside",
-        "nothing",
+    const RELATIVE: [&str; 13] = [
         "page",
         "margin",
         "column",
@@ -773,10 +762,9 @@ fn stories_strings_are_allowed(value: &serde_json::Value, key: &str) {
         "bottomMargin",
         "insideMargin",
         "outsideMargin",
-        "docrs_layout_stories",
-        "body",
-        "footnotes",
+        "other",
     ];
+    let one_of = |text: &str, known: &[&str]| known.contains(&text);
     match value {
         serde_json::Value::String(text) => {
             let numbered = |prefix: &str| {
@@ -797,11 +785,35 @@ fn stories_strings_are_allowed(value: &serde_json::Value, key: &str) {
                         || numbered("footer")
                 }
                 "missing_fonts" => true,
-                "kind" | "wrap" | "keeps" | "x" | "y" => ENUMS.contains(&text.as_str()),
-                "item_kind" => {
-                    ["paragraph", "frame", "table", "floating_table"].contains(&text.as_str())
-                }
-                "from_y" => ["text", "margin", "page", "other"].contains(&text.as_str()),
+                "kind" => one_of(text, &["picture", "text_box", "rule", "other"]),
+                "wrap" => one_of(text, &["none", "top_and_bottom", "square", "contour"]),
+                "wrap_text" => one_of(text, &["bothSides", "left", "right", "largest", "other"]),
+                "keeps" => one_of(text, &["band", "beside", "nothing"]),
+                "relative" => one_of(text, &RELATIVE),
+                "item_kind" => one_of(text, &["paragraph", "frame", "table", "floating_table"]),
+                "from_x" | "from_y" => one_of(text, &["text", "margin", "page", "other"]),
+                "y_align" => one_of(
+                    text,
+                    &[
+                        "inline", "top", "center", "bottom", "inside", "outside", "other",
+                    ],
+                ),
+                "x_align" => one_of(
+                    text,
+                    &["left", "center", "right", "inside", "outside", "other"],
+                ),
+                "frame_wrap" => one_of(
+                    text,
+                    &[
+                        "auto",
+                        "notBeside",
+                        "around",
+                        "tight",
+                        "through",
+                        "none",
+                        "other",
+                    ],
+                ),
                 "cause" => [
                     "overflow",
                     "manual",
@@ -824,6 +836,8 @@ fn stories_strings_are_allowed(value: &serde_json::Value, key: &str) {
             for (field, item) in fields {
                 let field = match (key, field.as_str()) {
                     ("first_item", "kind") => "item_kind",
+                    ("first_item", "wrap") => "frame_wrap",
+                    ("from", _) => "relative",
                     _ => field,
                 };
                 stories_strings_are_allowed(item, field);
@@ -857,6 +871,12 @@ fn layout_stories_reports_each_page_s_header_footer_and_objects_without_text() {
         ["header2", "picture", "none", "nothing"]
     );
     assert_eq!(object["from"]["y"], "page");
+    assert_eq!(object["polygon"], serde_json::json!([]));
+    assert_eq!(page["header"]["first_item"]["kind"], "paragraph");
+    let line = &page["lines"][0];
+    let number = |key: &str| line[key].as_f64().unwrap();
+    assert!(number("x") >= page["margins"]["left"].as_f64().unwrap());
+    assert!(number("x") + number("width") <= number("right"));
     assert_eq!(
         (&object["nested"], &object["took_room"]),
         (&serde_json::json!(false), &serde_json::json!(false))

@@ -53,8 +53,8 @@ impl Salt {
 }
 
 /// Drops invisible characters and white space, spells out ligatures, makes
-/// Unicode hyphens ASCII and drops leader runs of three or more `.`, `·`,
-/// `-` or `_`.
+/// Unicode hyphens ASCII, reads `§` as `▪` and drops leader runs of three
+/// or more `.`, `·`, `-` or `_`.
 pub fn normalise(text: &str) -> String {
     let mut spelled = String::with_capacity(text.len());
     for c in text.chars() {
@@ -62,6 +62,9 @@ pub fn normalise(text: &str) -> String {
             '\u{AD}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}' => {}
             c if c.is_whitespace() => {}
             '\u{2010}' | '\u{2011}' => spelled.push('-'),
+            // Word for Mac's PDFs carry Wingdings' bullet U+F0A7 as its low
+            // byte; docrs' carry the ▪ it draws.
+            '\u{A7}' => spelled.push('\u{25AA}'),
             '\u{FB00}' => spelled.push_str("ff"),
             '\u{FB01}' => spelled.push_str("fi"),
             '\u{FB02}' => spelled.push_str("fl"),
@@ -136,6 +139,7 @@ mod tests {
         );
         assert_eq!(normalise("Wait... no—ok"), "Waitno—ok");
         assert_eq!(normalise("a..b"), "a..b");
+        assert_eq!(normalise("\u{A7} item"), normalise("\u{25AA} item"));
     }
 
     #[test]
