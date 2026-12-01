@@ -494,20 +494,19 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                     .as_deref()
                     .map(crate::fingerprint::Salt::read)
                     .transpose()?;
+                let report = stories_report(&txn, &main, &fonts, salt.as_ref(), MAX_STORIES_BYTES)?;
                 let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-                write_stories(
-                    &mut out,
-                    &txn,
-                    &main,
-                    &fonts,
-                    salt.as_ref(),
-                    json_mode,
-                    MAX_STORIES_ITEMS,
-                )?;
-                out.flush().map_err(|err| {
-                    Error::io("write_failed", format!("writing the report: {err}"), err)
-                })?;
-                return Ok(0);
+                let written =
+                    write_stories(&mut out, &report, json_mode).and_then(|()| out.flush());
+                return match written {
+                    Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(0),
+                    Err(err) => Err(Error::io(
+                        "write_failed",
+                        format!("writing the report: {err}"),
+                        err,
+                    )),
+                    Ok(()) => Ok(0),
+                };
             }
             if *lines {
                 let round = |v: f64| (v * 100.0).round() / 100.0;
@@ -1209,27 +1208,43 @@ fn record_json(record: &docrs::layout::Record, round: impl Fn(f64) -> f64) -> se
     }
 }
 
-/// Lines, objects and wrap polygon points `layout --stories` lists in all
-/// before it refuses: each page repeats its header's and footer's objects,
-/// so a long polygon in a header grows the report with every page.
-const MAX_STORIES_ITEMS: u64 = 2_000_000;
+/// Bytes of compact page text `layout --stories` keeps before it refuses,
+/// under every limits profile: each page repeats its header's and
+/// footer's part names and objects, so a page count alone bounds nothing.
+const MAX_STORIES_BYTES: u64 = 256 << 20;
 
-/// Writes the `layout --stories` report of `main` to `out`, compact with
-/// `schema_version` under `json_mode`, pretty otherwise. Pages are kept as
-/// compact text until the end, and the report is refused once it would
-/// list more than `budget` lines, objects and polygon points.
-pub(crate) fn write_stories(
-    out: &mut impl Write,
+/// The fewest compact bytes a line, an object and a polygon point print
+/// as, to refuse a page before it is built.
+const LINE_BYTES: u64 = 100;
+const OBJECT_BYTES: u64 = 200;
+const POINT_BYTES: u64 = 6;
+
+/// A `layout --stories` report: its fields before and after `pages`, and
+/// each page as compact text.
+pub(crate) struct Stories {
+    before: Value,
+    after: Value,
+    pages: Vec<Box<str>>,
+}
+
+/// The `layout --stories` report of `main`, refused once its pages' compact
+/// text would pass `budget` bytes.
+pub(crate) fn stories_report(
     txn: &docrs::txn::Txn<'_>,
     main: &str,
     fonts: &fonts::Loaded,
     salt: Option<&crate::fingerprint::Salt>,
-    json_mode: bool,
     budget: u64,
-) -> Result<()> {
+) -> Result<Stories> {
     let mut pages = Vec::new();
     let mut previous = None;
-    let mut items = 0u64;
+    let mut kept = 0u64;
+    let refuse = |observed: u64, page: u32| {
+        Error::limit("max_stories_bytes", budget, observed).context(format!(
+            "layout --stories keeps at most {budget} bytes of pages under every limits \
+             profile, --trusted included; page {page} passes it"
+        ))
+    };
     let document = docrs::layout::page_records(
         txn,
         main,
@@ -1238,63 +1253,129 @@ pub(crate) fn write_stories(
         salt.is_some(),
         |record| {
             let points: usize = record.objects.iter().map(|o| o.polygon.len()).sum();
-            items += (record.lines.len() + record.objects.len() + points) as u64;
-            if items > budget {
-                return Err(Error::limit("max_stories_items", budget, items).context(format!(
-                    "layout --stories lists at most {budget} lines, objects and wrap polygon points; \
-                     page {} passes it",
-                    record.page
-                )));
+            let least = record.lines.len() as u64 * LINE_BYTES
+                + record.objects.len() as u64 * OBJECT_BYTES
+                + points as u64 * POINT_BYTES;
+            if kept + least > budget {
+                return Err(refuse(kept + least, record.page));
             }
-            pages.push(page_json(&record, salt, &mut previous).to_string());
+            let page = page_json(&record, salt, &mut previous).to_string();
+            kept += page.len() as u64;
+            if kept > budget {
+                return Err(refuse(kept, record.page));
+            }
+            pages.push(page.into_boxed_str());
             Ok(())
         },
     )?;
-    let mut value = json!({
-        "schema": "docrs_layout_stories",
-        "version": 2,
-        "line_fingerprints": salt.is_some(),
-        "compatibility_mode": document.compatibility_mode,
-        "missing_fonts": document.missing_fonts,
-        "fonts_skipped": fonts.skipped.len(),
-        "pages": null,
-    });
+    Ok(Stories {
+        before: json!({
+            "compatibility_mode": document.compatibility_mode,
+            "fonts_skipped": fonts.skipped.len(),
+            "line_fingerprints": salt.is_some(),
+            "missing_fonts": document.missing_fonts,
+        }),
+        after: json!({"schema": "docrs_layout_stories", "version": 2}),
+        pages,
+    })
+}
+
+/// Writes `stories` as one JSON object with its keys in order, compact
+/// with `schema_version` under `json_mode`, pretty otherwise.
+pub(crate) fn write_stories(
+    out: &mut impl Write,
+    stories: &Stories,
+    json_mode: bool,
+) -> std::io::Result<()> {
+    let mut after = stories.after.clone();
     if json_mode {
-        value["schema_version"] = json!(1);
+        after["schema_version"] = json!(1);
     }
-    let head = if json_mode {
-        value.to_string()
-    } else {
-        serde_json::to_string_pretty(&value).unwrap_or_default()
+    let fields = |value: &Value| {
+        let text = if json_mode {
+            value.to_string()
+        } else {
+            serde_json::to_string_pretty(value).unwrap_or_default()
+        };
+        let inner = text.strip_prefix('{').and_then(|t| t.strip_suffix('}'));
+        inner.unwrap_or_default().trim_matches('\n').to_string()
     };
-    let slot = if json_mode {
-        "\"pages\":null"
-    } else {
-        "\"pages\": null"
-    };
-    let (before, after) = head.split_once(slot).unwrap_or((&head, ""));
-    let failed = |err| Error::io("write_failed", format!("writing the report: {err}"), err);
-    write!(out, "{before}{}[", &slot[..slot.len() - 4]).map_err(failed)?;
-    for (index, page) in pages.iter().enumerate() {
+    let (before, after) = (fields(&stories.before), fields(&after));
+    if json_mode {
+        write!(out, "{{{before},\"pages\":[")?;
+        for (index, page) in stories.pages.iter().enumerate() {
+            let comma = if index == 0 { "" } else { "," };
+            write!(out, "{comma}{page}")?;
+        }
+        return writeln!(out, "],{after}}}");
+    }
+    write!(out, "{{\n{before},\n  \"pages\": [")?;
+    for (index, page) in stories.pages.iter().enumerate() {
         let comma = if index == 0 { "" } else { "," };
-        if json_mode {
-            write!(out, "{comma}{page}").map_err(failed)?;
-            continue;
-        }
-        let page: Value = serde_json::from_str(page).unwrap_or_default();
-        writeln!(out, "{comma}").map_err(failed)?;
-        let pretty = serde_json::to_string_pretty(&page).unwrap_or_default();
-        for (line_index, line) in pretty.lines().enumerate() {
-            let end = if line_index == 0 { "" } else { "\n" };
-            write!(out, "{end}    {line}").map_err(failed)?;
-        }
+        writeln!(out, "{comma}")?;
+        write_pretty(out, page)?;
     }
-    let close = if json_mode || pages.is_empty() {
+    let close = if stories.pages.is_empty() {
         "]"
     } else {
         "\n  ]"
     };
-    writeln!(out, "{close}{after}").map_err(failed)
+    writeln!(out, "{close},\n{after}\n}}")
+}
+
+/// Writes `compact`, JSON as `serde_json` prints it compact, as its pretty
+/// printer would at the depth of a page in `pages`, without building it.
+pub(crate) fn write_pretty(out: &mut impl Write, compact: &str) -> std::io::Result<()> {
+    let indent = |depth: usize| "  ".repeat(depth);
+    let mut depth = 2;
+    let mut text = String::with_capacity(compact.len() * 2);
+    text.push_str(&indent(depth));
+    let mut chars = compact.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            text.push(c);
+            match c {
+                '\\' => text.extend(chars.next()),
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                text.push(c);
+            }
+            '{' | '[' if matches!(chars.peek(), Some('}' | ']')) => {
+                text.push(c);
+                text.extend(chars.next());
+            }
+            '{' | '[' => {
+                depth += 1;
+                text.push(c);
+                text.push('\n');
+                text.push_str(&indent(depth));
+            }
+            '}' | ']' => {
+                depth -= 1;
+                text.push('\n');
+                text.push_str(&indent(depth));
+                text.push(c);
+            }
+            ',' => {
+                text.push_str(",\n");
+                text.push_str(&indent(depth));
+            }
+            ':' => text.push_str(": "),
+            _ => text.push(c),
+        }
+        if text.len() > 1 << 16 {
+            out.write_all(text.as_bytes())?;
+            text.clear();
+        }
+    }
+    out.write_all(text.as_bytes())
 }
 
 /// A `layout --stories` page; with `salt`, its lines' letters and
