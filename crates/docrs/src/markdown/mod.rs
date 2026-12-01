@@ -261,6 +261,9 @@ pub struct TocReport {
     /// Fonts with no metrics, laid out with a substitute (each also a
     /// `font_metrics_missing` warning).
     pub missing_fonts: Vec<String>,
+    /// For each of `missing_fonts`, in its order, the families that would
+    /// measure it ([`crate::layout::FontCandidates`]).
+    pub missing_font_candidates: Vec<crate::layout::FontCandidates>,
     /// Fonts measured from the template's embedded copies.
     pub embedded_fonts: Vec<String>,
 }

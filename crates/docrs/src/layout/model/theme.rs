@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::colour::{Palette, Rgb, SCHEME_SLOTS};
-use crate::layout::fonts::FontKind;
+use crate::layout::fonts::{FontKind, candidates};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
@@ -60,14 +60,25 @@ fn read_scheme(tree: &XmlTree, scheme: NodeId, palette: &mut Palette) {
     }
 }
 
-/// Font kinds named by the font table (`w:family`).
-pub(super) fn read_font_kinds(tree: Option<&XmlTree>) -> HashMap<String, FontKind> {
-    let mut out = HashMap::new();
-    if let Some(tree) = tree {
+/// What the font table says of each font, by lower-cased name.
+#[derive(Debug, Clone, Default)]
+pub struct FontTable {
+    kinds: HashMap<String, FontKind>,
+    alt_names: HashMap<String, String>,
+}
+
+impl FontTable {
+    /// Each font's kind (`w:family`, `w:pitch`) and `w:altName`.
+    pub(super) fn read(tree: Option<&XmlTree>) -> FontTable {
+        let mut out = FontTable::default();
+        let Some(tree) = tree else {
+            return out;
+        };
         for font in w_children(tree, tree.root(), "font") {
             let Some(name) = w_attr(tree, font, "name") else {
                 continue;
             };
+            let key = name.to_lowercase();
             let fixed =
                 w_child(tree, font, "pitch").and_then(|p| w_attr(tree, p, "val")) == Some("fixed");
             let kind = match w_child(tree, font, "family").and_then(|f| w_attr(tree, f, "val")) {
@@ -76,8 +87,40 @@ pub(super) fn read_font_kinds(tree: Option<&XmlTree>) -> HashMap<String, FontKin
                 Some("roman") => FontKind::Serif,
                 _ => FontKind::Sans,
             };
-            out.insert(name.to_lowercase(), kind);
+            let alt = w_child(tree, font, "altName")
+                .and_then(|a| w_attr(tree, a, "val"))
+                .map(str::trim)
+                .filter(|alt| !alt.is_empty());
+            if let Some(alt) = alt {
+                out.alt_names.insert(key.clone(), alt.to_string());
+            }
+            out.kinds.insert(key, kind);
         }
+        out
     }
-    out
+
+    pub(super) fn kind_unless_listed(&mut self, name: &str, kind: FontKind) {
+        self.kinds.entry(name.to_lowercase()).or_insert(kind);
+    }
+
+    /// Not in the font table: Word substitutes as for a roman font.
+    pub(crate) fn kind(&self, name: &str) -> FontKind {
+        self.kinds
+            .get(&name.to_lowercase())
+            .copied()
+            .unwrap_or(FontKind::Serif)
+    }
+
+    pub(crate) fn alt_name(&self, name: &str) -> Option<&str> {
+        self.alt_names.get(&name.to_lowercase()).map(String::as_str)
+    }
+
+    /// The families that draw text set in `name`, in the order Word tries
+    /// them ([`candidates`]); a theme font's only one is its name.
+    pub(crate) fn candidates(&self, name: &str, theme: bool) -> Vec<String> {
+        if theme {
+            return vec![name.to_string()];
+        }
+        candidates(name, self.alt_name(name), self.kind(name))
+    }
 }

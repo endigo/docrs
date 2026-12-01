@@ -4,7 +4,7 @@
 //! chain, the built-in symbol font, a font referenced by name
 //! (`allow_unembedded`), or not at all (a refusal naming what is missing).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::font::{Shape, win_ansi};
@@ -71,7 +71,9 @@ pub(super) struct Chain<'b> {
     stand_in: bool,
     /// By face index, character, the character drawn, and label.
     decided: HashMap<(u32, char, char, bool), Option<Drawn>>,
-    missing: BTreeSet<(String, bool, bool)>,
+    /// By name and style, the family it is drawn under and whether a theme
+    /// font names it, which then holds for every run of that name.
+    missing: BTreeMap<(String, bool, bool), (String, bool)>,
     restricted: BTreeSet<String>,
     no_glyph: BTreeSet<String>,
     warnings: Vec<Warning>,
@@ -87,7 +89,7 @@ impl<'b> Chain<'b> {
             allow_unembedded,
             stand_in,
             decided: HashMap::new(),
-            missing: BTreeSet::new(),
+            missing: BTreeMap::new(),
             restricted: BTreeSet::new(),
             no_glyph: BTreeSet::new(),
             warnings: Vec::new(),
@@ -109,7 +111,7 @@ impl<'b> Chain<'b> {
         });
         self.count_line_boxes(model);
         each_drawn_para(model, &mut |para| self.count_empty_line(model, para));
-        self.refusal().map_or(Ok(()), Err)
+        self.refusal(model).map_or(Ok(()), Err)
     }
 
     /// Every face layout measured, as an empty line takes its height too.
@@ -200,28 +202,34 @@ impl<'b> Chain<'b> {
         drawn
     }
 
-    fn refusal(&self) -> Option<Error> {
+    fn refusal(&self, model: &Model) -> Option<Error> {
         if !self.missing.is_empty() {
-            let names: Vec<String> = self
+            let faces: BTreeSet<(&String, bool, bool)> = self
                 .missing
                 .iter()
+                .map(|((_, bold, italic), (family, _))| (family, *bold, *italic))
+                .collect();
+            let names: Vec<String> = faces
+                .into_iter()
                 .map(|(family, bold, italic)| {
                     let restricted = if self.restricted.contains(family) {
                         " (its licence does not allow embedding)"
                     } else {
                         ""
                     };
-                    format!("{family} {}{restricted}", style_name(*bold, *italic))
+                    format!("{family} {}{restricted}", style_name(bold, italic))
                 })
                 .collect();
             let details = ErrorDetails {
                 missing_fonts: self
                     .missing
                     .iter()
-                    .map(|(family, bold, italic)| MissingFont {
-                        family: family.clone(),
+                    .map(|((name, bold, italic), (family, theme))| MissingFont {
+                        family: name.clone(),
                         bold: *bold,
                         italic: *italic,
+                        resolved: family.clone(),
+                        candidates: model.font_table.candidates(name, *theme),
                     })
                     .collect(),
                 ..ErrorDetails::default()
@@ -316,8 +324,13 @@ impl<'b> Chain<'b> {
         if run.restricted {
             self.restricted.insert(run.family.clone());
         }
-        self.missing
-            .insert((run.family.clone(), run.bold, run.italic));
+        let missing = self
+            .missing
+            .entry((run.name.clone(), run.bold, run.italic))
+            .or_insert_with(|| (run.family.clone(), run.theme));
+        if run.theme {
+            *missing = (run.family.clone(), true);
+        }
         None
     }
 

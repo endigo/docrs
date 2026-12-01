@@ -569,6 +569,7 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 "version": 1,
                 "pages": layout.pages,
                 "missing_fonts": layout.missing_fonts,
+                "missing_font_candidates": layout.missing_font_candidates,
                 "embedded_fonts": layout.embedded_fonts,
                 "paragraphs": layout.placed.iter().map(|p| json!({
                     "page": p.page,

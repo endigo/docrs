@@ -20,6 +20,13 @@ const { docx, report } = fromMarkdown(markdown, {
 // docx: Uint8Array of the .docx; report: counts, styles used, warnings
 ```
 
+With `toc`, `report.toc.missing_fonts` lists the fonts its page numbers
+were measured with a substitute for, and `report.toc.missing_font_candidates`
+gives each `{ name, candidates }`: the families any of which, supplied,
+measures it, in the order Word for Mac tries them. `pdfrs-wasm`'s
+`usedFonts` gives a PDF's faces the same way, with `family` the name the
+document gives (as in 1.1) and `resolved` the family it is drawn under.
+
 Editor HTML (TipTap's `getHTML()` and similar) takes the same options:
 
 ```js

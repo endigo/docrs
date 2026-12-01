@@ -2982,6 +2982,7 @@ mod tests {
             page_break_keeps_space: true,
             compatibility_mode: None,
             notes: Notes::default(),
+            font_table: Default::default(),
         }
     }
 

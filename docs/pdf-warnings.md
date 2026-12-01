@@ -91,7 +91,7 @@ argument 2.
 | Reason | Kind | When |
 | -- | -- | -- |
 | `pdf_not_faithful` | refusal | `strict` is set and the report has a warning |
-| `pdf_font_program_missing` | refusal | no font program that may be embedded for a family and style, a font whose licence (`fsType`) forbids embedding counting as missing; `details.missing_fonts` lists every one |
+| `pdf_font_program_missing` | refusal | no font program that may be embedded for a family and style, a font whose licence (`fsType`) forbids embedding counting as missing; `details.missing_fonts` lists every one, with the name the document gives it (`family`), the family it resolves to (`resolved`) and the families that would draw it (`candidates`) |
 | `pdf_glyph_missing` | refusal | no font in the chain has a character (when a fallback has it, a warning instead; a check mark, cross, arrow, geometric shape or ballot box is measured in Word's face for it and drawn, with no warning) |
 | `pdf_page_size` | refusal | a page side outside 3 to 14,400 pt |
 | `pdf_layout_not_converged` | refusal | page numbers and page breaks do not settle |

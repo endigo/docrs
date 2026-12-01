@@ -3229,6 +3229,7 @@ impl<'p> Renderer<'_, '_, 'p> {
             entries: self.toc.numbers.len(),
             pages: layout.pages,
             missing_fonts: layout.missing_fonts.clone(),
+            missing_font_candidates: layout.missing_font_candidates.clone(),
             embedded_fonts: layout.embedded_fonts.clone(),
         });
         Ok(())

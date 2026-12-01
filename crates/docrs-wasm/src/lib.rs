@@ -362,6 +362,7 @@ pub fn build(
             Some(refresh) => {
                 toc.pages = refresh.layout.pages;
                 toc.missing_fonts = refresh.layout.missing_fonts;
+                toc.missing_font_candidates = refresh.layout.missing_font_candidates;
                 toc.embedded_fonts = refresh.layout.embedded_fonts;
             }
             None if options.strict => {
@@ -745,6 +746,8 @@ export interface MarkdownReport {
     pages: number;
     /** Fonts with no metrics, laid out with a substitute (also `font_metrics_missing` warnings). */
     missing_fonts: string[];
+    /** For each of `missing_fonts`, in its order: the name and the families any of which, supplied, measures it, in the order Word for Mac tries them (the name itself, its font table `w:altName`, then the family Word reads the name as or Word's substitute for a list). */
+    missing_font_candidates: { name: string; candidates: string[] }[];
     /** Fonts measured from the template's embedded copies. */
     embedded_fonts: string[];
   } | null;

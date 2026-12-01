@@ -224,6 +224,8 @@ pub struct UsedFont {
     pub family: String,
     pub bold: bool,
     pub italic: bool,
+    pub resolved: String,
+    pub candidates: Vec<String>,
 }
 
 /// The families and styles `document` needs font programs for, sorted.
@@ -235,6 +237,8 @@ pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>, Error> {
             family: used.family,
             bold: used.bold,
             italic: used.italic,
+            resolved: used.resolved,
+            candidates: used.candidates,
         })
         .collect();
     needed.sort_by(|a, b| (&a.family, a.bold, a.italic).cmp(&(&b.family, b.bold, b.italic)));
@@ -479,9 +483,19 @@ export interface ToPdfResult extends PdfOutput {
 
 /** A family and style a PDF draws that the document embeds no font for: what `fonts` must hold. */
 export interface UsedFont {
+  /** The font as the document names it, such as a list `"Brand-SemiBold;Calibri"`, as in 1.1. */
   family: string;
   bold: boolean;
   italic: boolean;
+  /** The family it is drawn under with no `fonts`: `family`, unless no font has that name and Word has its font table `w:altName` or the family Word reads the name as, which it then is. */
+  resolved: string;
+  /**
+   * The families any of which, in `fonts`, draws it, in the order they are tried, as Word for Mac
+   * tries them: the name itself, its font table `w:altName`, then the family Word reads the name as, or for a list Word picks by class
+   * Word's substitute (Cambria, or Calibri for a font the font table declares sans or fixed-pitch).
+   * A theme font's only candidate is its name. Fetch the first one you have.
+   */
+  candidates: string[];
 }
 
 /** A source to convert, with the options of its conversion (no `fonts`, `pdf` or `docx`). */
@@ -660,10 +674,10 @@ export function inspectReference(reference: Uint8Array, options?: ReferenceOptio
 export function markdownStyles(reference?: Uint8Array, styles?: Record<string, string>, options?: ReferenceOptions): RoleStyle[];
 
 export interface DocumentCliError {
-  /** What caused a refusal: the warnings behind `pdf_not_faithful` or `pdf_not_yet_drawn`, the faces `pdf_font_program_missing` lacks, the size `max_image_pixels` allows a picture. */
+  /** What caused a refusal: the warnings behind `pdf_not_faithful` or `pdf_not_yet_drawn`, the faces `pdf_font_program_missing` lacks (as `usedFonts` gives them: `family` as the document names it, `resolved` the family drawn), the size `max_image_pixels` allows a picture. */
   details: {
     warnings: { code: string; count: number; description: string }[];
-    missing_fonts?: { family: string; bold: boolean; italic: boolean }[];
+    missing_fonts?: { family: string; bold: boolean; italic: boolean; resolved: string; candidates: string[] }[];
     shrink_to?: [width: number, height: number];
   } | null;
 }
@@ -770,8 +784,8 @@ pub(crate) mod tests {
         assert_eq!(
             missing,
             &serde_json::json!([
-                { "family": "Inter", "bold": false, "italic": false },
-                { "family": "Inter", "bold": true, "italic": false },
+                { "family": "Inter", "bold": false, "italic": false, "resolved": "Inter", "candidates": ["Inter"] },
+                { "family": "Inter", "bold": true, "italic": false, "resolved": "Inter", "candidates": ["Inter"] },
             ])
         );
         let document = Document::open_bytes(&docx(), &docrs::Limits::default()).unwrap();

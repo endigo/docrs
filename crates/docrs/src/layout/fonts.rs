@@ -1814,6 +1814,28 @@ fn word_picks_by_class(name: &str) -> bool {
     name.contains(';') && word_reads_as(name, FontKind::Serif).is_none()
 }
 
+/// The families that draw text set in `name`, in the order Word for Mac
+/// tries them (measured, 16.115): `name` itself (supplied or aliased), the
+/// font table's `alt` name (`w:altName`), then the family Word reads
+/// `name` as, or for a list Word picks by class `kind`'s substitute.
+/// Later members of a list are never tried. The first family Word has
+/// ends the list: it is drawn in that family, supplied or not.
+pub(crate) fn candidates(name: &str, alt: Option<&str>, kind: FontKind) -> Vec<String> {
+    let last = word_reads_as(name, kind)
+        .or_else(|| word_picks_by_class(name).then(|| substitute_family(kind)));
+    let mut out: Vec<String> = Vec::new();
+    for family in [Some(name), alt, last].into_iter().flatten().map(str::trim) {
+        if family.is_empty() || out.iter().any(|known| known.eq_ignore_ascii_case(family)) {
+            continue;
+        }
+        out.push(family.to_string());
+        if builtin_slots(&family.to_lowercase()).is_some() {
+            break;
+        }
+    }
+    out
+}
+
 fn builtin_slots(key: &str) -> Option<Slots> {
     tagged(Source::Builtin, builtin_index().get(canonical(key)))
 }
@@ -1955,15 +1977,16 @@ impl FontBook {
             return *found;
         }
         let by_class = word_picks_by_class(&key);
-        if by_class {
+        let own = self
+            .direct(&key)
+            .map(|slots| (Found::Direct, slots))
+            .or_else(|| self.alias(&key));
+        if own.is_none() && by_class {
             self.note_missing(family);
         }
         let declared = self.fonts.0.fallbacks[kind as usize].as_deref();
         let for_pdf = self.target != LayoutTarget::Word;
-        let found = self
-            .direct(&key)
-            .map(|slots| (Found::Direct, slots))
-            .or_else(|| self.alias(&key))
+        let found = own
             .or_else(|| {
                 let substitute = substitute_family(kind).to_lowercase();
                 (by_class && for_pdf).then_some(())?;
@@ -1979,7 +2002,7 @@ impl FontBook {
     }
 
     /// Whether metrics exist for `family` (a declared fallback aside).
-    pub fn knows(&mut self, family: &str) -> bool {
+    pub fn knows(&self, family: &str) -> bool {
         let key = family.trim().to_lowercase();
         self.direct(&key).is_some() || self.alias(&key).is_some() || builtin_slots(&key).is_some()
     }
@@ -3195,6 +3218,59 @@ mod font_set {
     }
 
     #[test]
+    fn candidates_follow_words_order_and_end_at_a_font_word_has() {
+        for (name, alt, kind, expected) in [
+            (
+                "Eurostile;Arial",
+                None,
+                FontKind::Serif,
+                &["Eurostile;Arial", "Cambria"][..],
+            ),
+            (
+                "Eurostile;Arial",
+                None,
+                FontKind::Mono,
+                &["Eurostile;Arial", "Calibri"],
+            ),
+            (
+                "Eurostile;Arial",
+                Some("Brand"),
+                FontKind::Sans,
+                &["Eurostile;Arial", "Brand", "Calibri"],
+            ),
+            (
+                "Eurostile;Arial",
+                Some("Georgia"),
+                FontKind::Sans,
+                &["Eurostile;Arial", "Georgia"],
+            ),
+            (
+                "Arial;Eurostile",
+                Some("Brand"),
+                FontKind::Serif,
+                &["Arial;Eurostile", "Brand", "Arial"],
+            ),
+            (
+                "*Arial-Bold-Identity-H",
+                None,
+                FontKind::Sans,
+                &["*Arial-Bold-Identity-H", "Calibri"],
+            ),
+            (
+                "Brand",
+                Some("Cambria"),
+                FontKind::Serif,
+                &["Brand", "Cambria"],
+            ),
+            ("Brand", Some(" brand "), FontKind::Serif, &["Brand"]),
+            ("Brand", None, FontKind::Serif, &["Brand"]),
+            ("Georgia", Some("Brand"), FontKind::Serif, &["Georgia"]),
+        ] {
+            assert_eq!(candidates(name, alt, kind), expected, "{name} {alt:?}");
+        }
+    }
+
+    #[test]
     fn aliases_apply_before_times_is_read_as_times_new_roman() {
         let mut builder = FontSet::builder();
         builder.add(font("Regular", vec![])).unwrap();
@@ -3354,6 +3430,27 @@ mod font_set {
         );
         assert_eq!(book.missing, ["Eurostile;Arial"]);
         assert_eq!(word.missing, ["Eurostile;Arial"]);
+    }
+
+    #[test]
+    fn a_list_word_picks_by_class_with_an_alias_or_its_own_font_is_not_missing() {
+        let mut aliased = FontSet::builder();
+        aliased
+            .add(family_font("Cambria", "Regular", vec![]))
+            .unwrap();
+        aliased.alias("Eurostile;Arial", "Cambria");
+        let mut own = FontSet::builder();
+        own.add(family_font("Eurostile;Arial", "Regular", vec![]))
+            .unwrap();
+        for (fonts, source) in [
+            (aliased.build(), FaceSource::Alias { tested: false }),
+            (own.build(), FaceSource::Supplied),
+        ] {
+            let mut book = FontBook::with_fonts(Vec::new(), &fonts).with_target(PDF);
+            let list = resolve(&mut book, "Eurostile;Arial", false, FontKind::Serif);
+            assert_eq!(list.source, source);
+            assert_eq!(book.missing, Vec::<String>::new());
+        }
     }
 
     #[test]

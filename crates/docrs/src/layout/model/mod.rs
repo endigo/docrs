@@ -78,7 +78,7 @@ pub(crate) use props::{Frame, RPr, horizontal};
 #[cfg(feature = "pdf")]
 pub(crate) use table::{TableCtx, cell_deleted, header_rows, row_deleted, unmeasured_join};
 pub use text_box::{BoxAlign, BoxFrame, TextBox};
-use theme::read_font_kinds;
+pub use theme::FontTable;
 
 /// Page geometry in points, the gutter in its margins: the left and right
 /// as on a page showing an odd number.
@@ -820,6 +820,12 @@ pub struct Section {
 )]
 pub struct RunFace {
     pub family: String,
+    /// The font as the document names it, which [`Self::family`] is read
+    /// as.
+    pub name: String,
+    /// A theme or default font, which is never read through the font
+    /// table: only its own name draws it.
+    pub theme: bool,
     pub bold: bool,
     pub italic: bool,
     pub face: Arc<Face>,
@@ -856,6 +862,7 @@ pub struct Model {
     /// The settings' `w:compatSetting compatibilityMode`.
     pub compatibility_mode: Option<i64>,
     pub notes: Notes,
+    pub font_table: FontTable,
 }
 
 /// Bytes of property text one document's fields show.
@@ -866,7 +873,7 @@ const MAX_LABEL_TEXT: u64 = 1_000_000;
 
 pub(super) struct Builder<'a> {
     fmt: Formatting,
-    kinds: HashMap<String, FontKind>,
+    table: FontTable,
     pub fonts: &'a mut FontBook,
     pub metrics: Vec<Metric>,
     metric_index: HashMap<(u64, u64), u32>,
@@ -874,7 +881,7 @@ pub(super) struct Builder<'a> {
     looks: HashMap<Appearance, u32>,
     faces: Vec<RunFace>,
     /// By the family asked for, the style, and the measuring face.
-    face_index: HashMap<(String, Style, usize), u32>,
+    face_index: HashMap<(build::FontName, Style, usize), u32>,
     /// A look's measurer and look in a face that draws what its own lacks.
     glyph_pens: HashMap<(u32, usize), (build::Measurer, u32)>,
     /// Each list of tab stops a paragraph has.
@@ -949,10 +956,10 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 .is_some_and(|n| on_off(s, n))
         })
     };
-    let mut kinds = read_font_kinds(part(txn, main, rt::FONT_TABLE));
+    let mut table = FontTable::read(part(txn, main, rt::FONT_TABLE));
     if part(txn, main, rt::STYLES).is_none() {
         // The Aptos such a package gets is a sans face, listed or not.
-        kinds.entry("aptos".to_string()).or_insert(FontKind::Sans);
+        table.kind_unless_listed("Aptos", FontKind::Sans);
     }
     let mut builder = Builder {
         fmt: Formatting::read(
@@ -961,7 +968,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             part(txn, main, rt::THEME),
             settings,
         ),
-        kinds,
+        table,
         fonts,
         metrics: Vec::new(),
         metric_index: HashMap::new(),
@@ -1141,6 +1148,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         page_break_keeps_space: builder.legacy,
         compatibility_mode,
         notes,
+        font_table: builder.table,
     };
     model.warn_number_format();
     Ok(model)
