@@ -10,8 +10,8 @@ use flate2::read::ZlibDecoder;
 
 use super::reduce::Canvas;
 use super::{
-    ANIMATED, Budget, Image, PROFILE_IGNORED, Samples, Space, be32, byte, bytes, malformed,
-    too_large, unsupported, zeroed,
+    ANIMATED, Budget, Image, PROFILE_IGNORED, Samples, Space, Unreduced, be32, byte, bytes,
+    malformed, paeth, too_large, unsupported, zeroed,
 };
 use crate::{Error, Result};
 
@@ -107,7 +107,7 @@ fn read_chunks<'a>(data: &'a [u8], budget: &Budget) -> Result<(Header, Chunks<'a
             b"IHDR" if header.is_none() => {
                 let mut read = read_header(body)?;
                 read.size = if read.interlaced {
-                    budget.check_whole(read.width, read.height)?;
+                    budget.check_whole(read.width, read.height, Unreduced::InterlacedPng)?;
                     [read.width, read.height]
                 } else {
                     budget.check(read.width, read.height)?
@@ -388,22 +388,6 @@ fn unfilter(filter: u8, line: &mut [u8], previous: &[u8], bpp: usize) -> Result<
         }
     }
     Ok(())
-}
-
-fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let p = i16::from(a) + i16::from(b) - i16::from(c);
-    let (pa, pb, pc) = (
-        (p - i16::from(a)).abs(),
-        (p - i16::from(b)).abs(),
-        (p - i16::from(c)).abs(),
-    );
-    if pa <= pb && pa <= pc {
-        a
-    } else if pb <= pc {
-        b
-    } else {
-        c
-    }
 }
 
 impl Colors<'_> {

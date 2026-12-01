@@ -138,12 +138,16 @@ impl Huffman {
     }
 }
 
-/// The entropy-coded data, read bit by bit; past a marker it reads zeros.
+/// The entropy-coded data, read bit by bit; past a marker it reads zeros,
+/// and taking any of them marks the data as ending early.
 struct Bits<'a> {
     data: &'a [u8],
     at: usize,
     held: u64,
     count: u32,
+    /// The zeros at the end of `held`.
+    padding: u32,
+    overrun: bool,
 }
 
 impl Bits<'_> {
@@ -154,7 +158,10 @@ impl Bits<'_> {
                     self.at += 2;
                     0xFF
                 }
-                Some(&0xFF) | None => 0,
+                Some(&0xFF) | None => {
+                    self.padding += 8;
+                    0
+                }
                 Some(&value) => {
                     self.at += 1;
                     value
@@ -173,6 +180,7 @@ impl Bits<'_> {
     fn skip(&mut self, n: u32) {
         self.held <<= n;
         self.count -= n;
+        self.overrun |= self.count < self.padding;
     }
 
     fn take(&mut self, n: u32) -> u32 {
@@ -225,6 +233,7 @@ impl Bits<'_> {
     fn restart(&mut self) {
         self.held = 0;
         self.count = 0;
+        self.padding = 0;
         while self.data.get(self.at) == Some(&0xFF) {
             self.at += 1;
         }
@@ -275,6 +284,13 @@ pub(super) fn decode(
         return Err(malformed("an invalid JPEG sampling factor"));
     }
     let single = count == 1;
+    let blocks: u32 = components
+        .iter()
+        .map(|c| u32::from(c.h) * u32::from(c.v))
+        .sum();
+    if !single && blocks > 10 {
+        return Err(malformed("a JPEG MCU of more than ten blocks"));
+    }
     let mut planes = Vec::new();
     for (i, component) in components.iter().enumerate() {
         let id = byte(header, 1 + i * 2)?;
@@ -316,6 +332,8 @@ pub(super) fn decode(
         at: 0,
         held: 0,
         count: 0,
+        padding: 0,
+        overrun: false,
     };
     let channels = components.len() + 1;
     let mut line = zeroed(width * channels)?;
@@ -338,6 +356,9 @@ pub(super) fn decode(
                         put_block(&block, plane, x, y);
                     }
                 }
+            }
+            if bits.overrun {
+                return Err(malformed("the JPEG image data ends early"));
             }
             decoded += 1;
         }

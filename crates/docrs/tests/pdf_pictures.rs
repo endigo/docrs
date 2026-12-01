@@ -883,7 +883,8 @@ fn pictures_are_held_to_the_pixel_budgets() {
     assert_eq!(err.reason(), "max_image_pixels", "{err}");
     assert!(
         err.message().starts_with(
-            "the picture word/media/logo.png is 48 × 32 pixels; shrink it to at most 12 × 8"
+            "the picture word/media/logo.png is 48 × 32 pixels, more than 4 times the 100 a \
+             picture may have; shrink it to at most 12 × 8"
         ),
         "{err}"
     );

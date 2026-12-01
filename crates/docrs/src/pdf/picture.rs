@@ -198,22 +198,20 @@ impl Pictures {
         };
         match self.images.add(writer, part, &data, &self.limits) {
             Ok(placed) => {
-                let (name, warnings) = (placed.name.clone(), placed.warnings.clone());
-                let reduced = placed.reduced_from.map(|[width, height]| {
-                    format!(
-                        "{part}: {width} × {height} drawn as {} × {}",
-                        placed.width, placed.height
-                    )
-                });
                 if self.warned.insert(part.clone()) {
-                    for code in warnings {
+                    for &code in &placed.warnings {
                         self.tally.note(code, "image", None, None);
                     }
-                    if let Some(reduced) = reduced {
+                    if let Some([width, height]) = placed.reduced_from {
+                        let sizes = format!(
+                            "{part}: {width} × {height} drawn as {} × {}",
+                            placed.width, placed.height
+                        );
                         self.notes
-                            .note(IMAGE_DOWNSAMPLED, "image", None, Some(reduced));
+                            .note(IMAGE_DOWNSAMPLED, "image", None, Some(sizes));
                     }
                 }
+                let name = placed.name.clone();
                 Ok(Some(name))
             }
             Err(err) if undrawable(&err) => {

@@ -117,30 +117,77 @@ impl Image {
                 .collect();
             dict.set("Decode", decode);
         }
+        let reduced = self.reduced_from.is_some();
         if let Some(alpha) = &self.alpha {
             let mask = writer.alloc()?;
-            writer.stream(mask, self.xobject(&Space::Gray)?, alpha)?;
+            let mask_dict = self.xobject(&Space::Gray)?;
+            if reduced {
+                self.write_predicted(writer, mask, mask_dict, alpha, 1)?;
+            } else {
+                writer.stream(mask, mask_dict, alpha)?;
+            }
             dict.set("SMask", mask);
         }
         let at = writer.alloc()?;
+        let components = self.space.components();
         match &self.samples {
             Samples::Dct(data) => writer.stream_raw(at, dict, Some("DCTDecode"), data)?,
-            Samples::Png(data) => {
-                let parms = Dict::new()
-                    .with("Predictor", 15)
-                    .with("Colors", self.space.components())
-                    .with("BitsPerComponent", 8)
-                    .with("Columns", self.width);
-                writer.stream_raw(
-                    at,
-                    dict.with("DecodeParms", parms),
-                    Some("FlateDecode"),
-                    data,
-                )?
+            Samples::Png(data) => writer.stream_raw(
+                at,
+                dict.with("DecodeParms", self.predictor(components)),
+                Some("FlateDecode"),
+                data,
+            )?,
+            Samples::Raw(data) if reduced => {
+                self.write_predicted(writer, at, dict, data, components)?
             }
             Samples::Raw(data) => writer.stream(at, dict, data)?,
         }
         Ok(at)
+    }
+
+    /// The `DecodeParms` of rows of `components` samples, each behind a
+    /// PNG filter byte.
+    fn predictor(&self, components: u32) -> Dict {
+        Dict::new()
+            .with("Predictor", 15)
+            .with("Colors", components)
+            .with("BitsPerComponent", 8)
+            .with("Columns", self.width)
+    }
+
+    /// `samples`, `components` to a pixel, as a Flate stream whose rows
+    /// each take PNG's Paeth filter.
+    fn write_predicted(
+        &self,
+        writer: &mut Writer,
+        at: Ref,
+        dict: Dict,
+        samples: &[u8],
+        components: u32,
+    ) -> Result<()> {
+        let bpp = components as usize;
+        let length = self.width as usize * bpp;
+        let mut stream =
+            writer.begin_stream(at, dict.with("DecodeParms", self.predictor(components)))?;
+        let mut line = zeroed(length + 1)?;
+        let zeros = zeroed(length)?;
+        let mut previous: &[u8] = &zeros;
+        for row in samples.chunks_exact(length.max(1)) {
+            let (filter, out) = line
+                .split_first_mut()
+                .ok_or_else(|| Error::internal("pdf_image_row", "an empty filtered row"))?;
+            *filter = 4;
+            for (i, (slot, &value)) in out.iter_mut().zip(row).enumerate() {
+                let back = |row: &[u8]| i.checked_sub(bpp).and_then(|at| row.get(at)).copied();
+                let up = previous.get(i).copied().unwrap_or(0);
+                let predicted = paeth(back(row).unwrap_or(0), up, back(previous).unwrap_or(0));
+                *slot = value.wrapping_sub(predicted);
+            }
+            stream.write(&line)?;
+            previous = row;
+        }
+        stream.finish(writer)
     }
 
     fn xobject(&self, space: &Space) -> Result<Dict> {
@@ -302,6 +349,41 @@ struct Budget<'a> {
 /// be reduced to fit it, rather than refused.
 pub(crate) const REDUCIBLE: u64 = 4;
 
+/// The widest picture reduced: the reducer holds a share per source column
+/// and two rows of sums per output column.
+const MAX_REDUCED_WIDTH: u32 = 65_535;
+
+/// Why a picture over the budget is not reduced as it decodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Unreduced {
+    InterlacedPng,
+    InterlacedGif,
+    ProgressiveJpeg,
+    PartialScan,
+    TooWide,
+}
+
+impl Unreduced {
+    /// The cause, and the way to a picture that is reduced or fits.
+    fn remedy(self) -> &'static str {
+        match self {
+            Unreduced::InterlacedPng => {
+                "an interlaced PNG; save it without interlacing or shrink it"
+            }
+            Unreduced::InterlacedGif => {
+                "an interlaced GIF; save it without interlacing or shrink it"
+            }
+            Unreduced::ProgressiveJpeg => {
+                "a progressive JPEG; save it as a baseline JPEG or shrink it"
+            }
+            Unreduced::PartialScan => {
+                "a JPEG whose first scan lacks a component; save it as a baseline JPEG or shrink it"
+            }
+            Unreduced::TooWide => "wider than 65,535 pixels; shrink it",
+        }
+    }
+}
+
 impl Budget<'_> {
     /// Checks a size read from a header, before anything is decoded, and
     /// returns the size to draw it at: its own, or the largest at its shape
@@ -314,7 +396,10 @@ impl Budget<'_> {
         let allowed = self.limits.max_image_pixels;
         let ceiling = allowed.saturating_mul(REDUCIBLE);
         if pixels > ceiling {
-            return Err(self.too_large(width, height, ceiling));
+            return Err(self.past_ceiling(width, height, ceiling));
+        }
+        if pixels > allowed && width > MAX_REDUCED_WIDTH {
+            return Err(self.unreduced(width, height, Unreduced::TooWide));
         }
         let total = self.used.saturating_add(pixels);
         if total > self.limits.max_document_pixels {
@@ -333,32 +418,54 @@ impl Budget<'_> {
     }
 
     /// As [`Budget::check`], for an image that cannot be reduced as it
-    /// decodes: one over the budget is refused.
-    fn check_whole(&self, width: u32, height: u32) -> Result<()> {
-        let allowed = self.limits.max_image_pixels;
-        if u64::from(width) * u64::from(height) > allowed {
-            return Err(self.too_large(width, height, allowed));
+    /// decodes, `why`: one over the budget is refused.
+    fn check_whole(&self, width: u32, height: u32, why: Unreduced) -> Result<()> {
+        if u64::from(width) * u64::from(height) > self.limits.max_image_pixels {
+            return Err(self.unreduced(width, height, why));
         }
         self.check(width, height).map(drop)
     }
 
-    /// The refusal of a picture over `refused` pixels, naming the size it
-    /// fits the budget at.
+    fn past_ceiling(&self, width: u32, height: u32, ceiling: u64) -> Error {
+        let [fit_width, fit_height] = self.fits(width, height);
+        self.too_large(width, height, ceiling).context(format!(
+            "the picture {} is {width} × {height} pixels, more than {REDUCIBLE} times the \
+             {} a picture may have; shrink it to at most {fit_width} × {fit_height} and \
+             insert it again",
+            self.part, self.limits.max_image_pixels
+        ))
+    }
+
+    fn unreduced(&self, width: u32, height: u32, why: Unreduced) -> Error {
+        let [fit_width, fit_height] = self.fits(width, height);
+        self.too_large(width, height, self.limits.max_image_pixels)
+            .context(format!(
+                "the picture {} is {width} × {height} pixels, over the {} a picture may \
+                 have, and is not reduced: it is {} to at most {fit_width} × {fit_height} \
+                 and insert it again",
+                self.part,
+                self.limits.max_image_pixels,
+                why.remedy()
+            ))
+    }
+
+    fn fits(&self, width: u32, height: u32) -> [u32; 2] {
+        fit(width, height, self.limits.max_image_pixels)
+    }
+
+    /// The `max_image_pixels` refusal over `refused` pixels, naming the size
+    /// that fits the budget.
     fn too_large(&self, width: u32, height: u32, refused: u64) -> Error {
-        let allowed = self.limits.max_image_pixels;
-        let pixels = u64::from(width) * u64::from(height);
-        let [fit_width, fit_height] = fit(width, height, allowed);
         let details = ErrorDetails {
-            shrink_to: Some([fit_width, fit_height]),
+            shrink_to: Some(self.fits(width, height)),
             ..ErrorDetails::default()
         };
-        Error::limit("max_image_pixels", refused, pixels)
-            .with_details(details)
-            .context(format!(
-                "the picture {} is {width} × {height} pixels; shrink it to at most \
-                 {fit_width} × {fit_height} ({allowed} pixels) and insert it again",
-                self.part
-            ))
+        Error::limit(
+            "max_image_pixels",
+            refused,
+            u64::from(width) * u64::from(height),
+        )
+        .with_details(details)
     }
 }
 
@@ -449,6 +556,24 @@ fn le32(data: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from(le16(data, at)?) | u32::from(le16(data, at + 2)?) << 16)
 }
 
+/// PNG's Paeth predictor of a sample from its left, upper and upper-left
+/// neighbours.
+fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let p = i16::from(a) + i16::from(b) - i16::from(c);
+    let (pa, pb, pc) = (
+        (p - i16::from(a)).abs(),
+        (p - i16::from(b)).abs(),
+        (p - i16::from(c)).abs(),
+    );
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -505,14 +630,24 @@ mod tests {
             "four times the budget"
         );
         assert_eq!(err.details().unwrap().shrink_to, Some([9, 10]));
-        let err = budget(0).check_whole(10, 11).unwrap_err();
+        assert!(
+            err.message().starts_with(
+                "the picture word/media/image1.png is 20 × 21 pixels, more than 4 times the \
+                 100 a picture may have; shrink it to at most 9 × 10 and insert it again"
+            ),
+            "{err}"
+        );
+        let err = budget(0)
+            .check_whole(10, 11, Unreduced::ProgressiveJpeg)
+            .unwrap_err();
         assert_eq!(err.reason(), "max_image_pixels");
         assert_eq!(err.limit_exceeded().unwrap().allowed, 100);
         assert_eq!(err.details().unwrap().shrink_to, Some([9, 10]));
         assert!(
             err.message().starts_with(
-                "the picture word/media/image1.png is 10 × 11 pixels; shrink it to at most \
-                 9 × 10 (100 pixels) and insert it again"
+                "the picture word/media/image1.png is 10 × 11 pixels, over the 100 a picture \
+                 may have, and is not reduced: it is a progressive JPEG; save it as a \
+                 baseline JPEG or shrink it to at most 9 × 10 and insert it again"
             ),
             "{err}"
         );

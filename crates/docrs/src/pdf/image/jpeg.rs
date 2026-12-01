@@ -11,8 +11,8 @@ use std::sync::LazyLock;
 use self::decode::{Component, Tables, Transform};
 use super::reduce::Canvas;
 use super::{
-    Budget, Image, PROFILE_IGNORED, Samples, Space, be16, byte, bytes, copied, malformed,
-    unsupported,
+    Budget, Image, PROFILE_IGNORED, Samples, Space, Unreduced, be16, byte, bytes, copied,
+    malformed, unsupported,
 };
 use crate::Result;
 
@@ -65,13 +65,18 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
     let header = read_header(data)?;
     let frame = &header.frame;
     let source = [frame.width, frame.height];
-    let size = if frame.sequential
-        && usize::from(byte(data, header.scan + 2)?) == frame.components.len()
-    {
-        budget.check(frame.width, frame.height)?
-    } else {
-        budget.check_whole(frame.width, frame.height)?;
-        source
+    let whole_scan = usize::from(byte(data, header.scan + 2)?) == frame.components.len();
+    let size = match (frame.sequential, whole_scan) {
+        (true, true) => budget.check(frame.width, frame.height)?,
+        (sequential, _) => {
+            let why = if sequential {
+                Unreduced::PartialScan
+            } else {
+                Unreduced::ProgressiveJpeg
+            };
+            budget.check_whole(frame.width, frame.height, why)?;
+            source
+        }
     };
     let space = space(&header)?;
     let mut image = if size == source {
@@ -314,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn baseline_jpegs_decode_as_libjpeg_does() {
+    fn baseline_jpegs_decode_as_a_reference_decoder_does() {
         for (jpeg, reference, components) in [
             ("photo-grey.jpg", "photo-grey.pgm", 1),
             ("photo-rgb.jpg", "photo-rgb.ppm", 3),
@@ -403,5 +408,65 @@ mod tests {
         let err = read(&fixture("photo-progressive.jpg"), &budget).unwrap_err();
         assert_eq!(err.reason(), "max_image_pixels");
         assert_eq!(err.limit_exceeded().unwrap().allowed, 24 * 16);
+    }
+
+    /// `data` read with a budget of `pixels`.
+    fn reduced(data: &[u8], pixels: u64) -> Result<Image> {
+        let limits = PdfLimits {
+            max_image_pixels: pixels,
+            ..PdfLimits::default()
+        };
+        let budget = Budget {
+            part: "word/media/image1.jpeg",
+            limits: &limits,
+            used: 0,
+            claimed: Cell::new(0),
+        };
+        read(data, &budget)
+    }
+
+    fn refused(data: &[u8], pixels: u64) -> String {
+        let err = reduced(data, pixels).unwrap_err();
+        assert_eq!(err.reason(), "pdf_image_malformed", "{err}");
+        err.message().to_string()
+    }
+
+    #[test]
+    fn a_hostile_jpeg_over_the_budget_is_refused_as_malformed() {
+        let jpeg = fixture("photo-rgb.jpg");
+        let sof = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+        let budget = 24 * 16;
+
+        let truncated = jpeg.get(..jpeg.len() * 2 / 3).unwrap();
+        assert!(refused(truncated, budget).contains("ends early"));
+
+        let mut claimed = jpeg.clone();
+        claimed
+            .get_mut(sof + 5..sof + 9)
+            .unwrap()
+            .copy_from_slice(&[0x07, 0xD0, 0x07, 0xD0]);
+        assert!(
+            refused(&claimed, 1_000_000).contains("ends early"),
+            "a 2000 × 2000 header over 1 KB of data"
+        );
+
+        let mut unhuffed = Vec::new();
+        let mut at = 0;
+        while let Some(&byte) = jpeg.get(at) {
+            if jpeg.get(at..at + 2) == Some(&[0xFF, 0xC4][..]) {
+                at += 2 + usize::from(be16(&jpeg, at + 2).unwrap());
+            } else {
+                unhuffed.push(byte);
+                at += 1;
+            }
+        }
+        assert!(refused(&unhuffed, budget).contains("Huffman table is missing"));
+
+        let mut crowded = jpeg.clone();
+        for component in 0..3 {
+            *crowded.get_mut(sof + 11 + component * 3).unwrap() = 0x22;
+        }
+        assert!(refused(&crowded, budget).contains("more than ten blocks"));
+        assert!(reduced(&jpeg, budget).is_ok());
     }
 }

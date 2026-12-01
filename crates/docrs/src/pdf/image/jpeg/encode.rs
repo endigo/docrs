@@ -4,8 +4,8 @@
 use super::{IDCT, ZIGZAG};
 use crate::{Error, Result};
 
-/// The quality reduced pictures are encoded at, on the 1 to 100 scale of
-/// the Independent JPEG Group's tables.
+/// The quality reduced pictures are encoded at, on the usual 1 to 100 scale
+/// of the Annex K tables (50 the tables as they are, 100 all ones).
 pub(super) const QUALITY: u32 = 90;
 
 const LUMA_QUANT: [u8; 64] = [
@@ -113,8 +113,8 @@ pub(super) fn encode(
     let luma = scaled(&LUMA_QUANT, QUALITY);
     let chroma = scaled(&CHROMA_QUANT, QUALITY);
     let mut out = Vec::new();
-    out.extend_from_slice(&[0xFF, 0xD8]);
-    segment(&mut out, 0xDB, &[&[0], &luma, &[1], &chroma]);
+    extend(&mut out, &[0xFF, 0xD8])?;
+    segment(&mut out, 0xDB, &[&[0], &luma, &[1], &chroma])?;
     let mut frame = vec![8];
     frame.extend_from_slice(&(height as u16).to_be_bytes());
     frame.extend_from_slice(&(width as u16).to_be_bytes());
@@ -122,21 +122,21 @@ pub(super) fn encode(
     for id in 0..components as u8 {
         frame.extend_from_slice(&[id + 1, 0x11, id.min(1)]);
     }
-    segment(&mut out, 0xC0, &[&frame]);
+    segment(&mut out, 0xC0, &[&frame])?;
     for (class, (counts, values)) in [
         (0x00, LUMA_DC),
         (0x10, LUMA_AC),
         (0x01, CHROMA_DC),
         (0x11, CHROMA_AC),
     ] {
-        segment(&mut out, 0xC4, &[&[class], &counts, values]);
+        segment(&mut out, 0xC4, &[&[class], &counts, values])?;
     }
     let mut scan = vec![components as u8];
     for id in 0..components as u8 {
         scan.extend_from_slice(&[id + 1, if id == 0 { 0x00 } else { 0x11 }]);
     }
     scan.extend_from_slice(&[0, 63, 0]);
-    segment(&mut out, 0xDA, &[&scan]);
+    segment(&mut out, 0xDA, &[&scan])?;
     let tables = [
         Tables {
             quant: luma.map(f32::from),
@@ -164,23 +164,29 @@ pub(super) fn encode(
                 let predictor = predictors.get_mut(c).ok_or_else(|| {
                     Error::internal("pdf_jpeg_component", "a JPEG of more than three components")
                 })?;
-                bits.block(&forward(block), table, predictor);
+                bits.block(&forward(block), table, predictor)?;
             }
         }
     }
-    let mut out = bits.finish();
-    out.extend_from_slice(&[0xFF, 0xD9]);
+    let mut out = bits.finish()?;
+    extend(&mut out, &[0xFF, 0xD9])?;
     Ok(out)
 }
 
+/// `bytes` appended, or `out_of_memory`.
+fn extend(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
+    out.try_reserve(bytes.len())
+        .map_err(|_| Error::out_of_memory("an encoded JPEG"))?;
+    out.extend_from_slice(bytes);
+    Ok(())
+}
+
 /// A marker segment of the concatenated `parts`.
-fn segment(out: &mut Vec<u8>, marker: u8, parts: &[&[u8]]) {
+fn segment(out: &mut Vec<u8>, marker: u8, parts: &[&[u8]]) -> Result<()> {
     let length: usize = parts.iter().map(|p| p.len()).sum::<usize>() + 2;
-    out.extend_from_slice(&[0xFF, marker]);
-    out.extend_from_slice(&(length as u16).to_be_bytes());
-    for part in parts {
-        out.extend_from_slice(part);
-    }
+    extend(out, &[0xFF, marker])?;
+    extend(out, &(length as u16).to_be_bytes())?;
+    parts.iter().try_for_each(|part| extend(out, part))
 }
 
 /// The 8 × 8 block at `left`, `top` of each component as Y, Cb, Cr (or
@@ -268,25 +274,29 @@ struct Writer {
 }
 
 impl Writer {
-    fn put(&mut self, (code, length): (u16, u8)) {
-        self.bits(u32::from(code), u32::from(length));
+    fn put(&mut self, (code, length): (u16, u8)) -> Result<()> {
+        self.bits(u32::from(code), u32::from(length))
     }
 
-    fn bits(&mut self, value: u32, length: u32) {
+    fn bits(&mut self, value: u32, length: u32) -> Result<()> {
         self.held = (self.held << length) | (value & ((1 << length) - 1));
         self.count += length;
         while self.count >= 8 {
             let byte = (self.held >> (self.count - 8)) as u8;
-            self.out.push(byte);
-            if byte == 0xFF {
-                self.out.push(0);
-            }
+            let stuffed: &[u8] = if byte == 0xFF { &[0xFF, 0] } else { &[byte] };
+            extend(&mut self.out, stuffed)?;
             self.count -= 8;
         }
         self.held &= (1 << self.count) - 1;
+        Ok(())
     }
 
-    fn block(&mut self, coefficients: &[f32; 64], table: &Tables, predictor: &mut i32) {
+    fn block(
+        &mut self,
+        coefficients: &[f32; 64],
+        table: &Tables,
+        predictor: &mut i32,
+    ) -> Result<()> {
         let mut quantised = [0i32; 64];
         for ((slot, &natural), q) in quantised.iter_mut().zip(&ZIGZAG).zip(&table.quant) {
             let value = coefficients
@@ -299,8 +309,8 @@ impl Writer {
         let diff = dc - *predictor;
         *predictor = dc;
         let size = category(diff);
-        self.put(table.dc.get(usize::from(size)).copied().unwrap_or_default());
-        self.magnitude(diff, size);
+        self.put(table.dc.get(usize::from(size)).copied().unwrap_or_default())?;
+        self.magnitude(diff, size)?;
         let mut run = 0;
         for value in ac {
             if value == 0 {
@@ -308,34 +318,35 @@ impl Writer {
                 continue;
             }
             while run >= 16 {
-                self.put(table.ac.get(0xF0).copied().unwrap_or_default());
+                self.put(table.ac.get(0xF0).copied().unwrap_or_default())?;
                 run -= 16;
             }
             let size = category(value);
             let symbol = (run << 4) | usize::from(size);
-            self.put(table.ac.get(symbol).copied().unwrap_or_default());
-            self.magnitude(value, size);
+            self.put(table.ac.get(symbol).copied().unwrap_or_default())?;
+            self.magnitude(value, size)?;
             run = 0;
         }
         if run > 0 {
-            self.put(table.ac.first().copied().unwrap_or_default());
+            self.put(table.ac.first().copied().unwrap_or_default())?;
         }
+        Ok(())
     }
 
-    fn magnitude(&mut self, value: i32, size: u8) {
+    fn magnitude(&mut self, value: i32, size: u8) -> Result<()> {
         if size == 0 {
-            return;
+            return Ok(());
         }
         let bits = if value < 0 { value - 1 } else { value };
-        self.bits(bits as u32, u32::from(size));
+        self.bits(bits as u32, u32::from(size))
     }
 
     /// The data, its last byte padded with ones.
-    fn finish(mut self) -> Vec<u8> {
+    fn finish(mut self) -> Result<Vec<u8>> {
         if self.count > 0 {
             let pad = 8 - self.count;
-            self.bits((1 << pad) - 1, pad);
+            self.bits((1 << pad) - 1, pad)?;
         }
-        self.out
+        Ok(self.out)
     }
 }

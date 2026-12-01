@@ -1,6 +1,6 @@
 //! Decoded pixels in display order, kept whole or reduced by area
-//! averaging as the rows arrive, so a reduced picture holds no more than
-//! two output rows of sums besides its output.
+//! averaging as the rows arrive. A reduced picture holds its output, two
+//! output rows of sums, one output row and a share per source column.
 
 use super::{Image, Space, grow, too_large};
 use crate::{Error, Result};
@@ -9,12 +9,19 @@ use crate::{Error, Result};
 /// samples followed by one opacity.
 pub(super) struct Canvas {
     source: [u32; 2],
+    planes: Planes,
+    reducer: Option<Reducer>,
+    next: u32,
+}
+
+/// The output's colour and opacity, rows from the top.
+struct Planes {
     size: [u32; 2],
     components: usize,
     color: Vec<u8>,
     alpha: Vec<u8>,
-    reducer: Option<Reducer>,
-    next: u32,
+    /// Rows a reducer has delivered.
+    filled: u32,
 }
 
 impl Canvas {
@@ -28,10 +35,13 @@ impl Canvas {
         };
         Ok(Canvas {
             source,
-            size,
-            components,
-            color: Vec::new(),
-            alpha: Vec::new(),
+            planes: Planes {
+                size,
+                components,
+                color: Vec::new(),
+                alpha: Vec::new(),
+                filled: 0,
+            },
             reducer,
             next: 0,
         })
@@ -43,17 +53,18 @@ impl Canvas {
 
     /// Row `y`; a reduced canvas takes its rows from the top, in order.
     pub(super) fn row(&mut self, y: u32, pixels: &[u8]) -> Result<()> {
-        let stride = self.components + 1;
+        let stride = self.planes.components + 1;
         if pixels.len() != self.source[0] as usize * stride {
             return Err(outside());
         }
-        if self.reducer.is_none() {
-            self.cover(y + 1)?;
+        let planes = &mut self.planes;
+        let Some(reducer) = &mut self.reducer else {
+            planes.cover(y + 1)?;
             for (x, pixel) in pixels.chunks_exact(stride).enumerate() {
-                self.put(x as u32, y, pixel)?;
+                planes.put(x as u32, y, pixel)?;
             }
             return Ok(());
-        }
+        };
         if y != self.next {
             return Err(Error::internal(
                 "pdf_image_row_order",
@@ -61,18 +72,46 @@ impl Canvas {
             ));
         }
         self.next += 1;
-        let Some(reducer) = &mut self.reducer else {
-            return Ok(());
-        };
-        for row in reducer.add(y, pixels) {
-            self.emit(&row?)?;
-        }
-        Ok(())
+        reducer.add(y, pixels, &mut |row| planes.push(row))
     }
 
     /// One pixel of a canvas kept whole, whose rows down to `y` are
     /// covered.
     pub(super) fn put(&mut self, x: u32, y: u32, pixel: &[u8]) -> Result<()> {
+        self.planes.put(x, y, pixel)
+    }
+
+    /// Grows the planes to hold the first `rows` rows, so that memory
+    /// follows the data read and not the size the header claims.
+    pub(super) fn cover(&mut self, rows: u32) -> Result<()> {
+        self.planes.cover(rows)
+    }
+
+    /// The image, every row not delivered left transparent.
+    pub(super) fn finish(mut self, space: Space) -> Result<Image> {
+        let planes = &mut self.planes;
+        if let Some(reducer) = &mut self.reducer {
+            reducer.finish(&mut |row| planes.push(row))?;
+        }
+        planes.cover(planes.size[1])?;
+        let [width, height] = planes.size;
+        let reduced = planes.size != self.source;
+        let mut image = Image::decoded(
+            width,
+            height,
+            space,
+            std::mem::take(&mut planes.color),
+            Some(std::mem::take(&mut planes.alpha)),
+        );
+        if reduced {
+            image.reduced_from = Some(self.source);
+        }
+        Ok(image)
+    }
+}
+
+impl Planes {
+    fn put(&mut self, x: u32, y: u32, pixel: &[u8]) -> Result<()> {
         let at = y as usize * self.size[0] as usize + x as usize;
         let (color, alpha) = pixel.split_at(self.components);
         self.color
@@ -83,9 +122,7 @@ impl Canvas {
         Ok(())
     }
 
-    /// Grows the planes to hold the first `rows` rows, so that memory
-    /// follows the data read and not the size the header claims.
-    pub(super) fn cover(&mut self, rows: u32) -> Result<()> {
+    fn cover(&mut self, rows: u32) -> Result<()> {
         let pixels = |rows: u32| {
             (self.size[0] as usize)
                 .checked_mul(rows.min(self.size[1]) as usize)
@@ -97,30 +134,16 @@ impl Canvas {
         grow(&mut self.color, scale(len)?, scale(full)?)
     }
 
-    fn emit(&mut self, row: &[u8]) -> Result<()> {
-        let y = u32::try_from(self.alpha.len() / self.size[0] as usize).map_err(|_| outside())?;
+    /// The next row from the top.
+    fn push(&mut self, row: &[u8]) -> Result<()> {
+        let y = self.filled;
         self.cover(y + 1)?;
         let stride = self.components + 1;
         for (x, pixel) in row.chunks_exact(stride).enumerate() {
             self.put(x as u32, y, pixel)?;
         }
+        self.filled += 1;
         Ok(())
-    }
-
-    /// The image, every row not delivered left transparent.
-    pub(super) fn finish(mut self, space: Space) -> Result<Image> {
-        if let Some(reducer) = self.reducer.take() {
-            for row in reducer.finish() {
-                self.emit(&row?)?;
-            }
-        }
-        self.cover(self.size[1])?;
-        let [width, height] = self.size;
-        let mut image = Image::decoded(width, height, space, self.color, Some(self.alpha));
-        if self.size != self.source {
-            image.reduced_from = Some(self.source);
-        }
-        Ok(image)
     }
 }
 
@@ -139,25 +162,27 @@ struct Share {
     first: f32,
 }
 
-/// The share of each source pixel along a side of `from` pixels reduced to
+/// The share of source pixel `i` along a side of `from` pixels reduced to
 /// `to`: each output pixel averages the source area it covers.
-fn shares(from: u32, to: u32) -> Result<Vec<Share>> {
+fn share(i: u32, from: u32, to: u32) -> Share {
     let scale = f64::from(from) / f64::from(to);
-    let mut shares = Vec::new();
-    shares
-        .try_reserve_exact(from as usize)
-        .map_err(|_| Error::out_of_memory("the shares of a reduced image"))?;
-    shares.extend((0..from).map(|i| {
-        let at = ((f64::from(i) / scale) as usize).min(to as usize - 1);
-        let edge = (at + 1) as f64 * scale;
-        let first = if at + 1 < to as usize && f64::from(i) + 1.0 > edge {
-            (edge - f64::from(i)) as f32
-        } else {
-            1.0
-        };
-        Share { at, first }
-    }));
-    Ok(shares)
+    let at = ((f64::from(i) / scale) as usize).min(to as usize - 1);
+    let edge = (at + 1) as f64 * scale;
+    let first = if at + 1 < to as usize && f64::from(i) + 1.0 > edge {
+        (edge - f64::from(i)) as f32
+    } else {
+        1.0
+    };
+    Share { at, first }
+}
+
+/// `len` copies of `value`, or `out_of_memory`.
+fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(len)
+        .map_err(|_| Error::out_of_memory("a reduced image row"))?;
+    out.resize(len, value);
+    Ok(out)
 }
 
 /// Area averaging over two output rows of sums: for each output pixel, the
@@ -165,55 +190,60 @@ fn shares(from: u32, to: u32) -> Result<Vec<Share>> {
 /// times area, so that transparent pixels lend no colour.
 struct Reducer {
     columns: Vec<Share>,
-    rows: Vec<Share>,
-    width: usize,
+    /// Source and output rows.
+    heights: [u32; 2],
     components: usize,
     /// The output row `sums[0]` adds up.
     top: usize,
-    height: usize,
     sums: [Vec<f32>; 2],
+    row: Vec<u8>,
 }
 
 impl Reducer {
     fn new(source: [u32; 2], size: [u32; 2], components: usize) -> Result<Reducer> {
         let width = size[0] as usize;
         let len = width.checked_mul(components + 2).ok_or_else(too_large)?;
-        let sums = || -> Result<Vec<f32>> {
-            let mut sums = Vec::new();
-            sums.try_reserve_exact(len)
-                .map_err(|_| Error::out_of_memory("the sums of a reduced image row"))?;
-            sums.resize(len, 0.0);
-            Ok(sums)
-        };
+        let mut columns = filled(source[0] as usize, Share { at: 0, first: 1.0 })?;
+        for (i, column) in (0..source[0]).zip(&mut columns) {
+            *column = share(i, source[0], size[0]);
+        }
         Ok(Reducer {
-            columns: shares(source[0], size[0])?,
-            rows: shares(source[1], size[1])?,
-            width,
+            columns,
+            heights: [source[1], size[1]],
             components,
             top: 0,
-            height: size[1] as usize,
-            sums: [sums()?, sums()?],
+            sums: [filled(len, 0.0)?, filled(len, 0.0)?],
+            row: filled(width * (components + 1), 0)?,
         })
     }
 
-    /// Adds source row `y`, returning the output rows it completes.
-    fn add(&mut self, y: u32, pixels: &[u8]) -> Vec<Result<Vec<u8>>> {
-        let Some(&share) = self.rows.get(y as usize) else {
-            return Vec::new();
-        };
-        let mut done = Vec::new();
+    /// Adds source row `y`, passing each output row it completes to `emit`.
+    fn add(
+        &mut self,
+        y: u32,
+        pixels: &[u8],
+        emit: &mut dyn FnMut(&[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let [from, to] = self.heights;
+        if y >= from {
+            return Ok(());
+        }
+        let share = share(y, from, to);
         while self.top < share.at {
-            done.push(self.shift());
+            self.shift(emit)?;
         }
         self.accumulate(0, pixels, share.first);
         if share.first < 1.0 {
             self.accumulate(1, pixels, 1.0 - share.first);
         }
-        done
+        Ok(())
     }
 
-    fn finish(mut self) -> Vec<Result<Vec<u8>>> {
-        (self.top..self.height).map(|_| self.shift()).collect()
+    fn finish(&mut self, emit: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
+        while self.top < self.heights[1] as usize {
+            self.shift(emit)?;
+        }
+        Ok(())
     }
 
     fn accumulate(&mut self, which: usize, pixels: &[u8], weight: f32) {
@@ -248,25 +278,28 @@ impl Reducer {
         }
     }
 
-    /// The finished top row, its sums cleared for the row after the next.
-    fn shift(&mut self) -> Result<Vec<u8>> {
+    /// Emits the finished top row and clears its sums for the row after
+    /// the next.
+    fn shift(&mut self, emit: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
         let slot = self.components + 2;
-        let mut row = Vec::new();
-        row.try_reserve_exact(self.width * (self.components + 1))
-            .map_err(|_| Error::out_of_memory("a reduced image row"))?;
+        let mut out = self.row.iter_mut();
         for sum in self.sums[0].chunks_exact(slot) {
             let &[area, opacity, ref colors @ ..] = sum else {
                 continue;
             };
-            for &color in colors {
-                row.push(byte(if opacity > 0.0 { color / opacity } else { 0.0 }));
+            let opacity_of = |color: f32| if opacity > 0.0 { color / opacity } else { 0.0 };
+            let values = colors.iter().map(|&c| byte(opacity_of(c)));
+            for value in values.chain([byte(if area > 0.0 { opacity / area } else { 0.0 })]) {
+                if let Some(slot) = out.next() {
+                    *slot = value;
+                }
             }
-            row.push(byte(if area > 0.0 { opacity / area } else { 0.0 }));
         }
+        emit(&self.row)?;
         self.sums.swap(0, 1);
         self.sums[1].fill(0.0);
         self.top += 1;
-        Ok(row)
+        Ok(())
     }
 }
 
@@ -316,11 +349,48 @@ mod tests {
         assert_eq!(image.alpha.as_deref(), Some(&[128][..]));
     }
 
+    /// The bytes a canvas's buffers hold.
+    fn held(canvas: &Canvas) -> usize {
+        let planes = canvas.planes.color.capacity() + canvas.planes.alpha.capacity();
+        planes
+            + canvas.reducer.as_ref().map_or(0, |r| {
+                r.columns.capacity() * size_of::<Share>()
+                    + r.sums.iter().map(|s| s.capacity() * 4).sum::<usize>()
+                    + r.row.capacity()
+            })
+    }
+
+    #[test]
+    fn a_reduced_canvas_holds_its_output_and_a_few_rows_whatever_its_shape() {
+        for (source, size) in [
+            ([1, 400_000], [1, 100_000]),
+            ([400, 1_000], [200, 500]),
+            ([65_535, 4], [32_767, 2]),
+        ] {
+            let mut canvas = Canvas::new(source, size, 3).unwrap();
+            let row = vec![200u8; source[0] as usize * 4];
+            for y in 0..source[1] {
+                canvas.row(y, &row).unwrap();
+            }
+            let output = (size[0] * size[1]) as usize * 4;
+            let columns = source[0] as usize * size_of::<Share>();
+            let rows = size[0] as usize * (2 * 5 * 4 + 4);
+            assert!(
+                held(&canvas) <= output + columns + rows,
+                "{source:?}: {} bytes for {output} of output",
+                held(&canvas)
+            );
+            let image = canvas.finish(Space::Rgb).unwrap();
+            assert_eq!([image.width, image.height], size);
+            assert!(grey(&image).iter().all(|&v| v == 200));
+        }
+    }
+
     #[test]
     fn shares_cover_every_output_pixel_once() {
         for (from, to) in [(7, 3), (10, 5), (4000, 1999), (5, 4)] {
             let mut area = vec![0.0f64; to as usize];
-            for share in shares(from, to).unwrap() {
+            for share in (0..from).map(|i| share(i, from, to)) {
                 *area.get_mut(share.at).unwrap() += f64::from(share.first);
                 if share.first < 1.0 {
                     *area.get_mut(share.at + 1).unwrap() += f64::from(1.0 - share.first);

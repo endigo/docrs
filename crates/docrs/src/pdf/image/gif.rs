@@ -4,7 +4,7 @@
 //! interlaced.
 
 use super::reduce::Canvas;
-use super::{ANIMATED, Budget, Image, Space, byte, bytes, le16, malformed, zeroed};
+use super::{ANIMATED, Budget, Image, Space, Unreduced, byte, bytes, le16, malformed, zeroed};
 use crate::{Error, Result};
 
 const MAX_CODES: usize = 4096;
@@ -40,7 +40,7 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
     let width = screen(6, frame.left + frame.width)?;
     let height = screen(8, frame.top + frame.height)?;
     let size = if frame.interlaced {
-        budget.check_whole(width, height)?;
+        budget.check_whole(width, height, Unreduced::InterlacedGif)?;
         [width, height]
     } else {
         budget.check(width, height)?
