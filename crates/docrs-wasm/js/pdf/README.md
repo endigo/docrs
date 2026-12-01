@@ -270,8 +270,9 @@ family it is drawn under when `fonts` holds none of its candidates, and
 `candidates` the families any of which, in `fonts`, draws it, in the order
 the engine tries them, which is the order Word for Mac tries them:
 
-1. the name itself, unless it is a list (`"Brand-SemiBold;Calibri"`) or a
-   name Word reads as another family (`"Arial-BoldMT"`, `"*Arial-Identity-H"`);
+1. the name itself, as you supply or alias it; Word never draws a list
+   (`"Brand-SemiBold;Calibri"`) or a name it reads as another family
+   (`"Arial-BoldMT"`, `"*Arial-Identity-H"`) by that name;
 2. the font table's `w:altName` for that name;
 3. the family Word reads the name as (`Arial`), or, for any other list,
    Word's substitute: Cambria, or Calibri when the font table declares the
@@ -283,12 +284,14 @@ whether you supply it or not (a PDF still needs its file). `resolved` is the
 `w:altName` or the family Word reads the name as when Word has that family,
 else `family`. A run in `"Brand-SemiBold;Calibri"` whose font table entry
 has `w:altName` Cambria is drawn in Cambria, as Word draws it, so its
-`resolved` is `"Cambria"` and its `candidates` are `["Cambria"]`; without
-the `w:altName` its `resolved` is the list and its `candidates` are
-`["Cambria"]`, or `["Calibri"]` for a sans entry. A run in `"Brand"` whose
+`resolved` is `"Cambria"` and its `candidates` are
+`["Brand-SemiBold;Calibri", "Cambria"]`; without the `w:altName` its
+`resolved` is the list and its `candidates` are
+`["Brand-SemiBold;Calibri", "Cambria"]`, or end in `"Calibri"` for a sans
+entry. A run in `"Brand"` whose
 entry has `w:altName` Courier New resolves to Courier New, but its
 `candidates` are `["Brand", "Courier New"]`: a supplied `Brand` draws it.
-Fetch the first candidate you have. The 1.1 recipe, which fetches by
+Fetch the first candidate you have, through your aliases. The 1.1 recipe, which fetches by
 `family`, still fetches every font 1.1 drew.
 
 `limits: "serverless"` sets budgets for a 256 MB function: the PDF caps

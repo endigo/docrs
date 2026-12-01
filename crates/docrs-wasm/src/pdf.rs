@@ -491,8 +491,7 @@ export interface UsedFont {
   resolved: string;
   /**
    * The families any of which, in `fonts`, draws it, in the order they are tried, as Word for Mac
-   * tries them: the name itself (not a list, nor a name Word reads as another family), its font
-   * table `w:altName`, then the family Word reads the name as, or for a list Word picks by class
+   * tries them: the name itself, its font table `w:altName`, then the family Word reads the name as, or for a list Word picks by class
    * Word's substitute (Cambria, or Calibri for a font the font table declares sans or fixed-pitch).
    * Fetch the first one you have.
    */

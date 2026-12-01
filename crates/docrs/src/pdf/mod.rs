@@ -461,9 +461,8 @@ pub struct UsedFont {
     /// `w:altName` or the family Word reads the name as, which it then is.
     pub resolved: String,
     /// The families any of which, supplied, draws it, in the order they
-    /// are tried, as Word for Mac tries them: the name itself (not a list
-    /// or a name Word reads as another family), its font table
-    /// `w:altName`, then the family Word reads the name as, or for a list
+    /// are tried, as Word for Mac tries them: the name itself, its font
+    /// table `w:altName`, then the family Word reads the name as, or for a list
     /// Word picks by class Word's substitute (Cambria, or Calibri for a
     /// font the font table declares sans or fixed-pitch). With none of
     /// them, a declared fallback (`--fallback`) stands in.

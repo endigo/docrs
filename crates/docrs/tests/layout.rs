@@ -309,7 +309,10 @@ fn missing_fonts_name_the_families_word_tries_for_them() {
     assert_eq!(
         candidates,
         [
-            ("Brand;Calibri", vec!["Brand Text", "Calibri"]),
+            (
+                "Brand;Calibri",
+                vec!["Brand;Calibri", "Brand Text", "Calibri"]
+            ),
             ("Brand", vec!["Brand", "Brand Text"]),
         ]
     );

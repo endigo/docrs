@@ -495,9 +495,9 @@ impl Builder<'_> {
         self.font_named(font).family
     }
 
-    /// A name no font has is read as Word for Mac reads it: as the font
-    /// table's `w:altName` when a font has that, else as another family
-    /// ([`word_reads_as`]).
+    /// A name no font has, supplied or aliased, is read as Word for Mac
+    /// reads it: as the font table's `w:altName` when a font has that, else
+    /// as another family ([`word_reads_as`]).
     fn font_named(&self, font: &Option<FontRef>) -> FontName {
         let name = match font {
             Some(FontRef::Name(name)) => name.clone(),
@@ -511,15 +511,14 @@ impl Builder<'_> {
             }
             None => return FontName::plain("Times New Roman".to_string()),
         };
-        let read_as = word_reads_as(&name, self.kind(&name));
-        if read_as.is_none() && self.fonts.knows(&name) {
+        if self.fonts.knows(&name) {
             return FontName::plain(name);
         }
         let family = self
             .table
             .alt_name(&name)
             .filter(|alt| self.fonts.knows(alt))
-            .or(read_as)
+            .or_else(|| word_reads_as(&name, self.kind(&name)))
             .map_or_else(|| name.clone(), str::to_string);
         FontName { name, family }
     }

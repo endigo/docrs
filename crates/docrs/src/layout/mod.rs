@@ -105,8 +105,7 @@ pub struct Layout {
 
 /// A font as the document names it and the families any of which,
 /// supplied, measures or draws it, in the order Word for Mac tries them:
-/// the name itself (not a list or a name Word reads as another family),
-/// its font table `w:altName`, then the family Word reads the name as, or
+/// the name itself, its font table `w:altName`, then the family Word reads the name as, or
 /// for a list Word picks by class Word's substitute (Cambria, or Calibri for
 /// a font the font table declares sans or fixed-pitch).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]

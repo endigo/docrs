@@ -1815,19 +1815,16 @@ fn word_picks_by_class(name: &str) -> bool {
 }
 
 /// The families that draw text set in `name`, in the order Word for Mac
-/// tries them (measured, 16.115): `name` itself, unless Word reads it as
-/// another family or picks one for it by class; the font table's `alt`
-/// name (`w:altName`), which comes before what Word reads `name` as; then
-/// that family, or for a list Word picks by class `kind`'s substitute.
+/// tries them (measured, 16.115): `name` itself (supplied or aliased), the
+/// font table's `alt` name (`w:altName`), then the family Word reads
+/// `name` as, or for a list Word picks by class `kind`'s substitute.
 /// Later members of a list are never tried. The first family Word has
 /// ends the list: it is drawn in that family, supplied or not.
 pub(crate) fn candidates(name: &str, alt: Option<&str>, kind: FontKind) -> Vec<String> {
-    let read_as = word_reads_as(name, kind);
-    let by_class = word_picks_by_class(name);
-    let own = (read_as.is_none() && !by_class).then_some(name);
-    let last = read_as.or_else(|| by_class.then(|| substitute_family(kind)));
+    let last = word_reads_as(name, kind)
+        .or_else(|| word_picks_by_class(name).then(|| substitute_family(kind)));
     let mut out: Vec<String> = Vec::new();
-    for family in [own, alt, last].into_iter().flatten().map(str::trim) {
+    for family in [Some(name), alt, last].into_iter().flatten().map(str::trim) {
         if family.is_empty() || out.iter().any(|known| known.eq_ignore_ascii_case(family)) {
             continue;
         }
@@ -3222,27 +3219,42 @@ mod font_set {
     #[test]
     fn candidates_follow_words_order_and_end_at_a_font_word_has() {
         for (name, alt, kind, expected) in [
-            ("Eurostile;Arial", None, FontKind::Serif, &["Cambria"][..]),
-            ("Eurostile;Arial", None, FontKind::Mono, &["Calibri"]),
+            (
+                "Eurostile;Arial",
+                None,
+                FontKind::Serif,
+                &["Eurostile;Arial", "Cambria"][..],
+            ),
+            (
+                "Eurostile;Arial",
+                None,
+                FontKind::Mono,
+                &["Eurostile;Arial", "Calibri"],
+            ),
             (
                 "Eurostile;Arial",
                 Some("Brand"),
                 FontKind::Sans,
-                &["Brand", "Calibri"],
+                &["Eurostile;Arial", "Brand", "Calibri"],
             ),
             (
                 "Eurostile;Arial",
                 Some("Georgia"),
                 FontKind::Sans,
-                &["Georgia"],
+                &["Eurostile;Arial", "Georgia"],
             ),
             (
                 "Arial;Eurostile",
                 Some("Brand"),
                 FontKind::Serif,
-                &["Brand", "Arial"],
+                &["Arial;Eurostile", "Brand", "Arial"],
             ),
-            ("*Arial-Bold-Identity-H", None, FontKind::Sans, &["Calibri"]),
+            (
+                "*Arial-Bold-Identity-H",
+                None,
+                FontKind::Sans,
+                &["*Arial-Bold-Identity-H", "Calibri"],
+            ),
             (
                 "Brand",
                 Some("Cambria"),

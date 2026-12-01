@@ -1153,42 +1153,42 @@ fn candidates_of(document: &Document) -> Vec<(String, String, Vec<String>)> {
 
 #[test]
 fn used_fonts_name_the_families_word_tries_for_a_name_in_its_order() {
-    // Word for Mac 16.115 draws each in the last candidate, none supplied.
+    // Measured in Word for Mac 16.115, none supplied, but for the Inter cases.
     let cases = [
         (
             "Brand-SemiBold;Calibri",
             Some("Cambria"),
             "roman",
             "Cambria",
-            &["Cambria"][..],
+            &["Brand-SemiBold;Calibri", "Cambria"][..],
         ),
         (
             "Brand;Calibri",
             Some("Courier New"),
             "swiss",
             "Courier New",
-            &["Courier New"],
+            &["Brand;Calibri", "Courier New"],
         ),
         (
             "Brand;Calibri",
             None,
             "roman",
             "Brand;Calibri",
-            &["Cambria"],
+            &["Brand;Calibri", "Cambria"],
         ),
         (
             "Brand;Calibri",
             None,
             "swiss",
             "Brand;Calibri",
-            &["Calibri"],
+            &["Brand;Calibri", "Calibri"],
         ),
         (
             "Brand;Georgia",
             None,
             "swiss",
             "Brand;Georgia",
-            &["Calibri"],
+            &["Brand;Georgia", "Calibri"],
         ),
         (
             "Brand",
@@ -1202,9 +1202,15 @@ fn used_fonts_name_the_families_word_tries_for_a_name_in_its_order() {
             Some("Courier New"),
             "roman",
             "Courier New",
-            &["Courier New"],
+            &["Arial;Zqxi", "Courier New"],
         ),
-        ("Arial;Zqxi", None, "roman", "Arial", &["Arial"]),
+        (
+            "Arial;Zqxi",
+            None,
+            "roman",
+            "Arial",
+            &["Arial;Zqxi", "Arial"],
+        ),
         (
             "Brand",
             Some("Inter"),
@@ -1254,7 +1260,10 @@ fn a_font_list_draws_in_its_alt_name_and_refuses_naming_what_to_supply() {
         .find(|font| font["family"] == name)
         .unwrap();
     assert_eq!(list["resolved"], name);
-    assert_eq!(list["candidates"], serde_json::json!(["Inter", "Cambria"]));
+    assert_eq!(
+        list["candidates"],
+        serde_json::json!([name, "Inter", "Cambria"])
+    );
 
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -1542,4 +1551,33 @@ fn a_title_page_or_alignment_starting_mid_page_is_warned_of() {
     assert!(warned(&format!("{first}<w:titlePg/>")));
     assert!(!warned(first));
     assert!(!warned("<w:titlePg/>"));
+}
+
+#[test]
+fn an_alias_on_the_documents_own_name_comes_before_what_word_reads_it_as() {
+    for name in ["Brand-SemiBold;Calibri", "Arial-BoldMT"] {
+        let body = paragraph(&in_font(
+            &format!(r#"w:ascii="{name}" w:hAnsi="{name}""#),
+            "Brand",
+        )) + &section(6000, 8000, "");
+        let parts = Parts {
+            font_table: Some(font_entry(name, Some("Courier New"), "roman")),
+            ..Parts::default()
+        };
+        let document = document(&body, &parts);
+        let used = candidates_of(&document);
+        assert_eq!(used[0].2, [name, "Courier New"], "{name}");
+
+        let mut options = PdfOptions::default();
+        options.fonts = fonts_with(|fonts| {
+            fonts.alias(name, "Inter");
+        });
+        let (_, report) = render(&document, &options).unwrap();
+        let drawn: Vec<_> = report
+            .fonts
+            .iter()
+            .map(|f| (f.selected_family.as_deref(), f.source))
+            .collect();
+        assert_eq!(drawn, [(Some("Inter"), "alias")], "{name}");
+    }
 }
