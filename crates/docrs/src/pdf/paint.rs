@@ -64,6 +64,9 @@ pub(super) struct Painter<'m, 't, 'c, 'b> {
     body_at: Option<usize>,
     /// The paragraph last drawn on the page and its first line's top.
     para_top: Option<ParaTop>,
+    /// How far the story's lines are drawn below where their objects are
+    /// placed from.
+    lines_moved: f64,
     state: TextState,
     max_pages: u32,
     /// Content-stream bytes of the closed pages before compression, and
@@ -187,6 +190,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             content: Vec::new(),
             body_at: None,
             para_top: None,
+            lines_moved: 0.0,
             strokes: Default::default(),
             state: PAGE_START,
             max_pages: limits.max_pages,
@@ -287,9 +291,10 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         // A paragraph's first line starts it again; a later one continues
         // the paragraph only straight after its line before.
         let key = (para.story, para as *const Para as usize);
+        let line_top = at.y - self.lines_moved;
         let para_top = match self.para_top {
             Some(top) if start > 0 && (top.story, top.para) == key && top.end == start => top.top,
-            _ => at.y,
+            _ => line_top,
         };
         self.para_top = Some(ParaTop {
             story: para.story,
@@ -307,7 +312,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 column: at.x,
                 odd: page.odd,
                 para_top,
-                line_top: at.y,
+                line_top,
                 line_height: line.height,
                 character: at.x + character,
             };
@@ -781,6 +786,11 @@ impl Sink for Painter<'_, '_, '_, '_> {
                 note.index + 1
             ),
         ))
+    }
+
+    fn lines_moved(&mut self, by: f64) -> Result<()> {
+        self.lines_moved = by;
+        Ok(())
     }
 
     fn line(&mut self, at: Point, para: &Para, line: &Line) -> Result<()> {

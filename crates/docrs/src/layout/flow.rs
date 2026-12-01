@@ -1740,6 +1740,12 @@ pub(crate) trait Sink {
         Ok(())
     }
 
+    /// The story's lines from here on are drawn `by` below where their
+    /// anchored objects are placed from, which stay put.
+    fn lines_moved(&mut self, _by: f64) -> Result<()> {
+        Ok(())
+    }
+
     /// Body paragraphs and row ends only.
     fn placed(&mut self, _placed: Placed) -> Result<()> {
         Ok(())

@@ -387,10 +387,19 @@ impl<'m> Furniture<'m> {
             Side::Footer(_) => Moves::default(),
         };
         let height = height + moves.total();
+        let mut moved = 0.0;
         for drawn in layout.drawn.iter().filter(shown) {
             let at = point(drawn);
+            let by = moves.at(at.y);
+            if by != moved {
+                sink.lines_moved(by)?;
+                moved = by;
+            }
             charge(1)?;
-            emit(sink, at.moved_down(moves.at(at.y)), drawn, top + height)?;
+            emit(sink, at.moved_down(by), drawn, top + height)?;
+        }
+        if moved != 0.0 {
+            sink.lines_moved(0.0)?;
         }
         if layout.overrun {
             self.warnings.push(LayoutWarning {
