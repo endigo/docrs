@@ -797,8 +797,8 @@ fn without_html_spacing_a_header_takes_its_written_space_before() {
     assert_eq!(header_page(header, settings), (vec![41.0], 72.0, false));
 }
 
-/// `an19`: with `w:doNotUseHTMLParagraphAutoSpacing` one paragraph's
-/// written space after and the next one's space before add up.
+/// `an19`, `an23`: with `w:doNotUseHTMLParagraphAutoSpacing` one
+/// paragraph's written space after and the next one's space before add up.
 #[test]
 fn without_html_spacing_space_after_and_before_add_up() {
     let para = |text: &str| {
@@ -810,6 +810,31 @@ fn without_html_spacing_space_after_and_before_add_up() {
     let settings = "<w:compat><w:doNotUseHTMLParagraphAutoSpacing/></w:compat>";
     let (tops, _, _) = header_page(para("One") + &para("Two"), settings);
     assert_eq!(tops, [41.0, 63.0]);
+}
+
+/// `an23` pair L: below mode 15 a paragraph that `w:pageBreakBefore` moves
+/// keeps the space before its previous one's space after covered, unless
+/// the two add up.
+#[test]
+fn without_html_spacing_a_page_break_before_keeps_its_whole_space_before() {
+    let paras = format!(
+        r#"<w:p><w:pPr><w:spacing w:after="200"/></w:pPr>{}</w:p><w:p><w:pPr><w:pageBreakBefore/><w:spacing w:before="400"/></w:pPr>{}</w:p>"#,
+        run("One"),
+        run("Two")
+    );
+    let doc = Doc {
+        body: body(paras, sect(&[], "")),
+        stories: vec![],
+        even_and_odd: false,
+    };
+    let top = |settings: &str| {
+        let lines = doc.lines_with(settings);
+        let two = lines.iter().find(|l| l.3 == "Two").unwrap();
+        (two.0, two.2)
+    };
+    assert_eq!(top(""), (2, 82.0));
+    let settings = "<w:compat><w:doNotUseHTMLParagraphAutoSpacing/></w:compat>";
+    assert_eq!(top(settings), (2, 92.0));
 }
 
 /// A contour reaching the body's bottom (unmeasured) stops the first line

@@ -525,6 +525,33 @@ fn only_the_first_endnote_opens_without_automatic_space_before() {
     assert_eq!(gaps(&endnotes), [0.0, 14.0, 14.0]);
 }
 
+/// The first endnote is the first the body cites, wherever the part lists
+/// it.
+#[test]
+fn the_first_endnote_cited_opens_without_automatic_space_before() {
+    let body = format!(
+        r#"<w:p><w:r><w:t>End</w:t></w:r>{}{}</w:p>"#,
+        reference("endnoteReference", 2),
+        reference("endnoteReference", 1)
+    );
+    let endnotes: String = (1..=2)
+        .map(|id| {
+            let para = auto_spaced(note_para(&format!("Endnote {id}."), Some("endnoteRef")));
+            format!(r#"<w:endnote w:id="{id}">{para}</w:endnote>"#)
+        })
+        .collect();
+    let doc = document(Parts {
+        body: &body,
+        endnotes: &endnotes,
+        ..NONE
+    });
+    let records = records(&doc);
+    let endnotes = of_story(&records, "endnotes");
+    let texts: Vec<&str> = endnotes.iter().map(|n| n.text.as_str()).collect();
+    assert_eq!(texts, ["", "i Endnote 2.", "ii Endnote 1."]);
+    assert_eq!(gaps(&endnotes), [0.0, 14.0]);
+}
+
 /// `an02`, `an08`, `an13`, `an21`: the first footnote of a page opens without
 /// automatic (HTML) space before; the later ones keep it.
 #[test]

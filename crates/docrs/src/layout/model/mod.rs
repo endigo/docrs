@@ -505,7 +505,7 @@ pub struct Para {
     /// document sets `w:doNotExpandShiftReturn`.
     pub spread_breaks: bool,
     /// The space after above it and its space before add up, under
-    /// `w:doNotUseHTMLParagraphAutoSpacing` (Word for Mac, `an19`).
+    /// `w:doNotUseHTMLParagraphAutoSpacing` (Word for Mac, `an19`, `an23`).
     pub adds_spacing: bool,
     /// Compatibility mode 15 or later: a justified line may shrink its
     /// spaces to fit a word, and a space hangs beside a picture wider than

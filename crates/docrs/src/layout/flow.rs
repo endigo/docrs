@@ -1049,11 +1049,16 @@ fn gap(previous: Option<&Para>, para: &Para) -> f64 {
 
 /// The space above a paragraph a page break moved to a new page (after a
 /// next-page section break, `pageBreakBefore` before Word 2013, or a split
-/// table row): Word keeps what the previous paragraph's space after did not cover.
+/// table row): Word keeps what the previous paragraph's space after did not
+/// cover, or all of it where the two add up (`an23`).
 fn space_after_break(previous: Option<&Para>, para: &Para) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let (after, before) = spacing(previous, para);
-        (before - after).max(0.0)
+        if para.adds_spacing {
+            before
+        } else {
+            (before - after).max(0.0)
+        }
     })
 }
 

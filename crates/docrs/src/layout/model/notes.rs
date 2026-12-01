@@ -322,6 +322,8 @@ pub(super) struct NoteState<'t> {
     /// Each note's mark, from its number in document order.
     marks: [Vec<Option<String>>; 2],
     custom: [Vec<bool>; 2],
+    /// The endnote the body cites first, placed first.
+    first_endnote: Option<u32>,
     /// The note being read.
     current: Option<NoteId>,
 }
@@ -357,6 +359,7 @@ impl<'t> NoteState<'t> {
             custom: [vec![false; sized(0)], vec![false; sized(1)]],
             counter: sections.first().map(NoteCounter::new).unwrap_or_default(),
             counted_section: 0,
+            first_endnote: None,
             sections,
             parts,
             current: None,
@@ -386,6 +389,9 @@ impl<'t> NoteState<'t> {
             }
         }
         let note = NoteId { kind, index };
+        if kind == NoteKind::Endnote {
+            self.first_endnote.get_or_insert(index);
+        }
         if custom {
             self.custom[slot][index as usize] = true;
         }
@@ -476,7 +482,7 @@ impl Builder<'_> {
                 };
                 self.notes.current = Some(note);
                 let mut blocks = self.note_blocks(tree, Some(*node));
-                if kind == NoteKind::Endnote && index == 0 {
+                if kind == NoteKind::Endnote && self.notes.first_endnote == Some(note.index) {
                     drop_automatic_space_before(&mut blocks);
                 }
                 story.notes.push(Note {
@@ -593,9 +599,9 @@ fn take_spacing(separator: &[Block], continuation: &mut [Block]) {
     }
 }
 
-/// The first endnote, like the first footnote of a page, opens without
-/// automatic (HTML) space before; later ones keep it (Word for Mac, `an03`,
-/// `an09`, `an14`).
+/// The first endnote placed, like the first footnote of a page, opens
+/// without automatic (HTML) space before; later ones keep it (Word for Mac,
+/// `an03`, `an09`, `an14`).
 fn drop_automatic_space_before(blocks: &mut [Block]) {
     if let Some(Block::Para(para)) = blocks.first_mut()
         && para.before_auto
