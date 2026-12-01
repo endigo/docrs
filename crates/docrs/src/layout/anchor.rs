@@ -83,6 +83,8 @@ struct ParaTop {
     /// The end of its last line placed: the next line must start there.
     end: u32,
     top: f64,
+    /// Its last line's bottom.
+    bottom: f64,
 }
 
 impl Placer {
@@ -114,6 +116,10 @@ impl Placer {
         let line_top = at.y - self.moved;
         let para_top = match self.para_top {
             Some(top) if start > 0 && (top.story, top.para) == key && top.end == start => top.top,
+            _ if start == 0 && is_furniture(para.story) => {
+                let previous = self.para_top.filter(|top| top.story == para.story);
+                self::para_top(para, line_top, previous.map(|top| top.bottom))
+            }
             _ => line_top,
         };
         self.para_top = Some(ParaTop {
@@ -121,6 +127,7 @@ impl Placer {
             para: key.1,
             end,
             top: para_top,
+            bottom: line_top + line.height,
         });
         let furniture = is_furniture(para.story);
         on_line(para, line)
@@ -172,6 +179,8 @@ pub(crate) enum Keeps {
     Nothing,
     /// The height it and its distance from text cover, across the column.
     Band,
+    /// Text outside its wrap polygon, which crosses the column.
+    Contour,
     /// Text that wraps beside it, which is not modelled.
     Beside,
 }
@@ -181,6 +190,7 @@ impl Keeps {
         match self {
             Keeps::Nothing => "nothing",
             Keeps::Band => "band",
+            Keeps::Contour => "contour",
             Keeps::Beside => "beside",
         }
     }
@@ -201,8 +211,9 @@ pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (R
 }
 
 /// A top-and-bottom object keeps a band when it overlaps the column, a
-/// square one when it and its distance from text span it; one wholly in a
-/// side margin keeps nothing (`e06`).
+/// square one when it and its distance from text span it, a contour one
+/// when its polygon crosses it; one wholly in a side margin keeps nothing
+/// (`e06`).
 fn keeps(anchor: &Anchor, rect: Rect, page: &Page) -> Keeps {
     let left = page.left;
     let right = left + page.text_width;
@@ -214,12 +225,99 @@ fn keeps(anchor: &Anchor, rect: Rect, page: &Page) -> Keeps {
         && rect.x - before <= left + EPSILON
         && rect.x + rect.width + after >= right - EPSILON;
     match anchor.wrap {
-        Wrap::None | Wrap::Contour => Keeps::Nothing,
+        Wrap::None => Keeps::Nothing,
+        Wrap::Contour => {
+            let contour = Contour::new(anchor, rect);
+            match contour.across(contour.top(), contour.bottom()) {
+                Some((start, end)) if start < right - EPSILON && end > left + EPSILON => {
+                    Keeps::Contour
+                }
+                _ => Keeps::Nothing,
+            }
+        }
         Wrap::TopAndBottom if overlaps(0.0, 0.0) => Keeps::Band,
         Wrap::Square if spans => Keeps::Band,
         Wrap::TopAndBottom | Wrap::Square if overlaps(before, after) => Keeps::Beside,
         Wrap::TopAndBottom | Wrap::Square => Keeps::Nothing,
     }
+}
+
+/// A contour-wrapped object's wrap polygon on the page.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Contour {
+    points: Vec<(f64, f64)>,
+    /// `distL` and `distR`.
+    beside: [f64; 2],
+}
+
+impl Contour {
+    /// Without a polygon, the extent.
+    pub(crate) fn new(anchor: &Anchor, rect: Rect) -> Contour {
+        const EXTENT: [(f64, f64); 4] = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)];
+        let shares = if anchor.polygon.len() < 3 {
+            &EXTENT[..]
+        } else {
+            &anchor.polygon[..]
+        };
+        let [_, _, left, right] = anchor.distance;
+        Contour {
+            points: shares
+                .iter()
+                .map(|(x, y)| (rect.x + x * rect.width, rect.y + y * rect.height))
+                .collect(),
+            beside: [left, right],
+        }
+    }
+
+    pub(crate) fn points(&self) -> u64 {
+        self.points.len() as u64
+    }
+
+    pub(crate) fn top(&self) -> f64 {
+        self.points
+            .iter()
+            .map(|p| p.1)
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    pub(crate) fn bottom(&self) -> f64 {
+        self.points
+            .iter()
+            .map(|p| p.1)
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    /// Where the polygon and its distance from text run across the page
+    /// between `top` and `bottom`; `None` when it does not reach there.
+    pub(crate) fn across(&self, top: f64, bottom: f64) -> Option<(f64, f64)> {
+        let mut xs = Vec::new();
+        for (i, &(x0, y0)) in self.points.iter().enumerate() {
+            let (x1, y1) = self.points[(i + 1) % self.points.len()];
+            if (top..=bottom).contains(&y0) {
+                xs.push(x0);
+            }
+            for y in [top, bottom] {
+                if (y0 - y) * (y1 - y) < 0.0 {
+                    xs.push(x0 + (x1 - x0) * (y - y0) / (y1 - y0));
+                }
+            }
+        }
+        let start = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        let end = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let [left, right] = self.beside;
+        (start <= end).then_some((start - left, end + right))
+    }
+}
+
+/// The top of a paragraph whose first line starts at `line_top`, above
+/// the space before it keeps there, which Word places objects from
+/// (`hcp04`); `previous` is the bottom of its story's line before.
+pub(crate) fn para_top(para: &Para, line_top: f64, previous: Option<f64>) -> f64 {
+    let before = match previous {
+        Some(bottom) => para.before_spacing().min(line_top - bottom).max(0.0),
+        None => para.opening_spacing(),
+    };
+    line_top - before
 }
 
 /// The frame's start and size across the page.
@@ -274,5 +372,48 @@ fn offset(position: Position, start: f64, size: f64, extent: f64, odd: bool) -> 
         Place::Inside if odd => start,
         Place::Outside if !odd => start,
         Place::Inside | Place::Outside => end,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_contour_runs_across_its_rows_slanted_edges_included() {
+        let at = Position {
+            from: Relative::Page,
+            place: Place::Offset(0.0),
+        };
+        let triangle = Anchor {
+            object: 0,
+            id: None,
+            piece: 0,
+            x: at,
+            y: at,
+            behind: false,
+            order: 0,
+            wrap: Wrap::Contour,
+            wrap_text: None,
+            distance: [0.0, 0.0, 2.0, 3.0],
+            polygon: vec![(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)],
+        };
+        let rect = Rect {
+            x: 100.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        };
+        let contour = Contour::new(&triangle, rect);
+        assert_eq!(contour.across(20.0, 40.0), Some((98.0, 143.0)));
+        assert_eq!(contour.across(110.0, 120.0), None);
+        let flat = Anchor {
+            polygon: vec![(0.0, 0.0), (1.0, 0.0)],
+            ..triangle
+        };
+        assert_eq!(
+            Contour::new(&flat, rect).across(0.0, 100.0),
+            Some((98.0, 203.0))
+        );
     }
 }

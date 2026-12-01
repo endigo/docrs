@@ -5,14 +5,14 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use super::anchor::{self, Framed, Keeps, Rect, Spot};
+use super::anchor::{self, Contour, Framed, Keeps, Rect, Spot};
 use super::fields::{self, Context, LayoutWarning, Number, Values};
 use super::flow::{
     CellLayout, Drawn, EPSILON, Item, Line, MergeKey, Placement, Point, Sink, story_layout,
 };
 use super::model::{
     Anchor, Block, BoxAlign, Model, ObjectKind, Page, Para, Piece, Relative, Section, Slots,
-    StoryId,
+    StoryId, Wrap,
 };
 use super::{FEATURE_IGNORED, WRAP_IGNORED};
 use crate::Result;
@@ -44,14 +44,26 @@ pub(super) struct PageAt {
 pub(crate) struct Body {
     pub top: f64,
     pub bottom: f64,
+    pub contour: Option<Across>,
+}
+
+/// The contour-wrapped objects across the body's top, which its first line
+/// steps past.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Across {
+    pub top: f64,
+    pub bottom: f64,
+    pub story: StoryId,
 }
 
 impl Body {
     /// Moves the top below the bands across it and the bottom above
     /// those across it that start below the top; gives the bands that
-    /// moved them.
+    /// moved them. A contour is stepped past instead.
     fn clear(mut self, bands: &[Band]) -> (Body, Vec<usize>) {
-        let mut order: Vec<usize> = (0..bands.len()).collect();
+        let mut order: Vec<usize> = (0..bands.len())
+            .filter(|&index| bands[index].contour.is_none())
+            .collect();
         order.sort_by(|&a, &b| bands[a].top.total_cmp(&bands[b].top));
         let mut moved = Vec::new();
         for &index in &order {
@@ -77,11 +89,37 @@ impl Body {
     fn crosses(&self, band: &Band) -> bool {
         band.bottom > self.top + EPSILON && band.top < self.bottom - EPSILON
     }
+
+    /// Word for Mac moves the body's first line down by its own height
+    /// and space above until it clears a contour across the body's top,
+    /// in any compatibility mode (`hcp01` to `hcp10`).
+    fn step_past(mut self, bands: &[Band]) -> Body {
+        let across = bands
+            .iter()
+            .filter(|band| band.contour.is_some() && self.steps_past(band));
+        self.contour = across.fold(None, |span: Option<Across>, band| {
+            let span = span.unwrap_or(Across {
+                top: band.top,
+                bottom: band.bottom,
+                story: band.story,
+            });
+            Some(Across {
+                top: span.top.min(band.top),
+                bottom: span.bottom.max(band.bottom),
+                ..span
+            })
+        });
+        self
+    }
+
+    fn steps_past(&self, band: &Band) -> bool {
+        band.top <= self.top + EPSILON && band.bottom > self.top + EPSILON
+    }
 }
 
 /// The height a header's or footer's wrapping object keeps text out of,
 /// its distance from text included.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Band {
     top: f64,
     bottom: f64,
@@ -90,11 +128,39 @@ struct Band {
     moves_lines: bool,
     /// Into the page's floating objects.
     floating: usize,
+    /// Text keeps out of this polygon only.
+    contour: Option<Contour>,
 }
 
 impl Band {
     fn crosses(&self, top: f64, height: f64) -> bool {
         top < self.bottom - EPSILON && top + height > self.top + EPSILON
+    }
+
+    /// Whether a contour leaves no side of the column beside it, where the
+    /// body's text could run.
+    fn spans(&self, (left, right): (f64, f64)) -> bool {
+        let Some(contour) = &self.contour else {
+            return false;
+        };
+        contour
+            .across(self.top, self.bottom)
+            .is_some_and(|(start, end)| start <= left + EPSILON && end >= right - EPSILON)
+    }
+
+    /// Whether the band keeps out a line `width` wide from `top`, `height`
+    /// tall, in the column from `left` to `right`: a contour leaves it a
+    /// side as wide as it needs, an empty line any (`hcp10`).
+    fn keeps_out(&self, top: f64, height: f64, (left, right): (f64, f64), width: f64) -> bool {
+        if !self.crosses(top, height) {
+            return false;
+        }
+        let Some(contour) = &self.contour else {
+            return true;
+        };
+        contour
+            .across(top + EPSILON, top + height - EPSILON)
+            .is_some_and(|(start, end)| (start - left).max(right - end) < width.max(EPSILON))
     }
 }
 
@@ -243,16 +309,37 @@ impl<'m> Furniture<'m> {
         let shift = header.floating.len();
         let footer_bands = footer.bands.iter().map(|band| Band {
             floating: band.floating + shift,
-            ..*band
+            ..band.clone()
         });
-        let bands: Vec<Band> = header.bands.iter().copied().chain(footer_bands).collect();
+        let bands: Vec<Band> = header.bands.iter().cloned().chain(footer_bands).collect();
         let open = Body {
             top,
             bottom: bottom.max(top + MIN_BODY),
+            contour: None,
         };
-        let (body, moved) = open.clear(&bands);
-        for band in bands.iter().filter(|band| body.crosses(band)) {
-            self.warn_wrap(band.story, at);
+        let (body, mut moved) = open.clear(&bands);
+        let body = body.step_past(&bands);
+        moved.extend(
+            (0..bands.len()).filter(|&i| bands[i].contour.is_some() && body.steps_past(&bands[i])),
+        );
+        let column = (page.left, page.left + page.text_width);
+        // How far Word moves text past a contour reaching the body's
+        // bottom, or a header's lines past one, is unmeasured.
+        let no_room = top + MIN_BODY > bottom;
+        for band in &bands {
+            let unmodelled = match &band.contour {
+                Some(contour) => {
+                    charge(contour.points())?;
+                    let spans = band.spans(column);
+                    no_room
+                        || band.bottom >= bottom - EPSILON
+                        || body.crosses(band) && !(body.steps_past(band) && spans)
+                }
+                None => body.crosses(band),
+            };
+            if unmodelled {
+                self.warn_wrap(band.story, at.page);
+            }
         }
         let body = Body {
             top: body.top.min(body.bottom),
@@ -289,12 +376,12 @@ impl<'m> Furniture<'m> {
         Ok(body)
     }
 
-    fn warn_wrap(&mut self, story: StoryId, at: PageAt) {
+    pub(super) fn warn_wrap(&mut self, story: StoryId, page: u32) {
         let warning = LayoutWarning {
             code: WRAP_IGNORED,
             subject: "floating object",
             story,
-            page: Some(at.page),
+            page: Some(page),
         };
         let on_page = self.warnings.iter().rev();
         if !on_page
@@ -462,6 +549,7 @@ impl<'m> Furniture<'m> {
             x: page.left + drawn.x,
             y: top + drawn.offset + drawn.down,
         };
+        let mut previous = None;
         let lines: Vec<_> = layout
             .drawn
             .iter()
@@ -470,6 +558,21 @@ impl<'m> Furniture<'m> {
             .filter_map(|drawn| match &drawn.item {
                 Item::Line(para, line) => Some((point(drawn), *para, line)),
                 Item::Row(..) | Item::Box(_) => None,
+            })
+            .map(|(at, para, line)| {
+                let first = line.pieces.start == 0;
+                let above = if first {
+                    at.y - anchor::para_top(para, at.y, previous)
+                } else {
+                    0.0
+                };
+                previous = Some(at.y + line.height);
+                StoryLine {
+                    at,
+                    para,
+                    line,
+                    above,
+                }
             })
             .collect();
         let anchored = anchored(&page, at.odd, &lines);
@@ -487,8 +590,15 @@ impl<'m> Furniture<'m> {
             })
             .collect();
         let bands = bands(story.id, &floating);
+        // Placing a contour, kept or not, and testing each line against it,
+        // walks its points.
+        let walks = 3 + lines.len() as u64;
+        for floating in floating.iter().filter(|f| f.anchor.wrap == Wrap::Contour) {
+            charge(walks * floating.anchor.polygon.len().max(4) as u64)?;
+        }
+        let column = (page.left, page.left + page.text_width);
         let moves = match side {
-            Side::Header => below_bands(&lines, &bands),
+            Side::Header => below_bands(&lines, &bands, column, charge)?,
             Side::Footer(_) => Moves::default(),
         };
         let height = height + moves.total();
@@ -546,7 +656,7 @@ impl<'m> Furniture<'m> {
             })
             .collect();
         if unmodelled {
-            self.warn_wrap(story.id, at);
+            self.warn_wrap(story.id, at.page);
         }
         for (blocks, framed) in text_boxes {
             self.text_box(blocks, framed, story.id, at, context, sink, charge)?;
@@ -623,18 +733,33 @@ fn emit<S: Sink>(sink: &mut S, point: Point, drawn: &Drawn<'_>, bottom: f64) -> 
     }
 }
 
+/// A story's line where it is drawn.
+struct StoryLine<'a> {
+    at: Point,
+    para: &'a Para,
+    line: &'a Line,
+    /// The space before it that its paragraph keeps.
+    above: f64,
+}
+
 /// Each anchor on a story's `lines`, what it is placed against and its
 /// paragraph.
 fn anchored<'a>(
     page: &'a Page,
     odd: bool,
-    lines: &[(Point, &'a Para, &'a Line)],
+    lines: &[StoryLine<'a>],
 ) -> Vec<(&'a Anchor, Spot<'a>, &'a Para)> {
     let mut out = Vec::new();
     let mut para_top = 0.0;
-    for &(point, para, line) in lines {
+    for &StoryLine {
+        at: point,
+        para,
+        line,
+        above,
+    } in lines
+    {
         if line.pieces.start == 0 {
-            para_top = point.y;
+            para_top = point.y - above;
         }
         for anchor in anchor::on_line(para, line) {
             let spot = Spot {
@@ -657,16 +782,27 @@ fn bands(story: StoryId, floating: &[Floating]) -> Vec<Band> {
     floating
         .iter()
         .enumerate()
-        .filter(|(_, floating)| floating.keeps == Keeps::Band)
-        .map(|(index, floating)| {
-            let (top, bottom) = floating.reach();
-            Band {
+        .filter_map(|(index, floating)| {
+            let moves_lines = moves_lines(&floating.anchor);
+            let (top, bottom, contour) = match floating.keeps {
+                Keeps::Band => {
+                    let (top, bottom) = floating.reach();
+                    (top, bottom, None)
+                }
+                Keeps::Contour => {
+                    let contour = Contour::new(&floating.anchor, floating.rect);
+                    (contour.top(), contour.bottom(), Some(contour))
+                }
+                Keeps::Nothing | Keeps::Beside => return None,
+            };
+            Some(Band {
                 top,
                 bottom,
                 story,
-                moves_lines: moves_lines(&floating.anchor),
+                moves_lines,
                 floating: index,
-            }
+                contour,
+            })
         })
         .collect()
 }
@@ -679,36 +815,75 @@ fn beside(floating: &[Floating]) -> bool {
 }
 
 /// How far a header's lines move down: each from compatibility mode 15
-/// that a band crosses starts at its bottom, and those after it follow
-/// (`hw18`, `ha01` to `ha21`). Below mode 15 they stay under the band.
-fn below_bands(lines: &[(Point, &Para, &Line)], bands: &[Band]) -> Moves {
+/// that a band crosses, with the space above it, starts at its bottom
+/// (`hw18`, `ha01` to `ha21`, `hc05`); one a contour keeps out moves down
+/// by its single height and space above until it clears it (`hc01`,
+/// `hc04`, `hcp07` to `hcp11`). Those after it follow. Below mode 15 they
+/// stay.
+/// Each test against a contour is charged its points.
+fn below_bands(
+    lines: &[StoryLine<'_>],
+    bands: &[Band],
+    column: (f64, f64),
+    charge: &mut dyn FnMut(u64) -> Result<()>,
+) -> Result<Moves> {
     let mut bands: Vec<_> = bands.iter().filter(|band| band.moves_lines).collect();
     bands.sort_by(|a, b| a.top.total_cmp(&b.top));
     let mut moves = Moves::default();
-    for (at, para, line) in lines {
+    for StoryLine {
+        at,
+        para,
+        line,
+        above,
+    } in lines
+    {
         if !para.mode_15 {
             continue;
         }
         let shift = moves.at(at.y);
-        let mut top = at.y + shift;
+        let mut top = at.y + shift - above;
         for band in &bands {
-            if band.crosses(top, line.height) {
-                top = band.bottom;
+            // A band counts the line's spaced height, a contour its single
+            // one (`tt01`); a header line with multiple spacing is unmeasured.
+            match &band.contour {
+                None if band.keeps_out(top, above + line.height, column, line.width) => {
+                    top = band.bottom;
+                }
+                None => {}
+                Some(contour) => {
+                    let step = above + line.fit;
+                    while step > EPSILON && {
+                        charge(contour.points())?;
+                        band.keeps_out(top, step, column, line.width)
+                    } {
+                        top += step;
+                    }
+                }
             }
         }
+        let top = top + above;
         if top > at.y + shift + EPSILON {
             moves.0.push((at.y, top - at.y));
         }
     }
-    moves
+    Ok(moves)
 }
 
 /// Whether a story's line still lies across a band from compatibility
-/// mode 15, where Word wraps it otherwise than modelled.
-fn wraps_over(lines: &[(Point, &Para, &Line)], bands: &[Band], moves: &Moves) -> bool {
-    lines.iter().any(|(at, para, line)| {
+/// mode 15, or holds text beside a contour, where Word wraps it otherwise
+/// than modelled.
+fn wraps_over(lines: &[StoryLine<'_>], bands: &[Band], moves: &Moves) -> bool {
+    lines.iter().any(|StoryLine { at, para, line, .. }| {
         let top = at.y + moves.at(at.y);
-        para.mode_15 && bands.iter().any(|band| band.crosses(top, line.height))
+        bands.iter().any(|band| match &band.contour {
+            None => para.mode_15 && band.crosses(top, line.height),
+            Some(contour) => {
+                line.width > EPSILON
+                    && contour
+                        .across(top + EPSILON, top + line.height - EPSILON)
+                        .is_some()
+            }
+        })
     })
 }
 

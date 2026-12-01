@@ -29,7 +29,7 @@ use notes::Area;
 use super::FEATURE_IGNORED;
 use super::anchor::Framed;
 use super::fields::{LayoutWarning, Values};
-use super::furniture::{Frame, Furniture, PageAt, Pages};
+use super::furniture::{Across, Frame, Furniture, PageAt, Pages};
 use super::model::{
     Align, Block, Leader, LineSpacing, Metric, Model, NoteId, Para, Piece, Positional, Row,
     Section, TabKind, TabStop, Table, VAlign,
@@ -1016,8 +1016,16 @@ pub(super) fn story_layout<'m>(
 }
 
 impl Para {
-    fn before_spacing(&self) -> f64 {
+    pub(crate) fn before_spacing(&self) -> f64 {
         if self.before_auto { 14.0 } else { self.before }
+    }
+
+    /// Its space before at the start of the document or another story (a
+    /// header, footer, text box, or the first note of a page or of the
+    /// endnotes), where Word adds no automatic (HTML) spacing (`tr03`,
+    /// `tr07`, `an01` to `an14`).
+    pub(crate) fn opening_spacing(&self) -> f64 {
+        if self.before_auto { 0.0 } else { self.before }
     }
 
     pub(crate) fn after_spacing(&self) -> f64 {
@@ -1026,21 +1034,31 @@ impl Para {
 }
 
 /// The gap between `previous` and `para`: Word takes the larger of the
-/// previous paragraph's space after and this one's space before.
+/// previous paragraph's space after and this one's space before, unless
+/// they add up.
 fn gap(previous: Option<&Para>, para: &Para) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let (after, before) = spacing(previous, para);
-        after.max(before)
+        if para.adds_spacing {
+            after + before
+        } else {
+            after.max(before)
+        }
     })
 }
 
 /// The space above a paragraph a page break moved to a new page (after a
 /// next-page section break, `pageBreakBefore` before Word 2013, or a split
-/// table row): Word keeps what the previous paragraph's space after did not cover.
+/// table row): Word keeps what the previous paragraph's space after did not
+/// cover, or all of it where the two add up (`an23`).
 fn space_after_break(previous: Option<&Para>, para: &Para) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let (after, before) = spacing(previous, para);
-        (before - after).max(0.0)
+        if para.adds_spacing {
+            before
+        } else {
+            (before - after).max(0.0)
+        }
     })
 }
 
@@ -1213,6 +1231,7 @@ fn cell_layout<'m>(
                 let kept = previous.map_or(0.0, |previous| space_after_break(Some(previous), para));
                 let space = match column {
                     Column::Cell { left, .. } if index == 0 => cell_top(left, para),
+                    Column::Story if index == 0 => para.opening_spacing(),
                     _ => gap(previous, para),
                 };
                 let after = previous.map_or(0.0, |previous| spacing(previous, para).0.min(space));
@@ -1886,6 +1905,7 @@ struct Flow<'m, 's, S: Sink> {
     bottom: f64,
     /// What ends the page when the next opens.
     cause: PageCause,
+    contour: Option<Across>,
     /// Nothing placed on this page yet.
     at_top: bool,
     /// Nothing placed in the document yet.
@@ -2008,8 +2028,33 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         })?;
         self.top = body.top;
         self.bottom = body.bottom;
+        self.contour = body.contour;
         self.y = body.top;
         Ok(())
+    }
+
+    /// Where a page's first line goes, `y` holding the space above it and
+    /// `height` its single height: down by both until they clear the
+    /// contour, at most to the body's bottom; a line it moves past that
+    /// is reported. Multiple spacing's extra does not count (`tt01`, `tt07`).
+    fn past_contour(&mut self, y: f64, height: f64) -> f64 {
+        let Some(contour) = self.contour else {
+            return y;
+        };
+        let above = y - self.top;
+        let step = above + height;
+        let mut start = self.top;
+        while step > EPSILON
+            && start < contour.bottom.min(self.bottom) - EPSILON
+            && start + step > contour.top + EPSILON
+        {
+            start += step;
+        }
+        let moved = start > self.top + EPSILON;
+        if moved && start + step > self.bottom + EPSILON {
+            self.furniture.warn_wrap(contour.story, self.page);
+        }
+        start.min(self.bottom) + above
     }
 
     /// Close the page with its notes and open the next one with room for
@@ -2163,6 +2208,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn row(&mut self, origin: Point, table: &'m Table, row: usize, slice: &RowSlice) -> Result<()> {
         self.charge(1)?;
+        // A row is not stepped past a contour: unmeasured.
+        if let Some(contour) = self.contour.filter(|c| origin.y < c.bottom - EPSILON) {
+            self.furniture.warn_wrap(contour.story, self.page);
+        }
         self.watch_merges(table, slice);
         let origin = origin.moved_down(self.shift);
         if self.hold(|| HeldItem::Row(origin, table, row, slice.clone())) {
@@ -2365,8 +2414,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     /// first), else the gap after the previous paragraph.
     fn space_above(&self, para: &Para) -> f64 {
         if self.at_start {
-            // Automatic spacing is HTML's: none at the top of the document.
-            if para.before_auto { 0.0 } else { para.before }
+            para.opening_spacing()
         } else if self.at_section_start {
             space_after_break(self.section_end, para)
         } else if self.at_top {
@@ -2420,6 +2468,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let mut index = 0;
         while index < lines.len() {
             let lead = if first { lead } else { 0.0 };
+            if self.at_top {
+                self.y = self.past_contour(self.y, lead + lines[index].fit);
+            }
             let mut area = self.notes.area.clone();
             let mut fit = self.admitted(&mut area, para, &lines[index..], self.y + lead)?;
             let remaining = lines.len() - index;
@@ -2767,6 +2818,7 @@ fn paginate_within<S: Sink>(
         top: 0.0,
         bottom: 0.0,
         cause: PageCause::Overflow,
+        contour: None,
         at_top: true,
         at_start: true,
         at_section_start: true,

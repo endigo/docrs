@@ -484,6 +484,108 @@ fn endnotes_follow_the_last_block_numbered_in_roman() {
     assert_eq!(estimate(&doc).placed.len(), 1);
 }
 
+/// A note paragraph with automatic (HTML) space before.
+fn auto_spaced(para: String) -> String {
+    para.replace(
+        "<w:pPr>",
+        r#"<w:pPr><w:spacing w:before="100" w:beforeAutospacing="1" w:after="0"/>"#,
+    )
+}
+
+/// The gaps above each note line after the first.
+fn gaps(lines: &[&LineRecord]) -> Vec<f64> {
+    lines
+        .windows(2)
+        .map(|pair| ((pair[1].y - pair[0].y - pair[0].height) * 100.0).round() / 100.0)
+        .collect()
+}
+
+/// `an03`, `an09`, `an14`: the first endnote opens without automatic (HTML)
+/// space before; the later ones keep it.
+#[test]
+fn only_the_first_endnote_opens_without_automatic_space_before() {
+    let refs: String = (1..=3)
+        .map(|id| reference("endnoteReference", id))
+        .collect();
+    let body = format!(r#"<w:p><w:r><w:t>End</w:t></w:r>{refs}</w:p>"#);
+    let endnotes: String = (1..=3)
+        .map(|id| {
+            let para = auto_spaced(note_para(&format!("Endnote {id}."), Some("endnoteRef")));
+            format!(r#"<w:endnote w:id="{id}">{para}</w:endnote>"#)
+        })
+        .collect();
+    let doc = document(Parts {
+        body: &body,
+        endnotes: &endnotes,
+        ..NONE
+    });
+    let records = records(&doc);
+    let endnotes = of_story(&records, "endnotes");
+    assert_eq!(endnotes.len(), 4, "{endnotes:#?}");
+    assert_eq!(gaps(&endnotes), [0.0, 14.0, 14.0]);
+}
+
+/// The first endnote is the first the body cites, wherever the part lists
+/// it.
+#[test]
+fn the_first_endnote_cited_opens_without_automatic_space_before() {
+    let body = format!(
+        r#"<w:p><w:r><w:t>End</w:t></w:r>{}{}</w:p>"#,
+        reference("endnoteReference", 2),
+        reference("endnoteReference", 1)
+    );
+    let endnotes: String = (1..=2)
+        .map(|id| {
+            let para = auto_spaced(note_para(&format!("Endnote {id}."), Some("endnoteRef")));
+            format!(r#"<w:endnote w:id="{id}">{para}</w:endnote>"#)
+        })
+        .collect();
+    let doc = document(Parts {
+        body: &body,
+        endnotes: &endnotes,
+        ..NONE
+    });
+    let records = records(&doc);
+    let endnotes = of_story(&records, "endnotes");
+    let texts: Vec<&str> = endnotes.iter().map(|n| n.text.as_str()).collect();
+    assert_eq!(texts, ["", "i Endnote 2.", "ii Endnote 1."]);
+    assert_eq!(gaps(&endnotes), [0.0, 14.0]);
+}
+
+/// `an02`, `an08`, `an13`, `an21`: the first footnote of a page opens without
+/// automatic (HTML) space before; the later ones keep it.
+#[test]
+fn only_a_page_s_first_footnote_opens_without_automatic_space_before() {
+    let footnotes: String = (1..=4)
+        .map(|id| {
+            let para = auto_spaced(note_para(&format!("Note {id}."), Some("footnoteRef")));
+            format!(r#"<w:footnote w:id="{id}">{para}</w:footnote>"#)
+        })
+        .collect();
+    let body = cited("One", &[1, 2, 3])
+        + r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#
+        + &cited("Two", &[4]);
+    let doc = document(Parts {
+        body: &body,
+        footnotes: &footnotes,
+        ..NONE
+    });
+    let records = records(&doc);
+    let notes = of_story(&records, "footnotes");
+    let page = |page| {
+        notes
+            .iter()
+            .copied()
+            .filter(|n| n.page == page)
+            .collect::<Vec<_>>()
+    };
+    let (first, second) = (page(1), page(2));
+    assert_eq!(gaps(&first), [0.0, 14.0, 14.0], "{first:#?}");
+    assert_eq!(gaps(&second), [0.0], "{second:#?}");
+    let last = first.last().unwrap();
+    assert!(close(last.y + last.height, BODY_BOTTOM), "{last:?}");
+}
+
 #[test]
 fn footnote_numbers_restart_on_each_page_when_settings_say_so() {
     let body =

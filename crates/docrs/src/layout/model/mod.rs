@@ -504,6 +504,9 @@ pub struct Para {
     /// A justified line ending in a line break is spread too, unless the
     /// document sets `w:doNotExpandShiftReturn`.
     pub spread_breaks: bool,
+    /// The space after above it and its space before add up, under
+    /// `w:doNotUseHTMLParagraphAutoSpacing` (Word for Mac, `an19`, `an23`).
+    pub adds_spacing: bool,
     /// Compatibility mode 15 or later: a justified line may shrink its
     /// spaces to fit a word, and a space hangs beside a picture wider than
     /// its line.
@@ -916,6 +919,10 @@ pub(super) struct Builder<'a> {
     /// Compatibility mode under 15, or none: before Word 2013.
     legacy: bool,
     spread_breaks: bool,
+    /// Automatic (HTML) paragraph spacing applies: without
+    /// `w:doNotUseHTMLParagraphAutoSpacing`, under which Word takes the
+    /// written space (`an06`, `an12`).
+    html_spacing: bool,
     /// The last display equation of the paragraph being read.
     display: Option<equation::Display>,
 }
@@ -1002,6 +1009,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         warnings: Vec::new(),
         legacy: compatibility_mode.is_none_or(|mode| mode < 15),
         spread_breaks: !compat("doNotExpandShiftReturn"),
+        html_spacing: !compat("doNotUseHTMLParagraphAutoSpacing"),
         display: None,
     };
     let default_tab = settings
