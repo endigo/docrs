@@ -104,8 +104,8 @@ instances: a reset frees no room.
 | bytes of all live sets | 4 GiB | 128 MiB |
 
 A face is a font file's length, or, for a face of a collection (`.ttc`,
-`.otc`), the bytes it reads: its table directory and the tables it lists,
-bytes two of its records share counted once. Each of a collection's faces
+`.otc`), the bytes it reads: its table directory and each table it lists,
+as a copy of that face alone holds them. Each of a collection's faces
 must fit `max_font_file_bytes`. The collection is still held whole: the
 handle keeps a copy, and the instance keeps one that all its faces read
 from (two for a moment while it is registered). So its length counts in
@@ -122,9 +122,11 @@ redirected anyway, by a `fetch` of your own, is refused
 (`font_url_redirected`). Https alone does not stop a request to a host
 you did not mean, so give only your own storage's URLs (signed URLs, for
 example), never a URL a tenant typed. Each file and all of them together
-are capped by the budgets above and by `maxBytes`, while they stream (a
-response without a stream is read whole and then capped, before anything
-is copied into WebAssembly memory). `timeoutMs` (1 to 2,147,483,647,
+are capped by the budgets above and by `maxBytes`, while they stream. A
+declared `content-length` over both the face and the collection cap is
+refused before the body is read; a response without a stream is otherwise
+read whole and then capped, before anything is copied into WebAssembly
+memory. `timeoutMs` (1 to 2,147,483,647,
 default 30,000) bounds the fetches together and `signal` aborts them.
 Every entry is fetched; errors name the entry's `id`, `family` and style.
 Pass `fetch` to use your own.

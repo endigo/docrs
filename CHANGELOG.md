@@ -59,7 +59,7 @@ module, stay on 1.1.x.
 
 ### Node packages
 
-- A font collection (`.ttc`, `.otc`) passed to `loadFonts` or `loadFontManifest` is capped by the bytes its largest face reads, not by its length: that face's table directory and the tables it lists, bytes two of its records share counted once. A 9.4 MB collection whose faces read under 8 MiB now loads under `serverless`, where `max_font_file_bytes` refused it. The whole collection is still held (the handle's copy, and one copy in the instance that every face of it reads from, two for a moment while it is registered), so its full length counts against `max_font_set_bytes` and the bytes of live sets, and a new cap, `max_font_collection_bytes` (48 MiB by default, 12 MiB with `serverless`), refuses a larger collection by its length before it is read, or while a manifest fetches it. A single-face file is capped by its length, as before.
+- A font collection (`.ttc`, `.otc`) passed to `loadFonts` or `loadFontManifest` is capped by the bytes its largest face reads, not by its length: that face's table directory and each table it lists, as a copy of that face alone holds them. A 9.4 MB collection whose faces read under 8 MiB now loads under `serverless`, where `max_font_file_bytes` refused it. The whole collection is still held (the handle's copy, and one copy in the instance that every face of it reads from, two for a moment while it is registered), so its full length counts against `max_font_set_bytes` and the bytes of live sets, and a new cap, `max_font_collection_bytes` (48 MiB by default, 12 MiB with `serverless`), refuses a larger collection by its length before it is read, or while a manifest fetches it. A single-face file is capped by its length, as before.
 
 ## 1.1.0 (2026-11-30)
 

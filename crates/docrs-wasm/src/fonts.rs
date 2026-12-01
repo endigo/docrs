@@ -127,46 +127,33 @@ impl Tally {
 const MAX_COLLECTION_FACES: usize = 64;
 
 /// The bytes the largest of a collection's first 64 faces reads: its table
-/// directory and the tables it lists, a range two records share counted
-/// once and records clipped to the file. The whole file when a face's
-/// directory cannot be read.
+/// directory and the tables it lists, each clipped to the file, as a copy of
+/// that face alone would hold them. The whole file when a face's directory
+/// cannot be read.
 fn face_bytes(data: &[u8]) -> u64 {
     let whole = data.len() as u64;
     let count = be32(data, 8).map_or(0, |count| count as usize);
     (0..count.min(MAX_COLLECTION_FACES))
         .map(|face| {
             be32(data, 12 + 4 * face)
-                .and_then(|offset| face_ranges(data, offset as usize))
-                .map_or(whole, |ranges| covered(ranges, data.len()))
+                .and_then(|offset| one_face_bytes(data, offset as usize))
+                .unwrap_or(whole)
         })
         .max()
         .unwrap_or(whole)
 }
 
-fn face_ranges(data: &[u8], offset: usize) -> Option<Vec<(usize, usize)>> {
+fn one_face_bytes(data: &[u8], offset: usize) -> Option<u64> {
     let tables = usize::from(be16(data, offset.checked_add(4)?)?);
     let directory = 12 + 16 * tables;
-    let mut ranges = vec![(offset, offset.checked_add(directory)?)];
+    offset.checked_add(directory)?;
+    let mut total = directory as u64;
     for record in (0..tables).map(|at| offset + 12 + 16 * at) {
         let start = be32(data, record + 8)? as usize;
         let length = be32(data, record + 12)? as usize;
-        ranges.push((start, start.saturating_add(length)));
+        total = total.saturating_add(length.min(data.len().saturating_sub(start)) as u64);
     }
-    Some(ranges)
-}
-
-fn covered(mut ranges: Vec<(usize, usize)>, len: usize) -> u64 {
-    ranges.sort_unstable();
-    let mut total = 0;
-    let mut reached = 0;
-    for (start, end) in ranges {
-        let (start, end) = (start.max(reached).min(len), end.min(len));
-        if end > start {
-            total += end - start;
-            reached = end;
-        }
-    }
-    total as u64
+    Some(total)
 }
 
 fn be16(data: &[u8], at: usize) -> Option<u16> {
@@ -221,14 +208,16 @@ pub fn load(
     let mut builder = FontSet::builder();
     let mut per_file = Vec::with_capacity(sizes.len());
     for (at, file) in files.enumerate() {
-        if file.starts_with(b"ttcf") {
-            let face = face_bytes(&file);
-            if face > limits.file_bytes {
-                let err = Error::limit("max_font_file_bytes", limits.file_bytes, face);
-                return Err((err.context(format!("fonts[{at}]")), Some(at)));
-            }
-            tally.largest_face = tally.largest_face.max(face);
+        let face = if file.starts_with(b"ttcf") {
+            face_bytes(&file)
+        } else {
+            file.len() as u64
+        };
+        if face > limits.file_bytes {
+            let err = Error::limit("max_font_file_bytes", limits.file_bytes, face);
+            return Err((err.context(format!("fonts[{at}]")), Some(at)));
         }
+        tally.largest_face = tally.largest_face.max(face);
         let faces = builder
             .add(file)
             .map_err(|err| (err.context(format!("fonts[{at}]")), Some(at)))?;
@@ -556,6 +545,27 @@ pub(crate) mod tests {
         let mut overlapping = two.clone();
         overlapping[12 + 4..12 + 8].copy_from_slice(&12_u32.to_be_bytes());
         assert_eq!(face_bytes(&overlapping), read);
+    }
+
+    #[test]
+    fn a_face_s_overlapping_tables_count_as_often_as_they_are_copied() {
+        let serif = font("liberation/LiberationSerif-Regular.ttf");
+        let one = collection(&serif, 1, 0);
+        let read = face_bytes(&one);
+        let at = usize::try_from(u32::from_be_bytes(one[12..16].try_into().unwrap())).unwrap();
+        let (first, second) = (at + 12, at + 28);
+        let mut doubled = one.clone();
+        let copied = doubled[first + 8..first + 16].to_vec();
+        doubled[second + 8..second + 16].copy_from_slice(&copied);
+        let lengths = |record: usize| {
+            u64::from(u32::from_be_bytes(
+                one[record + 12..record + 16].try_into().unwrap(),
+            ))
+        };
+        assert_eq!(
+            face_bytes(&doubled),
+            read - lengths(second) + lengths(first)
+        );
     }
 
     #[test]

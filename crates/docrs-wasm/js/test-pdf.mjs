@@ -346,6 +346,21 @@ test("a font manifest caps each file and the set in bytes", async () => {
     }),
     (err) => limited("max_font_file_bytes")(err),
   );
+  let read = false;
+  const oversized = async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers({ "content-length": String(13 << 20) }),
+    arrayBuffer: async () => {
+      read = true;
+      return INTER.slice().buffer;
+    },
+  });
+  await assert.rejects(
+    lib.loadFontManifest([entry("m2-oversized", "https://fonts.example/inter.ttf")], { fetch: oversized, limits: "serverless" }),
+    (err) => limited("max_font_file_bytes")(err) && err.limit.observed === 13 << 20,
+  );
+  assert.equal(read, false);
   const whole = await lib.loadFontManifest([entry("m2-whole", "https://fonts.example/inter.ttf")], { fetch: buffered({}) });
   whole.free();
   await assert.rejects(
@@ -403,10 +418,11 @@ test("a collection is capped by the bytes its faces read, and whole by its own c
     lib.loadFontManifest([serif], { fetch, maxBytes: large.byteLength - 1 }),
     (err) => limited("max_font_collection_bytes")(err) && err.limit.allowed === large.byteLength - 1,
   );
-  const declared = server({ "https://fonts.example/serif.ttc": large }, { headers: { "content-length": String(13 << 20) } });
+  // A declared length between the two caps is refused once the first bytes show a single face.
+  const declared = server({ "https://fonts.example/serif.ttf": SERIF }, { headers: { "content-length": String(10 << 20) } });
   await assert.rejects(
-    lib.loadFontManifest([serif], { fetch: declared.fetch, limits: "serverless" }),
-    (err) => limited("max_font_collection_bytes")(err) && err.limit.observed === 13 << 20,
+    lib.loadFontManifest([{ ...serif, url: "https://fonts.example/serif.ttf" }], { fetch: declared.fetch, limits: "serverless" }),
+    (err) => limited("max_font_file_bytes")(err) && err.limit.observed === 10 << 20,
   );
 });
 

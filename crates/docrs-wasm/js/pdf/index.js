@@ -302,6 +302,8 @@ function checkFile(cap, head, size) {
 
 async function readCapped(response, cap, spent) {
   const declared = Number(response.headers?.get?.("content-length"));
+  // Over both caps it fails whichever applies, so it is refused before any read.
+  if (declared > Math.max(cap.file, cap.collection)) throw tooLarge("max_font_file_bytes", cap.file, declared);
   const chunks = [];
   const head = [];
   let size = 0;
