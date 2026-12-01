@@ -68,18 +68,26 @@ function fontLimits(name) {
 }
 
 // Refuse a set by its sizes alone: `sizes.faces` is the number of files
-// before they are read.
+// before they are read. A collection is capped whole here and by the bytes
+// its largest face reads once the instance reads it.
 function checkSet(sizes, limits) {
   if (sizes.faces > limits.faces) throw tooLarge("max_font_faces", limits.faces, sizes.faces);
   if (sizes.largest > limits.fileBytes) throw tooLarge("max_font_file_bytes", limits.fileBytes, sizes.largest);
+  if (sizes.collection > limits.collectionBytes) throw tooLarge("max_font_collection_bytes", limits.collectionBytes, sizes.collection);
   if (sizes.bytes > limits.setBytes) throw tooLarge("max_font_set_bytes", limits.setBytes, sizes.bytes);
 }
 
-const sizesOf = (files) => ({
-  faces: files.length,
-  largest: files.reduce((most, file) => Math.max(most, file.byteLength), 0),
-  bytes: files.reduce((sum, file) => sum + file.byteLength, 0),
-});
+const isCollection = (head) => head[0] === 0x74 && head[1] === 0x74 && head[2] === 0x63 && head[3] === 0x66;
+
+function sizesOf(files) {
+  const sizes = { faces: files.length, largest: 0, collection: 0, bytes: 0 };
+  for (const file of files) {
+    const kind = isCollection(file) ? "collection" : "largest";
+    sizes[kind] = Math.max(sizes[kind], file.byteLength);
+    sizes.bytes += file.byteLength;
+  }
+  return sizes;
+}
 
 // Font set handles not yet freed or collected, whatever instance they were
 // last registered in: their copies of the files are what the caps bound.
@@ -285,15 +293,28 @@ function entryOf(entry, at) {
   return read;
 }
 
+// One manifest file, by its first four bytes and its size.
+function checkFile(cap, head, size) {
+  if (isCollection(head)) {
+    if (size > cap.collection) throw tooLarge("max_font_collection_bytes", cap.collection, size);
+  } else if (size > cap.file) throw tooLarge("max_font_file_bytes", cap.file, size);
+}
+
 async function readCapped(response, cap, spent) {
   const declared = Number(response.headers?.get?.("content-length"));
-  if (Number.isFinite(declared) && declared > cap.file) throw tooLarge("max_font_file_bytes", cap.file, declared);
+  // Over both caps it fails whichever applies, so it is refused before any read.
+  if (declared > Math.max(cap.file, cap.collection)) throw tooLarge("max_font_file_bytes", cap.file, declared);
   const chunks = [];
+  const head = [];
   let size = 0;
   const take = (chunk) => {
+    const known = head.length === 4;
+    for (let at = 0; head.length < 4 && at < chunk.byteLength; at += 1) head.push(chunk[at]);
     size += chunk.byteLength;
     spent.bytes += chunk.byteLength;
-    if (size > cap.file) throw tooLarge("max_font_file_bytes", cap.file, size);
+    // A declared length is checked once the first bytes tell which cap it is under.
+    if (!known && head.length === 4 && Number.isFinite(declared)) checkFile(cap, head, declared);
+    checkFile(cap, head, size);
     if (spent.bytes > cap.set) throw tooLarge("max_font_set_bytes", cap.set, spent.bytes);
     chunks.push(chunk);
   };
@@ -368,7 +389,7 @@ async function filesOf(entries, { fetching, signal, timeoutMs, cap, cache }) {
     const known = entry.data ?? recall(cache, entry.id);
     if (known === undefined) return fetchFont(entry, fetching, controller.signal, cap, spent);
     spent.bytes += known.byteLength;
-    if (known.byteLength > cap.file) throw tooLarge("max_font_file_bytes", cap.file, known.byteLength);
+    checkFile(cap, known.subarray(0, 4), known.byteLength);
     if (spent.bytes > cap.set) throw tooLarge("max_font_set_bytes", cap.set, spent.bytes);
     return entry.data === undefined ? known : new Uint8Array(known);
   };
@@ -428,7 +449,8 @@ async function loadFontManifest(entries, options = {}) {
   const store = cache === undefined || cache === null ? undefined : caches.get(cache);
   if (cache != null && store === undefined) throw invalid("invalid_options", "cache must come from createFontCache");
   const budget = fontLimits(limits);
-  const cap = { file: Math.min(budget.fileBytes, maxBytes ?? Infinity), set: Math.min(budget.setBytes, maxBytes ?? Infinity) };
+  const most = (bytes) => Math.min(bytes, maxBytes ?? Infinity);
+  const cap = { file: most(budget.fileBytes), collection: most(budget.collectionBytes), set: most(budget.setBytes) };
   const wanted = [];
   const ids = new Set();
   for (const entry of read) {
@@ -436,7 +458,7 @@ async function loadFontManifest(entries, options = {}) {
     ids.add(entry.id);
   }
   // Refused before anything is fetched.
-  checkSet({ faces: wanted.length, largest: 0, bytes: 0 }, budget);
+  checkSet({ faces: wanted.length, largest: 0, collection: 0, bytes: 0 }, budget);
   checkHandles(budget);
   const files = await filesOf(wanted, { fetching, signal, timeoutMs, cap, cache: store });
   let fonts;

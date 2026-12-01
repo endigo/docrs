@@ -692,7 +692,7 @@ pub(crate) mod tests {
 
     pub(crate) fn inter() -> LoadedFonts {
         let file = font(INTER);
-        let sizes = [file.len() as u64];
+        let sizes = [fonts::FileSize::of(&file, file.len() as u64)];
         let options = FontOptions::default();
         load([file].into_iter(), &sizes, &options, &FontLimits::DEFAULT)
             .unwrap()
