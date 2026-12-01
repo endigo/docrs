@@ -1,10 +1,11 @@
 //! Windows bitmaps without compression: 1, 4 and 8 bits through a palette,
 //! 24-bit BGR and 32-bit BGRX or bit fields, bottom-up or top-down.
 
+use super::reduce::Canvas;
 use super::{
-    Budget, Image, Space, byte, bytes, le16, le32, malformed, plane, too_large, unsupported,
+    Budget, Image, Space, byte, bytes, le16, le32, malformed, too_large, unsupported, zeroed,
 };
-use crate::{Error, Result};
+use crate::Result;
 
 const FILE_HEADER: usize = 14;
 const BI_RGB: u32 = 0;
@@ -23,7 +24,7 @@ struct Header {
 
 pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
     let header = read_header(data)?;
-    budget.check(header.width, header.height)?;
+    let size = budget.check(header.width, header.height)?;
     let stride = usize::try_from(header.width)
         .ok()
         .and_then(|w| w.checked_mul(usize::from(header.bits)))
@@ -36,39 +37,34 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
             .checked_mul(header.height as usize)
             .ok_or_else(too_large)?,
     )?;
-    let mut color = plane(header.width, header.height, 3)?;
-    let mut alpha = plane(header.width, header.height, 1)?;
-    for (stored, row) in rows.chunks_exact(stride).enumerate() {
-        let y = if header.top_down {
-            stored
-        } else {
-            header.height as usize - 1 - stored
-        };
+    // Many 32-bit writers leave an alpha channel of zeros: those are opaque.
+    let mut translucent = false;
+    for row in rows.chunks_exact(stride) {
         for x in 0..header.width as usize {
-            let (rgb, a) = header.pixel(row, x)?;
-            let pixel = y * header.width as usize + x;
-            let slot = color
-                .get_mut(pixel * 3..pixel * 3 + 3)
-                .zip(alpha.get_mut(pixel))
-                .ok_or_else(|| {
-                    Error::internal(
-                        "pdf_image_pixel_outside",
-                        "a decoded pixel outside its image",
-                    )
-                })?;
-            slot.0.copy_from_slice(&rgb);
-            *slot.1 = a;
+            translucent |= header.pixel(row, x)?.1 != 0;
         }
     }
-    // Many 32-bit writers leave an alpha channel of zeros: those are opaque.
-    let alpha = (alpha.iter().any(|&a| a != 0)).then_some(alpha);
-    Ok(Image::decoded(
-        header.width,
-        header.height,
-        Space::Rgb,
-        color,
-        alpha,
-    ))
+    let mut canvas = Canvas::new([header.width, header.height], size, 3)?;
+    let mut line = zeroed(header.width as usize * 4)?;
+    for y in 0..header.height as usize {
+        let stored = if header.top_down {
+            y
+        } else {
+            header.height as usize - 1 - y
+        };
+        let row = bytes(rows, stored * stride, stride)?;
+        for (x, pixel) in line.chunks_exact_mut(4).enumerate() {
+            let (rgb, alpha) = header.pixel(row, x)?;
+            pixel.copy_from_slice(&[
+                rgb[0],
+                rgb[1],
+                rgb[2],
+                if translucent { alpha } else { u8::MAX },
+            ]);
+        }
+        canvas.row(y as u32, &line)?;
+    }
+    canvas.finish(Space::Rgb)
 }
 
 fn read_header(data: &[u8]) -> Result<Header> {

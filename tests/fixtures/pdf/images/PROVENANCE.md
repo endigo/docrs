@@ -36,3 +36,23 @@ OUT/ycck photo-cmyk.jpg photo-ycck.jpg
 | `photo-ycck.jpg` | `d03169106b9cf8ae3f9512e79f38529325a7ba84aba9ca7788e32f20979bc288` |
 
 YCCK and CMYK are passed through as `DCTDecode`, which applies the Adobe marker's transform; the system PDF renderer (macOS), a browser PDF engine and pdf.js draw `photo-ycck.jpg` as they draw `photo-cmyk.jpg` (mean channel difference 2–5 of 255, the re-encoding's).
+
+## Reference decodes
+
+`crates/docrs/src/pdf/image/jpeg.rs` compares its decoder with an independent decoder's output, upsampling chroma without smoothing as it does. `photo-restart.jpg` is `photo-rgb.ppm` re-encoded with a restart marker after every MCU.
+
+```sh
+djpeg -nosmooth -pnm photo-grey.jpg > photo-grey.pgm
+djpeg -nosmooth -pnm photo-rgb.jpg > photo-rgb.ppm
+cjpeg -quality 90 -restart 1B photo-rgb.ppm > photo-restart.jpg
+djpeg -nosmooth -pnm photo-restart.jpg > photo-restart.ppm
+clang tools/pdf/cmykdump.c -I"$(brew --prefix jpeg-turbo)/include" -L"$(brew --prefix jpeg-turbo)/lib" -ljpeg -o OUT/cmykdump
+OUT/cmykdump photo-ycck.jpg > photo-ycck.cmyk
+```
+
+| File | What it is |
+| -- | -- |
+| `photo-grey.pgm`, `photo-rgb.ppm`, `photo-restart.ppm` | the JPEG of the same name decoded, as binary PNM |
+| `photo-restart.jpg` | baseline, three components, a restart interval of one MCU |
+| `photo-ycck.cmyk` | `photo-ycck.jpg` decoded to its stored (inverted) CMYK, 4 bytes a pixel, rows from the top |
+

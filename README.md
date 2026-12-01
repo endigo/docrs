@@ -334,7 +334,9 @@ CFF2, WOFF and Type 1 are refused).
 
 Refusals exit 3 and resource limits 4; `--json` puts the report under `pdf`.
 A PDF is capped at 2,000 pages, 256 MiB and 32 / 256 million decoded pixels
-per picture / document; `--trusted` lifts these, keeping a 4 GiB file cap.
+per picture / document (a picture of up to four times the cap is reduced
+to fit it, with a `pdf_image_downsampled` note `--strict` does not refuse);
+`--trusted` lifts these, keeping a 4 GiB file cap.
 Output is deterministic for a given build.
 
 In Node, PDF is the separate package `pdfrs-wasm`: `toPdf` draws a `.docx`,

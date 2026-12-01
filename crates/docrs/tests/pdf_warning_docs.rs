@@ -1,35 +1,50 @@
-//! `docs/pdf-warnings.md` lists `pdf::WARNING_CODES`.
+//! `docs/pdf-warnings.md` lists `pdf::WARNING_CODES` and `pdf::NOTE_CODES`.
 
 use std::path::Path;
 
-use docrs::pdf::WARNING_CODES;
+use docrs::pdf::{NOTE_CODES, WARNING_CODES};
 
-const START: &str = "<!-- warning codes -->\n";
-const END: &str = "<!-- end warning codes -->\n";
-
-fn table() -> String {
-    let rows: String = WARNING_CODES
+fn table(codes: &[(&str, &str)]) -> String {
+    let rows: String = codes
         .iter()
         .map(|(code, description)| format!("| `{code}` | {} |\n", description.replace('|', "\\|")))
         .collect();
     format!("| Code | Meaning |\n| -- | -- |\n{rows}")
 }
 
-#[test]
-fn the_documented_warning_codes_are_the_librarys() {
+/// The table between `<!-- {marker} -->` and `<!-- end {marker} -->`.
+fn check_table(marker: &str, codes: &[(&str, &str)]) {
+    let (start, end) = (
+        format!("<!-- {marker} -->\n"),
+        format!("<!-- end {marker} -->\n"),
+    );
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/pdf-warnings.md");
     let page = std::fs::read_to_string(&path).unwrap();
-    let (before, rest) = page.split_once(START).expect("start marker");
-    let (listed, after) = rest.split_once(END).expect("end marker");
+    let (before, rest) = page.split_once(&start).expect("start marker");
+    let (listed, after) = rest.split_once(&end).expect("end marker");
     if std::env::var_os("DOCRS_UPDATE_SNAPSHOTS").is_some() {
-        std::fs::write(&path, format!("{before}{START}{}{END}{after}", table())).unwrap();
+        std::fs::write(
+            &path,
+            format!("{before}{start}{}{end}{after}", table(codes)),
+        )
+        .unwrap();
     } else {
         assert_eq!(
             listed,
-            table(),
+            table(codes),
             "rewrite with DOCRS_UPDATE_SNAPSHOTS=1 cargo test -p docrs --test pdf_warning_docs"
         );
     }
+}
+
+#[test]
+fn the_documented_warning_codes_are_the_librarys() {
+    check_table("warning codes", WARNING_CODES);
+}
+
+#[test]
+fn the_documented_note_codes_are_the_librarys() {
+    check_table("note codes", NOTE_CODES);
 }
 
 fn docs(name: &str) -> String {

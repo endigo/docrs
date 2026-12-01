@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use super::image::{self, ImageResources};
 use super::preflight::unsupported_image;
 use super::writer::{Dict, Writer, write_name, write_number};
-use super::{PdfLimits, Tally};
+use super::{IMAGE_DOWNSAMPLED, PdfLimits, Tally};
 use crate::layout::anchor::Placed;
 pub(super) use crate::layout::anchor::Rect;
 use crate::layout::model::{Object, ObjectKind, Picture};
@@ -30,6 +30,7 @@ pub(super) struct Pictures {
     /// The bytes of `layers`' content.
     layered: usize,
     pub(super) tally: Tally,
+    pub(super) notes: Tally,
 }
 
 /// A row-vector affine matrix, as `cm` takes it.
@@ -84,6 +85,7 @@ impl Pictures {
             layers: Vec::new(),
             layered: 0,
             tally: Tally::default(),
+            notes: Tally::default(),
         }
     }
 
@@ -197,9 +199,19 @@ impl Pictures {
         match self.images.add(writer, part, &data, &self.limits) {
             Ok(placed) => {
                 let (name, warnings) = (placed.name.clone(), placed.warnings.clone());
+                let reduced = placed.reduced_from.map(|[width, height]| {
+                    format!(
+                        "{part}: {width} × {height} drawn as {} × {}",
+                        placed.width, placed.height
+                    )
+                });
                 if self.warned.insert(part.clone()) {
                     for code in warnings {
                         self.tally.note(code, "image", None, None);
+                    }
+                    if let Some(reduced) = reduced {
+                        self.notes
+                            .note(IMAGE_DOWNSAMPLED, "image", None, Some(reduced));
                     }
                 }
                 Ok(Some(name))

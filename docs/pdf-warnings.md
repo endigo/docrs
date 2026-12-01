@@ -51,6 +51,30 @@ it with `DOCRS_UPDATE_SNAPSHOTS=1 cargo test -p docrs --test pdf_warning_docs`.
 A picture reported as `pdf_image_unsupported` is drawn as a grey box with a
 cross.
 
+## Notes
+
+A report's `notes` (`notes` in `docrs pdf --json` and in Node; `note:`
+lines on the command line) list what the PDF changes without changing what
+a reader sees enough to refuse: no check refuses a note, `strict` included.
+They are tallied as warnings are.
+
+<!-- note codes -->
+| Code | Meaning |
+| -- | -- |
+| `pdf_image_downsampled` | a picture over the per-image pixel budget is drawn with fewer pixels, the most at its shape the budget allows, at the size and place Word draws it |
+<!-- end note codes -->
+
+A picture of more pixels than `max_image_pixels`, up to four times as many,
+is reduced to the most pixels at its shape the budget allows, each pixel
+the average of the area it covers, transparency included; a JPEG is
+encoded again as a baseline JPEG at quality 90 (CMYK is kept as decoded
+samples), any other picture is compressed losslessly. Word for Mac embeds
+pictures at their own size, so the PDF differs from Word's only in the
+picture's pixel count: its size and place on the page are the same. A
+picture past four times the budget is refused with `max_image_pixels`, as
+is one over the budget that cannot be reduced as it decodes: an interlaced
+PNG or GIF, a progressive JPEG, or one whose first scan lacks a component.
+
 ## Errors that are not warnings
 
 A refusal exits 3 on the command line, a resource limit 4 and an invalid

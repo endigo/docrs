@@ -895,6 +895,42 @@ fn pictures_are_held_to_the_pixel_budgets() {
 }
 
 #[test]
+fn a_picture_over_the_budget_is_reduced_with_a_note_strict_allows() {
+    let document = body(&(para(&inline(40.0, 20.0, "", "")))).document();
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    options.strict = true;
+    options.limits.max_image_pixels = 400;
+    let (bytes, report) = render(&document, &options).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let [note] = &report.notes[..] else {
+        panic!("{:?}", report.notes);
+    };
+    assert_eq!(note.code, "pdf_image_downsampled");
+    assert_eq!(
+        note.message,
+        "image (1): a picture over the per-image pixel budget is drawn with fewer pixels, the \
+         most at its shape the budget allows, at the size and place Word draws it \
+         (\"word/media/logo.png: 48 × 32 drawn as 24 × 16\")"
+    );
+    let pdf = Pdf::parse(&bytes).unwrap();
+    let sizes: Vec<(f64, f64)> = pdf
+        .objects
+        .values()
+        .filter_map(|v| v.dict())
+        .filter(|d| matches!(pdf.get(d, "Subtype"), Value::Name(n) if n == "Image"))
+        .map(|d| {
+            let side = |key| pdf.get(d, key).number().unwrap();
+            (side("Width"), side("Height"))
+        })
+        .collect();
+    assert_eq!(sizes, [(24.0, 16.0), (24.0, 16.0)], "the logo and its mask");
+    let mut redacted = report.clone();
+    redacted.redact();
+    assert!(!redacted.notes[0].message.contains("logo"));
+}
+
+#[test]
 fn what_a_picture_cannot_draw_is_a_placeholder_with_a_warning() {
     let mut package = body(
         &(para(&inline_of("rIdM2", 40.0, 20.0, "", ""))

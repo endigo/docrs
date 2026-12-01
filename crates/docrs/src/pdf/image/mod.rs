@@ -1,6 +1,8 @@
 //! Pictures as image XObjects. JPEG is passed through; PNG is passed through
 //! when PDF can read its data as it is, and decoded otherwise; GIF and BMP
-//! are decoded. Decoded images become 8-bit colour plus a soft mask.
+//! are decoded. Decoded images become 8-bit colour plus a soft mask. A
+//! picture over the pixel budget, up to [`REDUCIBLE`] times it, is reduced
+//! to fit as it decodes; a reduced JPEG is encoded as a JPEG again.
 
 #![warn(clippy::indexing_slicing)]
 
@@ -8,6 +10,7 @@ mod bmp;
 mod gif;
 mod jpeg;
 mod png;
+mod reduce;
 #[cfg(any(test, feature = "test-support"))]
 mod sample;
 
@@ -44,6 +47,8 @@ pub(crate) struct Image {
     alpha: Option<Vec<u8>>,
     /// The codes of what the PDF shows differently, each once.
     warnings: Vec<&'static str>,
+    /// The size it was decoded from, when reduced to the pixel budget.
+    reduced_from: Option<[u32; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +170,7 @@ impl Image {
             inverted: false,
             alpha: alpha.filter(|alpha| alpha.iter().any(|&a| a != u8::MAX)),
             warnings: Vec::new(),
+            reduced_from: None,
         }
     }
 
@@ -229,6 +235,8 @@ pub(crate) struct Placed {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) warnings: Vec<&'static str>,
+    /// The size of the picture's own pixels, when reduced to the budget.
+    pub(crate) reduced_from: Option<[u32; 2]>,
 }
 
 impl ImageResources {
@@ -259,6 +267,7 @@ impl ImageResources {
                         width: image.width,
                         height: image.height,
                         warnings: image.warnings,
+                        reduced_from: image.reduced_from,
                     })
                 });
                 self.pixels = self.pixels.saturating_add(budget.claimed.get());
@@ -289,15 +298,23 @@ struct Budget<'a> {
     claimed: Cell<u64>,
 }
 
+/// How many times the per-image pixel budget a picture may have and still
+/// be reduced to fit it, rather than refused.
+pub(crate) const REDUCIBLE: u64 = 4;
+
 impl Budget<'_> {
-    /// Checks a size read from a header, before anything is decoded.
-    fn check(&self, width: u32, height: u32) -> Result<()> {
+    /// Checks a size read from a header, before anything is decoded, and
+    /// returns the size to draw it at: its own, or the largest at its shape
+    /// within the budget.
+    fn check(&self, width: u32, height: u32) -> Result<[u32; 2]> {
         if width == 0 || height == 0 {
             return Err(malformed(format!("the image is {width} × {height} pixels")));
         }
         let pixels = u64::from(width) * u64::from(height);
-        if pixels > self.limits.max_image_pixels {
-            return Err(self.too_large(width, height));
+        let allowed = self.limits.max_image_pixels;
+        let ceiling = allowed.saturating_mul(REDUCIBLE);
+        if pixels > ceiling {
+            return Err(self.too_large(width, height, ceiling));
         }
         let total = self.used.saturating_add(pixels);
         if total > self.limits.max_document_pixels {
@@ -308,10 +325,26 @@ impl Budget<'_> {
             ));
         }
         self.claimed.set(pixels);
-        Ok(())
+        Ok(if pixels > allowed {
+            fit(width, height, allowed)
+        } else {
+            [width, height]
+        })
     }
 
-    fn too_large(&self, width: u32, height: u32) -> Error {
+    /// As [`Budget::check`], for an image that cannot be reduced as it
+    /// decodes: one over the budget is refused.
+    fn check_whole(&self, width: u32, height: u32) -> Result<()> {
+        let allowed = self.limits.max_image_pixels;
+        if u64::from(width) * u64::from(height) > allowed {
+            return Err(self.too_large(width, height, allowed));
+        }
+        self.check(width, height).map(drop)
+    }
+
+    /// The refusal of a picture over `refused` pixels, naming the size it
+    /// fits the budget at.
+    fn too_large(&self, width: u32, height: u32, refused: u64) -> Error {
         let allowed = self.limits.max_image_pixels;
         let pixels = u64::from(width) * u64::from(height);
         let [fit_width, fit_height] = fit(width, height, allowed);
@@ -319,7 +352,7 @@ impl Budget<'_> {
             shrink_to: Some([fit_width, fit_height]),
             ..ErrorDetails::default()
         };
-        Error::limit("max_image_pixels", allowed, pixels)
+        Error::limit("max_image_pixels", refused, pixels)
             .with_details(details)
             .context(format!(
                 "the picture {} is {width} × {height} pixels; shrink it to at most \
@@ -341,23 +374,28 @@ fn fit(width: u32, height: u32, allowed: u64) -> [u32; 2] {
     [fit_width, within(side(height), fit_width)]
 }
 
-/// `components` zeroed bytes per pixel of a `width` × `height` image.
-fn plane(width: u32, height: u32, components: usize) -> Result<Vec<u8>> {
-    let len = usize::try_from(width)
-        .ok()
-        .zip(usize::try_from(height).ok())
-        .and_then(|(width, height)| width.checked_mul(height))
-        .and_then(|pixels| pixels.checked_mul(components))
-        .ok_or_else(too_large)?;
-    zeroed(len)
-}
-
 fn zeroed(len: usize) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     out.try_reserve_exact(len)
         .map_err(|_| Error::out_of_memory(format_args!("{len} bytes")))?;
     out.resize(len, 0);
     Ok(out)
+}
+
+/// `plane` zero-extended to `len`, its capacity at most doubling and never
+/// past `full`.
+fn grow(plane: &mut Vec<u8>, len: usize, full: usize) -> Result<()> {
+    if plane.len() >= len {
+        return Ok(());
+    }
+    if plane.capacity() < len {
+        let capacity = len.max(plane.capacity() * 2).min(full);
+        plane
+            .try_reserve_exact(capacity - plane.len())
+            .map_err(|_| Error::out_of_memory(format_args!("{capacity} bytes")))?;
+    }
+    plane.resize(len, 0);
+    Ok(())
 }
 
 fn copied(data: &[u8]) -> Result<Vec<u8>> {
@@ -454,10 +492,22 @@ mod tests {
             claimed: Cell::new(0),
         };
         let fits = budget(0);
-        assert!(fits.check(10, 10).is_ok());
+        assert_eq!(fits.check(10, 10).unwrap(), [10, 10]);
         assert_eq!(fits.claimed.get(), 100);
-        let err = budget(0).check(10, 11).unwrap_err();
+        let reduced = budget(0);
+        assert_eq!(reduced.check(10, 11).unwrap(), [9, 10]);
+        assert_eq!(reduced.claimed.get(), 110, "the decoded pixels count");
+        let err = budget(0).check(20, 21).unwrap_err();
         assert_eq!(err.reason(), "max_image_pixels");
+        assert_eq!(
+            err.limit_exceeded().unwrap().allowed,
+            400,
+            "four times the budget"
+        );
+        assert_eq!(err.details().unwrap().shrink_to, Some([9, 10]));
+        let err = budget(0).check_whole(10, 11).unwrap_err();
+        assert_eq!(err.reason(), "max_image_pixels");
+        assert_eq!(err.limit_exceeded().unwrap().allowed, 100);
         assert_eq!(err.details().unwrap().shrink_to, Some([9, 10]));
         assert!(
             err.message().starts_with(
