@@ -43,7 +43,7 @@ package() {
   fi
 }
 
-package "$here/pkg" "$here/js" wasm --no-default-features ""
-# The name section only names functions in stack traces (about 430 KB);
-# panic messages keep their text without it.
+# The name section only names functions in stack traces; panic messages keep
+# their text without it.
+package "$here/pkg" "$here/js" wasm --no-default-features --remove-name-section
 package "$here/pkg-pdf" "$here/js/pdf" wasm-pdf "--features pdf" --remove-name-section
