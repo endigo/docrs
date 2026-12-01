@@ -1611,7 +1611,7 @@ pub(crate) struct Point {
 }
 
 impl Point {
-    fn moved_down(self, by: f64) -> Point {
+    pub(super) fn moved_down(self, by: f64) -> Point {
         Point {
             y: self.y + by,
             ..self

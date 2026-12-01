@@ -11,7 +11,8 @@ use super::flow::{
     CellLayout, Drawn, EPSILON, Item, Line, MergeKey, Placement, Point, Sink, story_layout,
 };
 use super::model::{
-    Anchor, Block, BoxAlign, Model, ObjectKind, Page, Para, Piece, Section, Slots, StoryId,
+    Anchor, Block, BoxAlign, Model, ObjectKind, Page, Para, Piece, Relative, Section, Slots,
+    StoryId,
 };
 use super::{FEATURE_IGNORED, WRAP_IGNORED};
 use crate::Result;
@@ -79,6 +80,14 @@ struct Band {
     top: f64,
     bottom: f64,
     story: StoryId,
+    /// From compatibility mode 15, a header's lines it crosses move below it.
+    moves_lines: bool,
+}
+
+impl Band {
+    fn crosses(&self, top: f64, height: f64) -> bool {
+        top < self.bottom - EPSILON && top + height > self.top + EPSILON
+    }
 }
 
 /// A story's height on the page and the bands its objects keep clear.
@@ -357,20 +366,31 @@ impl<'m> Furniture<'m> {
             Side::Header => page.header,
             Side::Footer(_) => page.height - page.footer - height,
         };
-        let left = page.left;
-        let mut lines = Vec::new();
+        let point = |drawn: &Drawn<'_>| Point {
+            x: page.left + drawn.x,
+            y: top + drawn.offset + drawn.down,
+        };
+        let lines: Vec<_> = layout
+            .drawn
+            .iter()
+            .filter(shown)
+            .filter(|drawn| !in_table(drawn))
+            .filter_map(|drawn| match &drawn.item {
+                Item::Line(para, line) => Some((point(drawn), *para, line)),
+                Item::Row(..) | Item::Box(_) => None,
+            })
+            .collect();
+        let anchored = anchored(&page, at.odd, &lines);
+        let bands = bands(model, story.id, &anchored);
+        let moves = match side {
+            Side::Header => below_bands(&lines, &bands),
+            Side::Footer(_) => Moves::default(),
+        };
+        let height = height + moves.total();
         for drawn in layout.drawn.iter().filter(shown) {
-            let point = Point {
-                x: left + drawn.x,
-                y: top + drawn.offset + drawn.down,
-            };
-            if let Item::Line(para, line) = &drawn.item
-                && !in_table(&drawn)
-            {
-                lines.push((point, *para, line));
-            }
+            let at = point(drawn);
             charge(1)?;
-            emit(sink, point, drawn, top + height)?;
+            emit(sink, at.moved_down(moves.at(at.y)), drawn, top + height)?;
         }
         if layout.overrun {
             self.warnings.push(LayoutWarning {
@@ -394,8 +414,7 @@ impl<'m> Furniture<'m> {
                 page: Some(at.page),
             });
         }
-        let anchored = anchored(&page, at.odd, &lines);
-        let (bands, unmodelled) = bands(model, story.id, &anchored, &lines);
+        let unmodelled = beside(model, &anchored) || wraps_over(&lines, &bands, &moves);
         let text_boxes: Vec<_> = anchored
             .iter()
             .filter_map(|(anchor, spot, _)| {
@@ -514,38 +533,92 @@ fn anchored<'a>(
     out
 }
 
-/// The bands of the wrapping objects `anchored` on a story's `lines`, and
-/// whether text wraps around one otherwise than across the body's top or
-/// bottom: beside it, or from compatibility mode 15 around the story's own
-/// lines (`hw18`).
-fn bands(
-    model: &Model,
-    story: StoryId,
-    anchored: &[(&Anchor, Spot<'_>, &Para)],
-    lines: &[(Point, &Para, &Line)],
-) -> (Vec<Band>, bool) {
-    let mut bands = Vec::new();
-    let mut unmodelled = false;
-    for (anchor, spot, para) in anchored {
+/// The bands of the wrapping objects `anchored` on a story's lines.
+fn bands(model: &Model, story: StoryId, anchored: &[(&Anchor, Spot<'_>, &Para)]) -> Vec<Band> {
+    anchored
+        .iter()
+        .filter_map(|(anchor, spot, _)| {
+            let object = &model.objects[anchor.object as usize];
+            let (rect, keeps) = anchor::furniture(anchor, object, spot);
+            let [above, below, ..] = anchor.distance;
+            (keeps == Keeps::Band).then(|| Band {
+                top: rect.y - above,
+                bottom: rect.y + rect.height + below,
+                story,
+                moves_lines: moves_lines(anchor),
+            })
+        })
+        .collect()
+}
+
+/// Whether a story's object, anchored as given, keeps text beside it.
+fn beside(model: &Model, anchored: &[(&Anchor, Spot<'_>, &Para)]) -> bool {
+    anchored.iter().any(|(anchor, spot, _)| {
         let object = &model.objects[anchor.object as usize];
-        let (rect, keeps) = anchor::furniture(anchor, object, spot);
-        if keeps != Keeps::Band {
-            unmodelled |= keeps == Keeps::Beside;
+        anchor::furniture(anchor, object, spot).1 == Keeps::Beside
+    })
+}
+
+/// How far a header's lines move down: each from compatibility mode 15
+/// that a band crosses starts at its bottom, and those after it follow
+/// (`hw18`, `ha01` to `ha21`). Below mode 15 they stay under the band.
+fn below_bands(lines: &[(Point, &Para, &Line)], bands: &[Band]) -> Moves {
+    let mut bands: Vec<_> = bands.iter().filter(|band| band.moves_lines).collect();
+    bands.sort_by(|a, b| a.top.total_cmp(&b.top));
+    let mut moves = Moves::default();
+    for (at, para, line) in lines {
+        if !para.mode_15 {
             continue;
         }
-        let [above, below, ..] = anchor.distance;
-        let band = Band {
-            top: rect.y - above,
-            bottom: rect.y + rect.height + below,
-            story,
-        };
-        unmodelled |= para.mode_15
-            && lines.iter().any(|(at, _, line)| {
-                at.y < band.bottom - EPSILON && at.y + line.height > band.top + EPSILON
-            });
-        bands.push(band);
+        let shift = moves.at(at.y);
+        let mut top = at.y + shift;
+        for band in &bands {
+            if band.crosses(top, line.height) {
+                top = band.bottom;
+            }
+        }
+        if top > at.y + shift + EPSILON {
+            moves.0.push((at.y, top - at.y));
+        }
     }
-    (bands, unmodelled)
+    moves
+}
+
+/// Whether a story's line still lies across a band from compatibility
+/// mode 15, where Word wraps it otherwise than modelled.
+fn wraps_over(lines: &[(Point, &Para, &Line)], bands: &[Band], moves: &Moves) -> bool {
+    lines.iter().any(|(at, para, line)| {
+        let top = at.y + moves.at(at.y);
+        para.mode_15 && bands.iter().any(|band| band.crosses(top, line.height))
+    })
+}
+
+/// A story's moved lines: each one's top before the move and how far it
+/// and everything after it move, in order down the story.
+#[derive(Default)]
+struct Moves(Vec<(f64, f64)>);
+
+impl Moves {
+    /// How far what starts at `y` moves.
+    fn at(&self, y: f64) -> f64 {
+        self.0
+            .iter()
+            .rev()
+            .find(|(from, _)| *from <= y + EPSILON)
+            .map_or(0.0, |(_, by)| *by)
+    }
+
+    fn total(&self) -> f64 {
+        self.0.last().map_or(0.0, |(_, by)| *by)
+    }
+}
+
+/// Word for Mac moves a mode 15 header's lines below an object placed
+/// from the page or its paragraph (`ha10`, `ha21`); one placed from a
+/// margin leaves them and lands elsewhere than its position (`ha09`,
+/// `ha19`, `ha20`).
+fn moves_lines(anchor: &Anchor) -> bool {
+    matches!(anchor.y.from, Relative::Page | Relative::Paragraph)
 }
 
 fn holds_object(drawn: &Drawn<'_>) -> bool {
