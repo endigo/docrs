@@ -584,11 +584,11 @@ impl<'m> Furniture<'m> {
             .iter()
             .map(|(anchor, spot, _)| {
                 let object = &model.objects[anchor.object as usize];
-                let (rect, keeps) = anchor::furniture(anchor, object, spot);
+                let (rect, bounds, keeps) = anchor::furniture(anchor, object, spot);
                 Floating {
                     anchor: (*anchor).clone(),
                     rect,
-                    bounds: anchor::with_effect(rect, object),
+                    bounds,
                     keeps,
                     took_room: false,
                 }

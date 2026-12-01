@@ -28,8 +28,9 @@ const ROTATION_UNIT: f64 = 60_000.0;
 pub struct Object {
     pub width: f64,
     pub height: f64,
-    /// `wp:effectExtent` (left, top, right, bottom): an inline box's room
-    /// past the extent, for effects and rotation.
+    /// `wp:effectExtent` (left, top, right, bottom): the room past the
+    /// extent for effects and rotation, which an inline box takes and a
+    /// header's or footer's wrapping object keeps text out of.
     pub effect: [f64; 4],
     pub kind: ObjectKind,
 }

@@ -610,10 +610,11 @@ fn a_mode_15_header_s_lines_start_below_its_band() {
     );
 }
 
-/// `hm01` to `hm04`, `ee01` to `ee05` (Word for Mac 16.115): an object's
-/// effect extent keeps header text out too, so a 5 pt one below the
-/// picture moves the header line and the body 5 pt down, and one above it
-/// reaches the line before.
+/// `hm02`, `hm04`, `ee05` and `xe04` (Word for Mac 16.115): an object's
+/// effect extent keeps header text out too. A 5 pt one below a top-and-bottom
+/// or a spanning square picture moves the header line and the body 5 pt
+/// down, one above it reaches the line before, and one on the right makes a
+/// square picture span the column.
 #[test]
 fn a_header_object_s_effect_extent_widens_its_band() {
     let effect = |object: String| {
@@ -646,6 +647,38 @@ fn a_header_object_s_effect_extent_widens_its_band() {
     );
     let two = para(&run("One")) + &para(&(run("Two") + &from_page));
     assert_eq!(mode_15_header(two), (vec![133.0, 145.0], 157.0, false));
+    // `tq04`: placed from its paragraph 10 pt above the page, it stays
+    // there, so its band ends at 68 pt.
+    let above = floating(
+        "wrapSquare wrapText=\"bothSides\"",
+        "paragraph",
+        -46.0,
+        -72.0,
+        612.0,
+    );
+    assert_eq!(
+        mode_15_header(para(&(run("Header") + &above))),
+        (vec![68.0], 80.0, false)
+    );
+    let short = floating(
+        "wrapSquare wrapText=\"bothSides\"",
+        "paragraph",
+        0.0,
+        0.0,
+        460.0,
+    );
+    assert_eq!(
+        mode_15_header(para(&(run("Header") + &short))),
+        (vec![36.0], 72.0, true)
+    );
+    let reaching = short.replace(
+        r#"cy="914400"/>"#,
+        r#"cy="914400"/><wp:effectExtent l="0" t="0" r="101600" b="0"/>"#,
+    );
+    assert_eq!(
+        mode_15_header(para(&(run("Header") + &reaching))),
+        (vec![114.0], 126.0, false)
+    );
 }
 
 /// `ee10` (Word for Mac 16.115): a footer object's effect extent above it
@@ -995,9 +1028,10 @@ fn a_mode_15_header_s_line_under_an_object_from_the_margin_is_reported() {
     );
 }
 
-/// `e06`, `ee06` and `ee07` (Word for Mac 16.115): a top-and-bottom object
+/// `e06`, `ee06` and `xe02` (Word for Mac 16.115): a top-and-bottom object
 /// wholly in a side margin takes no room; one that its distance from text
-/// or its effect extent brings into the column keeps a band.
+/// (`ee06`) or its effect extent (`xe02`) brings into the column keeps a
+/// band.
 #[test]
 fn a_top_and_bottom_object_in_a_side_margin_takes_no_room() {
     let header = |object: String| {

@@ -198,21 +198,31 @@ impl Keeps {
 
 /// Where a header's or footer's anchor puts its extent and what it keeps
 /// text out of. Word for Mac moves an object that keeps a band onto the
-/// page, one taller than the page to its top (`hw12`, `hw16`, `e02`), and
-/// leaves others where they are (`e04`).
-pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (Rect, Keeps) {
+/// page, one taller than the page to its top (`hw12`, `hw16`, `e02`,
+/// `e08`), but leaves one placed from its paragraph above the page's top
+/// (`tq01`, `tq04`, `tq06`), and leaves others where they are (`e04`).
+/// Also gives the extent grown by its effect extent ([`with_effect`]).
+pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (Rect, Rect, Keeps) {
     let rect = place(anchor, object, spot);
-    let keeps = keeps(anchor, rect, with_effect(rect, object), spot.page);
+    let bounds = with_effect(rect, object);
+    let keeps = keeps(anchor, rect, bounds, spot.page);
     if keeps != Keeps::Band {
-        return (rect, keeps);
+        return (rect, bounds, keeps);
     }
-    let y = rect.y.min(spot.page.height - rect.height).max(0.0);
-    (Rect { y, ..rect }, keeps)
+    let above_kept = anchor.y.from == Relative::Paragraph && rect.height <= spot.page.height;
+    let y = rect.y.min(spot.page.height - rect.height);
+    let y = if above_kept { y } else { y.max(0.0) };
+    let moved = |r: Rect| Rect {
+        y: r.y + y - rect.y,
+        ..r
+    };
+    (moved(rect), moved(bounds), keeps)
 }
 
 /// `rect` grown by the object's effect extent, which Word for Mac keeps
-/// text out of as it does the extent (`hm02`, `hm04`).
-pub(crate) fn with_effect(rect: Rect, object: &Object) -> Rect {
+/// text out of as it does the extent, on each side and in compatibility
+/// mode 14 too (`hm02`, `hm04`, `xe02`, `xe04`, `xe06`).
+fn with_effect(rect: Rect, object: &Object) -> Rect {
     let [left, top, right, bottom] = object.effect;
     Rect {
         x: rect.x - left,
