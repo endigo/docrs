@@ -23,6 +23,7 @@ pub mod zip_read;
 pub mod zip_write;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use content_types::{ContentTypes, content_type_matches, parse_content_types};
@@ -138,6 +139,8 @@ pub struct Part {
     original: Option<Arc<[u8]>>,
     content_type: Option<String>,
     tree: OnceLock<XmlTree>,
+    /// The `max_xml_units` its tree was charged when parsed.
+    units: OnceLock<u64>,
     replaced: Option<Vec<u8>>,
     dirty: bool,
     removed: bool,
@@ -211,6 +214,17 @@ pub struct Package {
     content_types: ContentTypes,
     main_part: String,
     limits: Limits,
+    units: UnitsRead,
+}
+
+/// The `max_xml_units` the parts' trees were charged, together.
+#[derive(Debug, Default)]
+struct UnitsRead(AtomicU64);
+
+impl Clone for UnitsRead {
+    fn clone(&self) -> Self {
+        UnitsRead(AtomicU64::new(self.0.load(Ordering::Relaxed)))
+    }
 }
 
 impl Package {
@@ -240,6 +254,7 @@ impl Package {
                 original: Some(Arc::from(member.data.into_boxed_slice())),
                 content_type: None,
                 tree: OnceLock::new(),
+                units: OnceLock::new(),
                 replaced: None,
                 dirty: false,
                 removed: false,
@@ -259,6 +274,7 @@ impl Package {
             content_types: ContentTypes::default(),
             main_part: String::new(),
             limits: limits.clone(),
+            units: UnitsRead::default(),
         };
         package.load_graph()?;
         Ok((package, set_aside))
@@ -286,6 +302,7 @@ impl Package {
             original: None,
             content_type: Some(content_type.to_string()),
             tree: cell,
+            units: OnceLock::new(),
             replaced: None,
             dirty: true,
             removed: false,
@@ -308,6 +325,7 @@ impl Package {
             original: None,
             content_type: Some(content_type.to_string()),
             tree: OnceLock::new(),
+            units: OnceLock::new(),
             replaced: Some(bytes),
             dirty: false,
             removed: false,
@@ -333,6 +351,9 @@ impl Package {
         match self.index.get(&part.name).copied() {
             Some(position) => {
                 let slot = &mut self.parts[position];
+                if let Some(units) = slot.units.take() {
+                    self.units.0.fetch_sub(units, Ordering::Relaxed);
+                }
                 part.original = slot.original.take();
                 part.generation = slot.generation + 1;
                 // A new incarnation of the name: handles into the removed
@@ -629,9 +650,13 @@ impl Package {
             return Ok(tree);
         }
         let bytes = part.current_bytes();
-        let mut tree = xml::parse(&bytes, &self.limits).map_err(|err| err.into_error(name))?;
+        let before = self.units.0.load(Ordering::Relaxed);
+        let (mut tree, units) =
+            xml::parse_counted(&bytes, &self.limits, before).map_err(|err| err.into_error(name))?;
         tree.set_incarnation(part.incarnation);
-        let _ = part.tree.set(tree);
+        if part.tree.set(tree).is_ok() && part.units.set(units).is_ok() {
+            self.units.0.fetch_add(units, Ordering::Relaxed);
+        }
         part.tree
             .get()
             .ok_or_else(|| Error::internal("tree_cell", "parsed tree was not retained"))
@@ -665,6 +690,9 @@ impl Package {
             .ok_or_else(|| Error::internal("unknown_part", format!("no part named {name:?}")))?;
         let part = &mut self.parts[index];
         part.tree = OnceLock::new();
+        if let Some(units) = part.units.take() {
+            self.units.0.fetch_sub(units, Ordering::Relaxed);
+        }
         part.replaced = Some(bytes);
         part.dirty = false;
         part.generation += 1;

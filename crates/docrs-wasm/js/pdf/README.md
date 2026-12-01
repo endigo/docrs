@@ -299,7 +299,11 @@ Fetch the first candidate you have, through your aliases. The 1.1 recipe, which 
 
 `limits: "serverless"` sets budgets for a 256 MB function: the PDF caps
 above, the [font budgets](#fonts-experimental), and 384 KiB of source and 12
-MiB of reference and images per call.
+MiB of reference and images per call. The XML of a `.docx` passed in, the
+reference included, is budgeted across all its parts (`max_xml_units`: a unit a
+node, per 8 attributes and per 16 bytes of text): 2,000,000 by default, about
+3,000 pages of an ordinary document, and 200,000 with `serverless`, about 300
+pages.
 
 A call that draws a PDF leaves the instance's memory where its peak was,
 like any other: the package replaces an instance past 128 MiB after the
