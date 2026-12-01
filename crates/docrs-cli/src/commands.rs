@@ -12,7 +12,7 @@ use docrs::{
 };
 use serde_json::{Value, json};
 
-use crate::{Command, ConvertArgs, FontArgs, OutputFormat, fonts, paragraphs};
+use crate::{Command, ConvertArgs, FontArgs, OutputFormat, fonts, paragraphs, stream};
 
 fn read(path: &Path) -> Result<Vec<u8>> {
     std::fs::read(path)
@@ -132,8 +132,17 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
         }
         Command::Outline { input, view } => {
             let document = Document::open_path(input, limits)?;
-            let outline = document.outline(View::parse(view)?)?;
-            emit(json_mode, outline.to_json(), || {
+            let mut outline = document.outline(View::parse(view)?)?;
+            if json_mode {
+                let blocks = std::mem::take(&mut outline.blocks);
+                let Value::Object(mut head) = outline.to_json() else {
+                    unreachable!("an outline is an object")
+                };
+                head.remove("blocks");
+                stream::print(true, head, "blocks", blocks.iter().map(|b| b.to_json()))?;
+                return Ok(0);
+            }
+            println!("{}", {
                 let mut out = String::new();
                 for block in &outline.blocks {
                     out.push_str(&format!(
@@ -552,25 +561,27 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 .find(|&n| docrs::wml::is_w(tree, n, "body"))
                 .map(|body| paragraphs::contents_paragraphs(tree, body))
                 .unwrap_or_default();
-            let mut value = json!({
+            let mut head = json!({
                 "schema": "docrs_layout",
                 "version": 1,
                 "pages": layout.pages,
                 "missing_fonts": layout.missing_fonts,
                 "missing_font_candidates": layout.missing_font_candidates,
                 "embedded_fonts": layout.embedded_fonts,
-                "paragraphs": layout.placed.iter().map(|p| json!({
-                    "page": p.page,
-                    "y": (p.y * 100.0).round() / 100.0,
-                    "row_end": p.row_end,
-                    "text": p.node.filter(|_| !p.row_end).map(|n| paragraphs::shown_text(tree, n).chars().take(40).collect::<String>()),
-                    "toc": p.node.is_some_and(|n| contents.contains(&n)),
-                    "heading": p.node.filter(|_| !p.row_end).is_some_and(|n| tree.child_elements(n).any(|c| tree.local_name(c) == Some("bookmarkStart"))),
-                })).collect::<Vec<_>>(),
             });
-            fonts.report_skipped(&mut value);
-            let text = serde_json::to_string_pretty(&value).unwrap_or_default();
-            emit(json_mode, value, || text);
+            fonts.report_skipped(&mut head);
+            let Value::Object(head) = head else {
+                unreachable!("built as an object")
+            };
+            let paragraphs = layout.placed.iter().map(|p| json!({
+                "page": p.page,
+                "y": (p.y * 100.0).round() / 100.0,
+                "row_end": p.row_end,
+                "text": p.node.filter(|_| !p.row_end).map(|n| paragraphs::shown_text(tree, n).chars().take(40).collect::<String>()),
+                "toc": p.node.is_some_and(|n| contents.contains(&n)),
+                "heading": p.node.filter(|_| !p.row_end).is_some_and(|n| tree.child_elements(n).any(|c| tree.local_name(c) == Some("bookmarkStart"))),
+            }));
+            stream::print(json_mode, head, "paragraphs", paragraphs)?;
             Ok(0)
         }
         Command::Fonts { files, font_dirs } => {
