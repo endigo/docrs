@@ -647,19 +647,23 @@ fn a_header_object_s_effect_extent_widens_its_band() {
     );
     let two = para(&run("One")) + &para(&(run("Two") + &from_page));
     assert_eq!(mode_15_header(two), (vec![133.0, 145.0], 157.0, false));
-    // `tq04`: placed from its paragraph 10 pt above the page, it stays
-    // there, so its band ends at 68 pt.
-    let above = floating(
-        "wrapSquare wrapText=\"bothSides\"",
-        "paragraph",
-        -46.0,
-        -72.0,
-        612.0,
-    );
+    // `tq04`, `yq02`: from mode 15 a picture 10 pt above the page stays
+    // there, from its paragraph or the page, so its band ends at 68 pt.
+    // `yq01`: below mode 15 it is moved onto the page and its band ends at
+    // 78 pt, where the body starts under the header line it leaves.
+    let spanning_at = |from: &str, v: f64| {
+        para(
+            &(run("Header")
+                + &floating("wrapSquare wrapText=\"bothSides\"", from, v, -72.0, 612.0)),
+        )
+    };
+    let above = spanning_at("paragraph", -46.0);
+    assert_eq!(mode_15_header(above.clone()), (vec![68.0], 80.0, false));
     assert_eq!(
-        mode_15_header(para(&(run("Header") + &above))),
+        mode_15_header(spanning_at("page", -10.0)),
         (vec![68.0], 80.0, false)
     );
+    assert_eq!(header_page(above, ""), (vec![36.0], 78.0, false));
     let short = floating(
         "wrapSquare wrapText=\"bothSides\"",
         "paragraph",

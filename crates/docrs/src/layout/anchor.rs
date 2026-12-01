@@ -37,6 +37,8 @@ pub(crate) struct Spot<'a> {
     pub line_height: f64,
     /// The x of the anchor's character.
     pub character: f64,
+    /// The story is laid out in compatibility mode 15 or later.
+    pub mode_15: bool,
 }
 
 /// The paragraph's anchors whose piece is on `line`: the last line also
@@ -143,6 +145,7 @@ impl Placer {
                     line_top,
                     line_height: line.height,
                     character: at.x + character,
+                    mode_15: para.mode_15,
                 };
                 let object = &objects[anchor.object as usize];
                 let rect = if furniture {
@@ -199,8 +202,9 @@ impl Keeps {
 /// Where a header's or footer's anchor puts its extent and what it keeps
 /// text out of. Word for Mac moves an object that keeps a band onto the
 /// page, one taller than the page to its top (`hw12`, `hw16`, `e02`,
-/// `e08`), but leaves one placed from its paragraph above the page's top
-/// (`tq01`, `tq04`, `tq06`), and leaves others where they are (`e04`).
+/// `e08`, `yq01`), but from compatibility mode 15 leaves one above the
+/// page's top, whatever it is placed from (`tq01`, `tq04`, `yq02`, `yq03`);
+/// it leaves others where they are (`e04`).
 /// Also gives the extent grown by its effect extent ([`with_effect`]).
 pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (Rect, Rect, Keeps) {
     let rect = place(anchor, object, spot);
@@ -209,7 +213,7 @@ pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (R
     if keeps != Keeps::Band {
         return (rect, bounds, keeps);
     }
-    let above_kept = anchor.y.from == Relative::Paragraph && rect.height <= spot.page.height;
+    let above_kept = spot.mode_15 && rect.height <= spot.page.height && rect.y < -EPSILON;
     let y = rect.y.min(spot.page.height - rect.height);
     let y = if above_kept { y } else { y.max(0.0) };
     let moved = |r: Rect| Rect {

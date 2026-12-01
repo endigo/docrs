@@ -775,6 +775,7 @@ fn anchored<'a>(
                 line_top: point.y,
                 line_height: line.height,
                 character: point.x + line.start,
+                mode_15: para.mode_15,
             };
             out.push((anchor, spot, para));
         }
