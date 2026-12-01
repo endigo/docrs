@@ -28,6 +28,8 @@ struct Part {
     note: NoteId,
     from: usize,
     to: usize,
+    /// The space kept above the part.
+    lead: f64,
 }
 
 /// The footnote area of one page.
@@ -54,6 +56,10 @@ struct Laid<'m> {
     /// A part of it keeps its last paragraph's space after on the page, as
     /// measured with listed separators.
     keeps_after: bool,
+    /// The automatic space before the note keeps below another note, a
+    /// continued one too; the area's first note drops it (Word for Mac,
+    /// `an13`, `an21`, `an22`).
+    lead: f64,
 }
 
 impl Laid<'_> {
@@ -296,21 +302,34 @@ impl Area {
         if self.full_at.is_some() {
             return false;
         }
-        let heights: Vec<f64> = refs.iter().map(|n| notes.laid(*n).whole()).collect();
+        let heights: Vec<f64> = refs
+            .iter()
+            .enumerate()
+            .map(|(index, &note)| {
+                let laid = notes.laid(note);
+                let lead = if index == 0 {
+                    self.lead(notes, note, 0)
+                } else {
+                    laid.lead
+                };
+                lead + laid.whole()
+            })
+            .collect();
         let whole: f64 = heights.iter().sum();
         let room = notes.page_bottom - line_bottom - self.height;
         let opening = self.opening(notes, refs, false);
         if whole <= room - opening + EPSILON {
             self.open(opening);
-            self.take_whole(refs, whole);
+            self.take_whole(notes, refs);
             return true;
         }
         let (Some((last, earlier)), Some(last_height)) = (refs.split_last(), heights.last()) else {
             return false;
         };
         let laid = notes.laid(*last);
+        let lead = last_height - laid.whole();
         let lines = |opening: f64| {
-            let room = room - opening - (whole - last_height) - notes.notice;
+            let room = room - opening - (whole - last_height) - notes.notice - lead;
             (room, laid.fitting(0, room))
         };
         let mut opening = self.opening(notes, refs, true);
@@ -325,7 +344,7 @@ impl Area {
             return false;
         }
         self.open(opening);
-        self.take_whole(earlier, whole - last_height);
+        self.take_whole(notes, earlier);
         self.split(notes, *last, 0, fit, line_bottom);
         true
     }
@@ -337,18 +356,20 @@ impl Area {
         let mut room = notes.page_bottom - line_bottom - self.height - opening;
         for &note in refs {
             let laid = notes.laid(note);
+            let lead = self.lead(notes, note, 0);
             if self.full_at.is_some() {
                 self.carry.push(Part {
                     note,
                     from: 0,
                     to: laid.len(),
+                    lead: 0.0,
                 });
-            } else if laid.whole() <= room + EPSILON {
-                self.take_whole(&[note], laid.whole());
-                room -= laid.whole();
+            } else if lead + laid.whole() <= room + EPSILON {
+                self.take_whole(notes, &[note]);
+                room -= lead + laid.whole();
             } else {
-                let fit = if room > notes.notice {
-                    laid.fitting(0, room - notes.notice)
+                let fit = if room - lead > notes.notice {
+                    laid.fitting(0, room - lead - notes.notice)
                 } else {
                     0
                 };
@@ -374,13 +395,26 @@ impl Area {
         self.height += opening;
     }
 
-    fn take_whole(&mut self, refs: &[NoteId], height: f64) {
-        self.parts.extend(refs.iter().map(|&note| Part {
-            note,
-            from: 0,
-            to: usize::MAX,
-        }));
-        self.height += height;
+    /// The space `note` keeps above its lines from `from` here.
+    fn lead(&self, notes: &Notes<'_>, note: NoteId, from: usize) -> f64 {
+        if from == 0 && !self.parts.is_empty() {
+            notes.laid(note).lead
+        } else {
+            0.0
+        }
+    }
+
+    fn take_whole(&mut self, notes: &Notes<'_>, refs: &[NoteId]) {
+        for &note in refs {
+            let lead = self.lead(notes, note, 0);
+            self.parts.push(Part {
+                note,
+                from: 0,
+                to: usize::MAX,
+                lead,
+            });
+            self.height += lead + notes.laid(note).whole();
+        }
     }
 
     /// Lines `from..from + fit` of `note` here, the rest on the next page.
@@ -396,8 +430,14 @@ impl Area {
         let to = from + fit;
         let rest = to < laid.len();
         if fit > 0 || !rest {
-            self.parts.push(Part { note, from, to });
-            self.height += laid.height(from, to);
+            let lead = self.lead(notes, note, from);
+            self.parts.push(Part {
+                note,
+                from,
+                to,
+                lead,
+            });
+            self.height += lead + laid.height(from, to);
         }
         if rest {
             if fit > 0 {
@@ -407,6 +447,7 @@ impl Area {
                 note,
                 from: to,
                 to: laid.len(),
+                lead: 0.0,
             });
             self.full_at = Some(line_bottom);
         }
@@ -510,11 +551,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let spaced = blocks
             .iter()
             .any(|b| matches!(b, Block::Para(p) if p.before > 0.0 || p.after > 0.0));
+        let lead = match blocks.first() {
+            Some(Block::Para(para)) => para.before_spacing() - para.opening_spacing(),
+            _ => 0.0,
+        };
         let laid = Laid {
             layout,
             table,
             spaced,
             keeps_after: self.model.notes.footnotes.listed,
+            lead,
         };
         self.notes.laid.insert(note, laid);
         if self.notes.separators[0].is_none() {
@@ -737,16 +783,17 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         for part in carry {
             let laid = self.notes.laid(part.note);
             let room = self.notes.page_bottom - self.top - area.height;
-            let rest = laid.height(part.from, part.to);
+            let lead = area.lead(&self.notes, part.note, part.from);
+            let rest = lead + laid.height(part.from, part.to);
             if area.full_at.is_some() {
                 area.carry.push(part);
             } else if rest <= room + EPSILON {
-                area.parts.push(part);
+                area.parts.push(Part { lead, ..part });
                 area.height += rest;
             } else {
                 // Each page takes at least one line of a note going on.
                 let fit = laid
-                    .fitting(part.from, room - self.notes.notice)
+                    .fitting(part.from, room - lead - self.notes.notice)
                     .max(usize::from(area.parts.is_empty()));
                 area.split(&self.notes, part.note, part.from, fit, self.top);
             }
@@ -769,7 +816,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
         let rest: f64 = carry
             .iter()
-            .map(|part| self.notes.laid(part.note).height(part.from, part.to))
+            .enumerate()
+            .map(|(index, part)| {
+                let laid = self.notes.laid(part.note);
+                let lead = if index > 0 && part.from == 0 {
+                    laid.lead
+                } else {
+                    0.0
+                };
+                lead + laid.height(part.from, part.to)
+            })
             .sum();
         let room = self.notes.page_bottom - self.top - self.notes.separator_height(true, true);
         if rest > room + EPSILON {
@@ -886,6 +942,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
         for part in parts {
             let note = &laid[&part.note];
+            y += part.lead;
             self.draw_note_part(note, part, left, y)?;
             y += note.height(part.from, part.to);
         }

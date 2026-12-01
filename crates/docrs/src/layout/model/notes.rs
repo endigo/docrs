@@ -476,7 +476,7 @@ impl Builder<'_> {
                 };
                 self.notes.current = Some(note);
                 let mut blocks = self.note_blocks(tree, Some(*node));
-                if kind == NoteKind::Endnote {
+                if kind == NoteKind::Endnote && index == 0 {
                     drop_automatic_space_before(&mut blocks);
                 }
                 story.notes.push(Note {
@@ -593,8 +593,9 @@ fn take_spacing(separator: &[Block], continuation: &mut [Block]) {
     }
 }
 
-/// An endnote, like a footnote, opens without automatic (HTML) space
-/// before (Word for Mac, `an03`, `an09`).
+/// The first endnote, like the first footnote of a page, opens without
+/// automatic (HTML) space before; later ones keep it (Word for Mac, `an03`,
+/// `an09`, `an14`).
 fn drop_automatic_space_before(blocks: &mut [Block]) {
     if let Some(Block::Para(para)) = blocks.first_mut()
         && para.before_auto

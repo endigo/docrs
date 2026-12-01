@@ -797,6 +797,21 @@ fn without_html_spacing_a_header_takes_its_written_space_before() {
     assert_eq!(header_page(header, settings), (vec![41.0], 72.0, false));
 }
 
+/// `an19`: with `w:doNotUseHTMLParagraphAutoSpacing` one paragraph's
+/// written space after and the next one's space before add up.
+#[test]
+fn without_html_spacing_space_after_and_before_add_up() {
+    let para = |text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:before="100" w:beforeAutospacing="1" w:after="100" w:afterAutospacing="1" w:line="240" w:lineRule="exact"/></w:pPr>{}</w:p>"#,
+            run(text)
+        )
+    };
+    let settings = "<w:compat><w:doNotUseHTMLParagraphAutoSpacing/></w:compat>";
+    let (tops, _, _) = header_page(para("One") + &para("Two"), settings);
+    assert_eq!(tops, [41.0, 63.0]);
+}
+
 /// A contour reaching the body's bottom (unmeasured) stops the first line
 /// there, as a band does, and is reported; so is one ending within a step
 /// of it, and in mode 15 one whose header lines leave the body no room.

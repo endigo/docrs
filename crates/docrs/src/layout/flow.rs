@@ -1021,8 +1021,9 @@ impl Para {
     }
 
     /// Its space before at the start of the document or another story (a
-    /// header, footer, note or text box), where Word adds no automatic
-    /// (HTML) spacing (`tr03`, `tr07`, `an01` to `an11`).
+    /// header, footer, text box, or the first note of a page or of the
+    /// endnotes), where Word adds no automatic (HTML) spacing (`tr03`,
+    /// `tr07`, `an01` to `an14`).
     pub(crate) fn opening_spacing(&self) -> f64 {
         if self.before_auto { 0.0 } else { self.before }
     }
@@ -1033,11 +1034,16 @@ impl Para {
 }
 
 /// The gap between `previous` and `para`: Word takes the larger of the
-/// previous paragraph's space after and this one's space before.
+/// previous paragraph's space after and this one's space before, unless
+/// they add up.
 fn gap(previous: Option<&Para>, para: &Para) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let (after, before) = spacing(previous, para);
-        after.max(before)
+        if para.adds_spacing {
+            after + before
+        } else {
+            after.max(before)
+        }
     })
 }
 

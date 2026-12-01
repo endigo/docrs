@@ -757,6 +757,7 @@ impl Builder<'_> {
             contextual: ppr.contextual.unwrap_or(false),
             align: ppr.align.unwrap_or_default(),
             spread_breaks: self.spread_breaks,
+            adds_spacing: !self.html_spacing,
             mode_15: !self.legacy,
             style,
             tabs: self.shared_tabs(&ppr.tabs),

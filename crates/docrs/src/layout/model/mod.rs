@@ -504,6 +504,9 @@ pub struct Para {
     /// A justified line ending in a line break is spread too, unless the
     /// document sets `w:doNotExpandShiftReturn`.
     pub spread_breaks: bool,
+    /// The space after above it and its space before add up, under
+    /// `w:doNotUseHTMLParagraphAutoSpacing` (Word for Mac, `an19`).
+    pub adds_spacing: bool,
     /// Compatibility mode 15 or later: a justified line may shrink its
     /// spaces to fit a word, and a space hangs beside a picture wider than
     /// its line.
