@@ -1033,14 +1033,17 @@ impl Para {
     }
 }
 
-/// The gap between `previous` and `para`: Word takes the larger of the
-/// previous paragraph's space after and this one's space before, unless
-/// they add up.
+/// The gap between `previous` and `para`: the larger of the previous
+/// paragraph's space after and this one's space before, unless they add up.
+/// A space after contextual spacing removed still covers the space before.
 fn gap(previous: Option<&Para>, para: &Para) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let (after, before) = spacing(previous, para);
+        let covered = covered(previous, para);
         if para.adds_spacing {
             after + before
+        } else if covered > after {
+            after + (before - covered).max(0.0)
         } else {
             after.max(before)
         }
@@ -1050,14 +1053,14 @@ fn gap(previous: Option<&Para>, para: &Para) -> f64 {
 /// The space above a paragraph a page break moved to a new page (after a
 /// next-page section break, `pageBreakBefore` before Word 2013, or a split
 /// table row): Word keeps what the previous paragraph's space after did not
-/// cover, or all of it where the two add up (`an23`).
+/// cover, or all of it where the two add up (`an23`, `an24`).
 fn space_after_break(previous: Option<&Para>, para: &Para) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
-        let (after, before) = spacing(previous, para);
+        let before = spacing(previous, para).1;
         if para.adds_spacing {
             before
         } else {
-            (before - after).max(0.0)
+            (before - covered(previous, para)).max(0.0)
         }
     })
 }
@@ -1066,8 +1069,7 @@ fn space_after_break(previous: Option<&Para>, para: &Para) -> f64 {
 /// spacing removed either between paragraphs of one style.
 fn spacing(previous: &Para, para: &Para) -> (f64, f64) {
     let same = previous.style == para.style;
-    // Automatic (HTML) spacing is not added between list items.
-    let list = previous.label.is_some() && para.label.is_some();
+    let list = between_list_items(previous, para);
     let after = if (same && previous.contextual) || (list && previous.after_auto) {
         0.0
     } else {
@@ -1079,6 +1081,22 @@ fn spacing(previous: &Para, para: &Para) -> (f64, f64) {
         para.before_spacing()
     };
     (after, before)
+}
+
+/// The part of `para`'s space before that `previous`'s space after covers
+/// where the two collapse: all of the space after even when contextual
+/// spacing removed it (Word for Mac 16.115, `an23` and `an24`).
+fn covered(previous: &Para, para: &Para) -> f64 {
+    if between_list_items(previous, para) && previous.after_auto {
+        0.0
+    } else {
+        previous.after_spacing()
+    }
+}
+
+/// Automatic (HTML) spacing is not added between list items.
+fn between_list_items(previous: &Para, para: &Para) -> bool {
+    previous.label.is_some() && para.label.is_some()
 }
 
 /// A place a row can split before: a line of a cell's content (a nested
@@ -2873,6 +2891,54 @@ mod tests {
         assert_eq!(space_after_break(None, &next), 24.0);
         let contextual = spaced("Spaced", 6.0, 18.0, true);
         assert_eq!(space_after_break(Some(&contextual), &contextual), 0.0);
+        let contextual = spaced("Heading", 0.0, 10.0, true);
+        assert_eq!(space_after_break(Some(&contextual), &next), 14.0);
+    }
+
+    #[test]
+    fn contextual_spacing_removes_only_its_own_share_of_a_collapsed_gap() {
+        let pair = |first: (f64, bool), second: (f64, bool)| {
+            let previous = spaced("Body", 0.0, first.0, first.1);
+            gap(Some(&previous), &spaced("Body", second.0, 0.0, second.1))
+        };
+        assert_eq!(pair((10.0, true), (6.0, false)), 0.0);
+        assert_eq!(pair((6.0, true), (10.0, false)), 4.0);
+        assert_eq!(pair((10.0, false), (6.0, true)), 10.0);
+        assert_eq!(pair((6.0, false), (10.0, true)), 6.0);
+        let mut summed = spaced("Body", 6.0, 0.0, false);
+        summed.adds_spacing = true;
+        assert_eq!(gap(Some(&spaced("Body", 0.0, 10.0, true)), &summed), 6.0);
+    }
+
+    #[test]
+    fn a_removed_automatic_space_after_still_covers_14_points() {
+        let auto = |mut para: Para| {
+            para.before_auto = true;
+            para.after_auto = true;
+            para
+        };
+        let contextual = auto(spaced("Body", 0.0, 0.0, true));
+        let plain = |before| spaced("Body", before, 0.0, false);
+        assert_eq!(gap(Some(&contextual), &plain(6.0)), 0.0);
+        assert_eq!(gap(Some(&contextual), &plain(20.0)), 6.0);
+        assert_eq!(gap(Some(&contextual), &auto(plain(0.0))), 0.0);
+        let written = spaced("Body", 0.0, 10.0, true);
+        assert_eq!(gap(Some(&written), &auto(plain(0.0))), 4.0);
+    }
+
+    #[test]
+    fn a_list_item_s_dropped_automatic_space_after_covers_nothing() {
+        let item = |before, after_auto| {
+            let mut para = spaced("List", before, 0.0, false);
+            para.after_auto = after_auto;
+            para.label = Some(Label::default());
+            para
+        };
+        assert_eq!(gap(Some(&item(0.0, true)), &item(20.0, false)), 20.0);
+        assert_eq!(
+            space_after_break(Some(&item(0.0, true)), &item(20.0, false)),
+            20.0
+        );
     }
 
     fn stop(pos: f64, kind: TabKind) -> TabStop {
