@@ -46,6 +46,11 @@ djpeg -nosmooth -pnm photo-grey.jpg > photo-grey.pgm
 djpeg -nosmooth -pnm photo-rgb.jpg > photo-rgb.ppm
 cjpeg -quality 90 -restart 1B photo-rgb.ppm > photo-restart.jpg
 djpeg -nosmooth -pnm photo-restart.jpg > photo-restart.ppm
+python3 -c "d=open('photo-rgb.ppm','rb').read()[13:]; open('OUT/odd.ppm','wb').write(b'P6\n37 29\n255\n'+b''.join(d[y*144:y*144+111] for y in range(29)))"
+cjpeg -quality 90 -sample 2x1 OUT/odd.ppm > photo-422.jpg
+cjpeg -quality 90 -sample 1x2 OUT/odd.ppm > photo-440.jpg
+djpeg -nosmooth -pnm photo-422.jpg > photo-422.ppm
+djpeg -nosmooth -pnm photo-440.jpg > photo-440.ppm
 clang tools/pdf/cmykdump.c -I"$(brew --prefix jpeg-turbo)/include" -L"$(brew --prefix jpeg-turbo)/lib" -ljpeg -o OUT/cmykdump
 OUT/cmykdump photo-ycck.jpg > photo-ycck.cmyk
 ```
@@ -54,5 +59,7 @@ OUT/cmykdump photo-ycck.jpg > photo-ycck.cmyk
 | -- | -- |
 | `photo-grey.pgm`, `photo-rgb.ppm`, `photo-restart.ppm` | the JPEG of the same name decoded, as binary PNM |
 | `photo-restart.jpg` | baseline, three components, a restart interval of one MCU |
+| `photo-422.jpg`, `photo-440.jpg` | baseline, three components, 37 × 29 (the top-left of `photo-rgb.ppm`), chroma halved across (4:2:2) or down (4:4:0) |
+| `photo-422.ppm`, `photo-440.ppm` | those decoded, as binary PNM |
 | `photo-ycck.cmyk` | `photo-ycck.jpg` decoded to its stored (inverted) CMYK, 4 bytes a pixel, rows from the top |
 

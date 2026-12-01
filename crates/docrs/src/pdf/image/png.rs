@@ -256,7 +256,7 @@ const MAX_DEFLATE_RATIO: u64 = 1_033;
 
 /// The longest row decoded, filter byte excluded: 4 MiB, which is 524,288
 /// pixels of 16-bit RGBA and 4,194,304 of 8-bit grey.
-const MAX_ROW_BYTES: usize = 4 << 20;
+pub(super) const MAX_ROW_BYTES: usize = 4 << 20;
 
 /// Inflates and unfilters each row of every pass in turn, holding two rows
 /// at a time; returns the decoder after the last row.

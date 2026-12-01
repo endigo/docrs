@@ -1780,18 +1780,29 @@ fn a_picture_too_wide_to_reduce_is_refused_from_its_header() {
     let wide = "it is wider than 65,535 pixels; shrink it";
     let mut bmp = bmp(&Bmp::pattern(8, 1, 1, false));
     bmp[18..22].copy_from_slice(&16_000_000u32.to_le_bytes());
-    for (file, budget) in [
-        (png_header(16_000_000, 1), 4_000_000),
-        (bmp, 4_000_000),
-        (png_header(128_000_000, 1), 32_000_000),
-        (png_header(65_536, 100), 4_000_000),
+    for (file, budget, suggested) in [
+        (png_header(16_000_000, 1), 4_000_000, [524_288, 1]),
+        (bmp, 4_000_000, [524_288, 1]),
+        (png_header(128_000_000, 1), 32_000_000, [524_288, 1]),
+        (png_header(65_536, 100), 4_000_000, [51_200, 78]),
     ] {
         let Err(err) = reduced("too-wide", &file, budget) else {
             panic!("not refused");
         };
         assert_eq!(err.reason(), "max_image_pixels", "{err}");
         assert!(err.message().contains(wide), "{err}");
+        assert_eq!(err.details().unwrap().shrink_to, Some(suggested));
     }
+    let widest = Png {
+        samples: vec![0; 524_288 * 4],
+        ..Png::pattern(524_288, 1, 16, RGBA, false)
+    };
+    let (pdf, warnings) = reduced("widest", &widest.encode(), 4_000_000).unwrap();
+    assert!(
+        warnings.is_empty(),
+        "the suggested size decodes: {warnings:?}"
+    );
+    assert_eq!(number(&pdf, xobject(&pdf).0, "Width"), 524_288.0);
     let err = reduced("tall", &png_header(1, 16_000_000), 4_000_000)
         .err()
         .unwrap();

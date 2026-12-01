@@ -320,16 +320,20 @@ mod tests {
 
     #[test]
     fn baseline_jpegs_decode_as_a_reference_decoder_does() {
-        for (jpeg, reference, components) in [
-            ("photo-grey.jpg", "photo-grey.pgm", 1),
-            ("photo-rgb.jpg", "photo-rgb.ppm", 3),
-            ("photo-restart.jpg", "photo-restart.ppm", 3),
+        for (jpeg, reference, components, size) in [
+            ("photo-grey.jpg", "photo-grey.pgm", 1, (48, 32)),
+            ("photo-rgb.jpg", "photo-rgb.ppm", 3, (48, 32)),
+            ("photo-restart.jpg", "photo-restart.ppm", 3, (48, 32)),
+            ("photo-422.jpg", "photo-422.ppm", 3, (37, 29)),
+            ("photo-440.jpg", "photo-440.ppm", 3, (37, 29)),
         ] {
             let image = whole(&fixture(jpeg));
-            assert_eq!((image.width, image.height), (48, 32));
+            assert_eq!((image.width, image.height), size);
             assert_eq!(image.space.components(), components);
             let (mean, _) = difference(samples(&image), &pnm(reference));
             assert!(mean < 0.1, "{jpeg}: mean difference {mean}");
+            let reduced = reduced(&fixture(jpeg), u64::from(size.0 * size.1 / 3)).unwrap();
+            assert!(reduced.width < size.0 && reduced.height < size.1, "{jpeg}");
         }
     }
 

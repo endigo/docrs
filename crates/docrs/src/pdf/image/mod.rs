@@ -353,6 +353,10 @@ pub(crate) const REDUCIBLE: u64 = 4;
 /// and two rows of sums per output column.
 const MAX_REDUCED_WIDTH: u32 = 65_535;
 
+/// The widest picture a refusal suggests: one whose rows of 16-bit RGBA,
+/// the widest pixels, a PNG decodes.
+const WIDEST_SUGGESTED: u32 = (png::MAX_ROW_BYTES / 8) as u32;
+
 /// Why a picture over the budget is not reduced as it decodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Unreduced {
@@ -449,8 +453,15 @@ impl Budget<'_> {
             ))
     }
 
+    /// The size to suggest: the largest at the picture's shape within the
+    /// budget, narrowed to rows every format decodes.
     fn fits(&self, width: u32, height: u32) -> [u32; 2] {
-        fit(width, height, self.limits.max_image_pixels)
+        let [fit_width, fit_height] = fit(width, height, self.limits.max_image_pixels);
+        if fit_width <= WIDEST_SUGGESTED {
+            return [fit_width, fit_height];
+        }
+        let narrowed = u64::from(height) * u64::from(WIDEST_SUGGESTED) / u64::from(width);
+        [WIDEST_SUGGESTED, (narrowed as u32).clamp(1, fit_height)]
     }
 
     /// The `max_image_pixels` refusal over `refused` pixels, naming the size
