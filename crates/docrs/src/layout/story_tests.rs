@@ -214,6 +214,55 @@ fn a_footer_shows_page_3_of_12() {
     assert!(settled.layout.placed.iter().all(|p| p.page <= 12));
 }
 
+/// Page 2's footer lines, by top, for a footer holding `paras`.
+fn footer_lines(paras: String) -> Vec<(f64, String)> {
+    let doc = Doc {
+        body: body(lines(LINES_PER_PAGE + 1), sect(&["footer:default:f1"], "")),
+        stories: vec![("f1", paras)],
+        even_and_odd: false,
+    };
+    let mut lines: Vec<(f64, String)> = doc
+        .lines()
+        .into_iter()
+        .filter(|l| l.0 == 2 && l.1 == "footer1")
+        .map(|l| (l.2, l.3))
+        .collect();
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    lines
+}
+
+/// `ff01` to `ff03`, `fp04` (Word for Mac 16.115): a footer's frame from
+/// the text with no wrap takes no room. It is placed its `w:y` below the
+/// top of the paragraph after it, beside the lines, or below the last.
+#[test]
+fn a_footer_frame_sits_beside_its_lines() {
+    let frame = |y: u32| {
+        para_with(
+            &format!(
+                r#"<w:framePr w:wrap="none" w:vAnchor="text" w:hAnchor="page" w:x="10241" w:y="{y}"/>"#
+            ),
+            &(run("Page ") + &field("PAGE", "1")),
+        )
+    };
+    let text = para(&run("One")) + &para(&run("Two"));
+    let at = |lines: &[(f64, &str)]| -> Vec<(f64, String)> {
+        lines.iter().map(|(y, t)| (*y, t.to_string())).collect()
+    };
+    // The footer's two lines end at 756 pt.
+    assert_eq!(
+        footer_lines(frame(137) + &text),
+        at(&[(732.0, "One"), (738.85, "Page 2"), (744.0, "Two")])
+    );
+    assert_eq!(
+        footer_lines(frame(600) + &text),
+        at(&[(732.0, "One"), (744.0, "Two"), (762.0, "Page 2")])
+    );
+    assert_eq!(
+        footer_lines(text + &frame(0)),
+        at(&[(732.0, "One"), (744.0, "Two"), (756.0, "Page 2")])
+    );
+}
+
 fn chosen(title_page: bool, even_and_odd: bool) -> Vec<String> {
     let extra = if title_page { "<w:titlePg/>" } else { "" };
     let doc = Doc {

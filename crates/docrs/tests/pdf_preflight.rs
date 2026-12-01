@@ -47,6 +47,7 @@ fn xml_part(name: &'static str, kind: &'static str, root: &str, content: &str) -
         name,
         content_type: match kind {
             "header" => "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
+            "footer" => "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
             "footnotes" => {
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"
             }
@@ -1037,6 +1038,29 @@ fn soft_hyphens_section_breaks_and_header_text_are_drawn() {
         &[],
     ));
     assert_eq!(subjects(&report, NOT_YET_DRAWN), []);
+}
+
+/// `ff01` to `ff03`: layout places a footer's frame from the text with no
+/// wrap as Word does; other frames are still approximated.
+#[test]
+fn only_a_footer_frame_beside_its_lines_is_placed() {
+    let frame = |wrap: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:framePr w:wrap="{wrap}" w:vAnchor="text" w:hAnchor="page" w:x="10241" w:y="137"/></w:pPr>{}</w:p>"#,
+            run("<w:t>Page</w:t>")
+        )
+    };
+    let footer = frame("none") + &frame("around") + &text_para("Footer");
+    let body = frame("none") + &section(r#"<w:footerReference w:type="default" r:id="rId1"/>"#);
+    let report = report(&docx(
+        &body,
+        &[xml_part("word/footer1.xml", "footer", "ftr", &footer)],
+        &[],
+    ));
+    assert_eq!(
+        subjects(&report, "pdf_layout_feature_ignored"),
+        [("frames", 2)]
+    );
 }
 
 #[test]

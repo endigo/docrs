@@ -11,8 +11,8 @@ use super::flow::{
     CellLayout, Drawn, EPSILON, Item, Line, MergeKey, Placement, Point, Sink, story_layout,
 };
 use super::model::{
-    Anchor, Block, BoxAlign, Model, ObjectKind, Page, Para, Piece, Relative, Section, Slots,
-    StoryId, Wrap,
+    Anchor, Beside, Block, BoxAlign, FramePlace, Model, ObjectKind, Page, Para, Piece, Relative,
+    Section, Slots, StoryId, Wrap,
 };
 use super::{FEATURE_IGNORED, WRAP_IGNORED};
 use crate::Result;
@@ -621,6 +621,20 @@ impl<'m> Furniture<'m> {
         if moved != 0.0 {
             sink.lines_moved(0.0)?;
         }
+        let froms: Vec<f64> = story
+            .beside
+            .iter()
+            .map(|beside| {
+                let from = match blocks.get(beside.before) {
+                    Some(Block::Para(para)) => lines
+                        .iter()
+                        .find(|l| std::ptr::eq(l.para, para) && l.line.pieces.start == 0)
+                        .map(|l| l.at.y - l.above),
+                    _ => None,
+                };
+                from.unwrap_or(top + height)
+            })
+            .collect();
         if layout.overrun {
             self.warnings.push(LayoutWarning {
                 code: FEATURE_IGNORED,
@@ -666,12 +680,59 @@ impl<'m> Furniture<'m> {
         for (blocks, framed) in text_boxes {
             self.text_box(blocks, framed, story.id, at, context, sink, charge)?;
         }
+        for (beside, from) in story.beside.iter().zip(froms) {
+            self.beside(beside, story.id, from, &page, at, context, sink, charge)?;
+        }
         Ok(Room {
             top,
             height,
             bands,
             floating,
         })
+    }
+
+    /// A frame's lines `place.y` below `from`, across the page as its
+    /// `w:framePr` puts a frame as wide as its widest line.
+    #[allow(clippy::too_many_arguments)]
+    fn beside<S: Sink>(
+        &mut self,
+        beside: &Beside,
+        story: StoryId,
+        from: f64,
+        page: &Page,
+        at: PageAt,
+        context: &Context<'_>,
+        sink: &mut S,
+        charge: &mut dyn FnMut(u64) -> Result<()>,
+    ) -> Result<()> {
+        let model = self.model;
+        let mut blocks = beside.blocks.clone();
+        let doubts = fields::show(&mut blocks, context);
+        self.warnings.extend(doubts.warnings(story, Some(at.page)));
+        let lay_out = |width: f64| story_layout(&blocks, &model.metrics, width, model.default_tab);
+        let wide = lay_out(page.text_width);
+        let width = wide
+            .drawn
+            .iter()
+            .filter_map(|drawn| match &drawn.item {
+                Item::Line(para, line) => Some(line.right - line.slack + para.right),
+                Item::Row(..) | Item::Box(_) => None,
+            })
+            .fold(0.0, f64::max);
+        let layout = lay_out(width);
+        charge(wide.work + layout.work)?;
+        let place = beside.place;
+        let x = frame_x(&place, page, at.odd, width);
+        let y = from + place.y.unwrap_or(0.0);
+        for drawn in &layout.drawn {
+            charge(1)?;
+            let point = Point {
+                x: x + drawn.x,
+                y: y + drawn.offset + drawn.down,
+            };
+            emit(sink, point, drawn, y + layout.content)?;
+        }
+        Ok(())
     }
 
     /// A text box's lines inside its insets, with its fields' values on
@@ -727,6 +788,24 @@ impl<'m> Furniture<'m> {
 }
 
 /// A story's line, row or paragraph box at `point`; a box is cut off at `bottom`.
+/// Where a frame `width` wide starts across the page: from the page, or
+/// else the margins, by `w:x` or `w:xAlign`.
+fn frame_x(place: &FramePlace, page: &Page, odd: bool, width: f64) -> f64 {
+    let (start, size) = match place.from_x {
+        Some("page") => (0.0, page.width),
+        _ => (page.left, page.text_width),
+    };
+    let end = start + size - width;
+    match place.x_align {
+        Some("center") => start + (size - width) / 2.0,
+        Some("right") => end,
+        Some("inside") if !odd => end,
+        Some("outside") if odd => end,
+        Some(_) => start,
+        None => start + place.x.unwrap_or(0.0),
+    }
+}
+
 fn emit<S: Sink>(sink: &mut S, point: Point, drawn: &Drawn<'_>, bottom: f64) -> Result<()> {
     match &drawn.item {
         Item::Line(para, line) => sink.line(point, para, line),

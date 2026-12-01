@@ -652,7 +652,14 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
         match ppr.frame {
             Some(Frame::DropCap) => self.note(LAYOUT, "drop caps"),
-            Some(Frame::Frame(_)) => self.note(LAYOUT, "frames"),
+            Some(Frame::Frame(place))
+                if !(self.kind == "footer"
+                    && self.tables.is_empty()
+                    && place.beside_footer_lines()) =>
+            {
+                self.note(LAYOUT, "frames")
+            }
+            Some(Frame::Frame(_)) => {}
             None => {}
         }
         if ppr.bidi == Some(true) {
