@@ -701,14 +701,17 @@ fn add_used(model: &Model, used: &mut Vec<UsedFont>, (look, ch, label): (u32, ch
         .iter_mut()
         .find(|u| u.family == run.name && (u.bold, u.italic) == (run.bold, run.italic));
     match known {
-        // A theme run's entry holds for every run of its name, whichever
-        // comes first.
-        Some(font) if run.theme && font.candidates.len() > 1 => {
+        Some(font) => {
+            // A theme run needing a program decides the entry for every run
+            // of its name, as the refusal does, whichever comes first.
+            let theme = run.theme && !optional && font.candidates.len() > 1;
+            let direct = !run.theme && !optional && font.optional;
+            if theme || direct {
+                font.resolved = run.family.clone();
+                font.candidates = model.font_table.candidates(&run.name, run.theme);
+            }
             font.optional &= optional;
-            font.resolved = run.family.clone();
-            font.candidates = vec![run.name.clone()];
         }
-        Some(font) => font.optional &= optional,
         None => used.push(UsedFont {
             family: run.name.clone(),
             bold: run.bold,

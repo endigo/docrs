@@ -1599,6 +1599,35 @@ fn a_theme_font_s_only_candidate_is_its_name_whichever_run_names_it_first() {
 }
 
 #[test]
+fn a_theme_run_of_only_spaces_leaves_a_direct_run_s_candidates() {
+    let spaces = in_font(
+        r#"w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi""#,
+        "  ",
+    );
+    let named = in_font(r#"w:ascii="Brand" w:hAnsi="Brand""#, "named");
+    for runs in [[&spaces, &named], [&named, &spaces]] {
+        let body = paragraph(&format!("{}{}", runs[0], runs[1])) + &section(6000, 8000, "");
+        let parts = Parts {
+            font_table: Some(font_entry("Brand", Some("Courier New"), "roman")),
+            minor_font: Some("Brand"),
+            ..Parts::default()
+        };
+        let document = document(&body, &parts);
+        let courier = ["Brand", "Courier New"].map(String::from).to_vec();
+        assert_eq!(
+            candidates_of(&document),
+            [("Brand".to_string(), "Courier New".to_string(), courier)]
+        );
+        let error = render(&document, &PdfOptions::default()).unwrap_err();
+        let missing = &error.to_json()["error"]["details"]["missing_fonts"];
+        assert_eq!(
+            (&missing[0]["resolved"], &missing[0]["candidates"]),
+            (&"Courier New".into(), &vec!["Brand", "Courier New"].into())
+        );
+    }
+}
+
+#[test]
 fn an_alias_on_the_documents_own_name_comes_before_what_word_reads_it_as() {
     for name in ["Brand-SemiBold;Calibri", "Arial-BoldMT"] {
         let body = paragraph(&in_font(
