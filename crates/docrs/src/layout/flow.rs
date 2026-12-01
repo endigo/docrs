@@ -29,7 +29,7 @@ use notes::Area;
 use super::FEATURE_IGNORED;
 use super::anchor::Framed;
 use super::fields::{LayoutWarning, Values};
-use super::furniture::{Frame, Furniture, PageAt, Pages};
+use super::furniture::{Across, Frame, Furniture, PageAt, Pages};
 use super::model::{
     Align, Block, Leader, LineSpacing, Metric, Model, NoteId, Para, Piece, Positional, Row,
     Section, TabKind, TabStop, Table, VAlign,
@@ -1016,8 +1016,14 @@ pub(super) fn story_layout<'m>(
 }
 
 impl Para {
-    fn before_spacing(&self) -> f64 {
+    pub(crate) fn before_spacing(&self) -> f64 {
         if self.before_auto { 14.0 } else { self.before }
+    }
+
+    /// Its space before at the start of the document, a header or a
+    /// footer, where Word adds no automatic (HTML) spacing (`tr03`, `tr07`).
+    pub(crate) fn opening_spacing(&self) -> f64 {
+        if self.before_auto { 0.0 } else { self.before }
     }
 
     pub(crate) fn after_spacing(&self) -> f64 {
@@ -1213,6 +1219,7 @@ fn cell_layout<'m>(
                 let kept = previous.map_or(0.0, |previous| space_after_break(Some(previous), para));
                 let space = match column {
                     Column::Cell { left, .. } if index == 0 => cell_top(left, para),
+                    Column::Story if index == 0 => para.opening_spacing(),
                     _ => gap(previous, para),
                 };
                 let after = previous.map_or(0.0, |previous| spacing(previous, para).0.min(space));
@@ -1886,6 +1893,7 @@ struct Flow<'m, 's, S: Sink> {
     bottom: f64,
     /// What ends the page when the next opens.
     cause: PageCause,
+    contour: Option<Across>,
     /// Nothing placed on this page yet.
     at_top: bool,
     /// Nothing placed in the document yet.
@@ -2008,8 +2016,32 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         })?;
         self.top = body.top;
         self.bottom = body.bottom;
+        self.contour = body.contour;
         self.y = body.top;
         Ok(())
+    }
+
+    /// Where a page's first line goes, `y` holding the space above it and
+    /// `height` its single height: down by both until they clear the
+    /// contour, at most to the body's bottom, which is reported. Multiple
+    /// spacing's extra does not count (`tt01`, `tt07`).
+    fn past_contour(&mut self, y: f64, height: f64) -> f64 {
+        let Some(contour) = self.contour else {
+            return y;
+        };
+        let above = y - self.top;
+        let step = above + height;
+        let mut start = self.top;
+        while step > EPSILON
+            && start < contour.bottom.min(self.bottom) - EPSILON
+            && start + step > contour.top + EPSILON
+        {
+            start += step;
+        }
+        if start >= self.bottom - EPSILON {
+            self.furniture.warn_wrap(contour.story, self.page);
+        }
+        start.min(self.bottom) + above
     }
 
     /// Close the page with its notes and open the next one with room for
@@ -2163,6 +2195,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn row(&mut self, origin: Point, table: &'m Table, row: usize, slice: &RowSlice) -> Result<()> {
         self.charge(1)?;
+        // A row is not stepped past a contour: unmeasured.
+        if let Some(contour) = self.contour.filter(|c| origin.y < c.bottom - EPSILON) {
+            self.furniture.warn_wrap(contour.story, self.page);
+        }
         self.watch_merges(table, slice);
         let origin = origin.moved_down(self.shift);
         if self.hold(|| HeldItem::Row(origin, table, row, slice.clone())) {
@@ -2365,8 +2401,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     /// first), else the gap after the previous paragraph.
     fn space_above(&self, para: &Para) -> f64 {
         if self.at_start {
-            // Automatic spacing is HTML's: none at the top of the document.
-            if para.before_auto { 0.0 } else { para.before }
+            para.opening_spacing()
         } else if self.at_section_start {
             space_after_break(self.section_end, para)
         } else if self.at_top {
@@ -2420,6 +2455,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let mut index = 0;
         while index < lines.len() {
             let lead = if first { lead } else { 0.0 };
+            if self.at_top {
+                self.y = self.past_contour(self.y, lead + lines[index].fit);
+            }
             let mut area = self.notes.area.clone();
             let mut fit = self.admitted(&mut area, para, &lines[index..], self.y + lead)?;
             let remaining = lines.len() - index;
@@ -2767,6 +2805,7 @@ fn paginate_within<S: Sink>(
         top: 0.0,
         bottom: 0.0,
         cause: PageCause::Overflow,
+        contour: None,
         at_top: true,
         at_start: true,
         at_section_start: true,

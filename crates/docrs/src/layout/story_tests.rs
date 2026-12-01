@@ -554,12 +554,18 @@ const MODE_15: &str = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w
 /// Page 1's header line tops and body top, and whether text wrap is
 /// reported, in compatibility mode 15.
 fn mode_15_header(header: String) -> (Vec<f64>, f64, bool) {
+    header_page(header, MODE_15)
+}
+
+/// Page 1's header line tops and body top, and whether text wrap is
+/// reported, with `settings`.
+fn header_page(header: String, settings: &str) -> (Vec<f64>, f64, bool) {
     let doc = Doc {
         body: body(lines(2 * LINES_PER_PAGE), sect(&["header:default:h1"], "")),
         stories: vec![("h1", header)],
         even_and_odd: false,
     };
-    let lines = doc.lines_with(MODE_15);
+    let lines = doc.lines_with(settings);
     let on_page_1 = |story: &str| {
         lines
             .iter()
@@ -568,7 +574,7 @@ fn mode_15_header(header: String) -> (Vec<f64>, f64, bool) {
             .collect::<Vec<_>>()
     };
     let warned = doc
-        .settle_with(MODE_15)
+        .settle_with(settings)
         .unwrap()
         .warnings
         .iter()
@@ -601,6 +607,265 @@ fn a_mode_15_header_s_lines_start_below_its_band() {
     assert_eq!(
         mode_15_header(para(&(run("Header") + &spanning))),
         (vec![114.0], 126.0, false)
+    );
+}
+
+/// A 612 × 153 pt picture across the page from 36 pt above its paragraph,
+/// 9 pt from text beside it, behind the text and wrapped by `wrap`
+/// (`hc01`).
+fn header_picture(wrap: &str) -> String {
+    format!(
+        r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="114300" distR="114300" simplePos="0" behindDoc="1" relativeHeight="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>-914400</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>-457200</wp:posOffset></wp:positionV><wp:extent cx="7772400" cy="1943100"/>{wrap}<wp:docPr id="1" name="Logo"/></wp:anchor></w:drawing></w:r>"#
+    )
+}
+
+/// A tight wrap around the polygon through `points`, in 21,600ths of the
+/// extent.
+fn tight(points: &[(u32, u32)]) -> String {
+    let point = |name: &str, (x, y): (u32, u32)| format!(r#"<wp:{name} x="{x}" y="{y}"/>"#);
+    let path: String = points[1..]
+        .iter()
+        .chain(&points[..1])
+        .map(|&p| point("lineTo", p))
+        .collect();
+    format!(
+        r#"<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="1">{}{path}</wp:wrapPolygon></wp:wrapTight>"#,
+        point("start", points[0])
+    )
+}
+
+/// A band of the polygon from `top` to `bottom` across the picture.
+fn rows(top: u32, bottom: u32) -> Vec<(u32, u32)> {
+    vec![(0, top), (0, bottom), (21_600, bottom), (21_600, top)]
+}
+
+/// The picture's paragraph, `before` twips below the header distance, and
+/// an empty one.
+fn contour_header(before: u32, wrap: &str) -> String {
+    let spacing =
+        format!(r#"<w:spacing w:before="{before}" w:after="0" w:line="240" w:lineRule="exact"/>"#);
+    format!(
+        "<w:p><w:pPr>{spacing}</w:pPr>{}</w:p>",
+        header_picture(wrap)
+    ) + &para("")
+}
+
+/// `hc01`, `hc04`, `hcp07`, `hcp08` (Word for Mac 16.115, mode 15): a
+/// header's line inside a contour moves down by its own height and space
+/// before until it clears it, wherever that leaves it. The picture is
+/// placed from above the paragraph's space before.
+#[test]
+fn a_mode_15_header_s_line_steps_past_a_contour() {
+    let full = tight(&rows(0, 21_600));
+    // The picture is 0-153 pt down; the 26 pt step from 36 clears it at 166.
+    assert_eq!(
+        mode_15_header(contour_header(280, &full)),
+        (vec![180.0, 192.0], 204.0, false)
+    );
+    // The top 40% ends at 61.2: one step.
+    let top_band = tight(&rows(0, 8_640));
+    assert_eq!(
+        mode_15_header(contour_header(280, &top_band)),
+        (vec![76.0, 88.0], 100.0, false)
+    );
+    // Without space before the line steps 12 pt at a time, to 156.
+    assert_eq!(
+        mode_15_header(contour_header(0, &full)),
+        (vec![156.0, 168.0], 180.0, false)
+    );
+    // Without a polygon the extent is the contour.
+    let no_polygon = r#"<wp:wrapTight wrapText="bothSides"/>"#;
+    assert_eq!(
+        mode_15_header(contour_header(280, no_polygon)),
+        (vec![180.0, 192.0], 204.0, false)
+    );
+}
+
+/// `hcp11`: a later line the contour crosses (52-58 pt down) steps by its
+/// own height to 60, not to the contour's bottom.
+#[test]
+fn a_mode_15_header_s_later_line_steps_past_a_contour() {
+    let band = tight(&rows(7_341, 8_188));
+    assert_eq!(
+        mode_15_header(contour_header(0, &band)),
+        (vec![36.0, 60.0], 72.0, false)
+    );
+}
+
+/// `hcp01`, `hcp06` (mode 12): the header's lines stay inside the contour
+/// and the body's first line steps down by its own height until it clears
+/// it. `hcp04`: a square picture's band starts above its paragraph's space
+/// before.
+#[test]
+fn below_mode_15_the_body_s_first_line_steps_past_a_header_s_contour() {
+    let full = tight(&rows(0, 21_600));
+    // The header ends at 62; 62 + 8 × 12 clears 153.
+    assert_eq!(
+        header_page(contour_header(280, &full), ""),
+        (vec![50.0, 62.0], 158.0, false)
+    );
+    let square = r#"<wp:wrapSquare wrapText="bothSides"/>"#;
+    assert_eq!(
+        header_page(contour_header(280, square), ""),
+        (vec![50.0, 62.0], 153.0, false)
+    );
+}
+
+/// `tt01`, `tt07`: the body's first line steps by its single height, not
+/// the extra multiple spacing adds.
+#[test]
+fn the_body_s_first_line_steps_by_its_single_height() {
+    let doc = Doc {
+        body: body(
+            format!(
+                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="auto"/></w:pPr>{}</w:p>"#,
+                run("Title")
+            ) + &lines(10),
+            sect(&["header:default:h1"], ""),
+        ),
+        stories: vec![("h1", contour_header(280, &tight(&rows(0, 21_600))))],
+        even_and_odd: false,
+    };
+    let body: Vec<f64> = doc
+        .lines()
+        .iter()
+        .filter(|l| l.0 == 1 && l.1 == "body")
+        .map(|l| l.2)
+        .collect();
+    // From 62, eight steps of Arial 10's 11.56 clear 153; steps of 1.5
+    // lines would end at 166.05.
+    assert_eq!((body[0] * 100.0).round() / 100.0, 154.49);
+}
+
+/// `tr03`, `tr07`: a header's first paragraph takes no automatic (HTML)
+/// space before, as at the top of the document; the next one does.
+#[test]
+fn a_header_opens_without_automatic_space_before() {
+    let auto = |content: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:before="100" w:beforeAutospacing="1" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>{content}</w:p>"#
+        )
+    };
+    let header = auto(&run("One")) + &auto(&run("Two"));
+    assert_eq!(header_page(header, ""), (vec![36.0, 62.0], 74.0, false));
+}
+
+/// A header picture from the page's top, `height` pt tall, tight.
+fn from_page_top(height: f64) -> String {
+    contour_header(0, &tight(&rows(0, 21_600)))
+        .replace(
+            r#"cy="1943100""#,
+            &format!(r#"cy="{}""#, (height * 12_700.0) as i64),
+        )
+        .replace(
+            r#"relativeFrom="paragraph"><wp:posOffset>-457200"#,
+            r#"relativeFrom="page"><wp:posOffset>0"#,
+        )
+}
+
+/// Page 1's first body line top, the last body line's page, and the pages
+/// `pdf_wrap_ignored` is reported on, with `settings`.
+fn contour_pages(body_xml: String, header: String, settings: &str) -> (f64, u32, Vec<u32>) {
+    let doc = Doc {
+        body: body(body_xml, sect(&["header:default:h1"], "")),
+        stories: vec![("h1", header)],
+        even_and_odd: false,
+    };
+    let body: Vec<_> = doc
+        .lines_with(settings)
+        .into_iter()
+        .filter(|l| l.1 == "body")
+        .collect();
+    let warned = doc.settle_with(settings).unwrap().warnings;
+    let pages = warned
+        .iter()
+        .filter(|w| w.code == super::WRAP_IGNORED)
+        .filter_map(|w| w.page)
+        .collect();
+    (body[0].2, body.last().unwrap().0, pages)
+}
+
+/// A contour reaching the body's bottom (unmeasured) stops the first line
+/// there, as a band does, and is reported; so is one ending within a step
+/// of it, and in mode 15 one whose header lines leave the body no room.
+#[test]
+fn a_contour_past_the_body_s_bottom_stops_its_first_line_there() {
+    assert_eq!(
+        contour_pages(lines(3), from_page_top(792.0), ""),
+        (720.0, 3, vec![1, 2, 3])
+    );
+    assert_eq!(
+        contour_pages(lines(3), from_page_top(715.0), ""),
+        (720.0, 3, vec![1, 2, 3])
+    );
+    let (_, _, pages) = contour_pages(lines(3), from_page_top(792.0), MODE_15);
+    assert!(pages.contains(&1), "{pages:?}");
+    let (_, _, pages) = contour_pages(lines(3), from_page_top(700.0), MODE_15);
+    assert!(pages.contains(&1), "{pages:?}");
+}
+
+/// Table rows are not stepped past a contour: reported on every page a
+/// row starts inside it.
+#[test]
+fn table_rows_under_a_contour_are_reported() {
+    let row = format!("<w:tr><w:tc>{}</w:tc></w:tr>", para(&run("Cell")));
+    let table = format!("<w:tbl>{}</w:tbl>", row.repeat(120));
+    let header = contour_header(280, &tight(&rows(0, 21_600)));
+    let (_, last, pages) = contour_pages(para(&run("Before")) + &table, header.clone(), "");
+    assert!(last >= 3);
+    assert_eq!(pages, (2..=last).collect::<Vec<_>>());
+    let (_, last, pages) = contour_pages(table, header, "");
+    assert_eq!(pages, (1..=last).collect::<Vec<_>>());
+}
+
+/// Each test of a header line against a contour is charged its points,
+/// whether the line steps past it or stays beside it.
+#[test]
+fn testing_lines_against_a_contour_is_charged_its_points() {
+    let polygon = |points: u32, right: u32| {
+        let mut polygon = vec![(0, 21_600), (right, 21_600)];
+        polygon.extend((0..=points).map(|i| (right - right * i / points, 0)));
+        tight(&polygon)
+    };
+    let one_point_lines = |header: String, extra: usize| {
+        let line = r#"w:line="20""#;
+        header.replacen(r#"w:line="240""#, line, 1)
+            + &para("").replace(r#"w:line="240""#, line).repeat(extra)
+    };
+    let settled = |header: String| {
+        let doc = Doc {
+            body: body(lines(1), sect(&["header:default:h1"], "")),
+            stories: vec![("h1", header)],
+            even_and_odd: false,
+        };
+        TEST_LAYOUT_WORK.set(Some(1_000_000));
+        let settled = doc.settle_with(MODE_15);
+        TEST_LAYOUT_WORK.set(None);
+        settled.map(|_| ())
+    };
+    let header = |right: u32, extra: usize, points: u32| {
+        one_point_lines(contour_header(0, &polygon(points, right)), extra)
+    };
+    // Lines stepping past it, and 60 lines staying beside a 20 pt gap.
+    for (right, extra) in [(21_600, 0), (18_045, 60)] {
+        let header = |points| header(right, extra, points);
+        assert!(settled(header(4)).is_ok());
+        let Err(error) = settled(header(20_000)) else {
+            panic!("not charged");
+        };
+        assert!(error.to_string().contains("max_layout_work"), "{error}");
+    }
+}
+
+/// `hcp10` (mode 15): empty header lines stay beside a contour that leaves
+/// 20 pt of the column; the body's first line, which needs more, steps past
+/// it. Text that could run beside it is reported.
+#[test]
+fn empty_header_lines_stay_beside_a_contour_and_the_body_steps_past_it() {
+    let narrow_gap = tight(&[(0, 0), (0, 21_600), (18_045, 21_600), (18_045, 0)]);
+    assert_eq!(
+        mode_15_header(contour_header(280, &narrow_gap)),
+        (vec![50.0, 62.0], 158.0, true)
     );
 }
 

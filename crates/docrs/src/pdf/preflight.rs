@@ -916,8 +916,8 @@ impl<'s, 'd> Scan<'s, 'd> {
     }
 
     /// An inline or floating object: a watermark, else its click links and
-    /// its wrapping. Layout reports a header's or footer's top-and-bottom
-    /// or square wrap outside a table where it does not model it.
+    /// its wrapping. Layout reports a header's or footer's wrap outside a
+    /// table where it does not model it.
     fn drawing(&mut self, tree: &XmlTree, node: NodeId) -> bool {
         let name = tree
             .first_child_named(node, WP, "docPr")
@@ -936,11 +936,6 @@ impl<'s, 'd> Scan<'s, 'd> {
             self.link(&target, OBJECT_LINK);
         }
         let laid_out = matches!(self.kind, "header" | "footer") && self.tables.is_empty();
-        let wraps: &[&str] = if laid_out {
-            &["wrapTight", "wrapThrough"]
-        } else {
-            &["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"]
-        };
         if self.balances_byte_widths && tree.is(node, WP, "inline") && beside_text(tree, node) {
             self.note(
                 LAYOUT,
@@ -950,9 +945,11 @@ impl<'s, 'd> Scan<'s, 'd> {
         if !self.tables.is_empty() && placed_by_the_cell(tree, node) {
             self.note(LAYOUT, "picture position in a table cell");
         }
-        if wraps
-            .iter()
-            .any(|wrap| tree.first_child_named(node, WP, wrap).is_some())
+        let wraps = ["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"];
+        if !laid_out
+            && wraps
+                .iter()
+                .any(|wrap| tree.first_child_named(node, WP, wrap).is_some())
         {
             self.note(WRAP, "floating object");
         }

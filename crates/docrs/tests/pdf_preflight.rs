@@ -1712,7 +1712,7 @@ fn styles_without_document_defaults_and_a_theme_without_styles_are_not_reported(
 }
 
 #[test]
-fn layout_reports_a_header_s_top_and_bottom_or_square_wrap_outside_a_table() {
+fn layout_reports_a_header_s_wrap_outside_a_table() {
     let wrapped = |wrap: &str| {
         format!(
             r#"<w:drawing><wp:anchor><wp:extent cx="914400" cy="914400"/><wp:{wrap}/><wp:docPr id="1" name="Logo"/><a:graphic><a:graphicData uri="{PICTURE_URI}">{}</a:graphicData></a:graphic></wp:anchor></w:drawing>"#,
@@ -1731,17 +1731,19 @@ fn layout_reports_a_header_s_top_and_bottom_or_square_wrap_outside_a_table() {
         );
         subjects(&report(&document), "pdf_wrap_ignored")
     };
-    for wrap in ["wrapTopAndBottom", r#"wrapSquare wrapText="bothSides""#] {
+    for wrap in [
+        "wrapTopAndBottom",
+        r#"wrapSquare wrapText="bothSides""#,
+        r#"wrapTight wrapText="bothSides""#,
+        r#"wrapThrough wrapText="bothSides""#,
+    ] {
         assert_eq!(in_header(para(&run(&wrapped(wrap)))), [], "{wrap}");
     }
-    let tight = para(&run(&wrapped(r#"wrapTight wrapText="bothSides""#)));
     let cell = format!(
         "<w:tbl><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>",
         para(&run(&wrapped("wrapTopAndBottom")))
     );
-    for content in [tight, cell] {
-        assert_eq!(in_header(content), [("floating object", 1)]);
-    }
+    assert_eq!(in_header(cell), [("floating object", 1)]);
 }
 
 #[test]
