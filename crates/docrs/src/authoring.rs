@@ -775,8 +775,13 @@ pub(crate) fn get_or_add_image_part(
 
 /// `StoryPart.next_id`: one more than the largest all-digit `@id`.
 fn next_id(tree: &XmlTree) -> u128 {
+    next_id_in(tree, tree.root())
+}
+
+/// [`next_id`] over the subtree at `top`.
+pub(crate) fn next_id_in(tree: &XmlTree, top: NodeId) -> u128 {
     let mut max: Option<u128> = None;
-    for node in tree.descendants(tree.root()) {
+    for node in tree.descendants(top) {
         let Some(element) = tree.element(node) else {
             continue;
         };
@@ -885,12 +890,26 @@ pub(crate) fn add_picture_named(
     width: Option<i64>,
     height: Option<i64>,
 ) -> Result<InlineShape> {
+    let shape_id = next_id(txn.tree(part)?);
+    add_picture_with_id(txn, part, r, image, filename, (width, height), shape_id)
+}
+
+/// [`add_picture_named`] with the shape id the caller knows [`next_id`]
+/// gives for `part`.
+pub(crate) fn add_picture_with_id(
+    txn: &mut Txn<'_>,
+    part: &str,
+    r: NodeId,
+    image: &[u8],
+    filename: Option<&str>,
+    (width, height): (Option<i64>, Option<i64>),
+    shape_id: u128,
+) -> Result<InlineShape> {
     let image = Image::from_blob(image)?;
     let (image_part, reused) =
         get_or_add_image_part(txn, &image, filename.map(crate::image::py_splitext_ext))?;
     let r_id = txn.relate_to(part, rt::IMAGE, RelTarget::Part(&image_part))?;
     let (cx, cy) = image.scaled_dimensions(width, height)?;
-    let shape_id = next_id(txn.tree(part)?);
     for (value, what) in [(cx, "cx"), (cy, "cy")] {
         check_range(value, 0, 27_273_042_316_900, what)?;
     }

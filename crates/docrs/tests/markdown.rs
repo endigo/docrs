@@ -272,8 +272,8 @@ fn twenty_thousand_distinct_links_convert_in_linear_time() {
 }
 
 #[test]
-fn four_thousand_distinct_pictures_convert_in_linear_time() {
-    const PICTURES: usize = 4_000;
+fn eight_thousand_distinct_pictures_convert_in_linear_time() {
+    const PICTURES: usize = 8_000;
     let picture = |i: usize| {
         let mut png = png_150dpi();
         png.extend_from_slice(&i.to_le_bytes());
@@ -285,7 +285,7 @@ fn four_thousand_distinct_pictures_convert_in_linear_time() {
     let (doc, report) = convert(&markdown, None, &MarkdownOptions::default()).unwrap();
     let elapsed = started.elapsed();
     assert!(
-        elapsed.as_secs() < 20,
+        elapsed.as_secs() < 10,
         "{PICTURES} pictures took {elapsed:?}"
     );
     assert_eq!(report.counts.images, PICTURES + 1);
@@ -295,7 +295,23 @@ fn four_thousand_distinct_pictures_convert_in_linear_time() {
         .filter(|part| part.name().starts_with("word/media/"))
         .count();
     assert_eq!(media, PICTURES);
-    assert!(doc.package().part("word/media/image4000.png").is_some());
+    assert!(doc.package().part("word/media/image8000.png").is_some());
+}
+
+#[test]
+fn eight_thousand_pictures_in_footnotes_convert_in_linear_time() {
+    const NOTES: usize = 8_000;
+    let picture = format!("![p](data:image/png;base64,{})", base64(&png_150dpi()));
+    let mut markdown: String = (0..NOTES).map(|i| format!("P{i}[^n{i}]\n\n")).collect();
+    markdown.extend((0..NOTES).map(|i| format!("[^n{i}]: {picture}\n")));
+    let started = std::time::Instant::now();
+    let (doc, report) = convert(&markdown, None, &MarkdownOptions::default()).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed.as_secs() < 10, "{NOTES} pictures took {elapsed:?}");
+    assert_eq!(report.counts.images, NOTES);
+    let notes = part_xml(&doc, "word/footnotes.xml");
+    assert_eq!(count(&notes, "<wp:docPr "), NOTES);
+    assert!(notes.contains(&format!("id=\"{NOTES}\" name=\"Picture {NOTES}\"")));
 }
 
 #[test]

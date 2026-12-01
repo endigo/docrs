@@ -122,7 +122,7 @@ fn rel_key(rel_type: &str, target: RelTarget<'_>) -> RelKey {
 /// parts reached by `IMAGE` relationships. Only what picture reuse and
 /// numbering read is kept, so a new picture can be added without walking
 /// again.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct ImageWalk {
     visited: HashSet<String>,
     listed: HashSet<String>,
@@ -528,7 +528,6 @@ impl<'d> Txn<'d> {
                 .or_insert_with(|| part.clone());
         }
         walk.numbers.extend(partname_idx(&part));
-        walk.listed.insert(part);
     }
 
     /// Keep the image walk after `relate_to` added `source → target`, when
@@ -571,6 +570,7 @@ impl<'d> Txn<'d> {
             {
                 return;
             }
+            walk.listed.insert(member.clone());
             self.list_image(&mut walk, member);
         }
         self.image_walk = Some(walk);
@@ -627,7 +627,8 @@ impl<'d> Txn<'d> {
     }
 
     /// Upstream `relate_to`: reuse a matching relationship or add one with
-    /// the lowest unused `rIdN`. Returns the rId.
+    /// the lowest unused `rIdN`. Returns the rId. An empty type or target is
+    /// refused (`relationship_missing_field`).
     pub fn relate_to(
         &mut self,
         source: &str,
@@ -840,6 +841,7 @@ mod tests {
             second
         );
     }
+
     #[test]
     fn partname_idx_follows_packuri() {
         assert_eq!(partname_idx("word/media/image3.png"), Some(3));
@@ -866,10 +868,165 @@ mod tests {
         let doc = Document::new();
         let mut txn = Txn::new(&doc);
         let main = txn.resolve("word/document.xml").unwrap();
-        assert!(txn.relate_to(&main, "t", RelTarget::External("")).is_err());
-        assert!(
-            txn.relate_to(&main, "", RelTarget::Part("word/styles.xml"))
-                .is_err()
-        );
+        let before = txn.relationships(&main).unwrap().len();
+        for (rel_type, target) in [
+            ("t", RelTarget::External("")),
+            ("t", RelTarget::Part("")),
+            ("", RelTarget::Part("word/styles.xml")),
+        ] {
+            let err = txn.relate_to(&main, rel_type, target).unwrap_err();
+            assert_eq!(err.reason(), "relationship_missing_field");
+        }
+        assert_eq!(txn.relationships(&main).unwrap().len(), before);
+    }
+
+    const PNG: &str = "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63105030000000a4006134667d720000000049454e44ae426082";
+    const MAIN: &str = "word/document.xml";
+    const HEADER: &str = "word/header1.xml";
+    const EXTRA: &str = "word/extra.xml";
+
+    fn blob(variant: u64) -> Vec<u8> {
+        let mut bytes: Vec<u8> = (0..PNG.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&PNG[i..i + 2], 16).unwrap())
+            .collect();
+        bytes.push(variant as u8);
+        bytes
+    }
+
+    fn add_picture(txn: &mut Txn<'_>, source: &str, variant: u64) -> Result<()> {
+        let image = crate::image::Image::from_blob(&blob(variant))?;
+        let (part, _) = crate::authoring::get_or_add_image_part(txn, &image, None)?;
+        txn.relate_to(source, rt::IMAGE, RelTarget::Part(&part))?;
+        Ok(())
+    }
+
+    fn story(name: &str) -> XmlTree {
+        xml::parse_str(&format!(
+            "<w:{name} xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"/>"
+        ))
+        .unwrap()
+    }
+
+    /// Pictures in the body and a header, and a part nothing reaches.
+    fn committed_pictures() -> Document {
+        let mut doc = Document::new();
+        let mut txn = Txn::new(&doc);
+        add_picture(&mut txn, MAIN, 0).unwrap();
+        add_picture(&mut txn, MAIN, 1).unwrap();
+        txn.add_xml_part(HEADER, "application/xml", story("hdr"))
+            .unwrap();
+        txn.relate_to(MAIN, rt::HEADER, RelTarget::Part(HEADER))
+            .unwrap();
+        add_picture(&mut txn, HEADER, 2).unwrap();
+        txn.add_xml_part(EXTRA, "application/xml", story("ftr"))
+            .unwrap();
+        let staged = txn.finish().unwrap();
+        doc.commit(staged).unwrap();
+        doc
+    }
+
+    fn pick<'a>(rng: &mut u64, items: &[&'a str]) -> &'a str {
+        items[(next(rng) % items.len() as u64) as usize]
+    }
+
+    fn next(rng: &mut u64) -> u64 {
+        *rng ^= *rng << 13;
+        *rng ^= *rng >> 7;
+        *rng ^= *rng << 17;
+        *rng
+    }
+
+    /// One random edit of the kinds that can change what the image walk
+    /// reads. Refusals are part of the mix and are ignored.
+    fn random_edit(txn: &mut Txn<'_>, rng: &mut u64) {
+        const SOURCES: &[&str] = &["/", MAIN, HEADER, EXTRA];
+        const TARGETS: &[&str] = &[
+            "word/media/image1.png",
+            "word/media/image2.png",
+            "word/media/image3.png",
+            "word/media/image4.png",
+            "word/media/copy.png",
+            "word/media/late.png",
+            HEADER,
+            EXTRA,
+        ];
+        const RELS: &[&str] = &[
+            "word/_rels/document.xml.rels",
+            "word/_rels/header1.xml.rels",
+            "word/_rels/extra.xml.rels",
+            "word/media/_rels/image1.png.rels",
+        ];
+        let variant = next(rng) % 6;
+        let _ = match next(rng) % 9 {
+            0 | 1 => add_picture(txn, pick(rng, SOURCES), variant),
+            8 => {
+                let copy = pick(rng, &["word/media/a.png", "word/media/b.png"]);
+                let source = pick(rng, SOURCES);
+                txn.add_binary_part(copy, "image/png", blob(variant))
+                    .and_then(|()| txn.relate_to(source, rt::IMAGE, RelTarget::Part(copy)))
+                    .map(drop)
+            }
+            2 => {
+                let rel_type = if next(rng).is_multiple_of(2) {
+                    rt::IMAGE
+                } else {
+                    "t"
+                };
+                let target = pick(rng, TARGETS);
+                txn.relate_to(pick(rng, SOURCES), rel_type, RelTarget::Part(target))
+                    .map(drop)
+            }
+            3 => txn.add_binary_part(pick(rng, TARGETS), "image/png", blob(variant)),
+            4 => txn.remove_part(pick(rng, &TARGETS[..4])),
+            5 => {
+                let name = pick(rng, RELS);
+                let target = pick(rng, &TARGETS[..4]).trim_start_matches("word/");
+                let tree = xml::parse_str(&format!(
+                    "<Relationships xmlns=\"{RELS_NS}\"><Relationship Id=\"rId1\" Type=\"{}\" Target=\"/word/{target}\"/></Relationships>",
+                    rt::IMAGE
+                ))
+                .unwrap();
+                txn.add_xml_part(name, RELS_CONTENT_TYPE, tree)
+            }
+            6 => match txn.resolve(pick(rng, RELS)) {
+                Some(rels) => txn.tree_mut(&rels).and_then(|tree| {
+                    let root = tree.root();
+                    match tree.child_elements(root).last() {
+                        Some(last) => tree.detach(last),
+                        None => Ok(()),
+                    }
+                }),
+                None => Ok(()),
+            },
+            _ => txn.next_image_number().map(drop),
+        };
+    }
+
+    #[test]
+    fn a_kept_image_walk_matches_a_fresh_walk_after_any_edit() {
+        let doc = committed_pictures();
+        let mut kept = 0;
+        for seed in 1..=60u64 {
+            let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut txn = Txn::new(&doc);
+            for step in 0..80 {
+                random_edit(&mut txn, &mut rng);
+                let Some(cached) = txn.image_walk.clone() else {
+                    continue;
+                };
+                kept += 1;
+                let fresh = txn.walk_images().unwrap();
+                let lowest = |walk: &ImageWalk| (1..).find(|n| !walk.numbers.contains(n));
+                let context = format!("seed {seed}, step {step}");
+                assert_eq!(cached.visited, fresh.visited, "{context}");
+                assert_eq!(cached.listed, fresh.listed, "{context}");
+                assert_eq!(cached.first_by_sha1, fresh.first_by_sha1, "{context}");
+                assert_eq!(cached.numbers, fresh.numbers, "{context}");
+                assert_eq!(cached.dangling, fresh.dangling, "{context}");
+                assert_eq!(lowest(&cached), lowest(&fresh), "{context}");
+            }
+        }
+        assert!(kept > 1_000, "the cache was kept only {kept} times");
     }
 }
