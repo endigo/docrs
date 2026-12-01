@@ -482,11 +482,44 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
             fonts,
             lines,
             pdf,
+            stories,
+            line_fingerprints,
         } => {
             let (document, _) = open_reference(Some(file), limits, false)?;
             let fonts = fonts::load(fonts)?;
             let txn = docrs::txn::Txn::new(&document);
             let main = document.package().main_part_name().to_string();
+            if *stories {
+                let salt = line_fingerprints
+                    .as_deref()
+                    .map(crate::fingerprint::Salt::read)
+                    .transpose()?;
+                let mut pages = Vec::new();
+                let mut previous = None;
+                let document = docrs::layout::page_records(
+                    &txn,
+                    &main,
+                    &fonts.set,
+                    docrs::layout::LayoutTarget::Word,
+                    salt.is_some(),
+                    |record| {
+                        pages.push(page_json(&record, salt.as_ref(), &mut previous));
+                        Ok(())
+                    },
+                )?;
+                let value = json!({
+                    "schema": "docrs_layout_stories",
+                    "version": 2,
+                    "line_fingerprints": salt.is_some(),
+                    "compatibility_mode": document.compatibility_mode,
+                    "missing_fonts": document.missing_fonts,
+                    "fonts_skipped": fonts.skipped.len(),
+                    "pages": pages,
+                });
+                let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+                emit(json_mode, value, || text);
+                return Ok(0);
+            }
             if *lines {
                 let round = |v: f64| (v * 100.0).round() / 100.0;
                 for (path, err) in &fonts.skipped {
@@ -1184,6 +1217,190 @@ fn record_json(record: &docrs::layout::Record, round: impl Fn(f64) -> f64) -> se
         }
         _ => serde_json::Value::Null,
     }
+}
+
+/// A `layout --stories` page; with `salt`, its lines' letters and
+/// fingerprints, and `previous`, the last body line's before it, which it
+/// moves on.
+fn page_json(
+    page: &docrs::layout::PageRecord,
+    salt: Option<&crate::fingerprint::Salt>,
+    previous: &mut Option<serde_json::Value>,
+) -> serde_json::Value {
+    let round = |v: f64| (v * 100.0).round() / 100.0;
+    let print = |line: &docrs::layout::StoryLine| {
+        let text = line.text.as_deref()?;
+        Some(prints(salt?, text, line.word_text.as_deref()))
+    };
+    let lines: Vec<_> = page
+        .lines
+        .iter()
+        .map(|line| {
+            let mut value = json!({
+                "story": line.story,
+                "top": round(line.top),
+                "height": round(line.height),
+                "x": round(line.x),
+                "width": round(line.width),
+                "right": round(line.right),
+                "space_after": line.space_after.map(round),
+                "in_table": line.in_table,
+            });
+            if let (Some(fields), Some(print)) = (value.as_object_mut(), print(line)) {
+                fields.extend(print);
+            }
+            value
+        })
+        .collect();
+    let table_lines = salt.map(|salt| table_lines(salt, &page.lines, round));
+    let previous_last = previous.clone();
+    let last = page.lines.iter().rev().find(|line| line.story == "body");
+    if let Some(print) = last.and_then(print) {
+        *previous = Some(print.into());
+    }
+    let para = |para: &docrs::layout::ParaRecord| {
+        json!({
+            "top": round(para.top),
+            "bottom": round(para.bottom),
+            "in_table": para.in_table,
+            "continued": para.continued,
+            "space_before": round(para.space_before),
+            "space_after": round(para.space_after),
+            "keep_next": para.keep_next,
+            "keep_lines": para.keep_lines,
+            "widow_control": para.widow_control,
+            "page_break_before": para.page_break_before,
+        })
+    };
+    let item = |item: &docrs::layout::ItemRecord| {
+        let place = item.place.unwrap_or_default();
+        json!({
+            "kind": item.kind,
+            "from_y": place.from_y,
+            "y": place.y.map(round),
+            "y_align": place.y_align,
+            "from_x": place.from_x,
+            "x": place.x.map(round),
+            "x_align": place.x_align,
+            "wrap": place.wrap,
+            "text_box": item.text_box,
+        })
+    };
+    let span = |(top, bottom): (f64, f64)| json!({"top": round(top), "bottom": round(bottom)});
+    let story = |story: &docrs::layout::StoryRecord| {
+        json!({
+            "story": story.story,
+            "part": story.part,
+            "room": span(story.room),
+            "extent": span(story.extent),
+            "first_item": story.first_item.as_ref().map(item),
+        })
+    };
+    let margins = &page.margins;
+    json!({
+        "page": page.page,
+        "section": page.section,
+        "page_width": round(page.page_width),
+        "page_height": round(page.page_height),
+        "margins": {
+            "top": round(margins.top),
+            "bottom": round(margins.bottom),
+            "header": round(margins.header),
+            "footer": round(margins.footer),
+            "left": round(margins.left),
+            "right": round(margins.right),
+        },
+        "header": page.header.as_ref().map(story),
+        "footer": page.footer.as_ref().map(story),
+        "body_without_objects": span(page.body_without_objects),
+        "body": span(page.body),
+        "body_used": page.body_used.map(span),
+        "cause": page.cause,
+        "first_item": page.first_item.as_ref().map(item),
+        "first_paragraph": page.first_paragraph.as_ref().map(para),
+        "last_paragraph": page.last_paragraph.as_ref().map(para),
+        "previous_last_line": salt.and(previous_last),
+        "lines": lines,
+        "table_lines": table_lines,
+        "objects": page.objects.iter().map(|object| {
+            let [top, bottom, left, right] = object.distance.map(round);
+            json!({
+                "story": object.story,
+                "id": object.id,
+                "kind": object.kind,
+                "x": round(object.x),
+                "y": round(object.y),
+                "width": round(object.width),
+                "height": round(object.height),
+                "from": {"x": object.from.0, "y": object.from.1},
+                "wrap": object.wrap,
+                "wrap_text": object.wrap_text,
+                "polygon": object.polygon.iter().map(|&(x, y)| [round(x), round(y)]).collect::<Vec<_>>(),
+                "distance": {"top": top, "bottom": bottom, "left": left, "right": right},
+                "behind": object.behind,
+                "keeps": object.keeps,
+                "nested": object.nested,
+                "took_room": object.took_room,
+            })
+        }).collect::<Vec<_>>(),
+    })
+}
+
+/// `text`'s `letters` and `fingerprint`, and `word_fingerprint` for
+/// `word`, the text as Word's PDF carries it when that differs.
+fn prints(
+    salt: &crate::fingerprint::Salt,
+    text: &str,
+    word: Option<&str>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let (letters, fingerprint) = salt.line(text);
+    let mut fields = serde_json::Map::new();
+    fields.insert("letters".into(), json!(letters));
+    fields.insert("fingerprint".into(), json!(fingerprint));
+    if let Some(word) = word {
+        fields.insert("word_fingerprint".into(), json!(salt.line(word).1));
+    }
+    fields
+}
+
+/// The body's table lines joined across a row as a PDF's text extraction
+/// and the PDF tool read it: lines whose boxes share at least half the
+/// smaller height, in x order.
+fn table_lines(
+    salt: &crate::fingerprint::Salt,
+    lines: &[docrs::layout::StoryLine],
+    round: impl Fn(f64) -> f64,
+) -> Vec<serde_json::Value> {
+    let shares = |a: &docrs::layout::StoryLine, b: &docrs::layout::StoryLine| {
+        let overlap = (a.top + a.height).min(b.top + b.height) - a.top.max(b.top);
+        overlap >= a.height.min(b.height) / 2.0
+    };
+    let mut rows: Vec<Vec<&docrs::layout::StoryLine>> = Vec::new();
+    for line in lines.iter().filter(|l| l.in_table && l.story == "body") {
+        match rows.iter_mut().find(|row| shares(row[0], line)) {
+            Some(row) => row.push(line),
+            None => rows.push(vec![line]),
+        }
+    }
+    let top = |row: &[&docrs::layout::StoryLine]| {
+        row.iter()
+            .map(|line| line.top)
+            .fold(f64::INFINITY, f64::min)
+    };
+    rows.sort_by(|a, b| top(a).total_cmp(&top(b)));
+    rows.into_iter()
+        .map(|mut row| {
+            row.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let joined = |text: fn(&docrs::layout::StoryLine) -> Option<&str>| -> String {
+                row.iter().filter_map(|line| text(line)).collect()
+            };
+            let text = joined(|line| line.text.as_deref());
+            let word = joined(|line| line.word_text.as_deref().or(line.text.as_deref()));
+            let mut fields = prints(salt, &text, (word != text).then_some(word.as_str()));
+            fields.insert("top".into(), json!(round(top(&row))));
+            serde_json::Value::Object(fields)
+        })
+        .collect()
 }
 
 fn look_json(look: &docrs::layout::Appearance, round: impl Fn(f64) -> f64) -> serde_json::Value {

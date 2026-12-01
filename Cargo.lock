@@ -301,7 +301,9 @@ name = "docrs-cli"
 version = "1.1.0"
 dependencies = [
  "clap",
+ "crc32fast",
  "docrs",
+ "flate2",
  "same-file",
  "serde",
  "serde_json",

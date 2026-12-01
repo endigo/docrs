@@ -1129,3 +1129,48 @@ fn an_aligned_merge_a_note_breaks_across_pages_is_aligned_to_the_top() {
         assert_eq!(places("bottom"), places("top"), "{tag}");
     }
 }
+
+/// A note's anchored object is reported, as the painter draws it, and the
+/// document's compatibility mode with it.
+#[test]
+fn page_records_report_a_note_s_object_and_the_compatibility_mode() {
+    let logo = r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0" simplePos="0" behindDoc="0" relativeHeight="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="127000" cy="127000"/><wp:wrapNone/><wp:docPr id="9" name="Mark"/></wp:anchor></w:drawing></w:r>"#;
+    let note = format!(
+        r#"<w:footnote w:id="1"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr><w:r><w:t>Note</w:t></w:r>{logo}</w:p></w:footnote>"#
+    );
+    let doc = document(Parts {
+        body: &cited("Body", &[1]),
+        footnotes: &note,
+        settings: MODE_15,
+        ..NONE
+    });
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut pages = Vec::new();
+    let document = page_records(
+        &txn,
+        &main,
+        &FontSet::default(),
+        LayoutTarget::Word,
+        true,
+        |page| {
+            pages.push(page);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(document.compatibility_mode, Some(15));
+    let [object] = &pages[0].objects[..] else {
+        panic!("{:?}", pages[0].objects)
+    };
+    assert_eq!(
+        (
+            object.story.as_str(),
+            object.id,
+            object.keeps,
+            object.x,
+            object.y
+        ),
+        ("footnotes", Some(9), None, 0.0, 0.0)
+    );
+}

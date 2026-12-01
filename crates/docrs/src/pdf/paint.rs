@@ -7,18 +7,18 @@ use std::sync::Arc;
 use super::chain::{Chain, Draw};
 use super::decorate::{self, Span};
 use super::font::{FaceRef, FontResources, PdfFont, Shape};
-use super::picture::{Pictures, Rect, Spot, clip_to, inline_rect};
+use super::picture::{Pictures, Rect, clip_to, inline_rect};
 use super::places::{Painted, Places};
 use super::table::Cap;
 use super::writer::{Ref, Writer, write_hex, write_name, write_number};
 use super::{PdfLimits, check_page};
-use crate::layout::anchor::{self, Framed};
+use crate::layout::anchor::{Framed, Placer, is_furniture};
 use crate::layout::flow::{Line, PageStart, ParaBox, Point, RowSlice, Sink};
 use crate::layout::fonts::{Face, FontFile};
 use crate::layout::mark_characters;
 use crate::layout::model::Table;
 use crate::layout::model::{
-    self, Appearance, LineSpacing, Model, NoteId, Para, Piece, Rgb, StoryId, TabKind,
+    self, Appearance, LineSpacing, Model, NoteId, Para, Piece, Rgb, TabKind,
 };
 use crate::layout::strokes::{Stroke, drawn_strokes};
 use crate::txn::Txn;
@@ -62,11 +62,7 @@ pub(super) struct Painter<'m, 't, 'c, 'b> {
     /// Where the body's text starts in `content`, after the headers' and
     /// footers'.
     body_at: Option<usize>,
-    /// The paragraph last drawn on the page and its first line's top.
-    para_top: Option<ParaTop>,
-    /// How far the story's lines are drawn below where their objects are
-    /// placed from.
-    lines_moved: f64,
+    placer: Placer,
     state: TextState,
     max_pages: u32,
     /// Content-stream bytes of the closed pages before compression, and
@@ -95,19 +91,6 @@ struct OpenTextBox {
     fill: Option<Rgb>,
     behind: bool,
     order: u32,
-}
-
-/// The paragraph whose lines are being drawn on the page.
-#[derive(Clone, Copy)]
-struct ParaTop {
-    story: StoryId,
-    /// Its address, told apart from another paragraph's only together with
-    /// the rest: a header or footer may be drawn from a per-page copy freed
-    /// before the next one is made.
-    para: usize,
-    /// The end of its last line drawn: the next line must start there.
-    end: u32,
-    top: f64,
 }
 
 /// The text and graphics state a content stream carries between runs.
@@ -189,8 +172,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             fills: Default::default(),
             content: Vec::new(),
             body_at: None,
-            para_top: None,
-            lines_moved: 0.0,
+            placer: Placer::default(),
             strokes: Default::default(),
             state: PAGE_START,
             max_pages: limits.max_pages,
@@ -287,39 +269,20 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let Some(page) = self.page else {
             return Err(no_page());
         };
-        let (start, end) = (line.pieces.start, line.pieces.end);
-        // A paragraph's first line starts it again; a later one continues
-        // the paragraph only straight after its line before.
-        let key = (para.story, para as *const Para as usize);
-        let line_top = at.y - self.lines_moved;
-        let para_top = match self.para_top {
-            Some(top) if start > 0 && (top.story, top.para) == key && top.end == start => top.top,
-            _ => line_top,
-        };
-        self.para_top = Some(ParaTop {
-            story: para.story,
-            para: key.1,
-            end,
-            top: para_top,
-        });
-        for anchor in anchor::on_line(para, line) {
-            let character = origins
-                .get((anchor.piece - start) as usize)
-                .map_or(line.start + line.width, |x| *x);
-            let geometry = self.geometry(&page);
-            let spot = Spot {
-                page: &geometry,
-                column: at.x,
-                odd: page.odd,
-                para_top,
-                line_top,
-                line_height: line.height,
-                character: at.x + character,
-            };
-            let object = &self.model.objects[anchor.object as usize];
-            let furniture = is_furniture(para.story);
+        let geometry = self.geometry(&page);
+        let placed = self.placer.line(
+            &geometry,
+            page.odd,
+            &self.model.objects,
+            at,
+            para,
+            line,
+            origins,
+        );
+        for placed in &placed {
+            let object = &self.model.objects[placed.anchor.object as usize];
             self.pictures
-                .anchored(&mut self.writer, self.txn, object, anchor, &spot, furniture)?;
+                .anchored(&mut self.writer, self.txn, object, placed, geometry.height)?;
         }
         Ok(())
     }
@@ -767,7 +730,7 @@ impl Sink for Painter<'_, '_, '_, '_> {
                 .first_page(geometry.left, geometry.height - geometry.top);
         }
         self.page = Some(*page);
-        self.para_top = None;
+        self.placer.new_page();
         self.state = PAGE_START;
         Ok(())
     }
@@ -789,7 +752,7 @@ impl Sink for Painter<'_, '_, '_, '_> {
     }
 
     fn lines_moved(&mut self, by: f64) -> Result<()> {
-        self.lines_moved = by;
+        self.placer.lines_moved(by);
         Ok(())
     }
 
@@ -877,12 +840,6 @@ impl Sink for Painter<'_, '_, '_, '_> {
         self.pictures.text_box(open.behind, open.order, content);
         self.check_drawn()
     }
-}
-
-/// Headers and footers, drawn in their own layers under the main text's;
-/// notes are main text.
-fn is_furniture(story: StoryId) -> bool {
-    matches!(story, StoryId::Header(_) | StoryId::Footer(_))
 }
 
 fn line_pieces<'p>(para: &'p Para, line: &Line) -> &'p [Piece] {

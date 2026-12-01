@@ -20,11 +20,13 @@ pub(crate) mod anchor;
 mod fields;
 pub(crate) mod flow;
 pub mod fonts;
+mod frames;
 mod furniture;
 pub(crate) mod model;
 #[cfg(test)]
 mod note_tests;
 pub(crate) mod strokes;
+pub(crate) mod symbols;
 pub(crate) mod variation;
 
 use std::collections::{HashMap, HashSet};
@@ -33,6 +35,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 pub use flow::Placed;
 #[cfg(test)]
 pub(crate) use flow::TEST_LAYOUT_WORK;
+#[doc(hidden)]
+pub use frames::{
+    DocumentRecord, ItemRecord, Margins, ObjectRecord, PageRecord, ParaRecord, StoryLine,
+    StoryRecord, page_records,
+};
 
 /// Lay out with this work bound instead of the default on this thread
 /// (`test-support` feature).
@@ -46,7 +53,8 @@ pub use fonts::{
 };
 #[doc(hidden)]
 pub use model::{
-    Appearance, Border, BorderStyle, Caps, Colour, Link, Rgb, Strike, Underline, UnderlineStyle,
+    Appearance, Border, BorderStyle, Caps, Colour, FramePlace, Link, Rgb, Strike, Underline,
+    UnderlineStyle,
 };
 
 use fonts::{FontError, Parsed};

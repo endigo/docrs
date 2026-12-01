@@ -746,6 +746,236 @@ fn layout_lines_prints_one_json_object_a_line() {
     );
 }
 
+/// Every string in a `layout --stories` report is a part or story name, a
+/// missing font family or a fixed value: never document text.
+fn stories_strings_are_allowed(value: &serde_json::Value, key: &str) {
+    const RELATIVE: [&str; 13] = [
+        "page",
+        "margin",
+        "column",
+        "character",
+        "paragraph",
+        "line",
+        "leftMargin",
+        "rightMargin",
+        "topMargin",
+        "bottomMargin",
+        "insideMargin",
+        "outsideMargin",
+        "other",
+    ];
+    let one_of = |text: &str, known: &[&str]| known.contains(&text);
+    match value {
+        serde_json::Value::String(text) => {
+            let numbered = |prefix: &str| {
+                text.strip_prefix(prefix)
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            };
+            let allowed = match key {
+                "schema" => text == "docrs_layout_stories",
+                "part" => {
+                    let stem = text
+                        .strip_prefix("word/")
+                        .and_then(|t| t.strip_suffix(".xml"));
+                    stem.is_some_and(|s| s.bytes().all(|b| b.is_ascii_alphanumeric()))
+                }
+                "story" => {
+                    ["body", "footnotes", "endnotes"].contains(&text.as_str())
+                        || numbered("header")
+                        || numbered("footer")
+                }
+                "missing_fonts" => true,
+                "kind" => one_of(text, &["picture", "text_box", "rule", "other"]),
+                "wrap" => one_of(text, &["none", "top_and_bottom", "square", "contour"]),
+                "wrap_text" => one_of(text, &["bothSides", "left", "right", "largest", "other"]),
+                "keeps" => one_of(text, &["band", "beside", "nothing"]),
+                "relative" => one_of(text, &RELATIVE),
+                "item_kind" => one_of(text, &["paragraph", "frame", "table", "floating_table"]),
+                "from_x" | "from_y" => one_of(text, &["text", "margin", "page", "other"]),
+                "y_align" => one_of(
+                    text,
+                    &[
+                        "inline", "top", "center", "bottom", "inside", "outside", "other",
+                    ],
+                ),
+                "x_align" => one_of(
+                    text,
+                    &["left", "center", "right", "inside", "outside", "other"],
+                ),
+                "frame_wrap" => one_of(
+                    text,
+                    &[
+                        "auto",
+                        "notBeside",
+                        "around",
+                        "tight",
+                        "through",
+                        "none",
+                        "other",
+                    ],
+                ),
+                "cause" => [
+                    "overflow",
+                    "manual",
+                    "page_break_before",
+                    "keep_lines",
+                    "section",
+                ]
+                .contains(&text.as_str()),
+                "fingerprint" | "word_fingerprint" => {
+                    text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit())
+                }
+                _ => false,
+            };
+            assert!(allowed, "{key}: {text}");
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                stories_strings_are_allowed(item, key);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for (field, item) in fields {
+                let field = match (key, field.as_str()) {
+                    ("first_item", "kind") => "item_kind",
+                    ("first_item", "wrap") => "frame_wrap",
+                    ("from", _) => "relative",
+                    _ => field,
+                };
+                stories_strings_are_allowed(item, field);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn layout_stories_reports_each_page_s_header_footer_and_objects_without_text() {
+    let file = repo("tests/fixtures/markdown/templates/v2/letterhead-header-footer.docx");
+    let output = bin()
+        .args(["--json", "layout", "--stories"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["schema"], "docrs_layout_stories");
+    assert!(report.get("compatibility_mode").is_some());
+    let page = &report["pages"][0];
+    assert_eq!(page["header"]["part"], "word/header2.xml");
+    assert_eq!(page["header"]["room"]["top"], page["margins"]["header"]);
+    assert!(page["body"]["top"].as_f64() >= page["header"]["room"]["bottom"].as_f64());
+    let object = &page["objects"][0];
+    let field = |key: &str| object[key].as_str().unwrap_or_default().to_string();
+    assert_eq!(
+        ["story", "kind", "wrap", "keeps"].map(field),
+        ["header2", "picture", "none", "nothing"]
+    );
+    assert_eq!(object["from"]["y"], "page");
+    assert_eq!(object["polygon"], serde_json::json!([]));
+    assert_eq!(page["header"]["first_item"]["kind"], "paragraph");
+    let line = &page["lines"][0];
+    let number = |key: &str| line[key].as_f64().unwrap();
+    assert!(number("x") >= page["margins"]["left"].as_f64().unwrap());
+    assert!(number("x") + number("width") <= number("right"));
+    assert_eq!(
+        (&object["nested"], &object["took_room"]),
+        (&serde_json::json!(false), &serde_json::json!(false))
+    );
+    stories_strings_are_allowed(&report, "");
+    for alt in ["Logo 2", "Synthetic logo"] {
+        assert!(!stdout.contains(alt), "{alt} in {stdout}");
+    }
+}
+
+/// The salt and every line's text stay out of a fingerprinted report;
+/// fingerprints change with the salt.
+#[test]
+fn layout_stories_fingerprints_lines_without_text_or_salt() {
+    let file = repo("tests/fixtures/markdown/templates/v2/letterhead-header-footer.docx");
+    let dir = tempfile::tempdir().unwrap();
+    let stories = |salt: &str| {
+        let path = dir.path().join("salt");
+        std::fs::write(&path, format!("{salt}\n")).unwrap();
+        let output = bin()
+            .args(["--json", "layout", "--stories", "--line-fingerprints"])
+            .arg(&path)
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let salt = "salt-0123456789-abcdef";
+    let stdout = stories(salt);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["line_fingerprints"], true);
+    stories_strings_are_allowed(&report, "");
+    assert!(!stdout.contains(salt));
+    let lines = bin()
+        .args(["layout", "--lines"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let texts: Vec<String> = String::from_utf8(lines.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|line| Some(line["text"].as_str()?.trim().to_string()))
+        .filter(|text| text.len() > 3)
+        .collect();
+    assert!(!texts.is_empty());
+    for text in texts {
+        assert!(!stdout.contains(&text), "{text} in the report");
+    }
+    let body: Vec<&serde_json::Value> = report["pages"][0]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|line| line["story"] == "body")
+        .collect();
+    assert!(body[0]["letters"].as_u64() > Some(0));
+    let other: serde_json::Value =
+        serde_json::from_str(&stories("another-salt-0123456789")).unwrap();
+    assert_ne!(
+        body[0]["fingerprint"],
+        other["pages"][0]["lines"][2]["fingerprint"]
+    );
+    assert_eq!(body[0]["top"], other["pages"][0]["lines"][2]["top"]);
+}
+
+#[test]
+fn layout_stories_refuses_a_short_or_missing_salt() {
+    let file = repo("tests/fixtures/markdown/templates/v2/letterhead-header-footer.docx");
+    let dir = tempfile::tempdir().unwrap();
+    let short = dir.path().join("salt");
+    std::fs::write(&short, "tiny1\n").unwrap();
+    let output = bin()
+        .args(["--json", "layout", "--stories", "--line-fingerprints"])
+        .arg(&short)
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("salt_too_short") && !stdout.contains("tiny1"));
+    let missing = bin()
+        .args(["layout", "--stories", "--line-fingerprints"])
+        .arg(dir.path().join("none"))
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_ne!(missing.status.code(), Some(0));
+    let without_stories = bin()
+        .args(["layout", "--line-fingerprints"])
+        .arg(&short)
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(without_stories.status.code(), Some(2));
+}
+
 #[test]
 fn layout_lines_shows_repeated_headers_and_continued_rows() {
     let rows = |fixture: &str| -> Vec<serde_json::Value> {

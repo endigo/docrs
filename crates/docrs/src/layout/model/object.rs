@@ -18,6 +18,8 @@ pub(crate) const WATERMARK_PREFIXES: &[&str] =
 
 /// `a:srcRect` and `wp14:pctPos*Offset` count in thousandths of a percent.
 const PERCENT_UNIT: f64 = 100_000.0;
+/// `wp:wrapPolygon` counts in 21,600ths of the extent.
+const POLYGON_UNIT: f64 = 21_600.0;
 /// `a:xfrm rot` counts in 60,000ths of a degree.
 const ROTATION_UNIT: f64 = 60_000.0;
 
@@ -67,6 +69,8 @@ pub struct Picture {
 pub struct Anchor {
     /// Into `Model.objects`.
     pub object: u32,
+    /// `wp:docPr id`.
+    pub id: Option<u32>,
     /// The pieces before it in its paragraph.
     pub piece: u32,
     pub x: Position,
@@ -76,6 +80,10 @@ pub struct Anchor {
     /// `relativeHeight`: a higher one is drawn over a lower one.
     pub order: u32,
     pub wrap: Wrap,
+    /// `wrapText`: `bothSides`, `left`, `right` or `largest`.
+    pub wrap_text: Option<&'static str>,
+    /// `wp:wrapPolygon`'s points, as shares of the object's extent.
+    pub polygon: Vec<(f64, f64)>,
     /// `distT`, `distB`, `distL` and `distR`.
     pub distance: [f64; 4],
 }
@@ -89,6 +97,17 @@ pub enum Wrap {
     Square,
     /// `wp:wrapTight` or `wp:wrapThrough`: around its wrap polygon.
     Contour,
+}
+
+impl Wrap {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Wrap::None => "none",
+            Wrap::TopAndBottom => "top_and_bottom",
+            Wrap::Square => "square",
+            Wrap::Contour => "contour",
+        }
+    }
 }
 
 /// `wp:positionH` or `wp:positionV`.
@@ -115,6 +134,26 @@ pub enum Relative {
     OutsideMargin,
 }
 
+impl Relative {
+    /// Its `relativeFrom` value.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Relative::Page => "page",
+            Relative::Margin => "margin",
+            Relative::Column => "column",
+            Relative::Character => "character",
+            Relative::Paragraph => "paragraph",
+            Relative::Line => "line",
+            Relative::LeftMargin => "leftMargin",
+            Relative::RightMargin => "rightMargin",
+            Relative::TopMargin => "topMargin",
+            Relative::BottomMargin => "bottomMargin",
+            Relative::InsideMargin => "insideMargin",
+            Relative::OutsideMargin => "outsideMargin",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Place {
     /// Points from the frame's start.
@@ -137,11 +176,14 @@ pub(super) struct Drawing {
 }
 
 pub(super) struct Placement {
+    pub id: Option<u32>,
     pub x: Position,
     pub y: Position,
     pub behind: bool,
     pub order: u32,
     pub wrap: Wrap,
+    pub wrap_text: Option<&'static str>,
+    pub polygon: Vec<(f64, f64)>,
     pub distance: [f64; 4],
 }
 
@@ -249,16 +291,20 @@ fn placement(tree: &XmlTree, anchor: NodeId) -> Placement {
             position(tree, anchor, "positionV", Relative::Paragraph),
         ),
     };
-    let wrap = [
+    let (wrap, wrapping) = [
         ("wrapTopAndBottom", Wrap::TopAndBottom),
         ("wrapSquare", Wrap::Square),
         ("wrapTight", Wrap::Contour),
         ("wrapThrough", Wrap::Contour),
     ]
     .into_iter()
-    .find(|(name, _)| tree.first_child_named(anchor, WP, name).is_some())
-    .map_or(Wrap::None, |(_, wrap)| wrap);
+    .find_map(|(name, wrap)| Some((wrap, tree.first_child_named(anchor, WP, name)?)))
+    .map_or((Wrap::None, None), |(wrap, node)| (wrap, Some(node)));
     Placement {
+        id: tree
+            .first_child_named(anchor, WP, "docPr")
+            .and_then(|d| tree.attr(d, None, "id"))
+            .and_then(|id| id.parse().ok()),
         x,
         y,
         behind: on("behindDoc"),
@@ -266,12 +312,38 @@ fn placement(tree: &XmlTree, anchor: NodeId) -> Placement {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0),
         wrap,
+        wrap_text: wrapping.and_then(|node| {
+            let value = tree.attr(node, None, "wrapText")?;
+            Some(
+                ["bothSides", "left", "right", "largest"]
+                    .into_iter()
+                    .find(|known| *known == value)
+                    .unwrap_or("other"),
+            )
+        }),
+        polygon: wrapping.map_or_else(Vec::new, |node| wrap_polygon(tree, node)),
         distance: ["distT", "distB", "distL", "distR"].map(|name| {
             attr(name)
                 .and_then(number)
                 .map_or(0.0, |emu| length(emu / EMU_PER_PT as f64))
         }),
     }
+}
+
+/// `wrap`'s `wp:wrapPolygon` points, as shares of the extent.
+fn wrap_polygon(tree: &XmlTree, wrap: NodeId) -> Vec<(f64, f64)> {
+    let Some(polygon) = tree.first_child_named(wrap, WP, "wrapPolygon") else {
+        return Vec::new();
+    };
+    let share = |node: NodeId, name: &str| {
+        tree.attr(node, None, name)
+            .and_then(number)
+            .map_or(0.0, |v| v / POLYGON_UNIT)
+    };
+    tree.child_elements(polygon)
+        .filter(|&point| tree.is(point, WP, "start") || tree.is(point, WP, "lineTo"))
+        .map(|point| (share(point, "x"), share(point, "y")))
+        .collect()
 }
 
 fn position(tree: &XmlTree, anchor: NodeId, name: &str, default: Relative) -> Position {

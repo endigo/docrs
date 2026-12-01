@@ -493,6 +493,8 @@ pub struct Para {
     pub right: f64,
     /// First-line indent (negative: hanging).
     pub first: f64,
+    /// `w:framePr`'s placement, but for a drop cap.
+    pub frame: Option<FramePlace>,
     pub keep_next: bool,
     pub keep_lines: bool,
     pub page_break_before: bool,
@@ -579,6 +581,84 @@ pub struct Row {
     pub node: Option<NodeId>,
 }
 
+/// Where a frame (`w:framePr`) or a floating table (`w:tblpPr`) is placed,
+/// as written; docrs lays both out in the text's flow.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FramePlace {
+    /// `text`, `margin` or `page`.
+    pub from_y: Option<&'static str>,
+    /// Points.
+    pub y: Option<f64>,
+    /// `inline`, `top`, `center`, `bottom`, `inside` or `outside`.
+    pub y_align: Option<&'static str>,
+    pub from_x: Option<&'static str>,
+    pub x: Option<f64>,
+    /// `left`, `center`, `right`, `inside` or `outside`.
+    pub x_align: Option<&'static str>,
+    /// A frame's `w:wrap`: `auto`, `notBeside`, `around`, `tight`,
+    /// `through` or `none`.
+    pub wrap: Option<&'static str>,
+}
+
+const ANCHORS: &[&str] = &["text", "margin", "page"];
+const Y_ALIGNS: &[&str] = &["inline", "top", "center", "bottom", "inside", "outside"];
+const X_ALIGNS: &[&str] = &["left", "center", "right", "inside", "outside"];
+const FRAME_WRAPS: &[&str] = &["auto", "notBeside", "around", "tight", "through", "none"];
+
+impl FramePlace {
+    pub(crate) fn frame(tree: &XmlTree, node: NodeId) -> FramePlace {
+        FramePlace {
+            wrap: written(tree, node, "wrap", FRAME_WRAPS),
+            ..FramePlace::read(
+                tree,
+                node,
+                ["vAnchor", "y", "yAlign", "hAnchor", "x", "xAlign"],
+            )
+        }
+    }
+
+    pub(crate) fn table(tree: &XmlTree, node: NodeId) -> FramePlace {
+        let names = [
+            "vertAnchor",
+            "tblpY",
+            "tblpYSpec",
+            "horzAnchor",
+            "tblpX",
+            "tblpXSpec",
+        ];
+        FramePlace::read(tree, node, names)
+    }
+
+    fn read(tree: &XmlTree, node: NodeId, names: [&str; 6]) -> FramePlace {
+        let [from_y, y, y_align, from_x, x, x_align] = names;
+        FramePlace {
+            from_y: written(tree, node, from_y, ANCHORS),
+            y: props::twips(tree, node, y),
+            y_align: written(tree, node, y_align, Y_ALIGNS),
+            from_x: written(tree, node, from_x, ANCHORS),
+            x: props::twips(tree, node, x),
+            x_align: written(tree, node, x_align, X_ALIGNS),
+            wrap: None,
+        }
+    }
+}
+
+/// `node`'s `name` when one of `known`, `other` when another value.
+fn written(
+    tree: &XmlTree,
+    node: NodeId,
+    name: &str,
+    known: &[&'static str],
+) -> Option<&'static str> {
+    w_attr(tree, node, name).map(|value| {
+        known
+            .iter()
+            .copied()
+            .find(|k| *k == value)
+            .unwrap_or("other")
+    })
+}
+
 /// A table's horizontal alignment (`w:jc` in `w:tblPr`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TableAlign {
@@ -605,6 +685,8 @@ pub struct Table {
     /// Neither a fixed layout nor a preferred width.
     pub auto_width: bool,
     pub edges: Edges,
+    /// `w:tblpPr`'s placement down the page.
+    pub floating: Option<FramePlace>,
 }
 
 impl Table {
@@ -699,10 +781,6 @@ pub struct Slots {
 pub struct Story {
     pub id: StoryId,
     /// Its part (`word/header1.xml`, …).
-    #[cfg_attr(
-        not(feature = "pdf"),
-        allow(dead_code, reason = "the PDF report names it")
-    )]
     pub part: String,
     pub blocks: Vec<Block>,
     /// Holds a field whose value depends on the page, so it is laid out
@@ -775,6 +853,8 @@ pub struct Model {
     /// Before Word 2013 (compatibility mode under 15, or none), a paragraph
     /// `pageBreakBefore` moves to a new page keeps some space before.
     pub page_break_keeps_space: bool,
+    /// The settings' `w:compatSetting compatibilityMode`.
+    pub compatibility_mode: Option<i64>,
     pub notes: Notes,
 }
 
@@ -861,6 +941,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         section_notes.push(note_settings);
     }
     let settings = part(txn, main, rt::SETTINGS);
+    let compatibility_mode = settings.and_then(crate::wml::compatibility_mode);
     let compat = |name: &str| {
         settings.is_some_and(|s| {
             w_child(s, s.root(), "compat")
@@ -912,9 +993,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             MAX_LABEL_TEXT
         },
         warnings: Vec::new(),
-        legacy: settings
-            .and_then(crate::wml::compatibility_mode)
-            .is_none_or(|mode| mode < 15),
+        legacy: compatibility_mode.is_none_or(|mode| mode < 15),
         spread_breaks: !compat("doNotExpandShiftReturn"),
         display: None,
     };
@@ -1060,6 +1139,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         default_tab,
         warnings: builder.warnings,
         page_break_keeps_space: builder.legacy,
+        compatibility_mode,
         notes,
     };
     model.warn_number_format();

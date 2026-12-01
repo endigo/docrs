@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
 use super::object::{self, Drawing, Placement};
-use super::props::{BODY_TEXT, FontRef, RPr, length, number, read_rpr};
+use super::props::{BODY_TEXT, FontRef, Frame, RPr, length, number, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
@@ -686,6 +686,10 @@ impl Builder<'_> {
             left: ppr.left.unwrap_or(0.0),
             right: ppr.right.unwrap_or(0.0),
             first: ppr.first.unwrap_or(0.0),
+            frame: match ppr.frame {
+                Some(Frame::Frame(anchor)) => Some(anchor),
+                _ => None,
+            },
             keep_next: ppr.keep_next.unwrap_or(false),
             keep_lines: ppr.keep_lines.unwrap_or(false),
             page_break_before: ppr.page_break_before.unwrap_or(false),
@@ -1120,20 +1124,26 @@ impl Builder<'_> {
                 object: index,
             }),
             Some(Placement {
+                id,
                 x,
                 y,
                 behind,
                 order,
                 wrap,
+                wrap_text,
+                polygon,
                 distance,
             }) => para.anchors.push(Anchor {
                 object: index,
+                id,
                 piece: para.pieces.len() as u32,
                 x,
                 y,
                 behind,
                 order,
                 wrap,
+                wrap_text,
+                polygon,
                 distance,
             }),
         }

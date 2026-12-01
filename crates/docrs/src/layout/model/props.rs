@@ -1,7 +1,7 @@
 use super::colour::{Colour, Palette, Rgb, highlight};
 use super::look::{Border, ParaBorders, Underline, VertAlign, read_border, read_underline};
 use super::numbering::list_id;
-use super::{Align, Leader, LineRule, TabKind, TabStop};
+use super::{Align, FramePlace, Leader, LineRule, TabKind, TabStop};
 use crate::units::TWIPS_PER_PT;
 use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
@@ -18,9 +18,9 @@ const MAX_LINE: f64 = 31680.0;
 const MAX_TABS: usize = 64;
 
 /// A paragraph frame (`w:framePr`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Frame {
-    Frame,
+    Frame(FramePlace),
     DropCap,
 }
 
@@ -358,7 +358,7 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
             "framePr" => {
                 out.frame = Some(match w_attr(tree, child, "dropCap") {
                     Some("drop" | "margin") => Frame::DropCap,
-                    _ => Frame::Frame,
+                    _ => Frame::Frame(FramePlace::frame(tree, child)),
                 })
             }
             "bidi" => out.bidi = Some(on_off(tree, child)),

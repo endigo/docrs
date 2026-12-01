@@ -29,7 +29,7 @@ use notes::Area;
 use super::FEATURE_IGNORED;
 use super::anchor::Framed;
 use super::fields::{LayoutWarning, Values};
-use super::furniture::{Furniture, PageAt, Pages};
+use super::furniture::{Frame, Furniture, PageAt, Pages};
 use super::model::{
     Align, Block, Leader, LineSpacing, Metric, Model, NoteId, Para, Piece, Positional, Row,
     Section, TabKind, TabStop, Table, VAlign,
@@ -106,6 +106,8 @@ pub(crate) struct Line {
     /// The width left over before alignment: the width available less
     /// the content's extent.
     pub slack: f64,
+    /// The right edge the text may reach.
+    pub right: f64,
     /// Spaces between words after the last tab: the spaces a justified
     /// line may shrink.
     pub gaps: u32,
@@ -700,6 +702,7 @@ impl Breaker<'_> {
             start: open.start + offset,
             width: end.content - open.start,
             slack,
+            right: self.right_limit,
             gaps: end.gaps,
             tabs,
             rules,
@@ -1619,9 +1622,37 @@ impl Point {
     }
 }
 
+/// What ended the page before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum PageCause {
+    /// The body ran out of room, or kept a paragraph or row together.
+    #[default]
+    Overflow,
+    /// A page or column break (one column is laid out).
+    Manual,
+    PageBreakBefore,
+    /// A paragraph kept on one page (`w:keepLines`).
+    KeepLines,
+    Section,
+}
+
+impl PageCause {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            PageCause::Overflow => "overflow",
+            PageCause::Manual => "manual",
+            PageCause::PageBreakBefore => "page_break_before",
+            PageCause::KeepLines => "keep_lines",
+            PageCause::Section => "section",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PageStart {
     pub number: u32,
+    /// `None` on the first page.
+    pub cause: Option<PageCause>,
     /// The number the page shows is odd: its inside margin is on the left.
     #[cfg_attr(
         not(feature = "pdf"),
@@ -1778,6 +1809,12 @@ pub(crate) trait Sink {
     fn text_box_end(&mut self) -> Result<()> {
         Ok(())
     }
+
+    /// The page's header and footer extents, its body area and their
+    /// anchored objects, after their lines.
+    fn frame(&mut self, _frame: &Frame<'_>) -> Result<()> {
+        Ok(())
+    }
 }
 
 impl Sink for Vec<Placed> {
@@ -1847,6 +1884,8 @@ struct Flow<'m, 's, S: Sink> {
     y: f64,
     top: f64,
     bottom: f64,
+    /// What ends the page when the next opens.
+    cause: PageCause,
     /// Nothing placed on this page yet.
     at_top: bool,
     /// Nothing placed in the document yet.
@@ -1932,8 +1971,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             .furniture
             .next_number(first, &self.model.sections[self.section()]);
         self.odd = shown.rem_euclid(2) == 1;
+        let cause = std::mem::take(&mut self.cause);
         self.sink.page(&PageStart {
             number: self.page,
+            cause: (self.page > 1).then_some(cause),
             odd: self.odd,
             section: self.section(),
         })?;
@@ -2280,10 +2321,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.close_page()?;
         self.section = next;
         self.section_notes();
+        self.cause = PageCause::Section;
         if blank {
             self.break_page(true)?;
         }
         self.section_first_page = self.page + 1;
+        self.cause = PageCause::Section;
         self.new_page()?;
         self.at_section_start = true;
         Ok(())
@@ -2337,6 +2380,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let lines = self.lines(para)?;
         let gap = if para.page_break_before && !self.at_top {
             let previous = self.previous;
+            self.cause = PageCause::PageBreakBefore;
             self.new_page()?;
             if self.model.page_break_keeps_space {
                 space_after_break(previous, para)
@@ -2368,6 +2412,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     self.admitted(&mut area, para, &lines, self.y + lead)? < lines.len()
                 })
         {
+            self.cause = PageCause::KeepLines;
             self.new_page()?;
             above = (0.0, 0.0);
         }
@@ -2429,6 +2474,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.placed_something();
             index += fit;
             if index < lines.len() || lines[index - 1].page_break {
+                if lines[index - 1].page_break {
+                    self.cause = PageCause::Manual;
+                }
                 self.new_page()?;
             }
         }
@@ -2718,6 +2766,7 @@ fn paginate_within<S: Sink>(
         y: 0.0,
         top: 0.0,
         bottom: 0.0,
+        cause: PageCause::Overflow,
         at_top: true,
         at_start: true,
         at_section_start: true,
@@ -2931,6 +2980,7 @@ mod tests {
             default_tab: 36.0,
             warnings: Vec::new(),
             page_break_keeps_space: true,
+            compatibility_mode: None,
             notes: Notes::default(),
         }
     }
