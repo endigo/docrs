@@ -30,6 +30,7 @@ mod theme;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::fields::{
@@ -845,48 +846,99 @@ impl BesideFrom {
     }
 }
 
-/// Takes the frames placed beside a footer's lines out of `blocks`; gives
-/// them, and whether a frame that would be is left in them because where
-/// Word places it is unmeasured: after a table, or first with space before
-/// the paragraph after it (`fr04`).
-fn take_beside(blocks: &mut Vec<Block>) -> (Vec<Beside>, bool) {
-    let place = |block: &Block| match block {
-        Block::Para(para) => para.frame.filter(FramePlace::beside_footer_lines),
-        Block::Table(_) => None,
-    };
-    let mut beside: Vec<Beside> = Vec::new();
-    let mut flowed = Vec::with_capacity(blocks.len());
-    let mut unplaced = false;
-    let mut taken = std::mem::take(blocks).into_iter().peekable();
-    while let Some(block) = taken.next() {
-        let Some(frame) = place(&block) else {
-            flowed.push(block);
+/// A footer's top-level block, as far as placing its frames goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum FooterBlock {
+    Para {
+        frame: Option<FramePlace>,
+        /// It opens with space before.
+        spaced: bool,
+    },
+    Table,
+}
+
+impl FooterBlock {
+    fn beside(self) -> Option<FramePlace> {
+        match self {
+            FooterBlock::Para { frame, .. } => frame.filter(FramePlace::beside_footer_lines),
+            FooterBlock::Table => None,
+        }
+    }
+}
+
+/// Each run of blocks framed alike that a footer places beside its lines,
+/// with its place and what it is placed from (into the blocks left in the flow), or
+/// `None` where Word's place is unmeasured and it stays in the flow: after
+/// a table or a framed paragraph, before a framed paragraph, or first with
+/// space before the paragraph after it (`fr04`).
+pub(crate) fn beside_runs(
+    blocks: &[FooterBlock],
+) -> Vec<(Range<usize>, FramePlace, Option<BesideFrom>)> {
+    let mut runs = Vec::new();
+    let (mut last, mut flowed) = (None, 0);
+    let mut index = 0;
+    while index < blocks.len() {
+        let Some(place) = blocks[index].beside() else {
+            last = Some(blocks[index]);
+            flowed += 1;
+            index += 1;
             continue;
         };
-        let mut group = vec![block];
-        while let Some(next) = taken.next_if(|b| place(b) == Some(frame)) {
-            group.push(next);
+        let start = index;
+        while index < blocks.len() && blocks[index].beside() == Some(place) {
+            index += 1;
         }
-        let from = match (flowed.last(), taken.peek()) {
-            (Some(Block::Para(_)), _) => Some(BesideFrom::After(flowed.len() - 1)),
-            (Some(Block::Table(_)), _) => None,
-            (None, Some(Block::Para(next)))
-                if next.opening_spacing() > 0.0 || next.frame.is_some() =>
-            {
-                None
-            }
-            (None, _) => Some(BesideFrom::Before(0)),
+        let next = blocks.get(index);
+        let next_framed = matches!(next, Some(FooterBlock::Para { frame: Some(_), .. }));
+        let from = match last {
+            _ if next_framed => None,
+            Some(FooterBlock::Para { frame: None, .. }) => Some(BesideFrom::After(flowed - 1)),
+            Some(_) => None,
+            None if matches!(next, Some(FooterBlock::Para { spaced: true, .. })) => None,
+            None => Some(BesideFrom::Before(0)),
         };
-        match from {
-            Some(from) => beside.push(Beside {
-                blocks: group,
-                place: frame,
+        if from.is_none() {
+            last = Some(blocks[index - 1]);
+            flowed += index - start;
+        }
+        runs.push((start..index, place, from));
+    }
+    runs
+}
+
+/// Takes the frames placed beside a footer's lines out of `blocks`; gives
+/// them, and whether one is left in them ([`beside_runs`]).
+fn take_beside(blocks: &mut Vec<Block>) -> (Vec<Beside>, bool) {
+    let kinds: Vec<FooterBlock> = blocks
+        .iter()
+        .map(|block| match block {
+            Block::Para(para) => FooterBlock::Para {
+                frame: para.frame,
+                spaced: para.opening_spacing() > 0.0,
+            },
+            Block::Table(_) => FooterBlock::Table,
+        })
+        .collect();
+    let runs = beside_runs(&kinds);
+    let unplaced = runs.iter().any(|(_, _, from)| from.is_none());
+    let mut runs = runs
+        .into_iter()
+        .filter_map(|(range, place, from)| Some((range, place, from?)))
+        .peekable();
+    let mut beside = Vec::new();
+    let mut flowed = Vec::with_capacity(blocks.len());
+    let mut group = Vec::new();
+    for (index, block) in std::mem::take(blocks).into_iter().enumerate() {
+        match runs.peek() {
+            Some((range, ..)) if range.contains(&index) => group.push(block),
+            _ => flowed.push(block),
+        }
+        if let Some((_, place, from)) = runs.next_if(|(range, ..)| range.end == index + 1) {
+            beside.push(Beside {
+                blocks: std::mem::take(&mut group),
+                place,
                 from,
-            }),
-            None => {
-                unplaced = true;
-                flowed.extend(group);
-            }
+            });
         }
     }
     *blocks = flowed;
@@ -1154,12 +1206,10 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 } else {
                     (Vec::new(), false)
                 };
-                let fields = super::fields::per_page(&blocks)
-                    || beside.iter().any(|b| super::fields::per_page(&b.blocks));
                 stories.push(Story {
                     id: builder.story,
                     part: name.to_string(),
-                    fields,
+                    fields: super::fields::per_page(&blocks),
                     blocks,
                     beside,
                     frames_flowed,

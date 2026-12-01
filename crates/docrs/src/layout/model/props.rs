@@ -64,6 +64,11 @@ pub(crate) struct PPr {
 pub(super) const BODY_TEXT: u8 = 9;
 
 impl PPr {
+    /// It opens a story with space before: written, not automatic.
+    pub(crate) fn opens_with_space(&self) -> bool {
+        !self.before_auto.unwrap_or(false) && self.before.unwrap_or(0.0) > 0.0
+    }
+
     pub(super) fn merge(&mut self, other: &PPr) {
         macro_rules! take {
             ($($f:ident),*) => { $( if other.$f.is_some() { self.$f = other.$f.clone(); } )* };

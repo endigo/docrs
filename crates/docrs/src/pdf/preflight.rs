@@ -9,9 +9,10 @@ use std::hash::Hash;
 use super::nav::{LINK_SCHEMES, bookmark_key, is_document_start, scheme};
 use super::{FOOTNOTE_LAYOUT_UNSUPPORTED, NOT_YET_DRAWN, PdfLocation, PdfReport, Tally};
 use crate::layout::model::{
-    self, CAMBRIA_MATH, Formatting, Frame, Link, NoteKind, NotePosition, NoteSettings, ParaFormat,
-    Parts, RPr, StoryRef, TableCtx, approximated, custom_mark_follows, diagonal, field_link,
-    horizontal, linear_text, linearize, on_off, patterned, section_properties, story_references,
+    self, CAMBRIA_MATH, FooterBlock, Formatting, Frame, Link, NoteKind, NotePosition, NoteSettings,
+    ParaFormat, Parts, RPr, StoryRef, TableCtx, approximated, custom_mark_follows, diagonal,
+    field_link, horizontal, linear_text, linearize, on_off, patterned, section_properties,
+    story_references,
 };
 use crate::layout::{
     DECORATION_APPROXIMATED, FIELD_FORMAT_APPROXIMATED, FieldShown, Properties,
@@ -253,6 +254,8 @@ struct Scan<'s, 'd> {
     tables: Vec<TableScan>,
     /// Drawn text boxes being read.
     text_boxes: u32,
+    /// The footer's top-level blocks read, with their paragraph ordinals.
+    footer_blocks: Vec<(FooterBlock, usize)>,
     /// Rows times grid columns (and one) of the tables read.
     grid_slots: u64,
     fields: Vec<Field>,
@@ -288,6 +291,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             para_rpr: RPr::default(),
             tables: Vec::new(),
             text_boxes: 0,
+            footer_blocks: Vec::new(),
             grid_slots: 0,
             fields: Vec::new(),
             toc_entry: TocEntry::default(),
@@ -310,7 +314,30 @@ impl<'s, 'd> Scan<'s, 'd> {
         self.enter(part, kind)?;
         self.walk(tree, root)?;
         self.close_fields();
+        self.note_flowed_frames();
         Ok(())
+    }
+
+    /// A footer's top level: neither in a table nor in a text box.
+    fn footer_top(&self) -> bool {
+        self.kind == "footer" && self.tables.is_empty() && self.text_boxes == 0
+    }
+
+    /// The footer frames layout leaves in the flow ([`model::beside_runs`]).
+    fn note_flowed_frames(&mut self) {
+        let blocks = std::mem::take(&mut self.footer_blocks);
+        let kinds: Vec<FooterBlock> = blocks.iter().map(|(kind, _)| *kind).collect();
+        let ordinal = self.ordinal;
+        for (range, _, _) in model::beside_runs(&kinds)
+            .into_iter()
+            .filter(|run| run.2.is_none())
+        {
+            for (_, at) in &blocks[range] {
+                self.ordinal = *at;
+                self.note(LAYOUT, "frames");
+            }
+        }
+        self.ordinal = ordinal;
     }
 
     /// Footnotes, endnotes and their separators. Layout does not draw a
@@ -653,18 +680,23 @@ impl<'s, 'd> Scan<'s, 'd> {
         if !self.tables.is_empty() && ppr.boxed() {
             self.note(DECORATION_APPROXIMATED, CELL_PARAGRAPH_BOX);
         }
+        let frame = match ppr.frame {
+            Some(Frame::Frame(place)) => Some(place),
+            Some(Frame::DropCap) | None => None,
+        };
+        if self.footer_top() {
+            let block = FooterBlock::Para {
+                frame,
+                spaced: ppr.opens_with_space(),
+            };
+            self.footer_blocks.push((block, self.ordinal));
+        }
         match ppr.frame {
             Some(Frame::DropCap) => self.note(LAYOUT, "drop caps"),
-            Some(Frame::Frame(place))
-                if !(self.kind == "footer"
-                    && self.tables.is_empty()
-                    && self.text_boxes == 0
-                    && place.beside_footer_lines()) =>
-            {
+            Some(Frame::Frame(place)) if !(self.footer_top() && place.beside_footer_lines()) => {
                 self.note(LAYOUT, "frames")
             }
-            Some(Frame::Frame(_)) => {}
-            None => {}
+            Some(Frame::Frame(_)) | None => {}
         }
         if ppr.bidi == Some(true) {
             self.note_once(TEXT, RTL);
@@ -694,6 +726,9 @@ impl<'s, 'd> Scan<'s, 'd> {
     /// A table and what of its style the PDF changes; direct table
     /// properties are noted as the walk reaches them.
     fn table(&mut self, tree: &XmlTree, tbl: NodeId) {
+        if self.footer_top() {
+            self.footer_blocks.push((FooterBlock::Table, self.ordinal));
+        }
         let format = self.formatting.table(tree, tbl);
         let marks = format.style.marks;
         if marks.approximated {

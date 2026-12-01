@@ -1041,36 +1041,64 @@ fn soft_hyphens_section_breaks_and_header_text_are_drawn() {
 }
 
 /// `ff01` to `ff03`: layout places a footer's frame from the text with no
-/// wrap as Word does; other frames, one with a written width (`fr08`) and
-/// one in a footer's text box are still approximated.
+/// wrap as Word does; every other frame is still approximated: in the
+/// body, with another wrap, a written width (`fr08`), in a text box or a
+/// table cell, first before space (`fr04`), after a table, or beside a
+/// frame with another place.
 #[test]
 fn only_a_footer_frame_beside_its_lines_is_placed() {
     let frame = |attrs: &str| {
         format!(
-            r#"<w:p><w:pPr><w:framePr {attrs} w:vAnchor="text" w:hAnchor="page" w:x="10241" w:y="137"/></w:pPr>{}</w:p>"#,
+            r#"<w:p><w:pPr><w:framePr {attrs} w:vAnchor="text" w:hAnchor="page" w:y="137"/></w:pPr>{}</w:p>"#,
             run("<w:t>Page</w:t>")
         )
     };
+    let placed = || frame(r#"w:wrap="none" w:x="10241""#);
+    let frames = |body: &str, footer: &str| {
+        let body =
+            body.to_string() + &section(r#"<w:footerReference w:type="default" r:id="rId1"/>"#);
+        let report = report(&docx(
+            &body,
+            &[xml_part("word/footer1.xml", "footer", "ftr", footer)],
+            &[],
+        ));
+        subjects(&report, "pdf_layout_feature_ignored")
+    };
     let text_box = para(&run(&format!(
         r#"<w:drawing><wp:anchor behindDoc="0" relativeHeight="1"><wp:extent cx="2286000" cy="685800"/><wp:wrapNone/><wp:docPr id="1" name="Text Box 1"/><a:graphic><a:graphicData uri="{SHAPE_URI}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></wps:spPr><wps:txbx><w:txbxContent>{}</w:txbxContent></wps:txbx><wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing>"#,
-        frame(r#"w:wrap="none""#)
+        placed()
     )));
-    let footer = frame(r#"w:wrap="none""#)
-        + &frame(r#"w:wrap="around""#)
-        + &frame(r#"w:wrap="none" w:w="2000""#)
-        + &text_box
-        + &text_para("Footer");
-    let body = frame(r#"w:wrap="none""#)
-        + &section(r#"<w:footerReference w:type="default" r:id="rId1"/>"#);
-    let report = report(&docx(
-        &body,
-        &[xml_part("word/footer1.xml", "footer", "ftr", &footer)],
-        &[],
-    ));
-    assert_eq!(
-        subjects(&report, "pdf_layout_feature_ignored"),
-        [("frames", 4)]
-    );
+    let table = |content: &str| {
+        format!(
+            r#"<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{content}</w:tc></w:tr></w:tbl>"#
+        )
+    };
+    let spaced =
+        r#"<w:p><w:pPr><w:spacing w:before="240"/></w:pPr><w:r><w:t>Two</w:t></w:r></w:p>"#;
+    let footer = text_para("Footer");
+    assert_eq!(frames(&placed(), &(placed() + &footer)), [("frames", 1)]);
+    for (case, count) in [
+        (placed() + &footer, 0),
+        (frame(r#"w:wrap="around" w:x="10241""#) + &footer, 1),
+        (
+            frame(r#"w:wrap="none" w:x="10241" w:w="2000""#) + &footer,
+            1,
+        ),
+        (text_box + &footer, 1),
+        (table(&placed()) + &footer, 1),
+        (placed() + spaced, 1),
+        (table(&footer) + &placed(), 1),
+        (
+            footer.clone() + &placed() + &frame(r#"w:wrap="none" w:x="2000""#) + &footer,
+            2,
+        ),
+    ] {
+        let want: Vec<_> = (count > 0)
+            .then_some(("frames", count))
+            .into_iter()
+            .collect();
+        assert_eq!(frames(&text_para("Body"), &case), want, "{case}");
+    }
 }
 
 #[test]

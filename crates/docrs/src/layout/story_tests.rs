@@ -310,7 +310,7 @@ fn a_footer_frame_sits_beside_its_lines() {
     let (lines, _) = footer_lines(right + &text);
     let page = lines.iter().find(|l| l.3 == "Page 2").unwrap();
     assert_eq!((page.0, page.2), (732.0, 540.0));
-    // Two frames in a row stack; a third with another place is its own.
+    // Two frames in a row with the same place stack.
     let sheet = frame(r#"w:hAnchor="page" w:x="10241" w:y="137""#, "Sheet ");
     let (lines, _) = footer_lines(at_x(137) + &sheet + &text);
     assert_eq!(
@@ -322,6 +322,24 @@ fn a_footer_frame_sits_beside_its_lines() {
             (750.85, "Sheet 2")
         ]
     );
+    // From a paragraph's last line, and as wide as its text whatever its
+    // alignment.
+    let two_lines = para(&(run("One") + "<w:r><w:br/></w:r>" + &run("More")));
+    let right = para_with(
+        r#"<w:framePr w:wrap="none" w:vAnchor="text" w:hAnchor="page" w:x="10241" w:y="0"/><w:jc w:val="right"/>"#,
+        &(run("Page ") + &field("PAGE", "1")),
+    );
+    let (lines, _) = footer_lines(two_lines + &right + &para(&run("Two")));
+    assert_eq!(
+        tops(&lines),
+        [
+            (720.0, "One"),
+            (732.0, "More"),
+            (744.0, "Two"),
+            (744.0, "Page 2")
+        ]
+    );
+    assert_eq!(lines[3].1, 512.05);
 }
 
 /// `fr05`, `fr07`: a frame after a paragraph with space after is placed
@@ -375,6 +393,48 @@ fn an_unsettled_footer_frame_stays_in_the_flow() {
         (tops(&lines), reported),
         (vec![(732.0, "Page 2"), (744.0, "Two")], false)
     );
+    for attrs in [r#"w:h="400""#, r#"w:yAlign="top""#] {
+        let unsettled = frame(&format!(r#"w:hAnchor="page" w:x="10241" {attrs}"#), "Page ");
+        let (lines, reported) = footer_lines(unsettled + &para(&run("Two")));
+        assert_eq!(
+            (tops(&lines), reported),
+            (vec![(732.0, "Page 2"), (744.0, "Two")], false)
+        );
+    }
+}
+
+/// A frame after a table, or beside a frame with another place, stays in
+/// the flow and is reported: where Word places it is unmeasured.
+#[test]
+fn a_footer_frame_after_a_table_or_beside_another_frame_stays_in_the_flow() {
+    let a = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
+    let b = frame(r#"w:hAnchor="page" w:x="2000" w:y="0""#, "Sheet ");
+    let cell = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>"#,
+        para(&run("Cell"))
+    );
+    let texts = |lines: &[(f64, f64, f64, String)]| -> Vec<String> {
+        lines.iter().map(|l| l.3.clone()).collect()
+    };
+    for (footer, want) in [
+        (cell + &a, vec!["Cell", "Page 2"]),
+        (
+            para(&run("One")) + &a + &b + &para(&run("Two")),
+            vec!["One", "Page 2", "Sheet 2", "Two"],
+        ),
+        (
+            a.clone() + &b + &para(&run("Two")),
+            vec!["Page 2", "Sheet 2", "Two"],
+        ),
+    ] {
+        let (lines, reported) = footer_lines(footer);
+        assert_eq!(
+            (texts(&lines), reported),
+            (want.iter().map(|t| t.to_string()).collect(), true)
+        );
+        let tops: Vec<f64> = lines.iter().map(|l| l.0).collect();
+        assert!(tops.windows(2).all(|w| w[1] - w[0] >= 12.0), "{lines:?}");
+    }
 }
 
 fn chosen(title_page: bool, even_and_odd: bool) -> Vec<String> {

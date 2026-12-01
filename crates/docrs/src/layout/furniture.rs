@@ -634,7 +634,7 @@ impl<'m> Furniture<'m> {
                     (BesideFrom::Before(_), Some(Block::Para(para))) => lines
                         .iter()
                         .find(|l| std::ptr::eq(l.para, para) && l.line.pieces.start == 0)
-                        .map(|l| l.at.y - l.above),
+                        .map(|l| l.at.y),
                     (BesideFrom::Before(_), Some(Block::Table(table))) => layout
                         .drawn
                         .iter()
