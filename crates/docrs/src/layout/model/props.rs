@@ -65,6 +65,10 @@ pub(super) const BODY_TEXT: u8 = 9;
 
 impl PPr {
     /// It opens a story with space before: written, not automatic.
+    #[cfg_attr(
+        not(feature = "pdf"),
+        expect(dead_code, reason = "only PDF preflight reads it")
+    )]
     pub(crate) fn opens_with_space(&self) -> bool {
         !self.before_auto.unwrap_or(false) && self.before.unwrap_or(0.0) > 0.0
     }
