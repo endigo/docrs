@@ -357,6 +357,59 @@ test("a font manifest caps each file and the set in bytes", async () => {
   );
 });
 
+// A collection of `faces` faces that all read `ttf`'s tables, each through a
+// directory of its own, followed by `padding` bytes no face reads.
+function collection(ttf, faces, padding) {
+  const view = new DataView(ttf.buffer, ttf.byteOffset, ttf.byteLength);
+  const tables = view.getUint16(4);
+  const directory = 12 + 16 * tables;
+  const header = 12 + 4 * faces;
+  const data = header + faces * directory;
+  const out = new Uint8Array(data + ttf.byteLength + padding);
+  const write = new DataView(out.buffer);
+  out.set([0x74, 0x74, 0x63, 0x66, 0, 1, 0, 0]);
+  write.setUint32(8, faces);
+  for (let face = 0; face < faces; face += 1) {
+    const at = header + face * directory;
+    write.setUint32(12 + 4 * face, at);
+    out.set(ttf.subarray(0, directory), at);
+    for (let table = 0; table < tables; table += 1) {
+      const record = at + 12 + 16 * table + 8;
+      write.setUint32(record, write.getUint32(record) + data);
+    }
+  }
+  out.set(ttf, data);
+  return out;
+}
+
+test("a collection is capped by the bytes its faces read, and whole by its own cap", async () => {
+  const large = collection(SERIF, 2, 9 << 20);
+  assert.ok(large.byteLength > 8 << 20);
+  const fonts = lib.loadFonts([large], { limits: "serverless" });
+  assert.deepEqual(
+    fonts.faces.map((face) => face.family),
+    ["Liberation Serif", "Liberation Serif"],
+  );
+  assert.ok(isZip(lib.fromMarkdown("x", { fonts, limits: "serverless" }).docx));
+  fonts.free();
+  assert.throws(() => lib.loadFonts([collection(SERIF, 1, 12 << 20)], { limits: "serverless" }), limited("max_font_collection_bytes"));
+  assert.throws(() => lib.loadFonts([large, new Uint8Array(7 << 20)], { limits: "serverless" }), limited("max_font_set_bytes"));
+  const serif = { id: "m7-serif", family: "Liberation Serif", url: "https://fonts.example/serif.ttc" };
+  const { fetch } = server({ "https://fonts.example/serif.ttc": large });
+  const fetched = await lib.loadFontManifest([serif], { fetch, limits: "serverless" });
+  assert.equal(fetched.faces.length, 2);
+  fetched.free();
+  await assert.rejects(
+    lib.loadFontManifest([serif], { fetch, maxBytes: large.byteLength - 1 }),
+    (err) => limited("max_font_collection_bytes")(err) && err.limit.allowed === large.byteLength - 1,
+  );
+  const declared = server({ "https://fonts.example/serif.ttc": large }, { headers: { "content-length": String(13 << 20) } });
+  await assert.rejects(
+    lib.loadFontManifest([serif], { fetch: declared.fetch, limits: "serverless" }),
+    (err) => limited("max_font_collection_bytes")(err) && err.limit.observed === 13 << 20,
+  );
+});
+
 test("a font manifest refuses too many fonts or font sets before fetching", async () => {
   const { fetch, asked } = server({});
   const many = Array.from({ length: 25 }, (_, i) => entry(`m6-${i}`, `https://fonts.example/${i}.ttf`));

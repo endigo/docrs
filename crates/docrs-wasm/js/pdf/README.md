@@ -97,10 +97,20 @@ instances: a reset frees no room.
 
 | | default | serverless |
 | -- | -- | -- |
-| one file / the set | 32 / 64 MiB | 8 / 16 MiB |
+| one face / the set | 32 / 64 MiB | 8 / 16 MiB |
+| one collection | 48 MiB | 12 MiB |
 | faces in a set | 64 | 24 |
 | live sets | 64 | 8 |
 | bytes of all live sets | 4 GiB | 128 MiB |
+
+A face is a font file's length, or, for a face of a collection (`.ttc`,
+`.otc`), the bytes it reads: its table directory and the tables it lists,
+bytes two of its records share counted once. Each of a collection's faces
+must fit `max_font_file_bytes`. The collection is still held whole: the
+handle keeps a copy, and the instance keeps one that all its faces read
+from (two for a moment while it is registered). So its length counts in
+full towards the set and the live sets, and `max_font_collection_bytes`
+caps it by its length before it is read.
 
 `loadFontManifest(entries, options?)` builds a set from entries `{ id,
 family, bold?, italic?, url | data }`. Each entry's file must hold its

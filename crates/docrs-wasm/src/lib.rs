@@ -1956,7 +1956,7 @@ mod tests {
             .unwrap()
         };
         let inter = fonts::tests::font("inter/Inter[opsz,wght].ttf");
-        let sizes = [inter.len() as u64];
+        let sizes = [fonts::FileSize::of(&inter, inter.len() as u64)];
         let (loaded, _) = fonts::load(
             [inter].into_iter(),
             &sizes,
