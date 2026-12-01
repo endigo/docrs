@@ -182,22 +182,21 @@ pub(super) struct Pen {
     pub(super) look: u32,
 }
 
-/// A run's font as the document names it, the family it is read as and
-/// the families that draw it ([`RunFace::candidates`]).
+/// A run's font as the document names it and the family it is read as.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct FontName {
     name: String,
     family: String,
-    candidates: Vec<String>,
+    /// [`RunFace::theme`].
+    theme: bool,
 }
 
 impl FontName {
-    /// A theme or default font, which is never read through the font table.
-    fn plain(name: String) -> FontName {
+    fn theme(name: String) -> FontName {
         FontName {
             family: name.clone(),
-            candidates: vec![name.clone()],
             name,
+            theme: true,
         }
     }
 }
@@ -511,16 +510,15 @@ impl Builder<'_> {
                 } else {
                     &self.fmt.theme.minor
                 };
-                return FontName::plain(theme.clone().unwrap_or_else(|| "Calibri".to_string()));
+                return FontName::theme(theme.clone().unwrap_or_else(|| "Calibri".to_string()));
             }
-            None => return FontName::plain("Times New Roman".to_string()),
+            None => return FontName::theme("Times New Roman".to_string()),
         };
-        let candidates = self.table.candidates(&name);
         if self.fonts.knows(&name) {
             return FontName {
                 family: name.clone(),
                 name,
-                candidates,
+                theme: false,
             };
         }
         let family = self
@@ -532,7 +530,7 @@ impl Builder<'_> {
         FontName {
             name,
             family,
-            candidates,
+            theme: false,
         }
     }
 
@@ -611,12 +609,12 @@ impl Builder<'_> {
         let FontName {
             name,
             family,
-            candidates,
+            theme,
         } = key.0.clone();
         self.faces.push(RunFace {
             family,
-            candidates,
             name,
+            theme,
             bold: style.weight >= 600,
             italic: style.italic,
             face: face.face.clone(),
@@ -669,7 +667,7 @@ impl Builder<'_> {
         let font = FontName {
             name: asked_face.name.clone(),
             family: requested.clone(),
-            candidates: asked_face.candidates.clone(),
+            theme: asked_face.theme,
         };
         let kind = self.kind(&requested);
         let (face, source) = if unsupplied_text {

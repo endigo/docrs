@@ -1568,25 +1568,34 @@ fn a_title_page_or_alignment_starting_mid_page_is_warned_of() {
 }
 
 #[test]
-fn a_theme_font_s_only_candidate_is_its_name() {
-    let body = paragraph(&in_font(
+fn a_theme_font_s_only_candidate_is_its_name_whichever_run_names_it_first() {
+    let theme = in_font(
         r#"w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi""#,
-        "Brand",
-    )) + &section(6000, 8000, "");
-    let parts = Parts {
-        font_table: Some(font_entry("Brand", Some("Courier New"), "roman")),
-        minor_font: Some("Brand"),
-        ..Parts::default()
-    };
-    let document = document(&body, &parts);
-    assert_eq!(
-        candidates_of(&document),
-        [(
-            "Brand".to_string(),
-            "Brand".to_string(),
-            vec!["Brand".to_string()]
-        )]
+        "theme",
     );
+    let named = in_font(r#"w:ascii="Brand" w:hAnsi="Brand""#, "named");
+    for runs in [[&theme, &named], [&named, &theme]] {
+        let body = paragraph(&format!("{}{}", runs[0], runs[1])) + &section(6000, 8000, "");
+        let parts = Parts {
+            font_table: Some(font_entry("Brand", Some("Courier New"), "roman")),
+            minor_font: Some("Brand"),
+            ..Parts::default()
+        };
+        let document = document(&body, &parts);
+        let brand = vec!["Brand".to_string()];
+        assert_eq!(
+            candidates_of(&document),
+            [("Brand".to_string(), "Brand".to_string(), brand)]
+        );
+        let error = render(&document, &PdfOptions::default()).unwrap_err();
+        assert!(error.to_string().contains("for Brand Regular;"), "{error}");
+        let missing = &error.to_json()["error"]["details"]["missing_fonts"];
+        assert_eq!(missing.as_array().unwrap().len(), 1);
+        assert_eq!(
+            (&missing[0]["resolved"], &missing[0]["candidates"]),
+            (&"Brand".into(), &vec!["Brand"].into())
+        );
+    }
 }
 
 #[test]

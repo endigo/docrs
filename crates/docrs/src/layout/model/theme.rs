@@ -116,8 +116,11 @@ impl FontTable {
     }
 
     /// The families that draw text set in `name`, in the order Word tries
-    /// them ([`candidates`]).
-    pub(crate) fn candidates(&self, name: &str) -> Vec<String> {
+    /// them ([`candidates`]); a theme font's only one is its name.
+    pub(crate) fn candidates(&self, name: &str, theme: bool) -> Vec<String> {
+        if theme {
+            return vec![name.to_string()];
+        }
         candidates(name, self.alt_name(name), self.kind(name))
     }
 }

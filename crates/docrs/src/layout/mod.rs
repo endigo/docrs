@@ -541,21 +541,20 @@ impl flow::Sink for PassRecord {
     }
 }
 
-/// A run's font keeps its face's candidates, so a theme font has only its
-/// own name.
+/// A name a theme font draws under has only that name as a candidate,
+/// whichever run names it first.
 fn font_candidates(names: &[String], model: &model::Model) -> Vec<FontCandidates> {
     names
         .iter()
-        .map(|name| FontCandidates {
-            name: name.clone(),
-            candidates: model
+        .map(|name| {
+            let theme = model
                 .faces
                 .iter()
-                .find(|face| face.family.eq_ignore_ascii_case(name))
-                .map_or_else(
-                    || model.font_table.candidates(name),
-                    |face| face.candidates.clone(),
-                ),
+                .any(|face| face.theme && face.family.eq_ignore_ascii_case(name));
+            FontCandidates {
+                name: name.clone(),
+                candidates: model.font_table.candidates(name, theme),
+            }
         })
         .collect()
 }

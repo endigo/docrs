@@ -71,8 +71,9 @@ pub(super) struct Chain<'b> {
     stand_in: bool,
     /// By face index, character, the character drawn, and label.
     decided: HashMap<(u32, char, char, bool), Option<Drawn>>,
-    /// By name and style, the family it is drawn under and its candidates.
-    missing: BTreeMap<(String, bool, bool), (String, Vec<String>)>,
+    /// By name and style, the family it is drawn under and whether a theme
+    /// font names it, which then holds for every run of that name.
+    missing: BTreeMap<(String, bool, bool), (String, bool)>,
     restricted: BTreeSet<String>,
     no_glyph: BTreeSet<String>,
     warnings: Vec<Warning>,
@@ -110,7 +111,7 @@ impl<'b> Chain<'b> {
         });
         self.count_line_boxes(model);
         each_drawn_para(model, &mut |para| self.count_empty_line(model, para));
-        self.refusal().map_or(Ok(()), Err)
+        self.refusal(model).map_or(Ok(()), Err)
     }
 
     /// Every face layout measured, as an empty line takes its height too.
@@ -201,7 +202,7 @@ impl<'b> Chain<'b> {
         drawn
     }
 
-    fn refusal(&self) -> Option<Error> {
+    fn refusal(&self, model: &Model) -> Option<Error> {
         if !self.missing.is_empty() {
             let faces: BTreeSet<(&String, bool, bool)> = self
                 .missing
@@ -223,12 +224,12 @@ impl<'b> Chain<'b> {
                 missing_fonts: self
                     .missing
                     .iter()
-                    .map(|((name, bold, italic), (family, candidates))| MissingFont {
+                    .map(|((name, bold, italic), (family, theme))| MissingFont {
                         family: name.clone(),
                         bold: *bold,
                         italic: *italic,
                         resolved: family.clone(),
-                        candidates: candidates.clone(),
+                        candidates: model.font_table.candidates(name, *theme),
                     })
                     .collect(),
                 ..ErrorDetails::default()
@@ -323,9 +324,13 @@ impl<'b> Chain<'b> {
         if run.restricted {
             self.restricted.insert(run.family.clone());
         }
-        self.missing
+        let missing = self
+            .missing
             .entry((run.name.clone(), run.bold, run.italic))
-            .or_insert_with(|| (run.family.clone(), run.candidates.clone()));
+            .or_insert_with(|| (run.family.clone(), run.theme));
+        if run.theme {
+            *missing = (run.family.clone(), true);
+        }
         None
     }
 

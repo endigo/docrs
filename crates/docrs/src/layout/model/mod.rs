@@ -823,8 +823,9 @@ pub struct RunFace {
     /// The font as the document names it, which [`Self::family`] is read
     /// as.
     pub name: String,
-    /// The families that draw it, in the order Word tries them.
-    pub candidates: Vec<String>,
+    /// A theme or default font, which is never read through the font
+    /// table: only its own name draws it.
+    pub theme: bool,
     pub bold: bool,
     pub italic: bool,
     pub face: Arc<Face>,
