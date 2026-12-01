@@ -147,11 +147,21 @@ fn a_header_polygon_repeated_on_every_page_is_charged_on_each() {
     let document = document(5, 100, "header1.xml");
     let bytes = page_bytes(&document);
     assert_eq!(bytes.len(), 5);
-    assert!(bytes.iter().all(|&b| b > 100 * 6), "{bytes:?}");
+    assert!(bytes.iter().all(|&b| b > 100 * 10), "{bytes:?}");
     let total: u64 = bytes.iter().sum();
     assert!(stories(&document, true, total).is_ok());
     assert_eq!(refused_on(&document, total - 1), (5, total));
     assert_eq!(refused_on(&document, bytes[0]).0, 2);
+}
+
+/// Objects and their points are written without a value each, in the key
+/// order and format a whole value prints in.
+#[test]
+fn a_page_prints_as_a_whole_value_would() {
+    let text = stories(&document(2, 50, "header1.xml"), true, u64::MAX).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(text.contains(r#""polygon":[[0.0,0.0],"#), "{text}");
+    assert_eq!(text, format!("{value}\n"));
 }
 
 /// A page whose points alone pass the budget is refused before it is built.

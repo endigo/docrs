@@ -17,6 +17,7 @@ mod fonts;
 mod paragraphs;
 #[cfg(test)]
 mod stories_tests;
+mod stream;
 
 use std::process::ExitCode;
 

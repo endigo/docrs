@@ -1754,3 +1754,30 @@ fn pdf_warns_of_an_aligned_merge_across_pages_and_strict_exits_3() {
     );
     assert!(is_pdf(&pdf));
 }
+
+/// Output larger than a pipe holds, its reader closed first: each command
+/// stops quietly, as `layout --lines` does.
+#[test]
+fn a_closed_output_pipe_ends_outline_and_layout_with_exit_0() {
+    let large = fixture("generated/large/large-5000-paragraphs.docx");
+    for args in [
+        &["outline"][..],
+        &["--json", "outline"],
+        &["layout"],
+        &["--json", "layout"],
+        &["layout", "--lines"],
+    ] {
+        let mut child = bin()
+            .args(args)
+            .arg(&large)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {stderr}");
+        assert!(stderr.is_empty(), "{args:?}: {stderr}");
+    }
+}

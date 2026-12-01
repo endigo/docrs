@@ -12,7 +12,7 @@ use docrs::{
 };
 use serde_json::{Value, json};
 
-use crate::{Command, ConvertArgs, FontArgs, OutputFormat, fonts, paragraphs};
+use crate::{Command, ConvertArgs, FontArgs, OutputFormat, fonts, paragraphs, stream};
 
 fn read(path: &Path) -> Result<Vec<u8>> {
     std::fs::read(path)
@@ -132,8 +132,17 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
         }
         Command::Outline { input, view } => {
             let document = Document::open_path(input, limits)?;
-            let outline = document.outline(View::parse(view)?)?;
-            emit(json_mode, outline.to_json(), || {
+            let mut outline = document.outline(View::parse(view)?)?;
+            if json_mode {
+                let blocks = std::mem::take(&mut outline.blocks);
+                let Value::Object(mut head) = outline.to_json() else {
+                    unreachable!("an outline is an object")
+                };
+                head.remove("blocks");
+                stream::print(true, head, "blocks", blocks.iter().map(|b| b.to_json()))?;
+                return Ok(0);
+            }
+            stream::print_text(&{
                 let mut out = String::new();
                 for block in &outline.blocks {
                     out.push_str(&format!(
@@ -156,7 +165,7 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                     }
                 ));
                 out
-            });
+            })?;
             Ok(0)
         }
         Command::Find {
@@ -552,25 +561,27 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 .find(|&n| docrs::wml::is_w(tree, n, "body"))
                 .map(|body| paragraphs::contents_paragraphs(tree, body))
                 .unwrap_or_default();
-            let mut value = json!({
+            let mut head = json!({
                 "schema": "docrs_layout",
                 "version": 1,
                 "pages": layout.pages,
                 "missing_fonts": layout.missing_fonts,
                 "missing_font_candidates": layout.missing_font_candidates,
                 "embedded_fonts": layout.embedded_fonts,
-                "paragraphs": layout.placed.iter().map(|p| json!({
-                    "page": p.page,
-                    "y": (p.y * 100.0).round() / 100.0,
-                    "row_end": p.row_end,
-                    "text": p.node.filter(|_| !p.row_end).map(|n| paragraphs::shown_text(tree, n).chars().take(40).collect::<String>()),
-                    "toc": p.node.is_some_and(|n| contents.contains(&n)),
-                    "heading": p.node.filter(|_| !p.row_end).is_some_and(|n| tree.child_elements(n).any(|c| tree.local_name(c) == Some("bookmarkStart"))),
-                })).collect::<Vec<_>>(),
             });
-            fonts.report_skipped(&mut value);
-            let text = serde_json::to_string_pretty(&value).unwrap_or_default();
-            emit(json_mode, value, || text);
+            fonts.report_skipped(&mut head);
+            let Value::Object(head) = head else {
+                unreachable!("built as an object")
+            };
+            let paragraphs = layout.placed.iter().map(|p| json!({
+                "page": p.page,
+                "y": (p.y * 100.0).round() / 100.0,
+                "row_end": p.row_end,
+                "text": p.node.filter(|_| !p.row_end).map(|n| paragraphs::shown_text(tree, n).chars().take(40).collect::<String>()),
+                "toc": p.node.is_some_and(|n| contents.contains(&n)),
+                "heading": p.node.filter(|_| !p.row_end).is_some_and(|n| tree.child_elements(n).any(|c| tree.local_name(c) == Some("bookmarkStart"))),
+            }));
+            stream::print(json_mode, head, "paragraphs", paragraphs)?;
             Ok(0)
         }
         Command::Fonts { files, font_dirs } => {
@@ -1218,7 +1229,7 @@ const MAX_STORIES_BYTES: u64 = 256 << 20;
 /// as, to refuse a page before it is built.
 const LINE_BYTES: u64 = 100;
 const OBJECT_BYTES: u64 = 200;
-const POINT_BYTES: u64 = 6;
+const POINT_BYTES: u64 = 10;
 
 /// A `layout --stories` report: its fields before and after `pages`, and
 /// each page as compact text.
@@ -1260,7 +1271,7 @@ pub(crate) fn stories_report(
             if kept + least > budget {
                 return Err(refuse(kept + least, record.page));
             }
-            let page = page_json(&record, salt, &mut previous).to_string();
+            let page = page_text(&record, salt, &mut previous);
             kept += page.len() as u64;
             if kept > budget {
                 return Err(refuse(kept, record.page));
@@ -1382,11 +1393,11 @@ pub(crate) fn write_pretty(out: &mut impl Write, compact: &str) -> std::io::Resu
 /// A `layout --stories` page; with `salt`, its lines' letters and
 /// fingerprints, and `previous`, the last body line's before it, which it
 /// moves on.
-fn page_json(
+fn page_text(
     page: &docrs::layout::PageRecord,
     salt: Option<&crate::fingerprint::Salt>,
     previous: &mut Option<serde_json::Value>,
-) -> serde_json::Value {
+) -> String {
     let round = |v: f64| (v * 100.0).round() / 100.0;
     let print = |line: &docrs::layout::StoryLine| {
         let text = line.text.as_deref()?;
@@ -1457,7 +1468,7 @@ fn page_json(
         })
     };
     let margins = &page.margins;
-    json!({
+    let head = json!({
         "page": page.page,
         "section": page.section,
         "page_width": round(page.page_width),
@@ -1482,28 +1493,61 @@ fn page_json(
         "previous_last_line": salt.and(previous_last),
         "lines": lines,
         "table_lines": table_lines,
-        "objects": page.objects.iter().map(|object| {
-            let [top, bottom, left, right] = object.distance.map(round);
-            json!({
-                "story": object.story,
-                "id": object.id,
-                "kind": object.kind,
-                "x": round(object.x),
-                "y": round(object.y),
-                "width": round(object.width),
-                "height": round(object.height),
-                "from": {"x": object.from.0, "y": object.from.1},
-                "wrap": object.wrap,
-                "wrap_text": object.wrap_text,
-                "polygon": object.polygon.iter().map(|&(x, y)| [round(x), round(y)]).collect::<Vec<_>>(),
-                "distance": {"top": top, "bottom": bottom, "left": left, "right": right},
-                "behind": object.behind,
-                "keeps": object.keeps,
-                "nested": object.nested,
-                "took_room": object.took_room,
-            })
-        }).collect::<Vec<_>>(),
-    })
+    });
+    let Value::Object(head) = head else {
+        unreachable!("built as an object")
+    };
+    let objects = page.objects.iter().map(ObjectJson);
+    serde_json::to_string(&stream::object(head, "objects", objects)).unwrap_or_default()
+}
+
+/// A `layout --stories` object, its polygon written from the record
+/// without a JSON value a point.
+struct ObjectJson<'a>(&'a docrs::layout::ObjectRecord);
+
+impl serde::Serialize for ObjectJson<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let object = self.0;
+        let round = |v: f64| (v * 100.0).round() / 100.0;
+        let [top, bottom, left, right] = object.distance.map(round);
+        let polygon = object.polygon.iter().map(|&(x, y)| [round(x), round(y)]);
+        let mut map = serializer.serialize_map(Some(16))?;
+        map.serialize_entry("behind", &object.behind)?;
+        map.serialize_entry(
+            "distance",
+            &json!({"top": top, "bottom": bottom, "left": left, "right": right}),
+        )?;
+        map.serialize_entry("from", &json!({"x": object.from.0, "y": object.from.1}))?;
+        map.serialize_entry("height", &round(object.height))?;
+        map.serialize_entry("id", &object.id)?;
+        map.serialize_entry("keeps", &object.keeps)?;
+        map.serialize_entry("kind", &object.kind)?;
+        map.serialize_entry("nested", &object.nested)?;
+        map.serialize_entry("polygon", &Points(std::cell::Cell::new(Some(polygon))))?;
+        map.serialize_entry("story", &object.story)?;
+        map.serialize_entry("took_room", &object.took_room)?;
+        map.serialize_entry("width", &round(object.width))?;
+        map.serialize_entry("wrap", &object.wrap)?;
+        map.serialize_entry("wrap_text", &object.wrap_text)?;
+        map.serialize_entry("x", &round(object.x))?;
+        map.serialize_entry("y", &round(object.y))?;
+        map.end()
+    }
+}
+
+struct Points<I>(std::cell::Cell<Option<I>>);
+
+impl<I: Iterator<Item = [f64; 2]>> serde::Serialize for Points<I> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.take().into_iter().flatten())
+    }
 }
 
 /// `text`'s `letters` and `fingerprint`, and `word_fingerprint` for
