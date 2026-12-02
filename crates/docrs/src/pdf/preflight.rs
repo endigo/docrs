@@ -5,9 +5,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+use std::rc::Rc;
 
 use super::nav::{LINK_SCHEMES, bookmark_key, is_document_start, scheme};
-use super::{FOOTNOTE_LAYOUT_UNSUPPORTED, NOT_YET_DRAWN, PdfLocation, PdfReport, Tally};
+use super::{
+    FOOTNOTE_LAYOUT_UNSUPPORTED, NOT_YET_DRAWN, PdfLocation, PdfReport, SAMPLE_CHARS, Tally,
+};
 use crate::layout::model::{
     self, CAMBRIA_MATH, FooterBlock, Formatting, Frame, Link, NoteKind, NotePosition, NoteSettings,
     ParaFormat, Parts, RPr, StoryRef, TableCtx, approximated, custom_mark_follows, diagonal,
@@ -89,7 +92,7 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
         related(&txn, main, rt::THEME)?,
         settings,
     );
-    let mut scan = Scan::new(&txn, formatting);
+    let mut scan = Scan::new(&txn, formatting)?;
     scan.balances_byte_widths =
         settings.is_some_and(|s| compat_on(s, "balanceSingleByteDoubleByteWidth"));
     scan.html_spacing = !settings.is_some_and(|s| compat_on(s, "doNotUseHTMLParagraphAutoSpacing"));
@@ -247,10 +250,16 @@ struct Scan<'s, 'd> {
     /// Automatic (HTML) paragraph spacing applies: no
     /// `w:doNotUseHTMLParagraphAutoSpacing`.
     html_spacing: bool,
-    part: String,
+    part: Rc<str>,
     kind: &'static str,
     /// The current part's relationships by id.
     rels: HashMap<String, Relationship>,
+    /// The current part's relationships as links, read once by id.
+    links: HashMap<String, Target>,
+    /// The current part's relationships as pictures, read once by id:
+    /// `None` when the package holds no such part, else the format a PDF
+    /// does not draw.
+    images: HashMap<String, Option<Option<&'static str>>>,
     ordinal: usize,
     /// Subjects noted once per paragraph, for the current one.
     in_paragraph: Vec<(&'static str, &'static str)>,
@@ -271,7 +280,7 @@ struct Scan<'s, 'd> {
     bookmarks: HashSet<String>,
     /// Links to bookmarks with their subject, checked once every story is
     /// read.
-    anchors: Vec<(String, &'static str, PdfLocation)>,
+    anchors: Vec<AnchorLink>,
     /// The first page number or page reference field Word computes.
     page_field: Option<PdfLocation>,
     /// A section numbers its pages with chapter numbers (`w:chapStyle`).
@@ -282,17 +291,19 @@ struct Scan<'s, 'd> {
 }
 
 impl<'s, 'd> Scan<'s, 'd> {
-    fn new(txn: &'s Txn<'d>, formatting: Formatting) -> Self {
-        Scan {
+    fn new(txn: &'s Txn<'d>, formatting: Formatting) -> Result<Self> {
+        Ok(Scan {
             txn,
             formatting,
-            properties: field_properties(txn),
+            properties: field_properties(txn)?,
             unmeasured: Unmeasured::default(),
             balances_byte_widths: false,
             html_spacing: true,
-            part: String::new(),
+            part: "".into(),
             kind: "body",
             rels: HashMap::new(),
+            links: HashMap::new(),
+            images: HashMap::new(),
             ordinal: 0,
             in_paragraph: Vec::new(),
             para_rpr: RPr::default(),
@@ -309,7 +320,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             chapters: false,
             note_ids: [HashSet::new(), HashSet::new()],
             tally: Tally::default(),
-        }
+        })
     }
 
     fn story(
@@ -458,7 +469,7 @@ impl<'s, 'd> Scan<'s, 'd> {
     }
 
     fn enter(&mut self, part: &str, kind: &'static str) -> Result<()> {
-        self.part = part.to_string();
+        self.part = part.into();
         self.kind = kind;
         self.rels = self
             .txn
@@ -466,6 +477,8 @@ impl<'s, 'd> Scan<'s, 'd> {
             .into_iter()
             .map(|rel| (rel.id.clone(), rel))
             .collect();
+        self.links.clear();
+        self.images.clear();
         self.ordinal = 0;
         self.in_paragraph.clear();
         self.para_rpr = RPr::default();
@@ -681,7 +694,7 @@ impl<'s, 'd> Scan<'s, 'd> {
         if ppr.page_break_before == Some(true) {
             self.note(NOT_YET_DRAWN, "page break");
         }
-        if ppr.num.as_ref().is_some_and(|(id, _)| id != "0") {
+        if ppr.num.as_ref().is_some_and(|(id, _)| &**id != "0") {
             self.note(NOT_YET_DRAWN, "list");
         }
         if ppr.barred() {
@@ -809,42 +822,53 @@ impl<'s, 'd> Scan<'s, 'd> {
     }
 
     fn hyperlink(&mut self, tree: &XmlTree, node: NodeId) {
-        let target = tree
+        match tree
             .attr(node, Some(R), "id")
-            .and_then(|id| self.rels.get(id))
-            .map(|rel| rel.target.clone());
-        match target {
-            Some(target) => self.link(&target, TEXT_LINK),
+            .filter(|id| self.rels.contains_key(*id))
+        {
+            Some(id) => self.relationship_link(id, TEXT_LINK),
             None => {
                 if let Some(anchor) = w_attr(tree, node, "anchor") {
-                    self.anchor(anchor, TEXT_LINK);
+                    self.anchor(anchor.into(), TEXT_LINK);
                 }
             }
         }
     }
 
-    /// A link target on `subject`: a bookmark, an allowed scheme, or
-    /// skipped.
-    fn link(&mut self, target: &str, subject: &'static str) {
-        let target = match Link::to(target) {
-            Link::Anchor(anchor) => return self.anchor(&anchor, subject),
-            Link::Uri(uri) => uri,
+    /// A relationship's target, kept once however many links name it.
+    fn relationship_link(&mut self, id: &str, subject: &'static str) {
+        let target = match self.links.get(id) {
+            Some(target) => target.clone(),
+            None => {
+                let target = Target::read(&self.rels[id].target);
+                self.links.insert(id.to_string(), target.clone());
+                target
+            }
         };
-        match scheme(target.trim()) {
-            Some(scheme) if LINK_SCHEMES.contains(&scheme.as_str()) => {
-                self.note(NOT_YET_DRAWN, subject)
-            }
-            scheme => {
-                let sample = scheme.map_or_else(|| "relative".to_string(), |s| format!("{s}:"));
-                self.note_with(LINK, subject, sample);
-            }
+        self.target(target, subject);
+    }
+
+    fn link(&mut self, target: &str, subject: &'static str) {
+        self.target(Target::read(target), subject);
+    }
+
+    fn target(&mut self, target: Target, subject: &'static str) {
+        match target {
+            Target::Anchor(anchor) => self.anchor(anchor, subject),
+            Target::Drawn => self.note(NOT_YET_DRAWN, subject),
+            Target::Skipped(sample) => self.note_with(LINK, subject, sample),
         }
     }
 
-    fn anchor(&mut self, anchor: &str, subject: &'static str) {
+    fn anchor(&mut self, anchor: Rc<str>, subject: &'static str) {
         self.note(NOT_YET_DRAWN, subject);
-        let location = self.location();
-        self.anchors.push((anchor.to_string(), subject, location));
+        self.anchors.push(AnchorLink {
+            anchor,
+            subject,
+            part: self.part.clone(),
+            ordinal: self.ordinal,
+            kind: self.kind,
+        });
     }
 
     /// `Some` in a contents' result: whether its contents has `\n`.
@@ -942,7 +966,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             "HYPERLINK" => {
                 match field_link(instruction) {
                     Some(Link::Uri(target)) => self.link(&target, TEXT_LINK),
-                    Some(Link::Anchor(anchor)) => self.anchor(&anchor, TEXT_LINK),
+                    Some(Link::Anchor(anchor)) => self.anchor(anchor.into(), TEXT_LINK),
                     // The target is a nested field's result, unknown here.
                     _ => self.note_with(LINK, "link", "computed".to_string()),
                 }
@@ -987,14 +1011,14 @@ impl<'s, 'd> Scan<'s, 'd> {
             self.note(WATERMARK, "watermark");
             return false;
         }
-        let clicks: Vec<String> = tree
+        let clicks: Vec<&str> = tree
             .descendants(node)
             .filter(|&n| tree.is(n, A, "hlinkClick"))
             .filter_map(|n| tree.attr(n, Some(R), "id"))
-            .filter_map(|id| self.rels.get(id).map(|rel| rel.target.clone()))
+            .filter(|id| self.rels.contains_key(*id))
             .collect();
-        for target in clicks {
-            self.link(&target, OBJECT_LINK);
+        for id in clicks {
+            self.relationship_link(id, OBJECT_LINK);
         }
         let laid_out = matches!(self.kind, "header" | "footer") && self.tables.is_empty();
         if self.balances_byte_widths && tree.is(node, WP, "inline") && beside_text(tree, node) {
@@ -1091,25 +1115,41 @@ impl<'s, 'd> Scan<'s, 'd> {
     /// and one the package does not hold is a placeholder. A DrawingML
     /// picture is `drawn`; a VML one is not yet, whatever its part.
     fn image(&mut self, id: Option<&str>, drawn: bool) {
-        let source = source_part_name(&self.part);
-        let base = base_uri(&source);
-        let part = id
-            .and_then(|id| self.rels.get(id))
-            .filter(|rel| !rel.external)
-            .and_then(|rel| self.txn.resolve(&rel.target_part_name(base)));
-        let Some(part) = part else {
+        let image = match id {
+            Some(id) => match self.images.get(id) {
+                Some(&image) => image,
+                None => {
+                    let image = self.read_image(id);
+                    self.images.insert(id.to_string(), image);
+                    image
+                }
+            },
+            None => None,
+        };
+        let Some(unsupported) = image else {
             return if drawn {
                 self.note(IMAGE, "missing image")
             } else {
                 self.note(NOT_YET_DRAWN, "image")
             };
         };
-        let content_type = self.txn.content_type(&part).unwrap_or_default();
-        match unsupported_image(&content_type, &part) {
+        match unsupported {
             Some(format) => self.note(IMAGE, format),
             None if !drawn => self.note(NOT_YET_DRAWN, "image"),
             None => {}
         }
+    }
+
+    fn read_image(&self, id: &str) -> Option<Option<&'static str>> {
+        let source = source_part_name(&self.part);
+        let base = base_uri(&source);
+        let part = self
+            .rels
+            .get(id)
+            .filter(|rel| !rel.external)
+            .and_then(|rel| self.txn.resolve(&rel.target_part_name(base)))?;
+        let content_type = self.txn.content_type(&part).unwrap_or_default();
+        Some(unsupported_image(&content_type, &part))
     }
 
     fn note(&mut self, code: &'static str, subject: &'static str) {
@@ -1143,7 +1183,7 @@ impl<'s, 'd> Scan<'s, 'd> {
 
     fn location(&self) -> PdfLocation {
         PdfLocation {
-            story: self.part.clone(),
+            story: self.part.to_string(),
             ordinal: self.ordinal,
             page: None,
             kind: self.kind,
@@ -1160,15 +1200,63 @@ impl<'s, 'd> Scan<'s, 'd> {
                 None,
             );
         }
-        for (anchor, subject, location) in std::mem::take(&mut self.anchors) {
-            if !is_document_start(&anchor) && !self.bookmarks.contains(&bookmark_key(&anchor)) {
+        let mut found = HashMap::new();
+        for link in std::mem::take(&mut self.anchors) {
+            let anchor = &link.anchor;
+            let bookmarked = *found
+                .entry(Rc::as_ptr(anchor).cast::<u8>())
+                .or_insert_with(|| {
+                    is_document_start(anchor) || self.bookmarks.contains(&bookmark_key(anchor))
+                });
+            if !bookmarked {
+                let location = PdfLocation {
+                    story: link.part.to_string(),
+                    ordinal: link.ordinal,
+                    page: None,
+                    kind: link.kind,
+                };
+                let sample = anchor.chars().take(SAMPLE_CHARS).collect();
                 self.tally
-                    .note(LINK_TARGET, subject, Some(location), Some(anchor));
+                    .note(LINK_TARGET, link.subject, Some(location), Some(sample));
             }
         }
         PdfReport {
             warnings: self.tally.finish(),
             ..PdfReport::default()
+        }
+    }
+}
+
+/// A link to a bookmark, checked once every story is read.
+struct AnchorLink {
+    anchor: Rc<str>,
+    subject: &'static str,
+    part: Rc<str>,
+    ordinal: usize,
+    kind: &'static str,
+}
+
+/// A link's target as the preflight reads it.
+#[derive(Clone)]
+enum Target {
+    Anchor(Rc<str>),
+    /// An allowed scheme.
+    Drawn,
+    /// Any other, with its sample.
+    Skipped(String),
+}
+
+impl Target {
+    fn read(target: &str) -> Target {
+        let uri = match Link::to(target) {
+            Link::Anchor(anchor) => return Target::Anchor(anchor.into()),
+            Link::Uri(uri) => uri,
+        };
+        match scheme(uri.trim()) {
+            Some(scheme) if LINK_SCHEMES.contains(&scheme.as_str()) => Target::Drawn,
+            scheme => {
+                Target::Skipped(scheme.map_or_else(|| "relative".to_string(), |s| format!("{s}:")))
+            }
         }
     }
 }
@@ -1388,6 +1476,39 @@ mod tests {
         fn hash<H: Hasher>(&self, state: &mut H) {
             self.0.hash(state);
         }
+    }
+
+    #[test]
+    fn links_to_one_bookmark_relationship_share_its_target() {
+        let doc = Document::new();
+        let mut txn = Txn::new(&doc);
+        let main = doc.package().main_part_name().to_string();
+        let target = format!("#{}", "a".repeat(1000));
+        let id = txn
+            .relate_to(
+                &main,
+                rt::HYPERLINK,
+                crate::txn::RelTarget::External(&target),
+            )
+            .unwrap();
+        let link = format!(r#"<w:hyperlink r:id="{id}"><w:r><w:t>x</w:t></w:r></w:hyperlink>"#);
+        *txn.tree_mut(&main).unwrap() = crate::xml::parse_str(&format!(
+            r#"<w:document xmlns:w="{W}" xmlns:r="{R}"><w:body><w:p>{}</w:p></w:body></w:document>"#,
+            link.repeat(3)
+        ))
+        .unwrap();
+        let tree = txn.tree(&main).unwrap();
+        let mut scan = Scan::new(&txn, Formatting::read(None, None, None, None)).unwrap();
+        scan.story(&main, "body", tree, tree.root()).unwrap();
+        let [a, b, c] = &scan.anchors[..] else {
+            panic!("three links: {}", scan.anchors.len())
+        };
+        assert_eq!(&*a.anchor, &target[1..]);
+        assert!(Rc::ptr_eq(&a.anchor, &b.anchor) && Rc::ptr_eq(&a.anchor, &c.anchor));
+        assert!(Rc::ptr_eq(&a.part, &b.part) && Rc::ptr_eq(&a.part, &c.part));
+        let warnings = scan.finish().warnings;
+        let missing = warnings.iter().find(|w| w.code == LINK_TARGET).unwrap();
+        assert_eq!(missing.count, 3);
     }
 
     #[test]

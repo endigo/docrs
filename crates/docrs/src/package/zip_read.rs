@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 
 use flate2::{Decompress, FlushDecompress, Status};
 
-use super::content_types::parse_content_types;
+use super::content_types::parse_content_types_within;
 use crate::unicode::casefold;
 use crate::{Error, Limits, Result};
 
@@ -134,6 +134,10 @@ struct Entry {
     external_attr: u32,
 }
 
+/// Bytes of a member's name under every profile. Names are copied for each
+/// object and location that refers to the part; Word's are a few dozen.
+const MAX_PART_NAME: usize = 1_024;
+
 fn malformed(reason: &'static str, message: impl Into<String>) -> Error {
     Error::malformed(reason, message)
 }
@@ -197,6 +201,12 @@ fn read_archive_keeping(
         ));
     }
     let entries = parse_central_directory(archive, central_offset, central_size, total_entries)?;
+    if let Some(long) = entries.iter().find(|e| e.name.len() > MAX_PART_NAME) {
+        return Err(Error::part_name(
+            MAX_PART_NAME as u64,
+            long.name.len() as u64,
+        ));
+    }
 
     let mut members = Vec::new();
     let mut directories = Vec::new();
@@ -824,7 +834,7 @@ fn read_members(
         let entry = &members[index];
         let start = validate_local_header(archive, entry, boundaries[&entry.header_offset])?;
         let data = inflate_member(archive, entry, start, limits, &mut actual_total)?;
-        parse_content_types(&data)?;
+        parse_content_types_within(&data, limits)?;
         if keep {
             inflated[index] = data;
         }

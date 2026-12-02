@@ -524,11 +524,12 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 }
                 let closed = std::cell::Cell::new(false);
                 let out = std::cell::RefCell::new(std::io::stdout().lock());
+                let failed = |err: std::io::Error| {
+                    closed.set(err.kind() == std::io::ErrorKind::BrokenPipe);
+                    Error::io("write_failed", format!("writing a line: {err}"), err)
+                };
                 let write = |value: serde_json::Value| {
-                    writeln!(out.borrow_mut(), "{value}").map_err(|err| {
-                        closed.set(err.kind() == std::io::ErrorKind::BrokenPipe);
-                        Error::io("write_failed", format!("writing a line: {err}"), err)
-                    })
+                    writeln!(out.borrow_mut(), "{value}").map_err(failed)
                 };
                 let target = if *pdf {
                     docrs::layout::LayoutTarget::Pdf {
@@ -543,9 +544,18 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                     &fonts.set,
                     target,
                     |looks, links| {
-                        let looks: Vec<_> = looks.iter().map(|l| look_json(l, round)).collect();
-                        let links: Vec<_> = links.iter().map(link_json).collect();
-                        write(json!({"looks": looks, "links": links}))
+                        // One value at a time: a document can have a look for every run.
+                        let out = &mut *out.borrow_mut();
+                        json_list(out, "{\"links\":", links.iter().map(link_json))
+                            .and_then(|()| {
+                                json_list(
+                                    out,
+                                    ",\"looks\":",
+                                    looks.iter().map(|l| look_json(l, round)),
+                                )
+                            })
+                            .and_then(|()| writeln!(out, "}}"))
+                            .map_err(failed)
                     },
                     |record| write(record_json(&record, round)),
                 );
@@ -1625,6 +1635,19 @@ fn look_json(look: &docrs::layout::Appearance, round: impl Fn(f64) -> f64) -> se
         "scale": round(look.scale),
         "link": look.link,
     })
+}
+
+/// `key` and a JSON array of `values`, written as each is made.
+fn json_list(
+    out: &mut impl Write,
+    key: &str,
+    values: impl Iterator<Item = Value>,
+) -> std::io::Result<()> {
+    write!(out, "{key}[")?;
+    for (i, value) in values.enumerate() {
+        write!(out, "{}{value}", if i == 0 { "" } else { "," })?;
+    }
+    write!(out, "]")
 }
 
 fn link_json(link: &docrs::layout::Link) -> serde_json::Value {

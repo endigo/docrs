@@ -748,6 +748,10 @@ impl Document {
             replaced,
             &removed,
             trees.get(CONTENT_TYPES),
+            trees
+                .iter()
+                .filter(|(name, _)| casefold(name).ends_with(".rels"))
+                .map(|(name, tree)| (name.as_str(), tree)),
         )?;
         // Removals go first so a removed name can be added back.
         for name in &removed {
@@ -770,7 +774,7 @@ impl Document {
             self.package_mut().set_content_types(content_types);
         }
         if regraph {
-            self.package_mut().refresh_reachability();
+            self.package_mut().refresh_reachability()?;
         }
         Ok(())
     }

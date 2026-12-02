@@ -73,13 +73,18 @@ impl Formatting {
     ) -> ParaFormat {
         let ppr_node = w_child(tree, p, "pPr");
         let direct = read_ppr(tree, ppr_node, &self.theme.palette);
-        let style = ppr_node
+        let named = ppr_node
             .and_then(|pp| w_child(tree, pp, "pStyle"))
-            .and_then(|s| w_attr(tree, s, "val"))
+            .and_then(|s| w_attr(tree, s, "val"));
+        let chain = match named {
+            Some(id) => self.styles.chain(id),
+            None => self.styles.default_para_chain(),
+        };
+        let style = named
             .map(Arc::from)
             .or_else(|| self.styles.default_para.clone())
             .unwrap_or_default();
-        let (ppr, rpr) = self.para_props(&style, &direct, table);
+        let (ppr, rpr) = self.para_props(&style, &chain, &direct, table);
         ParaFormat {
             style,
             direct,
@@ -88,7 +93,13 @@ impl Formatting {
         }
     }
 
-    fn para_props(&mut self, style: &str, direct: &PPr, table: Option<&TableCtx>) -> (PPr, RPr) {
+    fn para_props(
+        &mut self,
+        style: &str,
+        chain: &(PPr, RPr),
+        direct: &PPr,
+        table: Option<&TableCtx>,
+    ) -> (PPr, RPr) {
         let mut ppr = self.styles.default_ppr.clone();
         let mut rpr = self.styles.default_rpr.clone();
         let table = table.map(|table| table.style.props(table.parts));
@@ -96,7 +107,6 @@ impl Formatting {
             ppr.merge(table_ppr);
             rpr.layer(table_rpr);
         }
-        let chain = self.styles.chain(style);
         ppr.merge(&chain.0);
         rpr.layer(&chain.1);
         if let Some((table_ppr, table_rpr)) = &table
@@ -108,8 +118,12 @@ impl Formatting {
         let num = direct.num.clone().or_else(|| ppr.num.clone());
         if let Some((id, ilvl)) = num {
             let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
-            if let Some(level) = self.numbering.level(&id, ilvl) {
-                ppr.merge(&level.ppr);
+            if let Some((level_ppr, _)) = self
+                .numbering
+                .level(&id, ilvl)
+                .and_then(|level| level.look.as_deref())
+            {
+                ppr.merge(level_ppr);
             }
         }
         ppr.merge(direct);

@@ -179,10 +179,10 @@ fn a_page_is_refused_by_its_least_size_first() {
 /// A long header part name is printed again on every page, and charged.
 #[test]
 fn a_long_header_part_name_is_charged_on_every_page() {
-    let name = format!("{}.xml", "h".repeat(2000));
+    let name = format!("{}.xml", "h".repeat(1000));
     let document = document(4, 0, &name);
     let bytes = page_bytes(&document);
-    assert!(bytes.iter().all(|&b| b > 2000), "{bytes:?}");
+    assert!(bytes.iter().all(|&b| b > 1000), "{bytes:?}");
     let three: u64 = bytes[..3].iter().sum();
     assert_eq!(refused_on(&document, three).0, 4);
 }

@@ -144,7 +144,7 @@ fn read_raw_package(bytes: &[u8], label: &str, limits: &Limits) -> Result<RawPac
             format!("the {label} package graph cannot be validated safely: {detail}"),
         )
     };
-    let reachable = reachable_raw_parts(&parts, label)?;
+    let reachable = reachable_raw_parts(&parts, label, limits)?;
     let unreachable: Vec<&String> = parts
         .keys()
         .filter(|name| !reachable.contains(*name))
@@ -218,7 +218,11 @@ fn read_raw_package(bytes: &[u8], label: &str, limits: &Limits) -> Result<RawPac
     })
 }
 
-fn reachable_raw_parts(parts: &BTreeMap<String, Vec<u8>>, label: &str) -> Result<BTreeSet<String>> {
+fn reachable_raw_parts(
+    parts: &BTreeMap<String, Vec<u8>>,
+    label: &str,
+    limits: &Limits,
+) -> Result<BTreeSet<String>> {
     let mut reachable: BTreeSet<String> = BTreeSet::new();
     reachable.insert("[Content_Types].xml".into());
     let by_fold: HashMap<String, &String> =
@@ -234,7 +238,7 @@ fn reachable_raw_parts(parts: &BTreeMap<String, Vec<u8>>, label: &str) -> Result
             continue;
         };
         reachable.insert(actual_rels.clone());
-        let tree = xml::parse(&parts[actual_rels], &Limits::default()).map_err(|err| {
+        let tree = xml::parse(&parts[actual_rels], limits).map_err(|err| {
             Error::unsupported(
                 "raw_graph",
                 format!("the {label} package graph cannot be validated safely: {err}"),

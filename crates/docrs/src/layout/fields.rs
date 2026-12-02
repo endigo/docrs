@@ -718,9 +718,9 @@ pub(crate) type Properties = HashMap<String, Arc<str>>;
 /// A longer property is not read, so its fields keep their saved results.
 const MAX_PROPERTY_BYTES: usize = 4096;
 
-pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
+pub(crate) fn properties(txn: &Txn<'_>) -> crate::Result<Properties> {
     let mut out = Properties::new();
-    if let Some(tree) = related(txn, rt::CORE_PROPERTIES) {
+    if let Some(tree) = related(txn, rt::CORE_PROPERTIES)? {
         let core = read_core_properties(tree, None);
         for (name, property) in [
             ("title", CoreProperty::Title),
@@ -734,7 +734,7 @@ pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
             out.insert(name.to_string(), on_one_line(core.text(property)).into());
         }
     }
-    if let Some(tree) = related(txn, CUSTOM_PROPERTIES) {
+    if let Some(tree) = related(txn, CUSTOM_PROPERTIES)? {
         // Word formats dates, booleans and the like; only text and numbers
         // are shown as written.
         const PLAIN: &[&str] = &[
@@ -755,7 +755,7 @@ pub(crate) fn properties(txn: &Txn<'_>) -> Properties {
         }
     }
     out.retain(|_, value| value.len() <= MAX_PROPERTY_BYTES);
-    out
+    Ok(out)
 }
 
 /// A property's value as a field shows it: no line breaks or other
@@ -767,9 +767,12 @@ fn on_one_line(value: &str) -> String {
         .collect()
 }
 
-fn related<'t>(txn: &'t Txn<'_>, rel: &str) -> Option<&'t crate::xml::XmlTree> {
-    let part = txn.part_related_by("/", rel).ok().flatten()?;
-    txn.tree(&part).ok()
+fn related<'t>(txn: &'t Txn<'_>, rel: &str) -> crate::Result<Option<&'t crate::xml::XmlTree>> {
+    use super::model::readable;
+    let Some(part) = readable(txn.part_related_by("/", rel))?.flatten() else {
+        return Ok(None);
+    };
+    readable(txn.tree(&part))
 }
 
 /// A live field's result in its paragraph, and the pen that writes it.

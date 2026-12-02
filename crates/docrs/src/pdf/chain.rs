@@ -639,7 +639,7 @@ fn mark_runs<'a>(
     let mut carried: Option<u32> = None;
     for numbering in numberings {
         let mut run = |from: u32| {
-            if seen.insert((numbering.format.as_str(), from)) {
+            if seen.insert((&*numbering.format, from)) {
                 runs.push((numbering, from));
             }
         };
@@ -725,7 +725,7 @@ mod tests {
     #[test]
     fn marks_run_from_the_number_continuous_numbering_carries() {
         let numbering = |format: &str, start: u32, restart: Restart| NoteNumbering {
-            format: format.to_string(),
+            format: format.into(),
             start,
             restart,
             position: NotePosition::PageBottom,
@@ -739,7 +739,7 @@ mod tests {
         ];
         let runs: Vec<(&str, u32)> = mark_runs(sections.iter())
             .into_iter()
-            .map(|(numbering, from)| (numbering.format.as_str(), from))
+            .map(|(numbering, from)| (&*numbering.format, from))
             .collect();
         assert_eq!(
             runs,

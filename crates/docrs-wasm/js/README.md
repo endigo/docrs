@@ -35,7 +35,7 @@ import { fromHtml } from "docrs-wasm";
 const { docx, report } = fromHtml(editorHtml, {
   reference: templateBytes,
   images: { [signedUrl]: imageBytes }, // keyed by the img src as written
-  limits: "serverless", // budgets for a 256 MB function
+  limits: "serverless", // budgets for a 512 MB function
   redact: true,         // warnings and errors quote nothing from the input
 });
 ```
@@ -101,7 +101,10 @@ are refused by their size before they are copied into WebAssembly memory:
 the source text, the reference document (`max_archive_bytes`: 1 GiB by
 default, 8 MiB with `serverless`) and, with `serverless`, 384 KiB of source
 and 12 MiB of reference and images together. `serverless` also holds each part
-of the output to 12 MiB. `now` must be a finite number
+of the output to 12 MiB. The XML a `.docx` given to a call holds, the reference
+included, is budgeted across all its parts (`max_xml_units`: a unit a node, per 8
+attributes and per 16 bytes of text): 2,000,000 by default, about 3,000 pages of
+an ordinary document, and 200,000 with `serverless`, about 300 pages. `now` must be a finite number
 of milliseconds from 0 to the end of the year 9999.
 
 A panic is a bug in docrs-wasm, and the package recovers from one by

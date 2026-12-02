@@ -9,8 +9,13 @@
 //! This port holds whole packages in memory, so it bounds work explicitly.
 //! Every budget failure is reported as [`crate::ErrorKind::ResourceLimit`]
 //! naming the field below — a *policy* outcome distinct from malformed input.
-//! [`Limits::default`] mirrors lxml's effective XML limits and sets generous
-//! package ceilings; [`Limits::trusted`] is for local, trusted input.
+//! [`Limits::default`] mirrors lxml's effective XML limits, sets generous
+//! package ceilings and bounds what a package's XML takes once laid out to
+//! about 2 GB (its other parts are bounded by their bytes alone);
+//! [`Limits::trusted`] is for local, trusted input. Not bounded yet: the
+//! number of lines text breaks into (a narrow column can make a line of
+//! every character, about 5 KB a unit) and the time to split a footnote or
+//! table cell over many pages.
 //!
 //! These defaults are a documented policy difference from upstream, not a
 //! claim that larger documents are invalid.
@@ -34,6 +39,13 @@ pub struct Limits {
     /// A conversion counts four for each table cell it builds beyond those
     /// the source wrote.
     pub max_xml_nodes: u64,
+    /// XML read across the package's parts, in units weighted by the memory
+    /// they take once parsed and laid out (at most about 1.1 KB a unit, but
+    /// for text broken into many more lines than usual, which nothing bounds
+    /// yet): one a node, one per 8 attributes and one per 16 bytes of text,
+    /// comments, processing instructions, attribute values and names past 32
+    /// bytes. Parts are charged as they are first parsed.
+    pub max_xml_units: u64,
     /// Attributes on one element.
     pub max_xml_attributes: u32,
     /// Namespace declarations on one element.
@@ -56,7 +68,8 @@ impl Default for Limits {
             max_part_bytes: 512 << 20,
             max_total_part_bytes: 2 << 30,
             max_xml_depth: 256,
-            max_xml_nodes: 50_000_000,
+            max_xml_nodes: 2_000_000,
+            max_xml_units: 2_000_000,
             max_xml_attributes: 10_000,
             max_namespace_declarations: 10_000,
             max_text_node_bytes: 10_000_000,
@@ -69,12 +82,13 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// A profile for a serverless function with 256 MB of memory (the
-    /// smallest a common serverless platform offers). Together with a
-    /// caller's own caps on the source text and image bytes, a conversion
-    /// stays under about 200 MB of process memory (measured in Node 24 with
-    /// the WebAssembly build). Ordinary templates
-    /// (well under 2 MB, under 20,000 XML nodes) are far inside it.
+    /// A profile for a serverless function with 512 MB of memory. The
+    /// crafted files measured at the cap peaked at 195 to 234 MB of process
+    /// memory in the WebAssembly build's `toPdf`, and real runs that convert,
+    /// load fonts and draw a PDF in one process at 208 to 305 MB. Text broken
+    /// into a line a character is not bounded yet: 3.9 KB of it took 1,080 MB.
+    /// Ordinary templates (well under 2 MB, under 80,000 XML units) are far
+    /// inside it.
     pub fn serverless() -> Self {
         Limits {
             max_archive_bytes: 8 << 20,
@@ -86,6 +100,7 @@ impl Limits {
             max_xml_depth: 256,
             // The in-memory tree costs a few hundred bytes per node.
             max_xml_nodes: 150_000,
+            max_xml_units: 200_000,
             max_xml_attributes: 1_000,
             max_namespace_declarations: 1_000,
             max_text_node_bytes: 1 << 20,
@@ -104,6 +119,7 @@ impl Limits {
             max_total_part_bytes: u64::MAX,
             max_xml_depth: 100_000,
             max_xml_nodes: u64::MAX,
+            max_xml_units: u64::MAX,
             max_xml_attributes: u32::MAX,
             max_namespace_declarations: u32::MAX,
             max_text_node_bytes: u64::MAX,

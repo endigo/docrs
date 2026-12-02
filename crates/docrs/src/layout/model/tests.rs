@@ -924,6 +924,42 @@ fn paragraphs_share_one_copy_of_the_default_style_id() {
 }
 
 #[test]
+fn a_list_suffix_is_a_tab_a_space_or_nothing() {
+    let level = |id: usize, suff: &str| {
+        format!(
+            r#"<w:abstractNum w:abstractNumId="{id}"><w:lvl w:ilvl="0"><w:lvlText w:val="1."/>{suff}</w:lvl></w:abstractNum><w:num w:numId="{id}"><w:abstractNumId w:val="{id}"/></w:num>"#
+        )
+    };
+    let suffixes = [
+        String::new(),
+        r#"<w:suff w:val="tab"/>"#.to_string(),
+        r#"<w:suff w:val="space"/>"#.to_string(),
+        r#"<w:suff w:val="nothing"/>"#.to_string(),
+        format!(r#"<w:suff w:val="{}"/>"#, "s".repeat(100_000)),
+    ];
+    let numbering: String = suffixes
+        .iter()
+        .enumerate()
+        .map(|(id, s)| level(id + 1, s))
+        .collect();
+    let body: String = (1..=suffixes.len())
+        .map(|id| {
+            format!(r#"<w:p><w:pPr><w:numPr><w:numId w:val="{id}"/></w:numPr></w:pPr></w:p>"#)
+        })
+        .collect();
+    let model = limited_list(&Limits::default(), &body, &numbering).unwrap();
+    let kinds: Vec<(bool, bool)> = paras(&model.blocks)
+        .iter()
+        .map(|para| {
+            let label = para.label.as_ref().unwrap();
+            (label.tab, label.space > 0.0)
+        })
+        .collect();
+    let (tab, space, nothing) = ((true, false), (false, true), (false, false));
+    assert_eq!(kinds, [tab, tab, space, nothing, nothing]);
+}
+
+#[test]
 fn list_label_characters_are_bounded_over_the_document() {
     // 200 characters a label.
     let numbering = format!(
@@ -945,6 +981,116 @@ fn list_label_characters_are_bounded_over_the_document() {
         // Nothing is counted, or kept, past the label that passes it.
         assert_eq!((limit.allowed, limit.observed), (1_000_000, 1_000_200));
     }
+}
+
+#[test]
+fn distinct_link_targets_are_bounded_over_the_document() {
+    // 1,000 bytes a bookmark, each its own link.
+    let links = |count: usize| {
+        let links: String = (0..count)
+            .map(|i| {
+                format!(
+                    r#"<w:hyperlink w:anchor="{i:04}{}"><w:r><w:t>x</w:t></w:r></w:hyperlink>"#,
+                    "a".repeat(996)
+                )
+            })
+            .collect();
+        format!("<w:p>{links}</w:p>")
+    };
+    let model = limited_list(&Limits::default(), &links(4_000), "").unwrap();
+    assert_eq!(model.links.len(), 4_000);
+    let error = limited_list(&Limits::default(), &links(4_001), "")
+        .err()
+        .unwrap();
+    assert_eq!(error.reason(), "max_link_text");
+    assert!(crate::layout::leaves_toc_to_word(&error));
+    let limit = error.limit_exceeded().unwrap();
+    assert_eq!((limit.allowed, limit.observed), (4_000_000, 4_001_000));
+    assert!(limited_list(&Limits::trusted(), &links(4_001), "").is_ok());
+}
+
+/// `body` under the default budgets, with a hyperlink relationship `h` to
+/// `target`.
+fn linked(target: &str, body: &str) -> crate::Result<Model> {
+    let bytes = Document::new().patch_bytes().unwrap().0;
+    let doc = Document::open_bytes(&bytes, &Limits::default()).unwrap();
+    let mut txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let id = txn
+        .relate_to(
+            &main,
+            rt::HYPERLINK,
+            crate::txn::RelTarget::External(target),
+        )
+        .unwrap();
+    *txn.tree_mut(&main).unwrap() = parse_str(&format!(
+        "<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\"><w:body><w:p>{}</w:p></w:body></w:document>",
+        body.replace("ID", &id)
+    ))
+    .unwrap();
+    build(&txn, &main, &mut FontBook::new(Vec::new()))
+}
+
+#[test]
+fn a_relationship_and_its_bookmarks_make_one_link_each_and_are_charged() {
+    let target = format!("https://example.com/{}", "a".repeat(998_980));
+    let link = |anchor: &str| {
+        let anchor = if anchor.is_empty() {
+            String::new()
+        } else {
+            format!(r#" w:anchor="{anchor}""#)
+        };
+        format!(r#"<w:hyperlink r:id="ID"{anchor}><w:r><w:t>x</w:t></w:r></w:hyperlink>"#)
+    };
+    let within: String = ["", "", "b0", "b0", "b1", "b2", ""].map(link).concat();
+    let model = linked(&target, &within).unwrap();
+    assert_eq!(model.links.len(), 4);
+    assert_eq!(model.links[1], Link::Uri(format!("{target}#b0")));
+    let error = linked(&target, &(within + &link("b3"))).err().unwrap();
+    assert_eq!(error.reason(), "max_link_text");
+    let limit = error.limit_exceeded().unwrap();
+    assert_eq!((limit.allowed, limit.observed), (4_000_000, 4_995_012));
+}
+
+#[test]
+fn hyperlink_fields_are_charged() {
+    let target = format!("https://example.com/{}", "a".repeat(2_000_000));
+    let simple = format!(
+        r#"<w:fldSimple w:instr=" HYPERLINK &quot;{target}&quot; "><w:r><w:t>x</w:t></w:r></w:fldSimple>"#
+    );
+    let complex = format!(
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> HYPERLINK &quot;{target}/&quot; </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>x</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#
+    );
+    assert_eq!(
+        linked("https://example.com/", &simple).unwrap().links.len(),
+        1
+    );
+    assert_eq!(
+        linked("https://example.com/", &complex)
+            .unwrap()
+            .links
+            .len(),
+        1
+    );
+    let error = linked("https://example.com/", &(simple + &complex))
+        .err()
+        .unwrap();
+    assert_eq!(error.reason(), "max_link_text");
+}
+
+#[test]
+fn sections_share_the_settings_note_number_format() {
+    let settings = format!(
+        r#"<w:settings xmlns:w="{W}"><w:footnotePr><w:numFmt w:val="upperRoman"/></w:footnotePr></w:settings>"#
+    );
+    let body = "<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p/><w:sectPr/>";
+    let model = model_with(body, "", &settings, Vec::new());
+    let [first, second] = &model.sections[..] else {
+        panic!("two sections: {}", model.sections.len())
+    };
+    let format = |section: &Section| section.notes.0[0].format.clone();
+    assert_eq!(&*format(first), "upperRoman");
+    assert!(Arc::ptr_eq(&format(first), &format(second)));
 }
 
 /// `body` built from a document opened with the serverless budgets.

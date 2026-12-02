@@ -26,13 +26,21 @@ pub(super) fn list_id(value: &str) -> Option<&str> {
     (value.len() <= MAX_ID).then_some(value)
 }
 
+/// `w:suff`: what follows a list label.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Suffix {
+    Tab,
+    Space,
+    Nothing,
+}
+
 pub(super) struct Level {
     format: String,
     text: String,
     start: i64,
-    pub(super) ppr: PPr,
-    pub(super) rpr: RPr,
-    pub(super) suffix: String,
+    /// Its paragraph and run properties; `None` when it has neither.
+    pub(super) look: Option<Box<(PPr, RPr)>>,
+    pub(super) suffix: Suffix,
     pub(super) align: Align,
 }
 
@@ -64,9 +72,18 @@ fn read_level(tree: &XmlTree, lvl: NodeId, palette: &Palette) -> Level {
         format: val("numFmt").unwrap_or("decimal").to_string(),
         text: capped(val("lvlText").unwrap_or("")),
         start: val("start").and_then(read_start).unwrap_or(1),
-        ppr: read_ppr(tree, w_child(tree, lvl, "pPr"), palette),
-        rpr: read_rpr(tree, w_child(tree, lvl, "rPr"), palette),
-        suffix: val("suff").unwrap_or("tab").to_string(),
+        look: match (w_child(tree, lvl, "pPr"), w_child(tree, lvl, "rPr")) {
+            (None, None) => None,
+            (ppr, rpr) => Some(Box::new((
+                read_ppr(tree, ppr, palette),
+                read_rpr(tree, rpr, palette),
+            ))),
+        },
+        suffix: match val("suff") {
+            None | Some("tab") => Suffix::Tab,
+            Some("space") => Suffix::Space,
+            Some(_) => Suffix::Nothing,
+        },
         align: match val("lvlJc") {
             Some("center") => Align::Center,
             Some("right" | "end") => Align::Right,

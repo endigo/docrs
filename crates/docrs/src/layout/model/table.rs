@@ -317,6 +317,8 @@ impl TableReader {
         let ctx = TableCtx::new(&self.format, parts_of(&regions));
         let mut blocks = Vec::new();
         builder.blocks(tree, tc, Some(&ctx), &mut blocks);
+        // A block is large: a cell of one paragraph keeps one, not four.
+        blocks.shrink_to_fit();
         let cell = Cell {
             width,
             margins: cell_margins.map(|margin| margin.unwrap_or(0.0)),
@@ -526,6 +528,7 @@ impl Builder<'_> {
             rows.push(row);
             grid_rows.push(grid_row);
         }
+        rows.shrink_to_fit();
         for &node in between.last().into_iter().flatten() {
             self.loose_bookmarks(tree, node);
         }

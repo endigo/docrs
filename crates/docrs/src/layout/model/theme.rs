@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use super::colour::{Palette, Rgb, SCHEME_SLOTS};
+use super::props::MAX_FONT_NAME;
 use crate::layout::fonts::{FontKind, candidates};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
@@ -32,7 +33,7 @@ pub(super) fn read_theme(tree: Option<&XmlTree>) -> Theme {
                     *slot = tree
                         .first_child_named(node, A, "latin")
                         .and_then(|l| tree.attr(l, None, "typeface"))
-                        .filter(|t| !t.is_empty())
+                        .filter(|t| !t.is_empty() && t.len() <= MAX_FONT_NAME)
                         .map(str::to_string);
                 }
             }
@@ -75,7 +76,7 @@ impl FontTable {
             return out;
         };
         for font in w_children(tree, tree.root(), "font") {
-            let Some(name) = w_attr(tree, font, "name") else {
+            let Some(name) = w_attr(tree, font, "name").filter(|n| n.len() <= MAX_FONT_NAME) else {
                 continue;
             };
             let key = name.to_lowercase();
@@ -90,7 +91,7 @@ impl FontTable {
             let alt = w_child(tree, font, "altName")
                 .and_then(|a| w_attr(tree, a, "val"))
                 .map(str::trim)
-                .filter(|alt| !alt.is_empty());
+                .filter(|alt| !alt.is_empty() && alt.len() <= MAX_FONT_NAME);
             if let Some(alt) = alt {
                 out.alt_names.insert(key.clone(), alt.to_string());
             }

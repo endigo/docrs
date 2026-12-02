@@ -2,10 +2,11 @@
 //! above them, and their numbering (`w:footnotePr`, `w:endnotePr`).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::numbering::format_number;
 use super::props::read_ppr;
-use super::{Block, Builder, LineSpacing, Para, StoryId, hyperlinks, related_parts};
+use super::{Block, Builder, Hyperlinks, LineSpacing, Para, StoryId, hyperlinks, related_parts};
 use crate::package::rels::rt;
 use crate::txn::Txn;
 use crate::wml::{w_attr, w_child, w_children};
@@ -58,7 +59,8 @@ pub enum NotePosition {
 /// A section's numbering of one kind of note.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NoteNumbering {
-    pub format: String,
+    /// Shared by every section that inherits it.
+    pub format: Arc<str>,
     pub start: u32,
     pub restart: Restart,
     pub position: NotePosition,
@@ -71,7 +73,7 @@ impl NoteNumbering {
             NoteKind::Endnote => ("lowerRoman", NotePosition::DocumentEnd),
         };
         NoteNumbering {
-            format: format.to_string(),
+            format: format.into(),
             start: 1,
             restart: Restart::Continuous,
             position,
@@ -84,7 +86,7 @@ impl NoteNumbering {
         let Some(pr) = pr else { return out };
         let val = |name: &str| w_child(tree, pr, name).and_then(|n| w_attr(tree, n, "val"));
         if let Some(format) = val("numFmt") {
-            out.format = format.to_string();
+            out.format = format.into();
         }
         // Word reads `w:numStart` as an unsignedShort (MS-OI29500).
         if let Some(start) = val("numStart").and_then(|v| v.parse::<i64>().ok()) {
@@ -266,9 +268,9 @@ impl Notes {
 /// A notes part: its tree, its notes by `w:id` and its separators.
 pub(super) struct NotePart<'t> {
     tree: &'t XmlTree,
-    hyperlinks: HashMap<String, String>,
+    hyperlinks: Hyperlinks,
     /// The parts its relationships name, which its pictures draw.
-    parts: HashMap<String, String>,
+    parts: HashMap<String, Arc<str>>,
     ids: HashMap<String, u32>,
     notes: Vec<NodeId>,
     separator: Option<NodeId>,
@@ -280,8 +282,8 @@ pub(super) struct NotePart<'t> {
 impl<'t> NotePart<'t> {
     fn read(
         tree: &'t XmlTree,
-        hyperlinks: HashMap<String, String>,
-        parts: HashMap<String, String>,
+        hyperlinks: Hyperlinks,
+        parts: HashMap<String, Arc<str>>,
     ) -> NotePart<'t> {
         let mut part = NotePart {
             tree,
@@ -334,17 +336,21 @@ impl<'t> NoteState<'t> {
         main: &str,
         settings: Option<&XmlTree>,
         sections: Vec<NoteSettings>,
-    ) -> Self {
-        let read = |rel: &str| {
-            let name = txn.part_related_by(main, rel).ok().flatten()?;
-            let tree = txn.tree(&name).ok()?;
-            Some(NotePart::read(
+    ) -> crate::Result<Self> {
+        let read = |rel: &str| -> crate::Result<Option<NotePart>> {
+            let Some(name) = super::readable(txn.part_related_by(main, rel))?.flatten() else {
+                return Ok(None);
+            };
+            let Some(tree) = super::readable(txn.tree(&name))? else {
+                return Ok(None);
+            };
+            Ok(Some(NotePart::read(
                 tree,
-                hyperlinks(txn, &name),
-                related_parts(txn, &name),
-            ))
+                hyperlinks(txn, &name)?,
+                related_parts(txn, &name)?,
+            )))
         };
-        let mut parts = [read(rt::FOOTNOTES), read(rt::ENDNOTES)];
+        let mut parts = [read(rt::FOOTNOTES)?, read(rt::ENDNOTES)?];
         let names = [("footnotePr", "footnote"), ("endnotePr", "endnote")];
         for (part, (pr, note)) in parts.iter_mut().zip(names) {
             if let Some(part) = part {
@@ -354,7 +360,7 @@ impl<'t> NoteState<'t> {
             }
         }
         let sized = |slot: usize| parts[slot].as_ref().map_or(0, |p| p.notes.len());
-        NoteState {
+        Ok(NoteState {
             marks: [vec![None; sized(0)], vec![None; sized(1)]],
             custom: [vec![false; sized(0)], vec![false; sized(1)]],
             counter: sections.first().map(NoteCounter::new).unwrap_or_default(),
@@ -363,7 +369,7 @@ impl<'t> NoteState<'t> {
             sections,
             parts,
             current: None,
-        }
+        })
     }
 
     fn settings(&self, section: usize) -> Option<&NoteSettings> {
@@ -508,6 +514,7 @@ impl Builder<'_> {
             self.blocks(tree, note, None, &mut blocks);
             super::show_properties(&mut blocks);
         }
+        blocks.shrink_to_fit();
         blocks
     }
 

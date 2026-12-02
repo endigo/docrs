@@ -10,6 +10,7 @@ pub mod write;
 pub use decode::SourceEncoding;
 pub use equiv::trees_equivalent;
 pub use parse::parse;
+pub(crate) use parse::parse_counted;
 pub use tree::{Attr, Element, NodeData, NodeId, NsDecl, NsId, QName, XmlDecl, XmlTree};
 pub use write::{serialize, serialize_node};
 

@@ -680,10 +680,13 @@ test("the serverless profile caps a PDF, and an option's cap only lowers it", ()
   assert.throws(() => draw(sections(3), { maxPages: 1 }), (err) => limited("max_pdf_pages")(err) && err.limit.allowed === 1);
   // The output cap bounds the content streams before they are compressed too.
   assert.throws(() => draw(sections(3), { maxOutputBytes: 1000 }), limited("max_pdf_content_bytes"));
-  const { docx } = lib.fromHtml(sections(560), { reference: INTER_REFERENCE });
   const serverless = { fonts, limits: "serverless", maxPages: 100_000 };
+  // 534 pages of one letter each, inside the serverless XML budget.
+  const { docx } = lib.fromHtml("<p>x</p>".repeat(16_000), { reference: INTER_REFERENCE });
   assert.throws(() => lib.toPdf(docx, serverless), (err) => limited("max_pdf_pages")(err) && err.limit.allowed === 500);
   assert.ok(lib.toPdf(docx, { fonts, maxPages: 100_000 }).pdfReport.pages > 500);
+  const { docx: long } = lib.fromHtml(sections(560), { reference: INTER_REFERENCE });
+  assert.throws(() => lib.toPdf(long, serverless), (err) => limited("max_xml_units")(err) && err.limit.allowed === 200_000);
   const many = lib.loadFonts(Array(25).fill(SERIF));
   assert.throws(() => lib.toPdf(docx, { fonts: many, limits: "serverless" }), limited("max_font_faces"));
   assert.throws(() => lib.fromHtml(ADVICE, { fonts: many, pdf: true, limits: "serverless" }), limited("max_font_faces"));

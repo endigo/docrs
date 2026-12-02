@@ -214,21 +214,46 @@ fn malformed(reason: &'static str, message: impl Into<String>) -> Error {
 
 /// Validate and parse a relationships part.
 pub fn parse_relationships(data: &[u8], base: &str) -> Result<Vec<Relationship>> {
-    let tree = xml::parse(data, &Limits::default()).map_err(|err| match err {
-        xml::XmlError::Malformed {
-            reason: "dtd_prohibited",
-            ..
-        } => malformed(
-            "relationships_dtd",
-            format!("relationships for {base:?} contain a prohibited DTD"),
-        ),
-        xml::XmlError::Malformed { .. } => malformed(
-            "relationships_malformed",
-            format!("relationships for {base:?} are malformed"),
-        ),
-        xml::XmlError::Limit(error) => error.context(format!("relationships for {base:?}")),
-    })?;
-    relationships_from_tree(&tree, base)
+    let what = format!("relationships for {base:?}");
+    parse_relationships_within(data, base, &what, &Limits::default())
+}
+
+/// [`parse_relationships`] under `limits`; `what` names the part in a
+/// budget's error.
+pub(crate) fn parse_relationships_within(
+    data: &[u8],
+    base: &str,
+    what: &str,
+    limits: &Limits,
+) -> Result<Vec<Relationship>> {
+    parse_relationships_counted(data, base, what, limits, 0).map(|(rels, _)| rels)
+}
+
+/// [`parse_relationships_within`] after `units_before` of `max_xml_units`;
+/// also returns the part's units.
+pub(crate) fn parse_relationships_counted(
+    data: &[u8],
+    base: &str,
+    what: &str,
+    limits: &Limits,
+    units_before: u64,
+) -> Result<(Vec<Relationship>, u64)> {
+    let (tree, units) =
+        xml::parse_counted(data, limits, units_before).map_err(|err| match err {
+            xml::XmlError::Malformed {
+                reason: "dtd_prohibited",
+                ..
+            } => malformed(
+                "relationships_dtd",
+                format!("relationships for {base:?} contain a prohibited DTD"),
+            ),
+            xml::XmlError::Malformed { .. } => malformed(
+                "relationships_malformed",
+                format!("relationships for {base:?} are malformed"),
+            ),
+            xml::XmlError::Limit(error) => error.context(what.to_string()),
+        })?;
+    Ok((relationships_from_tree(&tree, base)?, units))
 }
 
 /// Validate and read relationships from a parsed relationships part.

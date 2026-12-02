@@ -218,6 +218,25 @@ impl Error {
         }
     }
 
+    /// A package member's name over the fixed bound every profile applies.
+    pub(crate) fn part_name(allowed: u64, observed: u64) -> Self {
+        Error {
+            kind: ErrorKind::ResourceLimit,
+            reason: "max_part_name_bytes",
+            message: format!(
+                "a part name of {observed} bytes is over the {allowed} bytes docrs reads; \
+                 the parts of a package Word writes have names of a few dozen bytes"
+            ),
+            limit: Some(LimitExceeded {
+                limit: "max_part_name_bytes",
+                allowed,
+                observed,
+            }),
+            details: None,
+            source: None,
+        }
+    }
+
     /// An exceeded resource budget.
     pub fn limit(limit: &'static str, allowed: u64, observed: u64) -> Self {
         Error {

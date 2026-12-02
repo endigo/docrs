@@ -56,9 +56,17 @@ impl Converted {
 }
 
 fn reopen(result: docrs::Result<(Document, MarkdownReport)>, what: &str) -> Converted {
+    reopen_within(result, what, &Limits::default())
+}
+
+fn reopen_within(
+    result: docrs::Result<(Document, MarkdownReport)>,
+    what: &str,
+    limits: &Limits,
+) -> Converted {
     let (doc, report) = result.unwrap_or_else(|err| panic!("{what}: conversion failed: {err}"));
     let (bytes, _) = doc.patch_bytes().unwrap();
-    let doc = Document::open_bytes(&bytes, &Limits::default())
+    let doc = Document::open_bytes(&bytes, limits)
         .unwrap_or_else(|err| panic!("{what}: exported file does not reopen: {err}"));
     Converted { doc, report }
 }
@@ -498,7 +506,12 @@ fn a_long_row_over_many_short_rows_is_narrowed_cheaply() {
     // out the raw rows first cost rows × cells slots: 30 million here.
     let long: String = (0..5000).map(|i| format!("<td>c{i}</td>")).collect();
     let short = "<tr><td>s</td></tr>".repeat(6000);
-    let converted = html(&format!("<table><tr>{long}</tr>{short}</table>"));
+    // The 378,000 cells written are over the default `max_xml_units`.
+    let converted = reopen_within(
+        html_result(&format!("<table><tr>{long}</tr>{short}</table>")),
+        "a long row",
+        &Limits::trusted(),
+    );
     assert_eq!(converted.body().matches("<w:gridCol ").count(), 63);
     assert_eq!(converted.warnings("table_columns_clamped"), 1);
     let text = converted.text();

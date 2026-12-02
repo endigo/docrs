@@ -255,7 +255,7 @@ impl Builder<'_> {
             return named.clone();
         }
         if self.fonts.supplies(MATH_FONT) {
-            return Some(FontRef::Name(MATH_FONT.to_string()));
+            return Some(FontRef::Name(MATH_FONT.into()));
         }
         paragraph.clone()
     }

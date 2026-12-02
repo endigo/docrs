@@ -27,6 +27,23 @@ use crate::{Error, Limits};
 
 /// Parse `bytes` (any supported encoding) into a tree.
 pub fn parse(bytes: &[u8], limits: &Limits) -> Result<XmlTree, XmlError> {
+    parse_counted(bytes, limits, 0).map(|(tree, _)| tree)
+}
+
+/// Bytes of an element, prefix or attribute name counted as text: what is
+/// past the first 32, so a short name costs nothing and a long one costs as
+/// text does.
+fn charged_name(name: &str) -> usize {
+    name.len().saturating_sub(32)
+}
+
+/// [`parse`] after `units_before` of `max_xml_units` were read elsewhere in
+/// the package; also returns the units this part reads.
+pub(crate) fn parse_counted(
+    bytes: &[u8],
+    limits: &Limits,
+    units_before: u64,
+) -> Result<(XmlTree, u64), XmlError> {
     let (text, encoding) = decode_cow(bytes)?;
     let text = normalize_line_endings(text);
     let mut parser = Parser {
@@ -35,9 +52,13 @@ pub fn parse(bytes: &[u8], limits: &Limits) -> Result<XmlTree, XmlError> {
         limits,
         tree: XmlTree::empty(encoding),
         nodes: 0,
+        attributes: 0,
+        value_bytes: 0,
+        units_before,
     };
     parser.document()?;
-    Ok(parser.tree)
+    let units = parser.units();
+    Ok((parser.tree, units))
 }
 
 fn normalize_line_endings(text: Cow<'_, str>) -> Cow<'_, str> {
@@ -70,6 +91,10 @@ struct Parser<'a> {
     limits: &'a Limits,
     tree: XmlTree,
     nodes: u64,
+    attributes: u64,
+    /// Bytes of text, comments, processing instructions and attribute values.
+    value_bytes: u64,
+    units_before: u64,
 }
 
 impl<'a> Parser<'a> {
@@ -125,13 +150,32 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn count_node(&mut self) -> Result<(), XmlError> {
+    /// Counts a node holding `bytes` of text toward `max_xml_nodes` and
+    /// `max_xml_units`.
+    fn count_node(&mut self, bytes: usize) -> Result<(), XmlError> {
         self.nodes += 1;
         if self.nodes > self.limits.max_xml_nodes {
             return Err(XmlError::Limit(Error::limit(
                 "max_xml_nodes",
                 self.limits.max_xml_nodes,
                 self.nodes,
+            )));
+        }
+        self.value_bytes += bytes as u64;
+        self.check_units()
+    }
+
+    fn units(&self) -> u64 {
+        self.nodes + self.attributes / 8 + self.value_bytes / 16
+    }
+
+    fn check_units(&self) -> Result<(), XmlError> {
+        let units = self.units_before.saturating_add(self.units());
+        if units > self.limits.max_xml_units {
+            return Err(XmlError::Limit(Error::limit(
+                "max_xml_units",
+                self.limits.max_xml_units,
+                units,
             )));
         }
         Ok(())
@@ -294,7 +338,7 @@ impl<'a> Parser<'a> {
         let content = &rest[..end];
         self.check_chars(content, "Comment")?;
         self.pos += end + 3;
-        self.count_node()?;
+        self.count_node(content.len())?;
         Ok(self.tree.push(NodeData::Comment(content.to_string()), None))
     }
 
@@ -326,7 +370,7 @@ impl<'a> Parser<'a> {
             self.pos += end + 2;
             data.to_string()
         };
-        self.count_node()?;
+        self.count_node(target.len() + data.len())?;
         Ok(self.tree.push(
             NodeData::Pi {
                 target: target.to_string(),
@@ -497,6 +541,12 @@ impl<'a> Parser<'a> {
             }
         }
 
+        self.attributes += raw_attrs.len() as u64;
+        let value_bytes: usize = raw_attrs
+            .iter()
+            .map(|attr| attr.value.len() + charged_name(attr.name))
+            .sum::<usize>()
+            + charged_name(raw_name);
         let mut seen: HashSet<&str> = HashSet::with_capacity(raw_attrs.len());
         for attr in &raw_attrs {
             if !seen.insert(attr.name) {
@@ -611,7 +661,7 @@ impl<'a> Parser<'a> {
             });
         }
 
-        self.count_node()?;
+        self.count_node(value_bytes)?;
         let id = self.tree.push(
             NodeData::Element(Element {
                 name: QName {
@@ -630,7 +680,7 @@ impl<'a> Parser<'a> {
 
     fn flush_text(&mut self, parent: NodeId, text: &mut String) -> Result<(), XmlError> {
         if !text.is_empty() {
-            self.count_node()?;
+            self.count_node(text.len())?;
             self.tree
                 .push(NodeData::Text(std::mem::take(text)), Some(parent));
         }

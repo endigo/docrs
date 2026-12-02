@@ -1028,6 +1028,10 @@ const MAX_PROPERTY_TEXT: u64 = 1_000_000;
 /// Characters of list labels in one document: each is kept as a piece.
 const MAX_LABEL_TEXT: u64 = 1_000_000;
 
+/// Bytes of a document's distinct link targets: each is kept, and a
+/// bookmark joined to a relationship's target makes a new one.
+const MAX_LINK_TEXT: u64 = 4_000_000;
+
 pub(super) struct Builder<'a> {
     fmt: Formatting,
     table: FontTable,
@@ -1045,10 +1049,9 @@ pub(super) struct Builder<'a> {
     tabs: HashSet<Arc<[TabStop]>>,
     links: Vec<Link>,
     link_index: HashMap<Link, u32>,
-    /// The story part's hyperlink relationships: id to target.
-    hyperlinks: HashMap<String, String>,
+    hyperlinks: Hyperlinks,
     /// The story part's internal relationships: id to the part named.
-    parts: HashMap<String, String>,
+    parts: HashMap<String, Arc<str>>,
     objects: Vec<Object>,
     /// The link of the `w:hyperlink` or `w:fldSimple` being read.
     link: Option<u32>,
@@ -1064,11 +1067,13 @@ pub(super) struct Builder<'a> {
     /// Bytes of property text the fields read so far show.
     property_text: u64,
     label_text: u64,
+    link_text: u64,
     /// Rows times grid columns (and one) of the tables built.
     grid_slots: u64,
     max_grid_slots: u64,
-    /// `MAX_LABEL_TEXT`, unbounded for trusted input.
+    /// `MAX_LABEL_TEXT` and `MAX_LINK_TEXT`, unbounded for trusted input.
     max_label_text: u64,
+    max_link_text: u64,
     warnings: Vec<LayoutWarning>,
     /// Compatibility mode under 15, or none: before Word 2013.
     legacy: bool,
@@ -1081,9 +1086,21 @@ pub(super) struct Builder<'a> {
     display: Option<equation::Display>,
 }
 
-fn part<'t>(txn: &'t Txn<'_>, main: &str, rel: &str) -> Option<&'t XmlTree> {
-    let name = txn.part_related_by(main, rel).ok().flatten()?;
-    txn.tree(&name).ok()
+fn part<'t>(txn: &'t Txn<'_>, main: &str, rel: &str) -> Result<Option<&'t XmlTree>> {
+    let Some(name) = readable(txn.part_related_by(main, rel))?.flatten() else {
+        return Ok(None);
+    };
+    readable(txn.tree(&name))
+}
+
+/// What a part layout reads gives, `None` when it cannot be read; a budget
+/// it passes refuses the layout instead of leaving the part out.
+pub(crate) fn readable<T>(read: Result<T>) -> Result<Option<T>> {
+    match read {
+        Ok(found) => Ok(Some(found)),
+        Err(err) if err.kind() == crate::ErrorKind::ResourceLimit => Err(err),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Writes the values a story has before layout: document properties.
@@ -1100,7 +1117,8 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     let tree = txn.tree(main)?;
     let body = w_child(tree, tree.root(), "body");
     let sects = body.map_or_else(Vec::new, |body| section_properties(tree, body));
-    let note_settings = NoteSettings::document(part(txn, main, rt::SETTINGS));
+    let settings = part(txn, main, rt::SETTINGS)?;
+    let note_settings = NoteSettings::document(settings);
     let mut section_notes: Vec<NoteSettings> = sects
         .iter()
         .map(|sect| note_settings.section(tree, *sect))
@@ -1108,7 +1126,6 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     if section_notes.is_empty() {
         section_notes.push(note_settings);
     }
-    let settings = part(txn, main, rt::SETTINGS);
     let compatibility_mode = settings.and_then(crate::wml::compatibility_mode);
     let compat = |name: &str| {
         settings.is_some_and(|s| {
@@ -1117,16 +1134,18 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 .is_some_and(|n| on_off(s, n))
         })
     };
-    let mut table = FontTable::read(part(txn, main, rt::FONT_TABLE));
-    if part(txn, main, rt::STYLES).is_none() {
+    let styles = part(txn, main, rt::STYLES)?;
+    let mut table = FontTable::read(part(txn, main, rt::FONT_TABLE)?);
+    if styles.is_none() {
         // The Aptos such a package gets is a sans face, listed or not.
         table.kind_unless_listed("Aptos", FontKind::Sans);
     }
+    let trusted = *txn.document().package().limits() == crate::Limits::trusted();
     let mut builder = Builder {
         fmt: Formatting::read(
-            part(txn, main, rt::STYLES),
-            part(txn, main, rt::NUMBERING),
-            part(txn, main, rt::THEME),
+            styles,
+            part(txn, main, rt::NUMBERING)?,
+            part(txn, main, rt::THEME)?,
             settings,
         ),
         table,
@@ -1140,26 +1159,24 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         tabs: HashSet::new(),
         links: Vec::new(),
         link_index: HashMap::new(),
-        hyperlinks: HashMap::new(),
+        hyperlinks: Hyperlinks::default(),
         parts: HashMap::new(),
         objects: Vec::new(),
         link: None,
         sections_seen: 0,
         story: StoryId::Body,
-        notes: notes::NoteState::read(txn, main, settings, section_notes.clone()),
+        notes: notes::NoteState::read(txn, main, settings, section_notes.clone())?,
         loose: Vec::new(),
         depth: 0,
-        properties: super::fields::properties(txn),
+        properties: super::fields::properties(txn)?,
         unmeasured: Unmeasured::read(tree, settings),
         property_text: 0,
         label_text: 0,
+        link_text: 0,
         grid_slots: 0,
         max_grid_slots: txn.document().package().limits().max_xml_nodes,
-        max_label_text: if *txn.document().package().limits() == crate::Limits::trusted() {
-            u64::MAX
-        } else {
-            MAX_LABEL_TEXT
-        },
+        max_label_text: if trusted { u64::MAX } else { MAX_LABEL_TEXT },
+        max_link_text: if trusted { u64::MAX } else { MAX_LINK_TEXT },
         warnings: Vec::new(),
         legacy: compatibility_mode.is_none_or(|mode| mode < 15),
         spread_breaks: !compat("doNotExpandShiftReturn"),
@@ -1182,9 +1199,13 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             part: name,
         } in story_references(tree, *sect, &rels)
         {
-            let Ok(story) = txn.tree(name) else {
+            let Some(story) = readable(txn.tree(name))? else {
                 continue;
             };
+            if !by_part.contains_key(name) {
+                builder.hyperlinks = hyperlinks(txn, name)?;
+                builder.parts = related_parts(txn, name)?;
+            }
             let index = *by_part.entry(name).or_insert_with(|| {
                 let count = stories
                     .iter()
@@ -1195,9 +1216,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 } else {
                     StoryId::Footer(n)
                 };
-                builder.hyperlinks = hyperlinks(txn, name);
                 builder.loose.clear();
-                builder.parts = related_parts(txn, name);
                 let mut blocks = Vec::new();
                 builder.blocks(story, story.root(), None, &mut blocks);
                 show_properties(&mut blocks);
@@ -1271,9 +1290,9 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         });
     }
     builder.story = StoryId::Body;
-    builder.hyperlinks = hyperlinks(txn, main);
+    builder.hyperlinks = hyperlinks(txn, main)?;
     builder.loose.clear();
-    builder.parts = related_parts(txn, main);
+    builder.parts = related_parts(txn, main)?;
     let mut blocks = Vec::new();
     if let Some(body) = body {
         builder.blocks(tree, body, None, &mut blocks);
@@ -1291,6 +1310,13 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             "max_label_text",
             builder.max_label_text,
             builder.label_text,
+        ));
+    }
+    if builder.link_text > builder.max_link_text {
+        return Err(Error::work_bound(
+            "max_link_text",
+            builder.max_link_text,
+            builder.link_text,
         ));
     }
     if builder.grid_slots > builder.max_grid_slots {
@@ -1406,13 +1432,26 @@ fn in_order<T>(indexed: HashMap<T, u32>) -> Vec<T> {
     items.into_iter().map(|(item, _)| item).collect()
 }
 
-fn hyperlinks(txn: &Txn<'_>, part: &str) -> HashMap<String, String> {
-    txn.relationships(part)
+/// A story part's hyperlink relationships, and the links made from them.
+#[derive(Default)]
+struct Hyperlinks {
+    /// Id to target.
+    targets: HashMap<String, String>,
+    /// By relationship id and bookmark.
+    made: HashMap<(String, Option<String>), Option<u32>>,
+}
+
+fn hyperlinks(txn: &Txn<'_>, part: &str) -> Result<Hyperlinks> {
+    let targets = readable(txn.relationships(part))?
         .unwrap_or_default()
         .into_iter()
         .filter(|rel| rel.rel_type == rt::HYPERLINK)
         .map(|rel| (rel.id, rel.target))
-        .collect()
+        .collect();
+    Ok(Hyperlinks {
+        targets,
+        made: HashMap::new(),
+    })
 }
 
 fn section_start(tree: &XmlTree, sect: NodeId) -> SectionStart {
@@ -1423,12 +1462,14 @@ fn section_start(tree: &XmlTree, sect: NodeId) -> SectionStart {
     }
 }
 
-fn related_parts(txn: &Txn<'_>, part: &str) -> HashMap<String, String> {
-    txn.resolved_relationships(part)
+/// A story part's relationships: id to the part named, which every picture
+/// of it shares.
+fn related_parts(txn: &Txn<'_>, part: &str) -> Result<HashMap<String, Arc<str>>> {
+    Ok(readable(txn.resolved_relationships(part))?
         .unwrap_or_default()
         .into_iter()
-        .map(|(rel, member)| (rel.id, member))
-        .collect()
+        .map(|(rel, member)| (rel.id, member.into()))
+        .collect())
 }
 
 /// Section properties in body order: those ending a section inside a

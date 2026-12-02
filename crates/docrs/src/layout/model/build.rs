@@ -3,6 +3,7 @@ use super::formatting::ParaFormat;
 use std::sync::Arc;
 
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
+use super::numbering::Suffix;
 use super::object::{self, Drawing, Placement};
 use super::props::{BODY_TEXT, FontRef, Frame, RPr, length, number, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
@@ -246,14 +247,26 @@ impl Builder<'_> {
         *self.looks.entry(look).or_insert(next)
     }
 
-    fn link(&mut self, link: Link) -> u32 {
+    /// A new target's bytes are counted first; past the bound it is not
+    /// kept and the build fails.
+    fn link(&mut self, link: Link) -> Option<u32> {
+        if self.link_text > self.max_link_text {
+            return None;
+        }
         if let Some(index) = self.link_index.get(&link) {
-            return *index;
+            return Some(*index);
+        }
+        let (Link::Uri(target) | Link::Anchor(target)) = &link;
+        if self.link_text <= self.max_link_text {
+            self.link_text += target.len() as u64;
+        }
+        if self.link_text > self.max_link_text {
+            return None;
         }
         let index = self.links.len() as u32;
         self.links.push(link.clone());
         self.link_index.insert(link, index);
-        index
+        Some(index)
     }
 
     fn unmeasured_field(&self, tree: &XmlTree, node: NodeId) -> bool {
@@ -342,19 +355,32 @@ impl Builder<'_> {
         self.label_text <= self.max_label_text
     }
 
-    /// `w:hyperlink`'s target: its relationship's, with its bookmark as the
-    /// fragment, else the bookmark. A relationship to `#name` is the
-    /// bookmark `name`.
-    fn hyperlink_target(&self, tree: &XmlTree, hyperlink: NodeId) -> Option<Link> {
-        let uri = tree
-            .attr(hyperlink, Some(R), "id")
-            .and_then(|id| self.hyperlinks.get(id));
-        let anchor = w_attr(tree, hyperlink, "anchor");
-        match (uri, anchor) {
-            (Some(uri), Some(anchor)) => Some(Link::Uri(format!("{uri}#{anchor}"))),
-            (Some(uri), None) => Some(Link::to(uri)),
-            (None, anchor) => anchor.map(|a| Link::Anchor(a.to_string())),
+    /// `w:hyperlink`'s link: its relationship's target, with its bookmark as
+    /// the fragment, else the bookmark. A relationship to `#name` is the
+    /// bookmark `name`. Made once a relationship and bookmark.
+    fn hyperlink(&mut self, tree: &XmlTree, hyperlink: NodeId) -> Option<u32> {
+        if self.link_text > self.max_link_text {
+            return None;
         }
+        let anchor = w_attr(tree, hyperlink, "anchor");
+        let Some(id) = tree
+            .attr(hyperlink, Some(R), "id")
+            .filter(|id| self.hyperlinks.targets.contains_key(*id))
+        else {
+            return anchor.and_then(|a| self.link(Link::Anchor(a.to_string())));
+        };
+        let key = (id.to_string(), anchor.map(str::to_string));
+        if let Some(&index) = self.hyperlinks.made.get(&key) {
+            return index;
+        }
+        let uri = &self.hyperlinks.targets[id];
+        let link = match anchor {
+            Some(anchor) => Link::Uri(format!("{uri}#{anchor}")),
+            None => Link::to(uri),
+        };
+        let index = self.link(link);
+        self.hyperlinks.made.insert(key, index);
+        index
     }
 
     /// `stops` in order, shared by every paragraph with the same.
@@ -503,7 +529,7 @@ impl Builder<'_> {
     /// as another family ([`word_reads_as`]).
     fn font_named(&self, font: &Option<FontRef>) -> FontName {
         let name = match font {
-            Some(FontRef::Name(name)) => name.clone(),
+            Some(FontRef::Name(name)) => name.to_string(),
             Some(FontRef::Theme(major)) => {
                 let theme = if *major {
                     &self.fmt.theme.major
@@ -770,15 +796,18 @@ impl Builder<'_> {
             ..Para::default()
         };
         let num = direct.num.clone().or_else(|| ppr.num.clone());
-        if let Some((id, ilvl)) = num.filter(|(id, _)| id != "0") {
+        if let Some((id, ilvl)) = num.filter(|(id, _)| &**id != "0") {
             let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
             if let Some(text) = self.fmt.numbering.label(&id, ilvl)
                 && self.charge_label(&text)
             {
                 let level = self.fmt.numbering.level(&id, ilvl);
-                let suffix = level.map_or("tab".to_string(), |l| l.suffix.clone());
+                let suffix = level.map_or(Suffix::Tab, |l| l.suffix);
                 let align = level.map_or(Align::Left, |l| l.align);
-                let level_rpr = level.map(|l| l.rpr.clone()).unwrap_or_default();
+                let level_rpr = level
+                    .and_then(|l| l.look.as_deref())
+                    .map(|(_, rpr)| rpr.clone())
+                    .unwrap_or_default();
                 let mut label_rpr = mark_rpr.clone();
                 label_rpr.merge(&level_rpr);
                 let measurer = self.measurer(&label_rpr);
@@ -801,7 +830,7 @@ impl Builder<'_> {
                         _ => 0.0,
                     })
                     .sum();
-                let space = if suffix == "space" {
+                let space = if suffix == Suffix::Space {
                     measurer.width(' ')
                 } else {
                     0.0
@@ -810,7 +839,7 @@ impl Builder<'_> {
                     pieces,
                     width,
                     metric: measurer.metric,
-                    tab: suffix == "tab",
+                    tab: suffix == Suffix::Tab,
                     space,
                     align,
                 });
@@ -872,9 +901,11 @@ impl Builder<'_> {
                 "r" => self.run(tree, child, para_rpr, para, fields),
                 name @ ("hyperlink" | "fldSimple") => {
                     let target = if name == "hyperlink" {
-                        self.hyperlink_target(tree, child)
+                        self.hyperlink(tree, child)
                     } else {
-                        w_attr(tree, child, "instr").and_then(field_link)
+                        w_attr(tree, child, "instr")
+                            .and_then(field_link)
+                            .and_then(|t| self.link(t))
                     };
                     let shown = !fields.iter().any(|f| f.part == FieldPart::Code);
                     let live = match w_attr(tree, child, "instr") {
@@ -889,7 +920,7 @@ impl Builder<'_> {
                         _ => None,
                     };
                     let outer = self.link;
-                    self.link = target.map(|t| self.link(t)).or(outer);
+                    self.link = target.or(outer);
                     let live = live.map(|kind| {
                         let rpr = match w_child(tree, child, "r") {
                             Some(r) => self.fmt.run(tree, r, para_rpr),
@@ -963,7 +994,7 @@ impl Builder<'_> {
                         };
                         last.part = FieldPart::Result;
                         let target = field_link(&last.code);
-                        last.link = target.map(|t| self.link(t));
+                        last.link = target.and_then(|t| self.link(t));
                         if outer.iter().any(|f| f.part == FieldPart::Code)
                             || self.keeps_result(&last.code, last.locked, last.unmeasured)
                         {
@@ -1100,7 +1131,7 @@ impl Builder<'_> {
                     };
                     let mut sym_rpr = rpr.clone();
                     if let Some(font) = w_attr(tree, child, "font") {
-                        sym_rpr.ascii = Some(FontRef::Name(font.to_string()));
+                        sym_rpr.ascii = Some(FontRef::Name(font.into()));
                         sym_rpr.hansi = sym_rpr.ascii.clone();
                     }
                     let mut sym_pen = None;
@@ -1226,6 +1257,7 @@ impl Builder<'_> {
         );
         let mut blocks = Vec::new();
         self.blocks(tree, content, None, &mut blocks);
+        blocks.shrink_to_fit();
         (self.link, self.display, self.loose) = outer;
         super::show_properties(&mut blocks);
         Some(TextBox { frame, blocks })
