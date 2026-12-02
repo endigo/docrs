@@ -3977,6 +3977,9 @@ fn a_cell_split_over_many_pages_takes_work_by_its_lines() {
     };
     let (once, twice) = (split(1_000), split(2_000));
     assert!(twice < once * 21 / 10, "{once} {twice}");
+    // Each part's boxes are charged too: a box a paragraph, about 12 steps
+    // a paragraph in all, 11 without them.
+    assert!(twice - once > 11_600, "{once} {twice}");
 }
 
 #[test]

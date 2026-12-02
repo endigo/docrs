@@ -1426,7 +1426,8 @@ enum Column<'m> {
 
 /// What a line laid out as a column counts against the line budget: it is
 /// kept twice, as a line a row or page can split before and as an item to
-/// draw, so it takes about twice a body line's memory.
+/// draw, so it takes about twice a body line's memory. A nested table's line
+/// counts once more for each table it is copied up into.
 const KEPT_LINE: u64 = 2;
 
 /// Lay out blocks as one column, stopping once more than `most` lines are
@@ -1564,6 +1565,14 @@ fn cell_layout<'m>(
                     let layout =
                         row_layout(table, row_index, metrics, default_tab, &mut merges, room);
                     out.work += layout.work;
+                    // Copied up a level, a nested line counts once more:
+                    // counted before it is copied.
+                    let drawn = layout.cells.iter().flat_map(|part| &part.layout.drawn);
+                    out.work.lines +=
+                        drawn.filter(|d| matches!(d.item, Item::Line(..))).count() as u64;
+                    if out.work.lines > most {
+                        break;
+                    }
                     out.overrun |= layout.overrun;
                     out.paras
                         .extend(layout.paras.iter().map(|para| para.shifted(y)));
@@ -4500,8 +4509,9 @@ mod tests {
         let layout = row_layout(&table, 0, &METRICS, 36.0, &mut merges, 7);
         assert_eq!(layout.work.lines, 10);
         let blocks = [Block::Table(table)];
+        // Nested, its five lines count once more copied up.
         let layout = cell_layout(&blocks, &METRICS, 100.0, 36.0, Column::Story, 7);
-        assert_eq!(layout.work.lines, 10);
+        assert_eq!(layout.work.lines, 15);
     }
 
     fn header_table(header_lines: usize, rows: usize) -> Table {

@@ -43,8 +43,9 @@ pub struct Limits {
     /// processing instructions, attribute values and names past 32 bytes.
     /// Parts are charged as they are first parsed. Layout also builds at
     /// most this many lines (`max_layout_lines`), a line in a table cell,
-    /// header, footer, note or text box counting two (a body line takes
-    /// about 0.2 KB, a cell's 0.4 KB, 0.8 KB in a table six deep).
+    /// header, footer, note or text box counting two, and a nested table's
+    /// once more for each table it is copied up into (a body line takes
+    /// about 0.2 KB, a cell's 0.4 KB, a nested cell's 0.9 KB).
     pub max_xml_units: u64,
     /// Attributes on one element.
     pub max_xml_attributes: u32,
