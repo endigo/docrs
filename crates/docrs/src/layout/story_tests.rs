@@ -1377,6 +1377,19 @@ fn a_mode_15_footer_grows_up_by_its_line_s_band() {
     assert_eq!(footer_page(footer, ""), (vec![744.0], body, false));
 }
 
+/// A footer frame after a line the band moves sits below that line.
+#[test]
+fn a_mode_15_footer_frame_follows_its_moved_line() {
+    let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
+    let placed = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
+    let footer = para(&(run("Footer") + &logo)) + &placed;
+    let body = ((660.0 - 72.0) / 12.0) as usize;
+    assert_eq!(
+        footer_page(footer, MODE_15),
+        (vec![744.0, 756.0], body, false)
+    );
+}
+
 /// `fb01`, `fb02`, `fb05` (Word for Mac 16.115, mode 15): Word lays the
 /// footer out from the bottom margin, where its height ends the body, then
 /// again from where that height puts it, and that height places it.

@@ -563,7 +563,9 @@ impl<'m> Furniture<'m> {
         sink.margin_from(margin_top)?;
         let column = (page.left, page.left + page.text_width);
         let wrap = |top: f64, charge: &mut dyn FnMut(u64) -> Result<()>| {
-            lay_out_at(model, &page, at.odd, story.id, &items, top, margin_top, column, charge)
+            lay_out_at(
+                model, &page, at.odd, story.id, &items, top, margin_top, column, charge,
+            )
         };
         let below = |height: f64| page.height - page.footer - height.min(room);
         let (wrapped, keeps) = match side {
@@ -635,16 +637,16 @@ impl<'m> Furniture<'m> {
                         .iter()
                         .rev()
                         .find(|l| std::ptr::eq(l.para, para))
-                        .map(|l| l.at.y + l.line.height + para.after_spacing()),
+                        .map(|l| l.at.y + moves.at(l.at.y) + l.line.height + para.after_spacing()),
                     (BesideFrom::Before(_), Some(Block::Para(para))) => lines
                         .iter()
                         .find(|l| std::ptr::eq(l.para, para) && l.line.pieces.start == 0)
-                        .map(|l| l.at.y),
+                        .map(|l| l.at.y + moves.at(l.at.y)),
                     (BesideFrom::Before(_), Some(Block::Table(table))) => layout
                         .drawn
                         .iter()
                         .find(|d| matches!(d.item, Item::Row(t, ..) if std::ptr::eq(t, table)))
-                        .map(|d| point(d).y),
+                        .map(|d| point(d).y + moves.at(point(d).y)),
                     _ => None,
                 };
                 from.unwrap_or(top + height)
