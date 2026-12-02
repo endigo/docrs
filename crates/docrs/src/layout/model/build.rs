@@ -812,9 +812,10 @@ impl Builder<'_> {
                     link: None,
                 };
                 // A soft hyphen draws nothing in a label, which never breaks.
+                let hidden = label_rpr.vanish == Some(true);
                 let pieces: Vec<Piece> = text
                     .chars()
-                    .filter(|ch| *ch != SOFT_HYPHEN)
+                    .filter(|ch| *ch != SOFT_HYPHEN && !hidden)
                     .map(|ch| self.char_piece(&label_rpr, &pen, ch))
                     .collect();
                 let measurer = pen.measurer;
@@ -833,7 +834,7 @@ impl Builder<'_> {
                 para.label = Some(Label {
                     pieces,
                     width,
-                    metric: measurer.metric,
+                    metric: (!hidden).then_some(measurer.metric),
                     tab: suffix == Suffix::Tab,
                     space,
                     align,

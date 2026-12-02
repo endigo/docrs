@@ -472,7 +472,8 @@ pub struct Label {
     /// The label's characters (`Piece::Char`), as the paragraph's are.
     pub pieces: Vec<Piece>,
     pub width: f64,
-    pub metric: u32,
+    /// `None`: hidden (`w:vanish`), so it takes no height either.
+    pub metric: Option<u32>,
     /// What follows the label: a tab (true) or a space/nothing.
     pub tab: bool,
     pub space: f64,

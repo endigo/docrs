@@ -1137,7 +1137,9 @@ pub(super) fn lines_from<'a>(
     b.open(from, false);
     if let Some(label) = para.label.as_ref().filter(|_| from == 0) {
         let line = &mut b.line;
-        line.text.add_label(metrics, label.metric);
+        if let Some(metric) = label.metric {
+            line.text.add_label(metrics, metric);
+        }
         line.x += label.width - label.lead() + label.space;
         if label.tab {
             line.x = tab_stop(para, line.x, true, default_tab).pos;
@@ -3674,7 +3676,7 @@ mod tests {
             width: 5.0,
             space: 0.0,
             tab: false,
-            metric: 1,
+            metric: Some(1),
             align: Align::Left,
         });
         assert_eq!(lines(&p, &metrics, 100.0, 36.0)[0].height, 10.0);
@@ -3720,6 +3722,41 @@ mod tests {
         assert_eq!(height(vec![piece('x', 0), piece(' ', 1)]), 8.54);
         assert_eq!(height(vec![piece('x', 0), tab, piece('x', 0)]), 8.54);
         assert_eq!(height(vec![piece(' ', 1), piece(' ', 1)]), 21.97);
+    }
+
+    /// Word for Mac 16.115 (`line-heights` lh14): a label hidden by
+    /// `w:vanish` takes no height; its tab still moves the text.
+    #[test]
+    fn a_hidden_label_takes_no_height() {
+        let metrics = [
+            Metric {
+                height: 8.54,
+                ascent: 6.58,
+            },
+            Metric {
+                height: 21.97,
+                ascent: 16.9,
+            },
+        ];
+        let mut p = Para {
+            pieces: text("x", 1.0),
+            left: 36.0,
+            first: -18.0,
+            label: Some(Label {
+                pieces: Vec::new(),
+                width: 0.0,
+                space: 0.0,
+                tab: true,
+                metric: Some(1),
+                align: Align::Left,
+            }),
+            ..Para::default()
+        };
+        let line = |p: &Para| lines(p, &metrics, 100.0, 36.0).remove(0);
+        assert!(close(line(&p).height, 16.9 + 1.96));
+        p.label.as_mut().unwrap().metric = None;
+        assert_eq!(line(&p).height, 8.54);
+        assert_eq!(line(&p).start, 36.0);
     }
 
     #[test]
@@ -3979,7 +4016,7 @@ mod tests {
             width: 5.0,
             space: 0.0,
             tab: true,
-            metric: 0,
+            metric: Some(0),
             align: Align::Left,
         });
         let ends: Vec<u32> = lines(&p, &METRICS, 30.0, 36.0)
@@ -4100,7 +4137,7 @@ mod tests {
             width: 5.0,
             space: 0.0,
             tab: false,
-            metric: 2,
+            metric: Some(2),
             align: Align::Left,
         });
         assert_eq!(line(&p), (19.0, 12.0, 2.0));
@@ -4226,7 +4263,7 @@ mod tests {
                 width: 10.0,
                 space: 0.0,
                 tab: true,
-                metric: 0,
+                metric: Some(0),
                 align: Align::Left,
             }),
             ..Para::default()
@@ -4257,7 +4294,7 @@ mod tests {
                     width: 10.0,
                     space: 0.0,
                     tab: false,
-                    metric: 0,
+                    metric: Some(0),
                     align,
                 }),
                 ..Para::default()
@@ -4596,7 +4633,7 @@ mod tests {
                 width: 5.0,
                 space: 0.0,
                 tab: false,
-                metric: 0,
+                metric: Some(0),
                 align: Align::Left,
             }),
             ..Para::default()
@@ -4636,7 +4673,7 @@ mod tests {
                 width: 10.0,
                 space: 4.0,
                 tab: false,
-                metric: 0,
+                metric: Some(0),
                 align: Align::Center,
             }),
             ..Para::default()
