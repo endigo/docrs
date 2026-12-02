@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use super::Align;
+use super::build::DEFAULT_SIZE;
 use super::cascade::TableLook;
 use super::numbering::Numbering;
 use super::props::{PPr, RPr, read_ppr, read_rpr};
@@ -160,6 +161,17 @@ impl Formatting {
         {
             ppr.align = table_ppr.align;
         }
+    }
+
+    /// The points in an indent's character: the default paragraph style's
+    /// font size (`g3a-i05`).
+    pub(crate) fn char_unit(&mut self) -> f64 {
+        let chain = self.styles.default_para_chain();
+        chain
+            .1
+            .size
+            .or(self.styles.default_rpr.size)
+            .unwrap_or(DEFAULT_SIZE)
     }
 
     /// A run's effective properties over its paragraph's.

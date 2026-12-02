@@ -1472,3 +1472,39 @@ fn the_last_w_default_paragraph_style_wins_and_an_off_one_still_falls_back_to_no
         assert_eq!(sizes(&model), [unstyled, 16.0], "{styles}");
     }
 }
+
+#[test]
+fn start_and_end_and_indent_characters_win_over_left_and_right() {
+    // `g3a-i01` to `g3a-i05`: a character is Normal's 14 pt, not the
+    // defaults' 10 or the paragraph's own 18.
+    let styles = format!(
+        r#"{TEN_POINT}<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:sz w:val="28"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Big"><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="36"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Chars"><w:pPr><w:ind w:rightChars="-300"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="End"><w:pPr><w:ind w:end="-720"/></w:pPr></w:style>"#
+    );
+    let cases = [
+        ("", r#"w:right="0" w:end="-720""#, (0.0, -36.0)),
+        ("", r#"w:left="720" w:start="0""#, (0.0, 0.0)),
+        ("", r#"w:rightChars="-300""#, (0.0, -42.0)),
+        ("", r#"w:left="1440" w:leftChars="300""#, (42.0, 0.0)),
+        ("Big", r#"w:leftChars="300""#, (42.0, 0.0)),
+        ("", r#"w:right="-720" w:rightChars="0""#, (0.0, -36.0)),
+        ("Chars", r#"w:right="-360""#, (0.0, -42.0)),
+        ("End", r#"w:right="0""#, (0.0, 0.0)),
+        ("", r#"w:leftChars="100" w:startChars="300""#, (42.0, 0.0)),
+        ("", r#"w:rightChars="-100" w:endChars="-300""#, (0.0, -42.0)),
+    ];
+    let body: String = cases
+        .iter()
+        .map(|(style, ind, _)| {
+            format!(
+                r#"<w:p><w:pPr><w:pStyle w:val="{style}"/><w:ind {ind}/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#
+            )
+        })
+        .collect();
+    let model = model(&body.replace(r#"<w:pStyle w:val=""/>"#, ""), &styles);
+    let indents: Vec<_> = paras(&model.blocks)
+        .iter()
+        .map(|para| (para.left, para.right))
+        .collect();
+    let expected: Vec<_> = cases.iter().map(|(_, _, indent)| *indent).collect();
+    assert_eq!(indents, expected);
+}

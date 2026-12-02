@@ -38,6 +38,10 @@ pub(crate) struct PPr {
     pub(super) line: Option<(f64, LineRule)>,
     pub(super) left: Option<f64>,
     pub(super) right: Option<f64>,
+    /// `w:startChars` and `w:endChars` (or `w:leftChars`, `w:rightChars`):
+    /// hundredths of a character unit.
+    pub(super) left_chars: Option<f64>,
+    pub(super) right_chars: Option<f64>,
     pub(super) first: Option<f64>,
     pub(super) keep_next: Option<bool>,
     pub(super) keep_lines: Option<bool>,
@@ -93,6 +97,8 @@ impl PPr {
             line,
             left,
             right,
+            left_chars,
+            right_chars,
             first,
             keep_next,
             keep_lines,
@@ -301,6 +307,15 @@ fn half_points(tree: &XmlTree, node: NodeId, min: f64) -> Option<f64> {
         .map(|half| (half / 2.0).clamp(min, FONT_SIZES.1))
 }
 
+/// An indent in points: its characters of `unit` points when set and not
+/// zero, over its twips at any level (`g3a-i03`, `g3a-i04` G).
+pub(super) fn indent(twips: Option<f64>, chars: Option<f64>, unit: f64) -> f64 {
+    match chars {
+        Some(chars) if chars != 0.0 => length(chars / 100.0 * unit),
+        _ => twips.unwrap_or(0.0),
+    }
+}
+
 pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -> PPr {
     let mut out = PPr::default();
     let Some(ppr) = ppr else {
@@ -335,8 +350,14 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
                 }
             }
             "ind" => {
-                out.left = twips(tree, child, "left").or_else(|| twips(tree, child, "start"));
-                out.right = twips(tree, child, "right").or_else(|| twips(tree, child, "end"));
+                // Word for Mac 16.115 takes `w:start` and `w:end` over `w:left`
+                // and `w:right` (`g3a-i01`, `g3a-i02`).
+                let value = |name| w_attr(tree, child, name).and_then(number);
+                let side = |logical, physical| value(logical).or_else(|| value(physical));
+                out.left = side("start", "left").map(|v| length(v * TWIP));
+                out.right = side("end", "right").map(|v| length(v * TWIP));
+                out.left_chars = side("startChars", "leftChars");
+                out.right_chars = side("endChars", "rightChars");
                 if let Some(hanging) = twips(tree, child, "hanging") {
                     out.first = Some(-hanging);
                 } else if let Some(first) = twips(tree, child, "firstLine") {
