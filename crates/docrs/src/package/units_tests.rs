@@ -283,3 +283,57 @@ fn a_copy_holding_a_parts_units_without_its_tree_reads_it() {
     copy.xml("word/a.xml").unwrap();
     assert_eq!(charged(&copy), recorded(&copy));
 }
+
+/// Whether `read` succeeds when it starts while another reader of `member`
+/// has added its units to the total and not yet recorded them.
+fn reads_while_another_admits(
+    more: &[(&str, String)],
+    member: &str,
+    read: impl Fn(&Package) -> bool + Sync,
+) -> bool {
+    let bytes = package_with(0, more);
+    let probe = Package::open(&bytes, &Limits::default()).unwrap();
+    assert!(read(&probe));
+    let units = *probe.part(member).unwrap().units.get().unwrap();
+    let limits = Limits {
+        max_xml_units: charged(&probe) + units / 2,
+        ..Limits::default()
+    };
+    let package = Package::open(&bytes, &limits).unwrap();
+    std::thread::scope(|scope| {
+        let held = package.units.1.lock().unwrap();
+        package.units.0.fetch_add(units, Ordering::Relaxed);
+        let reader = scope.spawn(|| read(&package));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let _ = package.part(member).unwrap().units.set(units);
+        drop(held);
+        reader.join().unwrap()
+    })
+}
+
+#[test]
+fn a_read_while_another_admits_the_part_succeeds() {
+    let more = [("word/a.xml", paragraphs(50))];
+    assert!(reads_while_another_admits(&more, "word/a.xml", |package| {
+        package.xml("word/a.xml").is_ok()
+    }));
+}
+
+#[test]
+fn a_relationships_read_while_another_admits_them_succeeds() {
+    let rels = format!(
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{}</Relationships>",
+        (0..50)
+            .map(|i| format!("<Relationship Id=\"r{i}\" Type=\"t\" Target=\"x{i}.xml\"/>"))
+            .collect::<String>()
+    );
+    let more = [
+        ("word/a.xml", paragraphs(1)),
+        ("word/_rels/a.xml.rels", rels),
+    ];
+    assert!(reads_while_another_admits(
+        &more,
+        "word/_rels/a.xml.rels",
+        |package| { package.relationships_at("/word/a.xml").is_ok() }
+    ));
+}

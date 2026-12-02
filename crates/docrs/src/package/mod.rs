@@ -630,7 +630,7 @@ impl Package {
                 // Charged once, on the first read of the bytes it was opened with.
                 let charge = !part.is_modified() && part.units.get().is_none();
                 let before = if charge {
-                    self.units.0.load(Ordering::Relaxed)
+                    self.charged_besides(part)
                 } else {
                     0
                 };
@@ -711,8 +711,7 @@ impl Package {
             return Ok(tree);
         }
         let bytes = part.current_bytes();
-        let own = part.units.get().copied().unwrap_or(0);
-        let before = self.units.0.load(Ordering::Relaxed).saturating_sub(own);
+        let before = self.charged_besides(part);
         let (mut tree, units) =
             xml::parse_counted(&bytes, &self.limits, before).map_err(|err| err.into_error(name))?;
         tree.set_incarnation(part.incarnation);
@@ -721,6 +720,14 @@ impl Package {
         part.tree
             .get()
             .ok_or_else(|| Error::internal("tree_cell", "parsed tree was not retained"))
+    }
+
+    /// What every part but `part` is charged, read under [`Self::admit`]'s
+    /// lock so that a part being admitted is counted once.
+    fn charged_besides(&self, part: &Part) -> u64 {
+        let _held = self.units.1.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = part.units.get().copied().unwrap_or(0);
+        self.units.0.load(Ordering::Relaxed).saturating_sub(own)
     }
 
     /// Charges `part` its `units` against what every other part holds now,
