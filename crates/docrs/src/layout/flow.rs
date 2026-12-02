@@ -801,8 +801,17 @@ impl Breaker<'_> {
         let indent = para.left + if self.first_line { para.first } else { 0.0 };
         let right = self.width - para.right;
         let label = para.label.as_ref().filter(|_| self.first_line);
-        let word = first_word(para.pieces.get(piece..).unwrap_or_default())
-            + label.map_or(0.0, |label| label.width + label.space);
+        // No stretch it is held against is wider than the widest left in the
+        // row or the line's room; `holds` allows EPSILON past it.
+        let widest = self
+            .row
+            .iter()
+            .map(|&(a, b)| b - a)
+            .fold(right - indent, f64::max);
+        let word = first_word(
+            para.pieces.get(piece..).unwrap_or_default(),
+            widest + EPSILON,
+        ) + label.map_or(0.0, |label| label.width + label.space);
         let beside = self
             .row
             .iter()
@@ -1203,10 +1212,14 @@ pub(super) fn lines_from<'a>(
     (b.out, b.lanes)
 }
 
-/// The width of the first word in `pieces`, after any spaces.
-fn first_word(pieces: &[Piece]) -> f64 {
+/// The width of the first word in `pieces`, after any spaces, measured no
+/// further than past `most`: a word wider than that fits no stretch.
+fn first_word(pieces: &[Piece], most: f64) -> f64 {
     let mut width = 0.0;
     for piece in pieces {
+        if width > most {
+            break;
+        }
         match piece {
             Piece::Char { ch, .. } if is_space(*ch) && width == 0.0 => {}
             Piece::Char { ch, width: w, .. } if !is_space(*ch) => width += w,
@@ -4476,6 +4489,14 @@ mod tests {
         let p = para(10, 18.0);
         assert_eq!(lines(&p, &METRICS, 1.0, 36.0).len(), 40);
         assert_eq!(lines_within(&p, &METRICS, 1.0, 36.0, 3).len(), 5);
+    }
+
+    #[test]
+    fn a_first_word_is_measured_no_further_than_past_the_most() {
+        // One word of four characters 100 points wide.
+        let p = para(1, 400.0);
+        assert_eq!(first_word(&p.pieces, f64::INFINITY), 400.0);
+        assert_eq!(first_word(&p.pieces, 150.0), 200.0);
     }
 
     #[test]

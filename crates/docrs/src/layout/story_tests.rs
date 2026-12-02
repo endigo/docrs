@@ -3110,6 +3110,21 @@ fn a_line_fills_both_sides_of_a_picture_in_turn() {
     assert_eq!(row[2].y, row[0].y + row[0].height);
 }
 
+/// A word wider than the room right of a picture goes below it, though
+/// that room, left from a hanging indent's first line, is wider than the
+/// later lines' own room.
+#[test]
+fn a_word_wider_than_the_room_beside_a_picture_goes_below_it() {
+    let hanging = format!(
+        r#"<w:p><w:pPr><w:ind w:left="6000" w:hanging="6000"/></w:pPr>{}</w:p>"#,
+        run(&format!("P01 {} tail", "b".repeat(60)))
+    );
+    let lines = beside(&beside_picture(SQUARE, 250.0, 40.0, 100.0, 80.0), hanging).page(1);
+    assert!(lines[0].text.starts_with("P01"), "{lines:?}");
+    let word = lines.iter().find(|l| l.text.starts_with('b')).unwrap();
+    assert!(word.y >= 120.0 && word.x == 372.0, "{lines:?}");
+}
+
 /// `bw15`, `rv01`, `rv02`: a table row whose extent crosses the picture
 /// starts below it, on every page; a table beside it stays.
 #[test]
