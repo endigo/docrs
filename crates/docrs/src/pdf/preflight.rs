@@ -9,9 +9,10 @@ use std::hash::Hash;
 use super::nav::{LINK_SCHEMES, bookmark_key, is_document_start, scheme};
 use super::{FOOTNOTE_LAYOUT_UNSUPPORTED, NOT_YET_DRAWN, PdfLocation, PdfReport, Tally};
 use crate::layout::model::{
-    self, CAMBRIA_MATH, Formatting, Frame, Link, NoteKind, NotePosition, NoteSettings, ParaFormat,
-    Parts, RPr, StoryRef, TableCtx, approximated, custom_mark_follows, diagonal, field_link,
-    horizontal, linear_text, linearize, on_off, patterned, section_properties, story_references,
+    self, CAMBRIA_MATH, FooterBlock, Formatting, Frame, Link, NoteKind, NotePosition, NoteSettings,
+    ParaFormat, Parts, RPr, StoryRef, TableCtx, approximated, custom_mark_follows, diagonal,
+    field_link, horizontal, linear_text, linearize, on_off, patterned, section_properties,
+    story_references,
 };
 use crate::layout::{
     DECORATION_APPROXIMATED, FIELD_FORMAT_APPROXIMATED, FieldShown, Properties,
@@ -81,23 +82,24 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
     let main = document.package().main_part_name();
     let tree = txn.tree(main)?;
     let body = w_child(tree, tree.root(), "body");
+    let settings = related(&txn, main, rt::SETTINGS)?;
     let formatting = Formatting::read(
         related(&txn, main, rt::STYLES)?,
         related(&txn, main, rt::NUMBERING)?,
         related(&txn, main, rt::THEME)?,
-        related(&txn, main, rt::SETTINGS)?,
+        settings,
     );
     let mut scan = Scan::new(&txn, formatting);
     scan.balances_byte_widths =
-        related(&txn, main, rt::SETTINGS)?.is_some_and(balances_byte_widths);
-    scan.unmeasured = Unmeasured::read(tree, related(&txn, main, rt::SETTINGS)?);
+        settings.is_some_and(|s| compat_on(s, "balanceSingleByteDoubleByteWidth"));
+    scan.html_spacing = !settings.is_some_and(|s| compat_on(s, "doNotUseHTMLParagraphAutoSpacing"));
+    scan.unmeasured = Unmeasured::read(tree, settings);
     for (slot, rel) in [rt::FOOTNOTES, rt::ENDNOTES].into_iter().enumerate() {
         if let Some(notes) = related(&txn, main, rel)? {
             scan.note_ids[slot] = normal_note_ids(notes);
         }
     }
     scan.story(main, "body", tree, body.unwrap_or(tree.root()))?;
-    let settings = related(&txn, main, rt::SETTINGS)?;
     let setting = |name: &str| {
         settings.is_some_and(|s| w_child(s, s.root(), name).is_some_and(|n| on_off(s, n)))
     };
@@ -242,6 +244,9 @@ struct Scan<'s, 'd> {
     unmeasured: Unmeasured,
     /// `w:balanceSingleByteDoubleByteWidth`.
     balances_byte_widths: bool,
+    /// Automatic (HTML) paragraph spacing applies: no
+    /// `w:doNotUseHTMLParagraphAutoSpacing`.
+    html_spacing: bool,
     part: String,
     kind: &'static str,
     /// The current part's relationships by id.
@@ -251,6 +256,12 @@ struct Scan<'s, 'd> {
     in_paragraph: Vec<(&'static str, &'static str)>,
     para_rpr: RPr,
     tables: Vec<TableScan>,
+    /// Drawn text boxes being read.
+    text_boxes: u32,
+    /// The footer's top-level blocks read, with their paragraph ordinals.
+    footer_blocks: Vec<(FooterBlock, usize)>,
+    /// The footer's paragraphs that report a frame whatever surrounds them.
+    footer_frames: Vec<usize>,
     /// Rows times grid columns (and one) of the tables read.
     grid_slots: u64,
     fields: Vec<Field>,
@@ -278,6 +289,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             properties: field_properties(txn),
             unmeasured: Unmeasured::default(),
             balances_byte_widths: false,
+            html_spacing: true,
             part: String::new(),
             kind: "body",
             rels: HashMap::new(),
@@ -285,6 +297,9 @@ impl<'s, 'd> Scan<'s, 'd> {
             in_paragraph: Vec::new(),
             para_rpr: RPr::default(),
             tables: Vec::new(),
+            text_boxes: 0,
+            footer_blocks: Vec::new(),
+            footer_frames: Vec::new(),
             grid_slots: 0,
             fields: Vec::new(),
             toc_entry: TocEntry::default(),
@@ -307,7 +322,35 @@ impl<'s, 'd> Scan<'s, 'd> {
         self.enter(part, kind)?;
         self.walk(tree, root)?;
         self.close_fields();
+        self.note_footer_frames();
         Ok(())
+    }
+
+    /// A footer's top level: neither in a table nor in a text box.
+    fn footer_top(&self) -> bool {
+        self.kind == "footer" && self.tables.is_empty() && self.text_boxes == 0
+    }
+
+    /// A footer's frames that layout does not place beside its lines, in
+    /// document order: those [`model::beside_runs`] leaves in the flow
+    /// with the others.
+    fn note_footer_frames(&mut self) {
+        let blocks = std::mem::take(&mut self.footer_blocks);
+        let mut frames = std::mem::take(&mut self.footer_frames);
+        let kinds: Vec<FooterBlock> = blocks.iter().map(|(kind, _)| *kind).collect();
+        for (range, _, _) in model::beside_runs(&kinds)
+            .into_iter()
+            .filter(|run| run.2.is_none())
+        {
+            frames.extend(blocks[range].iter().map(|(_, at)| *at));
+        }
+        frames.sort_unstable();
+        let ordinal = self.ordinal;
+        for at in frames {
+            self.ordinal = at;
+            self.note(LAYOUT, "frames");
+        }
+        self.ordinal = ordinal;
     }
 
     /// Footnotes, endnotes and their separators. Layout does not draw a
@@ -650,10 +693,25 @@ impl<'s, 'd> Scan<'s, 'd> {
         if !self.tables.is_empty() && ppr.boxed() {
             self.note(DECORATION_APPROXIMATED, CELL_PARAGRAPH_BOX);
         }
+        let frame = match ppr.frame {
+            Some(Frame::Frame(place)) => Some(place),
+            Some(Frame::DropCap) | None => None,
+        };
+        if self.footer_top() {
+            let block = FooterBlock::Para {
+                frame,
+                spaced: ppr.opens_with_space(self.html_spacing),
+            };
+            self.footer_blocks.push((block, self.ordinal));
+        }
+        let placeable = self.footer_top() && frame.is_some_and(|f| f.beside_footer_lines());
         match ppr.frame {
             Some(Frame::DropCap) => self.note(LAYOUT, "drop caps"),
-            Some(Frame::Frame(_)) => self.note(LAYOUT, "frames"),
-            None => {}
+            Some(Frame::Frame(_)) if self.kind == "footer" && !placeable => {
+                self.footer_frames.push(self.ordinal)
+            }
+            Some(Frame::Frame(_)) if !placeable => self.note(LAYOUT, "frames"),
+            Some(Frame::Frame(_)) | None => {}
         }
         if ppr.bidi == Some(true) {
             self.note_once(TEXT, RTL);
@@ -683,6 +741,9 @@ impl<'s, 'd> Scan<'s, 'd> {
     /// A table and what of its style the PDF changes; direct table
     /// properties are noted as the walk reaches them.
     fn table(&mut self, tree: &XmlTree, tbl: NodeId) {
+        if self.footer_top() {
+            self.footer_blocks.push((FooterBlock::Table, self.ordinal));
+        }
         let format = self.formatting.table(tree, tbl);
         let marks = format.style.marks;
         if marks.approximated {
@@ -1006,7 +1067,9 @@ impl<'s, 'd> Scan<'s, 'd> {
         let para_rpr = std::mem::take(&mut self.para_rpr);
         let in_paragraph = std::mem::take(&mut self.in_paragraph);
         let fields = std::mem::take(&mut self.fields);
+        self.text_boxes += 1;
         self.walk(tree, content)?;
+        self.text_boxes -= 1;
         self.close_fields();
         self.para_rpr = para_rpr;
         self.in_paragraph = in_paragraph;
@@ -1189,12 +1252,13 @@ fn char_formatted(instruction: &str) -> bool {
         .any(|word| word.eq_ignore_ascii_case("charformat"))
 }
 
-/// Word for Mac was measured to widen the space after an inline picture by
-/// 0.15 em under this setting with the other Word 2003 East Asian ones, and
-/// not under this one alone: the setting is reported either way.
-fn balances_byte_widths(settings: &XmlTree) -> bool {
+/// The compatibility setting `name` is on. Word for Mac was measured to
+/// widen the space after an inline picture by 0.15 em under
+/// `w:balanceSingleByteDoubleByteWidth` with the other Word 2003 East Asian
+/// ones, and not under it alone: that setting is reported either way.
+fn compat_on(settings: &XmlTree, name: &str) -> bool {
     w_child(settings, settings.root(), "compat")
-        .and_then(|compat| w_child(settings, compat, "balanceSingleByteDoubleByteWidth"))
+        .and_then(|compat| w_child(settings, compat, name))
         .is_some_and(|n| on_off(settings, n))
 }
 

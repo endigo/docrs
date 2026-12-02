@@ -56,7 +56,8 @@ pub struct PageRecord {
 #[non_exhaustive]
 pub struct ItemRecord {
     /// `paragraph`, `frame` (`w:framePr`), `table` or `floating_table`
-    /// (`w:tblpPr`); docrs lays frames and floating tables out in the flow.
+    /// (`w:tblpPr`); docrs lays frames and floating tables out in the flow,
+    /// but for a footer's frame beside its lines.
     pub kind: &'static str,
     /// A frame's or floating table's placement.
     pub place: Option<FramePlace>,

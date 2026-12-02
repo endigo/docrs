@@ -214,6 +214,229 @@ fn a_footer_shows_page_3_of_12() {
     assert!(settled.layout.placed.iter().all(|p| p.page <= 12));
 }
 
+/// Page 2's footer lines, by top then left (rounded to 0.01 pt), with the
+/// right edge of each, for a footer holding `paras`; and whether layout
+/// reports a frame laid out in the flow.
+fn footer_lines(paras: String) -> (Vec<(f64, f64, f64, String)>, bool) {
+    let doc = Doc {
+        body: body(lines(LINES_PER_PAGE + 1), sect(&["footer:default:f1"], "")),
+        stories: vec![("f1", paras)],
+        even_and_odd: false,
+    };
+    let round = |v: f64| (v * 100.0).round() / 100.0;
+    let mut lines = Vec::new();
+    doc.with(|txn, main| {
+        records_with(
+            txn,
+            main,
+            &FontSet::default(),
+            |_, _| Ok(()),
+            |record| {
+                if let Record::Line(line) = record
+                    && line.page == 2
+                    && line.story == "footer1"
+                {
+                    let right = round(line.x + line.width);
+                    lines.push((round(line.y), round(line.x), right, line.text));
+                }
+                Ok(())
+            },
+        )
+    })
+    .unwrap();
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let reported = doc
+        .settle()
+        .unwrap()
+        .warnings
+        .iter()
+        .any(|w| w.code == super::FEATURE_IGNORED && w.subject == "frames");
+    (lines, reported)
+}
+
+/// A footer frame's paragraph: `attrs` on its `w:framePr`, from the text
+/// with no wrap, and `text` then the page number.
+fn frame(attrs: &str, text: &str) -> String {
+    para_with(
+        &format!(r#"<w:framePr w:wrap="none" w:vAnchor="text" {attrs}/>"#),
+        &(run(text) + &field("PAGE", "1")),
+    )
+}
+
+/// The tops and texts of `lines`.
+fn tops(lines: &[(f64, f64, f64, String)]) -> Vec<(f64, &str)> {
+    lines.iter().map(|(y, _, _, t)| (*y, t.as_str())).collect()
+}
+
+/// `ff01` to `ff03`, `fp04`, `fr01` to `fr03`, `fr05` and `fr06` (Word for
+/// Mac 16.115): a footer's frame from the text with no wrap takes no room.
+/// It is placed its `w:y` below where the paragraph before it ends with its
+/// space after, or where the block after it starts; frames in a row with
+/// the same `w:framePr` are one. Across the page: `w:x` from the page
+/// (ff01), or right-aligned in the margins (fp02).
+#[test]
+fn a_footer_frame_sits_beside_its_lines() {
+    let at_x = |y: u32| {
+        frame(
+            &format!(r#"w:hAnchor="page" w:x="10241" w:y="{y}""#),
+            "Page ",
+        )
+    };
+    let text = para(&run("One")) + &para(&run("Two"));
+    // The footer's two lines end at 756 pt.
+    let (lines, reported) = footer_lines(at_x(137) + &text);
+    assert_eq!(
+        tops(&lines),
+        [(732.0, "One"), (738.85, "Page 2"), (744.0, "Two")]
+    );
+    assert_eq!(lines[1].1, 512.05);
+    assert!(!reported);
+    let (lines, _) = footer_lines(at_x(600) + &text);
+    assert_eq!(
+        tops(&lines),
+        [(732.0, "One"), (744.0, "Two"), (762.0, "Page 2")]
+    );
+    let (lines, _) = footer_lines(text.clone() + &at_x(0));
+    assert_eq!(
+        tops(&lines),
+        [(732.0, "One"), (744.0, "Two"), (756.0, "Page 2")]
+    );
+    let (lines, _) = footer_lines(para(&run("One")) + &at_x(0) + &para(&run("Two")));
+    assert_eq!(
+        tops(&lines),
+        [(732.0, "One"), (744.0, "Two"), (744.0, "Page 2")]
+    );
+    let right = frame(r#"w:hAnchor="margin" w:xAlign="right" w:y="0""#, "Page ");
+    let (lines, _) = footer_lines(right + &text);
+    let page = lines.iter().find(|l| l.3 == "Page 2").unwrap();
+    assert_eq!((page.0, page.2), (732.0, 540.0));
+    // Two frames in a row with the same place stack.
+    let sheet = frame(r#"w:hAnchor="page" w:x="10241" w:y="137""#, "Sheet ");
+    let (lines, _) = footer_lines(at_x(137) + &sheet + &text);
+    assert_eq!(
+        tops(&lines),
+        [
+            (732.0, "One"),
+            (738.85, "Page 2"),
+            (744.0, "Two"),
+            (750.85, "Sheet 2")
+        ]
+    );
+    // From a paragraph's last line, and as wide as its text whatever its
+    // alignment.
+    let two_lines = para(&(run("One") + "<w:r><w:br/></w:r>" + &run("More")));
+    let right = para_with(
+        r#"<w:framePr w:wrap="none" w:vAnchor="text" w:hAnchor="page" w:x="10241" w:y="0"/><w:jc w:val="right"/>"#,
+        &(run("Page ") + &field("PAGE", "1")),
+    );
+    let (lines, _) = footer_lines(two_lines + &right + &para(&run("Two")));
+    assert_eq!(
+        tops(&lines),
+        [
+            (720.0, "One"),
+            (732.0, "More"),
+            (744.0, "Two"),
+            (744.0, "Page 2")
+        ]
+    );
+    assert_eq!(lines[3].1, 512.05);
+}
+
+/// `fr05`, `fr07`: a frame after a paragraph with space after is placed
+/// below that space, not from the next paragraph's space before; one
+/// before a table from the table's top.
+#[test]
+fn a_footer_frame_is_placed_from_the_paragraph_before_or_the_table_after() {
+    let spaced = |before: u32, after: u32, text: &str| {
+        para_with(
+            &format!(r#"<w:spacing w:before="{before}" w:after="{after}"/>"#),
+            &run(text),
+        )
+    };
+    let at_x = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
+    let (lines, _) = footer_lines(spaced(0, 200, "One") + &at_x + &spaced(240, 0, "Two"));
+    // One at 720, 12 pt between them (the larger space), Two at 744.
+    assert_eq!(
+        tops(&lines),
+        [(720.0, "One"), (742.0, "Page 2"), (744.0, "Two")]
+    );
+    let cell = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>"#,
+        para(&run("Cell"))
+    );
+    let (lines, reported) = footer_lines(at_x + &cell + &para(&run("Two")));
+    let cell_top = lines.iter().find(|l| l.3 == "Cell").unwrap().0;
+    let page = lines.iter().find(|l| l.3 == "Page 2").unwrap().0;
+    assert_eq!((page, reported), (cell_top, false));
+}
+
+/// `fr04`, `fr08`: where Word places a frame first in a footer whose next
+/// paragraph has space before, or one with a written width, is not settled:
+/// both stay in the flow, the first reported by layout, the second by
+/// preflight.
+#[test]
+fn an_unsettled_footer_frame_stays_in_the_flow() {
+    let at_x = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
+    let spaced = para_with(r#"<w:spacing w:before="240"/>"#, &run("Two"));
+    let (lines, reported) = footer_lines(at_x + &spaced);
+    // Two keeps the document's 10 pt space after too.
+    assert_eq!(
+        (tops(&lines), reported),
+        (vec![(710.0, "Page 2"), (734.0, "Two")], true)
+    );
+    let sized = frame(
+        r#"w:hAnchor="page" w:x="10241" w:y="0" w:w="2000""#,
+        "Page ",
+    );
+    let (lines, reported) = footer_lines(sized + &para(&run("Two")));
+    assert_eq!(
+        (tops(&lines), reported),
+        (vec![(732.0, "Page 2"), (744.0, "Two")], false)
+    );
+    for attrs in [r#"w:h="400""#, r#"w:yAlign="top""#] {
+        let unsettled = frame(&format!(r#"w:hAnchor="page" w:x="10241" {attrs}"#), "Page ");
+        let (lines, reported) = footer_lines(unsettled + &para(&run("Two")));
+        assert_eq!(
+            (tops(&lines), reported),
+            (vec![(732.0, "Page 2"), (744.0, "Two")], false)
+        );
+    }
+}
+
+/// A frame after a table, or beside a frame with another place, stays in
+/// the flow and is reported: where Word places it is unmeasured.
+#[test]
+fn a_footer_frame_after_a_table_or_beside_another_frame_stays_in_the_flow() {
+    let a = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
+    let b = frame(r#"w:hAnchor="page" w:x="2000" w:y="0""#, "Sheet ");
+    let cell = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>"#,
+        para(&run("Cell"))
+    );
+    let texts = |lines: &[(f64, f64, f64, String)]| -> Vec<String> {
+        lines.iter().map(|l| l.3.clone()).collect()
+    };
+    for (footer, want) in [
+        (cell + &a, vec!["Cell", "Page 2"]),
+        (
+            para(&run("One")) + &a + &b + &para(&run("Two")),
+            vec!["One", "Page 2", "Sheet 2", "Two"],
+        ),
+        (
+            a.clone() + &b + &para(&run("Two")),
+            vec!["Page 2", "Sheet 2", "Two"],
+        ),
+    ] {
+        let (lines, reported) = footer_lines(footer);
+        assert_eq!(
+            (texts(&lines), reported),
+            (want.iter().map(|t| t.to_string()).collect(), true)
+        );
+        let tops: Vec<f64> = lines.iter().map(|l| l.0).collect();
+        assert!(tops.windows(2).all(|w| w[1] - w[0] >= 12.0), "{lines:?}");
+    }
+}
+
 fn chosen(title_page: bool, even_and_odd: bool) -> Vec<String> {
     let extra = if title_page { "<w:titlePg/>" } else { "" };
     let doc = Doc {
