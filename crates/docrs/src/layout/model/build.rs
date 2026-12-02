@@ -246,14 +246,23 @@ impl Builder<'_> {
         *self.looks.entry(look).or_insert(next)
     }
 
-    fn link(&mut self, link: Link) -> u32 {
+    /// A new target's bytes are counted first; past the bound it is not
+    /// kept and the build fails.
+    fn link(&mut self, link: Link) -> Option<u32> {
         if let Some(index) = self.link_index.get(&link) {
-            return *index;
+            return Some(*index);
+        }
+        let (Link::Uri(target) | Link::Anchor(target)) = &link;
+        if self.link_text <= self.max_link_text {
+            self.link_text += target.len() as u64;
+        }
+        if self.link_text > self.max_link_text {
+            return None;
         }
         let index = self.links.len() as u32;
         self.links.push(link.clone());
         self.link_index.insert(link, index);
-        index
+        Some(index)
     }
 
     fn unmeasured_field(&self, tree: &XmlTree, node: NodeId) -> bool {
@@ -892,7 +901,7 @@ impl Builder<'_> {
                         _ => None,
                     };
                     let outer = self.link;
-                    self.link = target.map(|t| self.link(t)).or(outer);
+                    self.link = target.and_then(|t| self.link(t)).or(outer);
                     let live = live.map(|kind| {
                         let rpr = match w_child(tree, child, "r") {
                             Some(r) => self.fmt.run(tree, r, para_rpr),
@@ -966,7 +975,7 @@ impl Builder<'_> {
                         };
                         last.part = FieldPart::Result;
                         let target = field_link(&last.code);
-                        last.link = target.map(|t| self.link(t));
+                        last.link = target.and_then(|t| self.link(t));
                         if outer.iter().any(|f| f.part == FieldPart::Code)
                             || self.keeps_result(&last.code, last.locked, last.unmeasured)
                         {

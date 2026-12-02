@@ -1028,6 +1028,10 @@ const MAX_PROPERTY_TEXT: u64 = 1_000_000;
 /// Characters of list labels in one document: each is kept as a piece.
 const MAX_LABEL_TEXT: u64 = 1_000_000;
 
+/// Bytes of a document's distinct link targets: each is kept, and a
+/// bookmark joined to a relationship's target makes a new one.
+const MAX_LINK_TEXT: u64 = 4_000_000;
+
 pub(super) struct Builder<'a> {
     fmt: Formatting,
     table: FontTable,
@@ -1064,11 +1068,13 @@ pub(super) struct Builder<'a> {
     /// Bytes of property text the fields read so far show.
     property_text: u64,
     label_text: u64,
+    link_text: u64,
     /// Rows times grid columns (and one) of the tables built.
     grid_slots: u64,
     max_grid_slots: u64,
-    /// `MAX_LABEL_TEXT`, unbounded for trusted input.
+    /// `MAX_LABEL_TEXT` and `MAX_LINK_TEXT`, unbounded for trusted input.
     max_label_text: u64,
+    max_link_text: u64,
     warnings: Vec<LayoutWarning>,
     /// Compatibility mode under 15, or none: before Word 2013.
     legacy: bool,
@@ -1135,6 +1141,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         // The Aptos such a package gets is a sans face, listed or not.
         table.kind_unless_listed("Aptos", FontKind::Sans);
     }
+    let trusted = *txn.document().package().limits() == crate::Limits::trusted();
     let mut builder = Builder {
         fmt: Formatting::read(
             styles,
@@ -1166,13 +1173,11 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         unmeasured: Unmeasured::read(tree, settings),
         property_text: 0,
         label_text: 0,
+        link_text: 0,
         grid_slots: 0,
         max_grid_slots: txn.document().package().limits().max_xml_nodes,
-        max_label_text: if *txn.document().package().limits() == crate::Limits::trusted() {
-            u64::MAX
-        } else {
-            MAX_LABEL_TEXT
-        },
+        max_label_text: if trusted { u64::MAX } else { MAX_LABEL_TEXT },
+        max_link_text: if trusted { u64::MAX } else { MAX_LINK_TEXT },
         warnings: Vec::new(),
         legacy: compatibility_mode.is_none_or(|mode| mode < 15),
         spread_breaks: !compat("doNotExpandShiftReturn"),
@@ -1306,6 +1311,13 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             "max_label_text",
             builder.max_label_text,
             builder.label_text,
+        ));
+    }
+    if builder.link_text > builder.max_link_text {
+        return Err(Error::work_bound(
+            "max_link_text",
+            builder.max_link_text,
+            builder.link_text,
         ));
     }
     if builder.grid_slots > builder.max_grid_slots {

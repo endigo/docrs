@@ -20,7 +20,7 @@ const MAX_LINE: f64 = 31680.0;
 const MAX_TABS: usize = 64;
 /// Bytes of a font name read: Word's own are at most 31 characters, and
 /// every style based on one shares it.
-const MAX_FONT_NAME: usize = 255;
+pub(super) const MAX_FONT_NAME: usize = 255;
 
 /// A paragraph frame (`w:framePr`).
 #[derive(Debug, Clone, Copy, PartialEq)]

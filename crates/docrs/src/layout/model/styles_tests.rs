@@ -87,3 +87,25 @@ fn derived_styles_share_their_bases_font_name_and_tab_stops() {
     assert!(Rc::ptr_eq(&a.0.tabs, &b.0.tabs));
     assert_eq!(a.1.hansi, None);
 }
+
+/// A font name of 255 bytes is read, in a style or the theme; one longer
+/// is not.
+#[test]
+fn font_names_are_read_up_to_255_bytes() {
+    let [fits, long] = [255, 256].map(|len| "F".repeat(len));
+    let mut styles = styles(&format!(
+        r#"<w:style w:styleId="s"><w:rPr><w:rFonts w:ascii="{fits}" w:hAnsi="{long}"/></w:rPr></w:style>"#
+    ));
+    let chain = styles.chain("s");
+    let rpr = &chain.1;
+    assert!(matches!(&rpr.ascii, Some(FontRef::Name(name)) if name.len() == 255));
+    assert_eq!(rpr.hansi, None);
+    let theme = |name: &str| {
+        let xml = format!(
+            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:minorFont><a:latin typeface="{name}"/></a:minorFont></a:theme>"#
+        );
+        read_theme(Some(&crate::xml::parse_str(&xml).unwrap())).minor
+    };
+    assert_eq!(theme(&fits).map(|name| name.len()), Some(255));
+    assert_eq!(theme(&long), None);
+}

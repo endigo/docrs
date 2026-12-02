@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use super::colour::{Palette, Rgb, SCHEME_SLOTS};
+use super::props::MAX_FONT_NAME;
 use crate::layout::fonts::{FontKind, candidates};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
@@ -32,7 +33,7 @@ pub(super) fn read_theme(tree: Option<&XmlTree>) -> Theme {
                     *slot = tree
                         .first_child_named(node, A, "latin")
                         .and_then(|l| tree.attr(l, None, "typeface"))
-                        .filter(|t| !t.is_empty())
+                        .filter(|t| !t.is_empty() && t.len() <= MAX_FONT_NAME)
                         .map(str::to_string);
                 }
             }

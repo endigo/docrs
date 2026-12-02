@@ -149,11 +149,12 @@ impl Places {
                 right: painted.at.x + to + LINK_MARGIN,
                 top,
             };
-            self.navigation.link(
+            self.navigation.model_link(
                 id,
                 painted.page,
                 self.lines,
                 rect,
+                link,
                 &model.links[link as usize],
             );
         }

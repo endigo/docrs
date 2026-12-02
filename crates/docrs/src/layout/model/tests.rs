@@ -947,6 +947,47 @@ fn list_label_characters_are_bounded_over_the_document() {
     }
 }
 
+#[test]
+fn distinct_link_targets_are_bounded_over_the_document() {
+    // 1,000 bytes a bookmark, each its own link.
+    let links = |count: usize| {
+        let links: String = (0..count)
+            .map(|i| {
+                format!(
+                    r#"<w:hyperlink w:anchor="{i:04}{}"><w:r><w:t>x</w:t></w:r></w:hyperlink>"#,
+                    "a".repeat(996)
+                )
+            })
+            .collect();
+        format!("<w:p>{links}</w:p>")
+    };
+    let model = limited_list(&Limits::default(), &links(4_000), "").unwrap();
+    assert_eq!(model.links.len(), 4_000);
+    let error = limited_list(&Limits::default(), &links(4_001), "")
+        .err()
+        .unwrap();
+    assert_eq!(error.reason(), "max_link_text");
+    assert!(crate::layout::leaves_toc_to_word(&error));
+    let limit = error.limit_exceeded().unwrap();
+    assert_eq!((limit.allowed, limit.observed), (4_000_000, 4_001_000));
+    assert!(limited_list(&Limits::trusted(), &links(4_001), "").is_ok());
+}
+
+#[test]
+fn sections_share_the_settings_note_number_format() {
+    let settings = format!(
+        r#"<w:settings xmlns:w="{W}"><w:footnotePr><w:numFmt w:val="upperRoman"/></w:footnotePr></w:settings>"#
+    );
+    let body = "<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p/><w:sectPr/>";
+    let model = model_with(body, "", &settings, Vec::new());
+    let [first, second] = &model.sections[..] else {
+        panic!("two sections: {}", model.sections.len())
+    };
+    let format = |section: &Section| section.notes.0[0].format.clone();
+    assert_eq!(&*format(first), "upperRoman");
+    assert!(Arc::ptr_eq(&format(first), &format(second)));
+}
+
 /// `body` built from a document opened with the serverless budgets.
 fn serverless_model(body: &str) -> crate::Result<Model> {
     serverless_list(body, "")

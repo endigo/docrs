@@ -544,13 +544,16 @@ impl flow::Sink for PassRecord {
 /// A name a theme font draws under has only that name as a candidate,
 /// whichever run names it first.
 fn font_candidates(names: &[String], model: &model::Model) -> Vec<FontCandidates> {
+    let themes: HashSet<String> = model
+        .faces
+        .iter()
+        .filter(|face| face.theme)
+        .map(|face| face.family.to_ascii_lowercase())
+        .collect();
     names
         .iter()
         .map(|name| {
-            let theme = model
-                .faces
-                .iter()
-                .any(|face| face.theme && face.family.eq_ignore_ascii_case(name));
+            let theme = themes.contains(&name.to_ascii_lowercase());
             FontCandidates {
                 name: name.clone(),
                 candidates: model.font_table.candidates(name, theme),
@@ -665,6 +668,7 @@ pub(crate) fn leaves_toc_to_word(error: &Error) -> bool {
         "max_layout_work"
             | "max_property_text"
             | "max_label_text"
+            | "max_link_text"
             | "max_xml_nodes"
             | "max_xml_units"
             | "max_xml_depth"

@@ -2,6 +2,7 @@
 //! above them, and their numbering (`w:footnotePr`, `w:endnotePr`).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::numbering::format_number;
 use super::props::read_ppr;
@@ -58,7 +59,8 @@ pub enum NotePosition {
 /// A section's numbering of one kind of note.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NoteNumbering {
-    pub format: String,
+    /// Shared by every section that inherits it.
+    pub format: Arc<str>,
     pub start: u32,
     pub restart: Restart,
     pub position: NotePosition,
@@ -71,7 +73,7 @@ impl NoteNumbering {
             NoteKind::Endnote => ("lowerRoman", NotePosition::DocumentEnd),
         };
         NoteNumbering {
-            format: format.to_string(),
+            format: format.into(),
             start: 1,
             restart: Restart::Continuous,
             position,
@@ -84,7 +86,7 @@ impl NoteNumbering {
         let Some(pr) = pr else { return out };
         let val = |name: &str| w_child(tree, pr, name).and_then(|n| w_attr(tree, n, "val"));
         if let Some(format) = val("numFmt") {
-            out.format = format.to_string();
+            out.format = format.into();
         }
         // Word reads `w:numStart` as an unsignedShort (MS-OI29500).
         if let Some(start) = val("numStart").and_then(|v| v.parse::<i64>().ok()) {

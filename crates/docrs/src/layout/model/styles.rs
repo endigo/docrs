@@ -57,6 +57,8 @@ pub(super) struct Styles {
     pub(super) default_ppr: PPr,
     pub(super) default_rpr: RPr,
     chains: HashMap<String, Rc<(PPr, RPr)>>,
+    /// `default_para`'s chain, looked up once: its id is charged once.
+    default_chain: Option<Rc<(PPr, RPr)>>,
     tables: HashMap<Option<String>, Rc<TableStyle>>,
     /// Every conditional format that sets nothing.
     empty_part: Rc<PartLook>,
@@ -133,6 +135,7 @@ impl Styles {
             default_ppr: PPr::default(),
             default_rpr: RPr::default(),
             chains: HashMap::new(),
+            default_chain: None,
             tables: HashMap::new(),
             default_table_style: None,
             later_bases,
@@ -238,6 +241,17 @@ impl Styles {
         let out = Rc::new((ppr, rpr));
         self.chains.insert(id.to_string(), out.clone());
         out
+    }
+
+    /// The chain of the style of a paragraph that names none.
+    pub(super) fn default_para_chain(&mut self) -> Rc<(PPr, RPr)> {
+        if let Some(chain) = &self.default_chain {
+            return chain.clone();
+        }
+        let id = self.default_para.clone().unwrap_or_default();
+        let chain = self.chain(&id);
+        self.default_chain = Some(chain.clone());
+        chain
     }
 
     /// The style of a table that names none.

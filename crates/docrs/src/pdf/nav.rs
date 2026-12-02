@@ -6,7 +6,8 @@
 //! area, as in Word's PDF. Only `http`, `https`, `mailto` and `tel` URIs
 //! are written; no Launch, JavaScript or file action ever is.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use super::writer::{Dict, Object, Ref, Writer, count, name, text};
 use super::{PdfWarning, Tally};
@@ -72,11 +73,12 @@ struct Spot {
     top: f64,
 }
 
-#[derive(Debug, PartialEq)]
+/// Shared by every annotation of one link.
+#[derive(Debug, Clone, PartialEq)]
 enum Target {
     /// Allowed and 7-bit ASCII.
-    Uri(String),
-    Anchor(String),
+    Uri(Rc<str>),
+    Anchor(Rc<str>),
 }
 
 #[derive(Debug)]
@@ -111,6 +113,8 @@ pub struct Navigation {
     headings: Vec<Heading>,
     /// Page 1's text area, for `_top`.
     start: Option<Spot>,
+    /// Each model link's target, or the scheme sample it was skipped for.
+    targets: HashMap<u32, std::result::Result<Target, String>>,
     /// Links already counted in a warning.
     warned: BTreeSet<LinkId>,
     tally: Tally,
@@ -130,8 +134,36 @@ impl Navigation {
     /// `page`. A part touching the previous part of the same link on the
     /// same line extends its rectangle.
     pub fn link(&mut self, id: LinkId, page: usize, line: usize, rect: Rect, target: &Link) {
-        let Some(target) = self.target(id, target) else {
-            return;
+        self.place(id, page, line, rect, resolve(target));
+    }
+
+    /// [`Self::link`] to the model's link `index`, whose target every
+    /// part shares.
+    pub(super) fn model_link(
+        &mut self,
+        id: LinkId,
+        page: usize,
+        line: usize,
+        rect: Rect,
+        index: u32,
+        target: &Link,
+    ) {
+        let resolved = self.targets.entry(index).or_insert_with(|| resolve(target));
+        let resolved = resolved.clone();
+        self.place(id, page, line, rect, resolved);
+    }
+
+    fn place(
+        &mut self,
+        id: LinkId,
+        page: usize,
+        line: usize,
+        rect: Rect,
+        resolved: std::result::Result<Target, String>,
+    ) {
+        let target = match resolved {
+            Ok(target) => target,
+            Err(sample) => return self.warn(id, SCHEME_SKIPPED, sample),
         };
         let continued = self.links.last_mut().filter(|last| {
             (last.id, last.page, last.line) == (id, page, line) && last.rect.touches(&rect)
@@ -178,25 +210,6 @@ impl Navigation {
         }
     }
 
-    fn target(&mut self, id: LinkId, link: &Link) -> Option<Target> {
-        match link {
-            Link::Anchor(anchor) => Some(Target::Anchor(anchor.clone())),
-            Link::Uri(uri) => {
-                let uri = uri.trim();
-                match scheme(uri) {
-                    Some(scheme) if LINK_SCHEMES.contains(&scheme.as_str()) => {
-                        Some(Target::Uri(ascii_uri(uri)))
-                    }
-                    scheme => {
-                        let sample = scheme.map_or_else(|| "relative".into(), |s| format!("{s}:"));
-                        self.warn(id, SCHEME_SKIPPED, sample);
-                        None
-                    }
-                }
-            }
-        }
-    }
-
     /// Counts each link once.
     fn warn(&mut self, id: LinkId, code: &'static str, sample: String) {
         if self.warned.insert(id) {
@@ -229,7 +242,7 @@ impl Navigation {
                     } else if let Some(dest) = self.destinations.get(&bookmark_key(anchor)) {
                         text(&dest.key)
                     } else {
-                        self.warn(link.id, TARGET_MISSING, anchor.clone());
+                        self.warn(link.id, TARGET_MISSING, anchor.to_string());
                         continue;
                     };
                     Dict::new().with("S", name("GoTo")).with("D", goes)
@@ -400,6 +413,22 @@ pub(super) fn scheme(target: &str) -> Option<String> {
 
 /// `/URI` is 7-bit ASCII (ISO 32000-1 12.6.4.7): other bytes, controls and
 /// spaces are percent-encoded.
+/// `link`'s target, or the sample of the scheme it is not written for.
+fn resolve(link: &Link) -> std::result::Result<Target, String> {
+    match link {
+        Link::Anchor(anchor) => Ok(Target::Anchor(anchor.as_str().into())),
+        Link::Uri(uri) => {
+            let uri = uri.trim();
+            match scheme(uri) {
+                Some(scheme) if LINK_SCHEMES.contains(&scheme.as_str()) => {
+                    Ok(Target::Uri(ascii_uri(uri).into()))
+                }
+                scheme => Err(scheme.map_or_else(|| "relative".into(), |s| format!("{s}:"))),
+            }
+        }
+    }
+}
+
 fn ascii_uri(uri: &str) -> String {
     let mut out = String::with_capacity(uri.len());
     for byte in uri.bytes() {
