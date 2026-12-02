@@ -190,16 +190,20 @@ impl Room {
 pub(crate) struct Floating {
     pub anchor: Anchor,
     pub rect: Rect,
+    /// `rect` with its effect extent.
+    pub bounds: Rect,
     pub keeps: Keeps,
     /// Its band moved the body's top or bottom.
     pub took_room: bool,
 }
 
 impl Floating {
-    /// Its extent with its distance from text, top and bottom.
+    /// Its extent and effect extent with its distance from text, top and
+    /// bottom.
     pub(crate) fn reach(&self) -> (f64, f64) {
         let [above, below, ..] = self.anchor.distance;
-        (self.rect.y - above, self.rect.y + self.rect.height + below)
+        let bounds = self.bounds;
+        (bounds.y - above, bounds.y + bounds.height + below)
     }
 }
 
@@ -580,10 +584,11 @@ impl<'m> Furniture<'m> {
             .iter()
             .map(|(anchor, spot, _)| {
                 let object = &model.objects[anchor.object as usize];
-                let (rect, keeps) = anchor::furniture(anchor, object, spot);
+                let (rect, bounds, keeps) = anchor::furniture(anchor, object, spot);
                 Floating {
                     anchor: (*anchor).clone(),
                     rect,
+                    bounds,
                     keeps,
                     took_room: false,
                 }
@@ -770,6 +775,7 @@ fn anchored<'a>(
                 line_top: point.y,
                 line_height: line.height,
                 character: point.x + line.start,
+                mode_15: para.mode_15,
             };
             out.push((anchor, spot, para));
         }
