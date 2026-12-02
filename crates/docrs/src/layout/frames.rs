@@ -421,6 +421,11 @@ impl<F: FnMut(PageRecord) -> Result<()>> Sink for FrameDump<'_, F> {
         Ok(())
     }
 
+    fn margin_from(&mut self, top: f64) -> Result<()> {
+        self.placer.margin_from(top);
+        Ok(())
+    }
+
     fn note(&mut self, note: NoteId, mark: &str) -> Result<()> {
         if let Some(marks) = self.texts.as_mut() {
             marks.insert(note, mark.to_string());

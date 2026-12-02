@@ -756,6 +756,11 @@ impl Sink for Painter<'_, '_, '_, '_> {
         Ok(())
     }
 
+    fn margin_from(&mut self, top: f64) -> Result<()> {
+        self.placer.margin_from(top);
+        Ok(())
+    }
+
     fn line(&mut self, at: Point, para: &Para, line: &Line) -> Result<()> {
         let marks = marks(self.model, &self.note_marks, at.x, para, line);
         let runs = self.runs(&marks)?;

@@ -623,6 +623,39 @@ fn an_anchor_is_drawn_with_the_line_that_holds_it() {
     );
 }
 
+/// `t2p05`, `mp04` (Word for Mac 16.115): the painter draws an object
+/// placed from the margin from where the header leaves the body. Eight
+/// exact 12 pt header lines from 36 pt end at 132 pt, below the 72 pt
+/// margin, so a picture 200 pt below the margin is drawn at 332 pt.
+#[test]
+fn a_picture_from_the_margin_is_drawn_below_a_long_header() {
+    let line = r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>Header</w:t></w:r></w:p>"#;
+    let picture = anchor(
+        20.0,
+        20.0,
+        r#"relativeHeight="1""#,
+        &offset("H", "page", 300.0),
+        &offset("V", "margin", 200.0),
+    );
+    let package = Package {
+        body: format!(
+            r#"{}<w:sectPr><w:headerReference w:type="default" r:id="rIdS1"/>{SECTION}</w:sectPr>"#,
+            para(&(text("Body") + &picture))
+        ),
+        stories: vec![("header1.xml", "hdr", line.repeat(8))],
+        media: vec![("logo.png", logo())],
+    };
+    let drawn = images(&marks(&painted(&package.document()))[0]);
+    let [(_, ctm, _)] = &drawn[..] else {
+        panic!("{drawn:?}")
+    };
+    assert_near(
+        bounds(*ctm, PAGE_HEIGHT),
+        [300.0, 332.0, 320.0, 352.0],
+        "the body picture",
+    );
+}
+
 #[test]
 fn layers_put_behind_text_under_it_and_order_by_relative_height() {
     let place = |points: f64| (offset("H", "page", points), offset("V", "page", points));
