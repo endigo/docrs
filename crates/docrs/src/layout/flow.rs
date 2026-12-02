@@ -982,7 +982,9 @@ impl Breaker<'_> {
             None => tab_stop(self.para, x, self.first_line, self.default_tab),
         };
         let custom = positional.is_none() && self.para.tabs.contains(&stop);
-        if custom && self.reaches_limit(stop) && !self.narrowed() {
+        // Word for Mac 16.115 treats a stop at the right indent as one past it
+        // (`g3a-t01`, `g3a-t03a` D, E, `g3a-t04`).
+        if custom && stop.pos > self.line.limit - EPSILON && !self.narrowed() {
             self.pass_limit(stop);
         }
         let kind = stop.kind;
@@ -1006,9 +1008,11 @@ impl Breaker<'_> {
             TabKind::Center => stop.pos - segment / 2.0,
             _ => stop.pos,
         };
-        // In mode 15 Word for Mac ends the text of a right, center or decimal
-        // tab at or past the column's edge at the right indent (`g3a-t03b`).
-        let clamped = kind != TabKind::Left && stop.pos > self.line.limit - EPSILON;
+        // Word for Mac ends the text of a right, center or decimal tab past
+        // the line's limit at the right indent, and in mode 15 one at it
+        // (`g3a-t03b`).
+        let at_limit = self.para.mode_15 && stop.pos > self.line.limit - EPSILON;
+        let clamped = kind != TabKind::Left && (stop.pos > self.line.limit + EPSILON || at_limit);
         let target = if clamped {
             target.min(self.line.limit - segment)
         } else {
@@ -1042,22 +1046,11 @@ impl Breaker<'_> {
             self.close(Ending::Wrap, index + 1, self.line.end());
         } else {
             self.line.tab(index, target, stop.leader);
-            // Word for Mac 16.115 takes a custom stop whose text does not
-            // fit to the next line with it (`g3a-t02`, `g3a-t03`).
-            if custom && index > self.line.first_piece {
+            // Word for Mac 16.115 takes a stop whose text does not fit to the
+            // next line with it (`g3a-t02`, `g3a-t03`, `rv176-x` H).
+            if positional.is_none() && index > self.line.first_piece {
                 self.line.last_break = Some((index, before));
             }
-        }
-    }
-
-    /// Whether a custom stop moves the line's limit: past the right indent,
-    /// and below mode 15 also at it, where Word for Mac 16.115 lets the text
-    /// after it run on (`g3a-t01`, `g3a-t03a` D, E).
-    fn reaches_limit(&self, stop: TabStop) -> bool {
-        if self.para.mode_15 {
-            stop.pos > self.line.limit + EPSILON
-        } else {
-            stop.pos > self.line.limit - EPSILON
         }
     }
 
@@ -4480,9 +4473,10 @@ mod tests {
     }
 
     #[test]
-    fn a_custom_stop_at_the_margin_keeps_its_text_below_mode_15_and_moves_it_on_in_mode_15() {
+    fn a_stop_at_the_right_indent_keeps_its_text_and_one_whose_text_does_not_fit_moves_on() {
         // `g3a-t01` to `g3a-t03`: a 100 pt column, a heading 95 wide, then a
-        // tab and 10 or 15 pt of text that does not fit.
+        // tab and 10 or 15 pt of text that does not fit: below mode 15 it
+        // runs on, in mode 15 it moves on with the tab.
         let laid = |p: &Para| -> Vec<(Range<u32>, Option<f64>)> {
             lines(p, &METRICS, 100.0, 36.0)
                 .into_iter()
@@ -4515,6 +4509,19 @@ mod tests {
         p.pieces = text(&format!("{heading}\t12"), 5.0);
         p.tabs = [stop(98.0, TabKind::Right)].into();
         assert_eq!(laid(&p), [(0..19, None), (19..22, Some(88.0))]);
+        // A default stop too (`rv176-x` H): 65 wide, the stop at 72.
+        p.tabs = [].into();
+        p.pieces = text(&format!("{}\tbbbbbbb", "a".repeat(13)), 5.0);
+        assert_eq!(laid(&p), [(0..13, None), (13..21, Some(36.0))]);
+        // `g3a-t04`: at a right indent inside the column, in both modes the
+        // text runs on to the column's edge.
+        p.right = 10.0;
+        p.pieces = text(&format!("{}\t12", "a".repeat(17)), 5.0);
+        p.tabs = [stop(90.0, TabKind::Right)].into();
+        for mode_15 in [false, true] {
+            p.mode_15 = mode_15;
+            assert_eq!(laid(&p), [(0..20, Some(85.0))], "mode 15: {mode_15}");
+        }
     }
 
     #[test]

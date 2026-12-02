@@ -1489,6 +1489,8 @@ fn start_and_end_and_indent_characters_win_over_left_and_right() {
         ("", r#"w:right="-720" w:rightChars="0""#, (0.0, -36.0)),
         ("Chars", r#"w:right="-360""#, (0.0, -42.0)),
         ("End", r#"w:right="0""#, (0.0, 0.0)),
+        ("", r#"w:leftChars="100" w:startChars="300""#, (42.0, 0.0)),
+        ("", r#"w:rightChars="-100" w:endChars="-300""#, (0.0, -42.0)),
     ];
     let body: String = cases
         .iter()
