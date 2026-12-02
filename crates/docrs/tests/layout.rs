@@ -3604,6 +3604,28 @@ fn a_chain_of_kept_rows_breaks_before_its_first_row() {
         15,
     );
     assert_eq!(pages_of(&last_cell, &["R06C1", "R07C1"]), [1, 2]);
+    // kn06, kn07: two paragraphs a cell, the first or the last kept.
+    let two = |kept: usize| {
+        kept_table(20, |row| {
+            let cell = |column: usize| {
+                (0..2)
+                    .map(|k| {
+                        let ppr = if (6..=11).contains(&row) && k == kept {
+                            KEEP
+                        } else {
+                            ""
+                        };
+                        para(&format!("R{row:02}C{}p{}", column + 1, k + 1), ppr)
+                    })
+                    .collect::<String>()
+            };
+            (String::new(), [cell(0), cell(1), cell(2)])
+        })
+    };
+    let first = keep_records(36, &two(0), 15);
+    assert_eq!(pages_of(&first, &["R05C1p1", "R06C1p1"]), [1, 2]);
+    let last = keep_records(36, &two(1), 15);
+    assert_eq!(pages_of(&last, &["R06C1p1"]), [1]);
 }
 
 #[test]
@@ -3693,7 +3715,121 @@ fn a_kept_heading_goes_with_kept_rows_that_fit_on_a_page() {
     let heading = para("Heading", KEEP);
     let fits = keep_records(42, &format!("{heading}{}", kept_rows(20, |_, _| true)), 15);
     assert_eq!(pages_of(&fits, &["Body 42", "Heading", "R00C1"]), [1, 2, 2]);
-    // Rows taller than a page leave the heading behind.
-    let tall = keep_records(42, &format!("{heading}{}", kept_rows(80, |_, _| true)), 15);
-    assert_eq!(pages_of(&tall, &["Heading", "R00C1"]), [1, 2]);
+}
+
+// Word for Mac 16.115 (kn10, kn25, review-pr169-b): a chain reaching kept
+// rows moves when it does not fit, even taller than a page; then, at the top
+// of the page, its table moves on alone in mode 15 and follows by room below.
+#[test]
+fn a_kept_heading_before_rows_taller_than_a_page() {
+    let chain = format!("{}{}", para("Heading", KEEP), kept_rows(80, |_, _| true));
+    for (filler, mode, pages) in [
+        (0, 15, [1, 2]),
+        (0, 12, [1, 1]),
+        (42, 15, [2, 3]),
+        (42, 12, [2, 2]),
+    ] {
+        let records = keep_records(filler, &chain, mode);
+        assert_eq!(
+            pages_of(&records, &["Heading", "R00C1"]),
+            pages,
+            "{filler} {mode}"
+        );
+    }
+}
+
+/// A keepNext heading before each table, kept rows `R<table><row>`,
+/// `rows[table]` of them.
+fn headed_tables(rows: &[usize]) -> String {
+    rows.iter()
+        .enumerate()
+        .map(|(pair, &rows)| {
+            let table = kept_table(rows, |row| {
+                let cell = para(&format!("R{pair}{row}"), KEEP);
+                (String::new(), [cell, para("", KEEP), para("", KEEP)])
+            });
+            format!("{}{table}", para(&format!("Heading {pair}"), KEEP))
+        })
+        .collect()
+}
+
+// Word for Mac 16.115 (kn27): the chain moves once; on the next page a
+// table that does not fit splits by room in mode 12 and moves with its kept
+// rows alone in mode 15, its heading staying.
+#[test]
+fn a_chain_of_kept_tables_moves_once() {
+    let rows = [11, 6, 6, 6, 6, 6, 6, 6, 6];
+    for (mode, r60) in [(12, 2), (15, 3)] {
+        let records = keep_records(10, &headed_tables(&rows), mode);
+        let pages = text_lines(&records).map(|line| line.page).max();
+        assert_eq!(pages, Some(3), "mode {mode}");
+        let expected = [2, 2, r60, 3];
+        let found = pages_of(&records, &["Heading 0", "Heading 6", "R60", "R61"]);
+        assert_eq!(found, expected, "mode {mode}");
+    }
+}
+
+// Word for Mac 16.115 (kn32, kn33): a table inside a chain needs its kept
+// rows and the start of the row after them, not the paragraph after it.
+#[test]
+fn a_table_inside_a_chain_needs_its_kept_rows_only() {
+    let unkept_after = kept_table(8, |row| {
+        let ppr = if row <= 2 { KEEP } else { "" };
+        (
+            String::new(),
+            [para(&format!("T{row}"), ppr), para("", ""), para("", "")],
+        )
+    });
+    let body = format!(
+        "{}{}{}{unkept_after}",
+        para("Heading 0", KEEP),
+        kept_rows(44, |_, _| true),
+        para("Heading 1", KEEP)
+    );
+    let records = keep_records(0, &body, 15);
+    assert_eq!(pages_of(&records, &["Heading 1", "T0", "T3"]), [1, 2, 2]);
+    let body = format!("{}{}", para("Heading 0", KEEP), kept_rows(48, |_, _| true));
+    let records = keep_records(0, &body, 15);
+    assert_eq!(pages_of(&records, &["R47C1", "After the table"]), [1, 2]);
+}
+
+#[test]
+fn a_row_that_moves_with_its_chain_starts_under_the_table_s_border() {
+    let kept = keep_records(43, &kept_rows(20, |row, _| (6..=11).contains(&row)), 15);
+    let by_room = keep_records(43, &kept_rows(20, |_, _| false), 15);
+    let top = |records: &[Record], row: usize| {
+        let part = row_parts(records)
+            .find(|part| part.row == row && part.page == 2)
+            .unwrap();
+        let line = text_lines(records)
+            .find(|l| l.text == format!("R{row:02}C1"))
+            .unwrap();
+        (part.y, line.y)
+    };
+    assert_eq!(top(&kept, 6), top(&by_room, 7));
+}
+
+#[test]
+fn a_kept_heading_needs_a_cant_split_row_after_kept_rows_whole() {
+    let chain = |tr_pr: &str| {
+        let table = kept_table(6, |row| {
+            let text = if row == 3 {
+                (1..=8)
+                    .map(|line| format!("T3L{line}"))
+                    .collect::<Vec<_>>()
+                    .join("</w:t><w:br/><w:t>")
+            } else {
+                format!("T{row}")
+            };
+            let ppr = if row <= 2 { KEEP } else { "" };
+            let first = format!("<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>");
+            let tr_pr = if row == 3 { tr_pr } else { "" };
+            (tr_pr.to_string(), [first, para("", ""), para("", "")])
+        });
+        format!("{}{table}", para("Heading", KEEP))
+    };
+    let splits = keep_records(43, &chain(""), 15);
+    assert_eq!(pages_of(&splits, &["Heading", "T3L1", "T3L8"]), [1, 1, 2]);
+    let whole = keep_records(43, &chain("<w:cantSplit/>"), 15);
+    assert_eq!(pages_of(&whole, &["Body 43", "Heading", "T3L1"]), [1, 2, 2]);
 }
