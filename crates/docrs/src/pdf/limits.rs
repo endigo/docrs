@@ -26,7 +26,7 @@ impl Default for PdfLimits {
 }
 
 impl PdfLimits {
-    /// For a serverless function with 256 MB of memory, as
+    /// For a serverless function with 512 MB of memory, as
     /// [`crate::Limits::serverless`].
     pub fn serverless() -> Self {
         PdfLimits {

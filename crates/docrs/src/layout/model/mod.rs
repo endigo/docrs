@@ -1049,8 +1049,7 @@ pub(super) struct Builder<'a> {
     tabs: HashSet<Arc<[TabStop]>>,
     links: Vec<Link>,
     link_index: HashMap<Link, u32>,
-    /// The story part's hyperlink relationships: id to target.
-    hyperlinks: HashMap<String, String>,
+    hyperlinks: Hyperlinks,
     /// The story part's internal relationships: id to the part named.
     parts: HashMap<String, String>,
     objects: Vec<Object>,
@@ -1160,7 +1159,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         tabs: HashSet::new(),
         links: Vec::new(),
         link_index: HashMap::new(),
-        hyperlinks: HashMap::new(),
+        hyperlinks: Hyperlinks::default(),
         parts: HashMap::new(),
         objects: Vec::new(),
         link: None,
@@ -1433,13 +1432,26 @@ fn in_order<T>(indexed: HashMap<T, u32>) -> Vec<T> {
     items.into_iter().map(|(item, _)| item).collect()
 }
 
-fn hyperlinks(txn: &Txn<'_>, part: &str) -> Result<HashMap<String, String>> {
-    Ok(readable(txn.relationships(part))?
+/// A story part's hyperlink relationships, and the links made from them.
+#[derive(Default)]
+struct Hyperlinks {
+    /// Id to target.
+    targets: HashMap<String, String>,
+    /// By relationship id and bookmark.
+    made: HashMap<(String, Option<String>), Option<u32>>,
+}
+
+fn hyperlinks(txn: &Txn<'_>, part: &str) -> Result<Hyperlinks> {
+    let targets = readable(txn.relationships(part))?
         .unwrap_or_default()
         .into_iter()
         .filter(|rel| rel.rel_type == rt::HYPERLINK)
         .map(|rel| (rel.id, rel.target))
-        .collect())
+        .collect();
+    Ok(Hyperlinks {
+        targets,
+        made: HashMap::new(),
+    })
 }
 
 fn section_start(tree: &XmlTree, sect: NodeId) -> SectionStart {

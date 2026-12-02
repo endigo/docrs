@@ -98,7 +98,7 @@ pub struct Options {
     /// milliseconds since the Unix epoch (default: now); finite, from 0 to
     /// the end of the year 9999.
     pub now: Option<f64>,
-    /// Resource budgets: `default`, or `serverless` for a 256 MB function.
+    /// Resource budgets: `default`, or `serverless` for a 512 MB function.
     pub limits: Option<String>,
     /// Warnings and errors carry no text taken from the input.
     pub redact: bool,
@@ -636,7 +636,7 @@ export interface FromMarkdownOptions {
   acknowledgeProtection?: boolean;
   /** Milliseconds since the Unix epoch for created document properties (default: now); 0 to the end of 9999. */
   now?: number;
-  /** Resource budgets: `"default"`, or `"serverless"` for a 256 MB function. */
+  /** Resource budgets: `"default"`, or `"serverless"` for a 512 MB function. */
   limits?: "default" | "serverless";
   /** Warnings and error messages carry no text taken from the input (codes, lines and budgets only). */
   redact?: boolean;

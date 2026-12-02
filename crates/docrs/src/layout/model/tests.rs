@@ -973,6 +973,75 @@ fn distinct_link_targets_are_bounded_over_the_document() {
     assert!(limited_list(&Limits::trusted(), &links(4_001), "").is_ok());
 }
 
+/// `body` under the default budgets, with a hyperlink relationship `h` to
+/// `target`.
+fn linked(target: &str, body: &str) -> crate::Result<Model> {
+    let bytes = Document::new().patch_bytes().unwrap().0;
+    let doc = Document::open_bytes(&bytes, &Limits::default()).unwrap();
+    let mut txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let id = txn
+        .relate_to(
+            &main,
+            rt::HYPERLINK,
+            crate::txn::RelTarget::External(target),
+        )
+        .unwrap();
+    *txn.tree_mut(&main).unwrap() = parse_str(&format!(
+        "<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\"><w:body><w:p>{}</w:p></w:body></w:document>",
+        body.replace("ID", &id)
+    ))
+    .unwrap();
+    build(&txn, &main, &mut FontBook::new(Vec::new()))
+}
+
+#[test]
+fn a_relationship_and_its_bookmarks_make_one_link_each_and_are_charged() {
+    let target = format!("https://example.com/{}", "a".repeat(998_980));
+    let link = |anchor: &str| {
+        let anchor = if anchor.is_empty() {
+            String::new()
+        } else {
+            format!(r#" w:anchor="{anchor}""#)
+        };
+        format!(r#"<w:hyperlink r:id="ID"{anchor}><w:r><w:t>x</w:t></w:r></w:hyperlink>"#)
+    };
+    let within: String = ["", "", "b0", "b0", "b1", "b2", ""].map(link).concat();
+    let model = linked(&target, &within).unwrap();
+    assert_eq!(model.links.len(), 4);
+    assert_eq!(model.links[1], Link::Uri(format!("{target}#b0")));
+    let error = linked(&target, &(within + &link("b3"))).err().unwrap();
+    assert_eq!(error.reason(), "max_link_text");
+    let limit = error.limit_exceeded().unwrap();
+    assert_eq!((limit.allowed, limit.observed), (4_000_000, 4_995_012));
+}
+
+#[test]
+fn hyperlink_fields_are_charged() {
+    let target = format!("https://example.com/{}", "a".repeat(2_000_000));
+    let simple = format!(
+        r#"<w:fldSimple w:instr=" HYPERLINK &quot;{target}&quot; "><w:r><w:t>x</w:t></w:r></w:fldSimple>"#
+    );
+    let complex = format!(
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> HYPERLINK &quot;{target}/&quot; </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>x</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#
+    );
+    assert_eq!(
+        linked("https://example.com/", &simple).unwrap().links.len(),
+        1
+    );
+    assert_eq!(
+        linked("https://example.com/", &complex)
+            .unwrap()
+            .links
+            .len(),
+        1
+    );
+    let error = linked("https://example.com/", &(simple + &complex))
+        .err()
+        .unwrap();
+    assert_eq!(error.reason(), "max_link_text");
+}
+
 #[test]
 fn sections_share_the_settings_note_number_format() {
     let settings = format!(

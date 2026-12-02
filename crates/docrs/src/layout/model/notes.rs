@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::numbering::format_number;
 use super::props::read_ppr;
-use super::{Block, Builder, LineSpacing, Para, StoryId, hyperlinks, related_parts};
+use super::{Block, Builder, Hyperlinks, LineSpacing, Para, StoryId, hyperlinks, related_parts};
 use crate::package::rels::rt;
 use crate::txn::Txn;
 use crate::wml::{w_attr, w_child, w_children};
@@ -268,7 +268,7 @@ impl Notes {
 /// A notes part: its tree, its notes by `w:id` and its separators.
 pub(super) struct NotePart<'t> {
     tree: &'t XmlTree,
-    hyperlinks: HashMap<String, String>,
+    hyperlinks: Hyperlinks,
     /// The parts its relationships name, which its pictures draw.
     parts: HashMap<String, String>,
     ids: HashMap<String, u32>,
@@ -282,7 +282,7 @@ pub(super) struct NotePart<'t> {
 impl<'t> NotePart<'t> {
     fn read(
         tree: &'t XmlTree,
-        hyperlinks: HashMap<String, String>,
+        hyperlinks: Hyperlinks,
         parts: HashMap<String, String>,
     ) -> NotePart<'t> {
         let mut part = NotePart {

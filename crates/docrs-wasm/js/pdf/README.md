@@ -297,7 +297,7 @@ entry has `w:altName` Courier New resolves to Courier New, but its
 Fetch the first candidate you have, through your aliases. The 1.1 recipe, which fetches by
 `family`, still fetches every font 1.1 drew.
 
-`limits: "serverless"` sets budgets for a 256 MB function: the PDF caps
+`limits: "serverless"` sets budgets for a 512 MB function: the PDF caps
 above, the [font budgets](#fonts-experimental), and 384 KiB of source and 12
 MiB of reference and images per call. The XML of a `.docx` passed in, the
 reference included, is budgeted across all its parts (`max_xml_units`: a unit a

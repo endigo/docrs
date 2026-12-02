@@ -249,6 +249,9 @@ impl Builder<'_> {
     /// A new target's bytes are counted first; past the bound it is not
     /// kept and the build fails.
     fn link(&mut self, link: Link) -> Option<u32> {
+        if self.link_text > self.max_link_text {
+            return None;
+        }
         if let Some(index) = self.link_index.get(&link) {
             return Some(*index);
         }
@@ -351,19 +354,32 @@ impl Builder<'_> {
         self.label_text <= self.max_label_text
     }
 
-    /// `w:hyperlink`'s target: its relationship's, with its bookmark as the
-    /// fragment, else the bookmark. A relationship to `#name` is the
-    /// bookmark `name`.
-    fn hyperlink_target(&self, tree: &XmlTree, hyperlink: NodeId) -> Option<Link> {
-        let uri = tree
-            .attr(hyperlink, Some(R), "id")
-            .and_then(|id| self.hyperlinks.get(id));
-        let anchor = w_attr(tree, hyperlink, "anchor");
-        match (uri, anchor) {
-            (Some(uri), Some(anchor)) => Some(Link::Uri(format!("{uri}#{anchor}"))),
-            (Some(uri), None) => Some(Link::to(uri)),
-            (None, anchor) => anchor.map(|a| Link::Anchor(a.to_string())),
+    /// `w:hyperlink`'s link: its relationship's target, with its bookmark as
+    /// the fragment, else the bookmark. A relationship to `#name` is the
+    /// bookmark `name`. Made once a relationship and bookmark.
+    fn hyperlink(&mut self, tree: &XmlTree, hyperlink: NodeId) -> Option<u32> {
+        if self.link_text > self.max_link_text {
+            return None;
         }
+        let anchor = w_attr(tree, hyperlink, "anchor");
+        let Some(id) = tree
+            .attr(hyperlink, Some(R), "id")
+            .filter(|id| self.hyperlinks.targets.contains_key(*id))
+        else {
+            return anchor.and_then(|a| self.link(Link::Anchor(a.to_string())));
+        };
+        let key = (id.to_string(), anchor.map(str::to_string));
+        if let Some(&index) = self.hyperlinks.made.get(&key) {
+            return index;
+        }
+        let uri = &self.hyperlinks.targets[id];
+        let link = match anchor {
+            Some(anchor) => Link::Uri(format!("{uri}#{anchor}")),
+            None => Link::to(uri),
+        };
+        let index = self.link(link);
+        self.hyperlinks.made.insert(key, index);
+        index
     }
 
     /// `stops` in order, shared by every paragraph with the same.
@@ -884,9 +900,11 @@ impl Builder<'_> {
                 "r" => self.run(tree, child, para_rpr, para, fields),
                 name @ ("hyperlink" | "fldSimple") => {
                     let target = if name == "hyperlink" {
-                        self.hyperlink_target(tree, child)
+                        self.hyperlink(tree, child)
                     } else {
-                        w_attr(tree, child, "instr").and_then(field_link)
+                        w_attr(tree, child, "instr")
+                            .and_then(field_link)
+                            .and_then(|t| self.link(t))
                     };
                     let shown = !fields.iter().any(|f| f.part == FieldPart::Code);
                     let live = match w_attr(tree, child, "instr") {
@@ -901,7 +919,7 @@ impl Builder<'_> {
                         _ => None,
                     };
                     let outer = self.link;
-                    self.link = target.and_then(|t| self.link(t)).or(outer);
+                    self.link = target.or(outer);
                     let live = live.map(|kind| {
                         let rpr = match w_child(tree, child, "r") {
                             Some(r) => self.fmt.run(tree, r, para_rpr),

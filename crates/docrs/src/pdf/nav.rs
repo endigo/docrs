@@ -411,8 +411,6 @@ pub(super) fn scheme(target: &str) -> Option<String> {
     valid.then(|| scheme.to_ascii_lowercase())
 }
 
-/// `/URI` is 7-bit ASCII (ISO 32000-1 12.6.4.7): other bytes, controls and
-/// spaces are percent-encoded.
 /// `link`'s target, or the sample of the scheme it is not written for.
 fn resolve(link: &Link) -> std::result::Result<Target, String> {
     match link {
@@ -429,6 +427,8 @@ fn resolve(link: &Link) -> std::result::Result<Target, String> {
     }
 }
 
+/// `/URI` is 7-bit ASCII (ISO 32000-1 12.6.4.7): other bytes, controls and
+/// spaces are percent-encoded.
 fn ascii_uri(uri: &str) -> String {
     let mut out = String::with_capacity(uri.len());
     for byte in uri.bytes() {
@@ -501,4 +501,40 @@ fn rect(rect: &Rect) -> Object {
         rect.top.into(),
     ]
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_of_one_model_link_share_its_target() {
+        let mut nav = Navigation::default();
+        let rect = |left| Rect {
+            left,
+            bottom: 0.0,
+            right: left + 10.0,
+            top: 10.0,
+        };
+        for (n, target) in [
+            Link::Anchor("a".repeat(1000)),
+            Link::Uri("https://example.com/".into()),
+        ]
+        .iter()
+        .enumerate()
+        {
+            nav.model_link(LinkId(2 * n), 0, 0, rect(0.0), n as u32, target);
+            nav.model_link(LinkId(2 * n + 1), 1, 5, rect(50.0), n as u32, target);
+        }
+        let shared = |a: &Target, b: &Target| match (a, b) {
+            (Target::Anchor(a), Target::Anchor(b)) | (Target::Uri(a), Target::Uri(b)) => {
+                Rc::ptr_eq(a, b)
+            }
+            _ => false,
+        };
+        assert_eq!(nav.links.len(), 4);
+        assert!(shared(&nav.links[0].target, &nav.links[1].target));
+        assert!(shared(&nav.links[2].target, &nav.links[3].target));
+        assert!(!shared(&nav.links[0].target, &nav.links[2].target));
+    }
 }
