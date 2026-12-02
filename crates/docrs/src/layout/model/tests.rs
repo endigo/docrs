@@ -1304,7 +1304,8 @@ fn the_default_paragraph_style_is_found_by_its_name_not_its_id() {
 
 #[test]
 fn the_last_w_default_paragraph_style_wins_and_an_off_one_still_falls_back_to_normal() {
-    // def03b, def03c, def03a, def02g.
+    // def03b, def03c, def03a, def02g; a style off by w:default="0" and a character style named
+    // Normal are passed over.
     let normal = |default| paragraph_style("Normal", "Normal", default, 32);
     let alt = |default| paragraph_style("Alt", "Alt Body", default, 48);
     let on = r#" w:default="1""#;
@@ -1313,6 +1314,13 @@ fn the_last_w_default_paragraph_style_wins_and_an_off_one_still_falls_back_to_no
         (alt(on) + &normal(on), 16.0),
         (normal("") + &alt(r#" w:default="true""#), 24.0),
         (normal(r#" w:default="0""#), 16.0),
+        (alt(r#" w:default="0""#) + &normal(""), 16.0),
+        (
+            r#"<w:style w:type="character" w:styleId="NormalChar"><w:name w:val="Normal"/><w:rPr><w:sz w:val="48"/></w:rPr></w:style>"#
+                .to_string()
+                + &normal(""),
+            16.0,
+        ),
     ] {
         let model = model(UNSTYLED_THEN_NORMAL, &format!("{TEN_POINT}{styles}"));
         assert_eq!(sizes(&model), [unstyled, 16.0], "{styles}");

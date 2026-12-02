@@ -1801,6 +1801,39 @@ fn the_space_above_a_paragraph_after_a_table_is_normal_s_without_w_default() {
     assert!(next.contains("<w:spacing w:before=\"240\""), "{next}");
 }
 
+const NORMAL_WITHOUT_DEFAULT: &str = "<w:style w:type=\"paragraph\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/>\
+     <w:rPr><w:rFonts w:ascii=\"Georgia\" w:hAnsi=\"Georgia\"/></w:rPr></w:style>";
+
+#[test]
+fn styles_a_conversion_adds_are_based_on_normal_without_w_default() {
+    let template = synthetic(Synthetic {
+        normal: Some(NORMAL_WITHOUT_DEFAULT),
+        ..Synthetic::default()
+    });
+    let out = export_with(
+        "normal-without-default-base",
+        "# Title\n\nText.\n",
+        Some(template),
+        &MarkdownOptions::default(),
+    );
+    let h1 = style_of(&out, "Heading1");
+    assert!(h1.contains("<w:basedOn w:val=\"Normal\"/>"), "{h1}");
+}
+
+#[test]
+fn sample_text_in_normal_without_w_default_is_the_unstyled_body() {
+    let template = synthetic(Synthetic {
+        normal: Some(NORMAL_WITHOUT_DEFAULT),
+        body: "<w:p><w:pPr><w:pStyle w:val=\"Normal\"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\"/></w:rPr>\
+               <w:t>Sample body text in the template, long enough to count as prose.</w:t></w:r></w:p>",
+        ..Synthetic::default()
+    });
+    assert_eq!(
+        inspect_default(&template)["lifted"]["body"]["font"],
+        "Arial"
+    );
+}
+
 #[test]
 fn a_missing_toc_heading_follows_heading_1() {
     let out = advice_export("35-toc-heading");

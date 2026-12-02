@@ -504,8 +504,9 @@ pub(crate) fn style_elements(tree: &XmlTree) -> impl Iterator<Item = NodeId> + '
 }
 
 /// The paragraph style Word for Mac gives a paragraph that names none: the
-/// last one with `w:default` on, else the first whose `w:name` is `Normal`
-/// in any case (measured; its `w:styleId` does not count).
+/// last one with `w:default` on, else the one whose `w:name` is `Normal` in
+/// any case, not its `w:styleId` (measured). Of several named Normal, the
+/// first (unmeasured).
 pub(crate) fn word_default_paragraph_style(tree: &XmlTree) -> Option<NodeId> {
     let paragraph =
         |style: &NodeId| w_attr(tree, *style, "type").unwrap_or("paragraph") == "paragraph";
