@@ -355,9 +355,9 @@ impl Extent {
         self.label = Some(metrics.get(metric as usize).map_or(9.6, |m| m.ascent));
     }
 
-    /// This extent, or `blank`'s where it has no text: spaces and tabs
-    /// without a leader raise a line only when nothing else is on it
-    /// (Word for Mac 16.115, `line-heights` lh06 to lh08).
+    /// This extent, or `blank`'s where it has no text: spaces and tabs,
+    /// leaders included, raise a line only when nothing else is on it
+    /// (Word for Mac 16.115, `line-heights` lh06 to lh08, `review-pr175` r08).
     fn or_blank(self, blank: Extent) -> Extent {
         if self.single > 0.0 {
             self
@@ -530,7 +530,7 @@ struct Open {
     /// Width of the spaces between words since the last tab.
     spaces: f64,
     object: f64,
-    /// The spaces' and leaderless tabs' fonts.
+    /// The spaces' and tabs' fonts.
     blank: Extent,
     /// Text other than spaces, tabs and a line break: a line with an
     /// object and only those has the object alone (`hl02`, `hv10`, `hv13`).
@@ -1053,11 +1053,7 @@ impl Breaker<'_> {
             return self.tab(index, metric, positional);
         }
         let before = self.line.end();
-        if stop.leader == Leader::None {
-            self.line.blank.add(self.metrics, metric, self.extra);
-        } else {
-            self.line.text.add(self.metrics, metric, self.extra);
-        }
+        self.line.blank.add(self.metrics, metric, self.extra);
         if past && self.line.has_content {
             self.line.tabs.push(TabPlace {
                 piece: index as u32,
@@ -3682,8 +3678,9 @@ mod tests {
         assert_eq!(lines(&p, &metrics, 100.0, 36.0)[0].height, 10.0);
     }
 
-    /// Word for Mac 16.115 (`line-heights` lh06 to lh08): a space or a tab
-    /// in a taller font does not raise a 7 pt line, which stays 8.54.
+    /// Word for Mac 16.115 (`line-heights` lh06 to lh08, `review-pr175`
+    /// r08): a space or a tab, with a leader too, in a taller font does not
+    /// raise a 7 pt line, which stays 8.54.
     #[test]
     fn spaces_and_tabs_raise_only_a_line_of_nothing_else() {
         let metrics = [
@@ -3707,21 +3704,47 @@ mod tests {
             look: 0,
             positional: None,
         };
-        let height = |pieces| {
+        let height_with = |pieces, leader, label| {
             let p = Para {
                 pieces,
                 mark: 0,
+                tabs: [TabStop {
+                    leader,
+                    ..stop(60.0, TabKind::Right)
+                }]
+                .into(),
+                label,
                 ..Para::default()
             };
             lines(&p, &metrics, 100.0, 36.0)[0].height
         };
+        let height = |pieces| height_with(pieces, Leader::None, None);
         assert_eq!(
             height(vec![piece('x', 0), piece(' ', 1), piece('x', 0)]),
             8.54
         );
         assert_eq!(height(vec![piece('x', 0), piece(' ', 1)]), 8.54);
-        assert_eq!(height(vec![piece('x', 0), tab, piece('x', 0)]), 8.54);
+        assert_eq!(
+            height(vec![piece('x', 0), tab.clone(), piece('x', 0)]),
+            8.54
+        );
         assert_eq!(height(vec![piece(' ', 1), piece(' ', 1)]), 21.97);
+        let dotted = vec![piece('x', 0), tab, piece('x', 0)];
+        assert_eq!(height_with(dotted, Leader::Dot, None), 8.54);
+        // A label still counts on a line of only spaces.
+        let label = Label {
+            pieces: Vec::new(),
+            width: 5.0,
+            space: 0.0,
+            tab: false,
+            metric: Some(1),
+            align: Align::Left,
+        };
+        let spaces = vec![piece(' ', 0)];
+        assert!(close(
+            height_with(spaces, Leader::None, Some(label)),
+            16.9 + 1.96
+        ));
     }
 
     /// Word for Mac 16.115 (`line-heights` lh14): a label hidden by
