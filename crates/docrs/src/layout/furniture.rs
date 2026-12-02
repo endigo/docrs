@@ -306,8 +306,12 @@ impl<'m> Furniture<'m> {
             values: self.values,
             page: Some(number),
         };
-        let header_story = self.pick(section.headers, at, number);
-        let footer_story = self.pick(section.footers, at, number);
+        let header_story = self
+            .pick(section.headers, at, number)
+            .or(self.model.background_header.filter(|_| !at.blank));
+        let footer_story = self
+            .pick(section.footers, at, number)
+            .or(self.model.background_footer.filter(|_| !at.blank));
         let header = self.place(header_story, Side::Header, at, &context, sink, charge)?;
         // Word pushes the body down (up) when the header (footer) runs past
         // the top (bottom) margin, unless that margin is exact; with no

@@ -3295,6 +3295,8 @@ mod tests {
             compatibility_mode: None,
             notes: Notes::default(),
             font_table: Default::default(),
+            background_header: None,
+            background_footer: None,
         }
     }
 

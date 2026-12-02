@@ -68,7 +68,11 @@ pub(super) fn break_para(sect_pr: &str) -> String {
     format!("<w:p><w:pPr>{PPR}{sect_pr}</w:pPr></w:p>")
 }
 
+/// A white page background (`w:background`).
+const BACKGROUND: &str = r#"<w:background w:color="FFFFFF"/>"#;
+
 pub(super) struct Doc<'a> {
+    /// The body's content; a leading `BACKGROUND` goes before the body.
     pub body: String,
     /// Part stem (`h1`, `f1`…), its paragraphs. Stems starting with `h`
     /// are headers.
@@ -112,8 +116,12 @@ impl Doc<'_> {
             let id = txn.relate_to(&main, rel, RelTarget::Part(&name)).unwrap();
             body = body.replace(&format!("{{{stem}}}"), &id);
         }
+        let (background, body) = match body.strip_prefix(BACKGROUND) {
+            Some(rest) => (BACKGROUND, rest),
+            None => ("", body.as_str()),
+        };
         *txn.tree_mut(&main).unwrap() = parse_str(&format!(
-            "<w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:body>{body}</w:body></w:document>"
+            "<w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">{background}<w:body>{body}</w:body></w:document>"
         ))
         .unwrap();
         let settings = txn.part_related_by(&main, rt::SETTINGS).unwrap().unwrap();
@@ -718,6 +726,57 @@ fn with_no_header_or_footer_the_body_reaches_the_margins() {
     let header = vec![("h1", para(&run("Header")))];
     let pages = body_tops(near, &["header:default:h1"], "<w:titlePg/>", header);
     assert_eq!((pages[0][0], pages[1][0]), (28.35, 48.0));
+}
+
+/// `hm45` to `hm57` (Word for Mac 16.115, modes 12 to 15): with a page
+/// background, a header ends with an empty paragraph more, a page with no
+/// header shows an empty `Header` paragraph and that one, and a page with
+/// no footer an empty `Footer` paragraph.
+#[test]
+fn a_page_background_adds_empty_header_and_footer_paragraphs() {
+    let body_lines = |background: bool, refs: &[&str], stories: Vec<(&'static str, String)>| {
+        let content = body(lines(2 * LINES_PER_PAGE), sect(refs, ""));
+        let doc = Doc {
+            body: if background {
+                BACKGROUND.to_string() + &content
+            } else {
+                content
+            },
+            stories,
+            even_and_odd: false,
+        };
+        let lines = doc.lines();
+        lines
+            .iter()
+            .filter(|l| l.1 == "body")
+            .map(|l| (l.0, l.2))
+            .collect::<Vec<_>>()
+    };
+    let refs = ["header:default:h1", "footer:default:f1"];
+    let empty = |style: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr></w:p>"#);
+    let written = vec![("h1", empty("Header") + "<w:p/>"), ("f1", empty("Footer"))];
+    assert_eq!(
+        body_lines(true, &[], Vec::new()),
+        body_lines(false, &refs, written)
+    );
+    let header = para(&run("Header"));
+    let with_header = vec![("h1", header.clone())];
+    let trailing = vec![("h1", header + "<w:p/>"), ("f1", empty("Footer"))];
+    assert_eq!(
+        body_lines(true, &refs[..1], with_header),
+        body_lines(false, &refs, trailing)
+    );
+    // A footer of its own gains nothing.
+    let footer = vec![("f1", para(&run("Footer")))];
+    let written = vec![("h1", empty("Header") + "<w:p/>"), footer[0].clone()];
+    assert_eq!(
+        body_lines(true, &refs[1..], footer),
+        body_lines(false, &refs, written)
+    );
+    assert_ne!(
+        body_lines(true, &[], Vec::new()),
+        body_lines(false, &[], Vec::new())
+    );
 }
 
 #[test]

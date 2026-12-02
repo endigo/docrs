@@ -261,8 +261,13 @@ fn fixture() -> Vec<u8> {
 
 /// A Letter document of `body`, in Times New Roman 12 pt.
 fn package(body: &str) -> Vec<u8> {
+    package_after("", body)
+}
+
+/// With `before` ahead of the body (`w:background`).
+fn package_after(before: &str, body: &str) -> Vec<u8> {
     let document = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\">{before}<w:body>{body}<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"
     );
     let styles = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"{W}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\" w:cs=\"Times New Roman\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"120\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style></w:styles>"
@@ -298,6 +303,18 @@ fn content(bytes: &[u8]) -> Vec<u8> {
     let pdf = Pdf::parse(bytes).unwrap();
     let page = pdf.pages().unwrap()[0];
     pdf.stream_data(pdf.get(page, "Contents")).unwrap()
+}
+
+/// Word for Mac 16.115's saved PDF leaves a page background
+/// (`w:background`) unpainted, with or without `w:displayBackgroundShape`
+/// (`hm58`, `hm59`, under that machine's default printing preferences).
+#[test]
+fn a_page_background_is_not_painted() {
+    let body = para("", "A short line.");
+    let background = r#"<w:background w:color="FFF2CC"/>"#;
+    let page = |before: &str| shapes(&pdf_of(&open_bytes(&package_after(before, &body))));
+    assert!(coloured(&page(background)[0], 0xFFF2CC).is_empty());
+    assert_eq!(page(background), page(""));
 }
 
 #[test]

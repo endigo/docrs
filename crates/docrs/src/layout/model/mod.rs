@@ -1043,6 +1043,10 @@ pub struct Model {
     pub compatibility_mode: Option<i64>,
     pub notes: Notes,
     pub font_table: FontTable,
+    /// With a page background (`w:background`), the header and footer a
+    /// page with none of its own shows.
+    pub background_header: Option<usize>,
+    pub background_footer: Option<usize>,
 }
 
 /// Bytes of property text one document's fields show.
@@ -1214,6 +1218,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     let mut sections = Vec::new();
     let mut stories: Vec<Story> = Vec::new();
     let mut by_part: HashMap<&str, usize> = HashMap::new();
+    let background = w_child(tree, tree.root(), "background").is_some();
     let (mut headers, mut footers) = (Slots::default(), Slots::default());
     for (sect, notes) in sects.iter().zip(&section_notes) {
         for StoryRef {
@@ -1242,6 +1247,9 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 builder.loose.clear();
                 let mut blocks = Vec::new();
                 builder.blocks(story, story.root(), None, &mut blocks);
+                if background && kind == "header" {
+                    blocks.extend(builder.background_paragraphs(BACKGROUND_TRAIL));
+                }
                 show_properties(&mut blocks);
                 let (beside, frames_flowed) = if kind == "footer" {
                     take_beside(&mut blocks)
@@ -1312,6 +1320,26 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             chapter_numbers: false,
         });
     }
+    let mut background_story = |header: bool, xml: &str| {
+        let count = stories.iter().filter(|s| s.is_header() == header).count() as u32 + 1;
+        builder.story = if header {
+            StoryId::Header(count)
+        } else {
+            StoryId::Footer(count)
+        };
+        builder.parts = HashMap::new();
+        stories.push(Story {
+            id: builder.story,
+            part: main.to_string(),
+            blocks: builder.background_paragraphs(xml),
+            beside: Vec::new(),
+            frames_flowed: false,
+            fields: false,
+        });
+        stories.len() - 1
+    };
+    let background_header = background.then(|| background_story(true, BACKGROUND_HEADER));
+    let background_footer = background.then(|| background_story(false, BACKGROUND_FOOTER));
     builder.story = StoryId::Body;
     builder.hyperlinks = hyperlinks(txn, main)?;
     builder.loose.clear();
@@ -1367,6 +1395,8 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         compatibility_mode,
         notes,
         font_table: builder.table,
+        background_header,
+        background_footer,
     };
     model.warn_number_format();
     Ok(model)
@@ -1440,6 +1470,24 @@ impl Model {
                     || (self.even_and_odd && slots.even == Some(index))
             })
         })
+    }
+}
+
+/// With a page background, Word for Mac 16.115 lays out every header with
+/// an empty paragraph after its own; a page with no header shows an empty
+/// `Header` paragraph and that one, and a page with no footer an empty
+/// `Footer` paragraph (`hm45` to `hm57`, modes 12 to 15).
+const BACKGROUND_TRAIL: &str = "<w:p/>";
+const BACKGROUND_HEADER: &str = r#"<w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr></w:p><w:p/>"#;
+const BACKGROUND_FOOTER: &str = r#"<w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr></w:p>"#;
+
+impl Builder<'_> {
+    fn background_paragraphs(&mut self, xml: &str) -> Vec<Block> {
+        let tree = crate::xml::parse_str(&format!(r#"<w:hdr xmlns:w="{W}">{xml}</w:hdr>"#))
+            .expect("fixed markup");
+        let mut blocks = Vec::new();
+        self.blocks(&tree, tree.root(), None, &mut blocks);
+        blocks
     }
 }
 
