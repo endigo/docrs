@@ -52,17 +52,18 @@ impl BoxIndex {
 
     /// The drawn items of the boxes that may show between content offsets
     /// `from` and `to`, in order: a superset of those
-    /// [`ParaBox::within`] keeps.
-    pub(super) fn between(&self, from: f64, to: f64) -> Vec<usize> {
+    /// [`ParaBox::within`] keeps. Also the boxes looked at.
+    pub(super) fn between(&self, from: f64, to: f64) -> (Vec<usize>, u64) {
         let first = self.reach.partition_point(|&bottom| bottom < from - SLACK);
         let end = self.boxes.partition_point(|&(top, ..)| top < to + SLACK);
-        let mut out: Vec<usize> = self.boxes[first..end.max(first)]
+        let looked = self.boxes.get(first..end).unwrap_or_default();
+        let mut out: Vec<usize> = looked
             .iter()
             .filter(|&&(_, _, bottom)| bottom >= from - SLACK)
             .map(|&(_, index, _)| index)
             .collect();
         out.sort_unstable();
-        out
+        (out, looked.len() as u64)
     }
 }
 
@@ -676,5 +677,63 @@ mod tests {
             [(0.0, 10.0, None), (10.0, 11.75, Some(line(0.75, 1.0)))],
             "one group, ruled below its last paragraph"
         );
+    }
+
+    /// A box from `top` to `bottom` drawn at its top.
+    fn span(top: f64, bottom: f64) -> super::super::Drawn<'static> {
+        super::super::Drawn {
+            offset: top,
+            down: 0.0,
+            x: 0.0,
+            item: Item::Box(Box::new(ParaBox {
+                story: StoryId::Body,
+                left: 0.0,
+                right: 10.0,
+                top: 0.0,
+                bottom: bottom - top,
+                top_line: None,
+                bottom_line: None,
+                left_line: None,
+                right_line: None,
+                sides: (0.0, bottom - top),
+                fill: None,
+                clip: None,
+                in_cell: false,
+            })),
+        }
+    }
+
+    #[test]
+    fn a_part_finds_the_boxes_reaching_into_it_in_drawn_order() {
+        let drawn = [
+            span(50.0, 60.0),
+            // A long box above shorter ones.
+            span(0.0, 100.0),
+            span(10.0, 20.0),
+            span(79.5, 90.0),
+            span(81.5, 90.0),
+            span(30.0, 49.5),
+        ];
+        let index = BoxIndex::new(&drawn);
+        // Within the 1-point slack: the box ending 0.5 above the part and
+        // the one starting 0.5 below; not the one starting 1.5 below.
+        assert_eq!(index.between(50.0, 80.0), (vec![0, 1, 3, 5], 5));
+        assert_eq!(index.between(85.0, 95.0).0, [1, 3, 4]);
+        assert_eq!(
+            index.between(f64::NEG_INFINITY, f64::INFINITY).0,
+            [0, 1, 2, 3, 4, 5]
+        );
+    }
+
+    #[test]
+    fn a_part_skips_the_boxes_ending_above_it() {
+        let drawn = [
+            span(0.0, 20.0),
+            span(30.0, 55.0),
+            span(60.0, 70.0),
+            span(90.0, 95.0),
+        ];
+        let index = BoxIndex::new(&drawn);
+        assert_eq!(index.between(50.0, 80.0), (vec![1, 2], 2));
     }
 }

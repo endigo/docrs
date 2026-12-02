@@ -10,8 +10,9 @@
 //! Every budget failure is reported as [`crate::ErrorKind::ResourceLimit`]
 //! naming the field below — a *policy* outcome distinct from malformed input.
 //! [`Limits::default`] mirrors lxml's effective XML limits, sets generous
-//! package ceilings and bounds what a package's XML takes once laid out to
-//! about 2 GB (its other parts are bounded by their bytes alone);
+//! package ceilings and bounds what a package's XML takes once laid out,
+//! the lines its text breaks into included, to about 2 GB (its other parts
+//! are bounded by their bytes alone);
 //! [`Limits::trusted`] is for local, trusted input.
 //!
 //! These defaults are a documented policy difference from upstream, not a
@@ -41,7 +42,9 @@ pub struct Limits {
     /// a node, one per 8 attributes and one per 16 bytes of text, comments,
     /// processing instructions, attribute values and names past 32 bytes.
     /// Parts are charged as they are first parsed. Layout also builds at
-    /// most this many lines (`max_layout_lines`).
+    /// most this many lines (`max_layout_lines`), a line in a table cell,
+    /// header, footer, note or text box counting two (a body line takes
+    /// about 0.2 KB, a cell's 0.4 KB, 0.8 KB in a table six deep).
     pub max_xml_units: u64,
     /// Attributes on one element.
     pub max_xml_attributes: u32,

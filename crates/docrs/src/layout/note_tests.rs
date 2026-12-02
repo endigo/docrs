@@ -838,6 +838,8 @@ fn a_note_split_over_many_pages_takes_work_by_its_lines() {
     };
     let (once, twice) = (split(400), split(800));
     assert!(twice < once * 21 / 10, "{once} {twice}");
+    // Each part's lines and boxes are charged: about three a line.
+    assert!(twice - once > 2_000, "{once} {twice}");
 }
 
 #[test]
@@ -1313,4 +1315,112 @@ fn page_records_report_a_note_s_object_and_the_compatibility_mode() {
         ),
         ("footnotes", Some(9), None, 0.0, 0.0)
     );
+}
+
+/// The lines `doc` had counted when refused under a budget of `most`.
+fn lines_at_refusal(doc: &Document, most: u64) -> u64 {
+    let txn = Txn::new(doc);
+    let main = doc.package().main_part_name();
+    let (mut settled, _) = settle(&txn, main, &FontSet::default(), LayoutTarget::Word).unwrap();
+    settled.model.max_lines = most;
+    let error = settled.paginate(&mut Vec::new()).unwrap_err();
+    assert_eq!(error.reason(), "max_layout_lines");
+    error.limit_exceeded().unwrap().observed
+}
+
+#[test]
+fn every_layout_stops_breaking_lines_just_past_the_budget() {
+    // 2,000 hyphens with no width for text: a line each, two in a column.
+    let long = format!(
+        r#"<w:p><w:pPr><w:ind w:left="12000"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
+        "-".repeat(2_000)
+    );
+    let short = para("x");
+    let shorts = short.repeat(50);
+    let cell = |content: &str| {
+        format!("<w:tc><w:tcPr><w:tcW w:w=\"2000\" w:type=\"dxa\"/></w:tcPr>{content}</w:tc>")
+    };
+    let grid = "<w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid>";
+    let wide_row = format!(
+        "<w:tbl>{grid}<w:tr>{}{}</w:tr></w:tbl>",
+        cell(&long),
+        cell(&short).repeat(50)
+    );
+    let mut rows = vec![short.clone(); 50];
+    rows[0].clone_from(&long);
+    let nested = table(&[table(&rows) + &para("")]);
+    let centred = |row: usize| {
+        let merge = if row == 0 {
+            r#"<w:vMerge w:val="restart"/><w:vAlign w:val="center"/>"#
+        } else {
+            "<w:vMerge/>"
+        };
+        let text = if row == 0 { &long } else { &short };
+        format!(
+            "<w:tr><w:tc><w:tcPr><w:tcW w:w=\"2000\" w:type=\"dxa\"/>{merge}</w:tcPr>{short}</w:tc>{}</w:tr>",
+            cell(text)
+        )
+    };
+    let merged = format!(
+        "<w:tbl>{grid}{}</w:tbl>",
+        (0..50).map(centred).collect::<String>()
+    );
+    let cases = [
+        (
+            "body",
+            Parts {
+                body: &long,
+                ..NONE
+            },
+        ),
+        (
+            "note",
+            Parts {
+                body: &cited("Cited", &[1]),
+                footnotes: &format!(r#"<w:footnote w:id="1">{long}</w:footnote>"#),
+                ..NONE
+            },
+        ),
+        (
+            "footer",
+            Parts {
+                body: &short,
+                footer: &long,
+                ..NONE
+            },
+        ),
+        (
+            "cell",
+            Parts {
+                body: &(table(&[long.clone() + &shorts]) + &short),
+                ..NONE
+            },
+        ),
+        (
+            "row",
+            Parts {
+                body: &(wide_row + &short),
+                ..NONE
+            },
+        ),
+        (
+            "nested rows",
+            Parts {
+                body: &(nested + &short),
+                ..NONE
+            },
+        ),
+        (
+            "centred merge",
+            Parts {
+                body: &(merged + &short),
+                ..NONE
+            },
+        ),
+    ];
+    for (shape, parts) in cases {
+        let observed = lines_at_refusal(&document(parts), 1_000);
+        // Fifty more short paragraphs, cells or rows would pass 1,090.
+        assert!(observed < 1_020, "{shape}: {observed}");
+    }
 }

@@ -1088,20 +1088,15 @@ fn a_page_past_22_inches_keeps_its_size() {
     assert_eq!(layout(&txn, &main, Vec::new()).unwrap().pages, 1);
 }
 
-#[test]
-fn a_header_shared_by_many_sections_is_measured_once() {
-    // 3,000 sections share one 3,000-paragraph header.
+/// A package of `body`, its last section's properties `sect` after a
+/// default header of `header`.
+fn with_header(body: &str, sect: &str, header: &str) -> Vec<u8> {
     let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    let header_paras = "<w:p><w:r><w:t>Header</w:t></w:r></w:p>".repeat(3000);
     let header = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:hdr xmlns:w=\"{W}\">{header_paras}</w:hdr>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:hdr xmlns:w=\"{W}\">{header}</w:hdr>"
     );
-    let sect = "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"rId1\"/></w:sectPr>";
-    let body: String = (0..3000)
-        .map(|_| format!("<w:p><w:pPr>{sect}</w:pPr></w:p>"))
-        .collect();
     let document = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\" xmlns:r=\"{r}\"><w:body>{body}{sect}</w:body></w:document>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\" xmlns:r=\"{r}\"><w:body>{body}<w:sectPr>{HEADER}{sect}</w:sectPr></w:body></w:document>"
     );
     let ct = CT_XML.replace(
         "</Types>",
@@ -1110,22 +1105,38 @@ fn a_header_shared_by_many_sections_is_measured_once() {
     let rels = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/header\" Target=\"header1.xml\"/></Relationships>"
     );
-    let bytes = build_zip(&[
+    build_zip(&[
         RawMember::new("[Content_Types].xml", ct.as_bytes()),
         RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
         RawMember::new("word/document.xml", document.as_bytes()),
         RawMember::new("word/_rels/document.xml.rels", rels.as_bytes()),
         RawMember::new("word/header1.xml", header.as_bytes()),
-    ]);
+    ])
+}
+
+const HEADER: &str = "<w:headerReference w:type=\"default\" r:id=\"rId1\"/>";
+
+#[test]
+fn a_header_shared_by_many_sections_is_measured_once() {
+    // 3,000 sections share one 3,000-paragraph header.
+    let header = "<w:p><w:r><w:t>Header</w:t></w:r></w:p>".repeat(3000);
+    let body: String = (0..3000)
+        .map(|_| format!("<w:p><w:pPr><w:sectPr>{HEADER}</w:sectPr></w:pPr></w:p>"))
+        .collect();
+    let bytes = with_header(&body, "", &header);
     let doc = Document::open_bytes(&bytes, &Limits::default()).unwrap();
     let txn = Txn::new(&doc);
     let main = doc.package().main_part_name().to_string();
-    // Each page draws the header's lines that fit, about 26; laying it out
-    // once per section would take 3,000 times its 21,000.
-    docrs::layout::set_test_layout_work(Some(200_000));
+    // Each page looks at the header's 3,000 paragraphs and items, 18
+    // million together, and draws the lines that fit, about 26; laying it
+    // out once per section would add 3,000 times its 21,000.
+    docrs::layout::set_test_layout_work(Some(30_000_000));
     let estimate = layout(&txn, &main, Vec::new());
+    docrs::layout::set_test_layout_work(Some(15_000_000));
+    let looked_at = layout(&txn, &main, Vec::new());
     docrs::layout::set_test_layout_work(None);
     assert_eq!(estimate.unwrap().pages, 3001);
+    assert_eq!(looked_at.unwrap_err().reason(), "max_layout_work");
 }
 
 /// Text, then a table: a header row of `header` one-line paragraphs, then
@@ -1923,9 +1934,9 @@ fn a_line_taller_than_the_page_takes_a_page_of_its_own_in_a_row() {
 #[test]
 fn the_work_budget_bounds_a_row_split_over_many_pages() {
     // A row of 40 cells, each of 400 lines, under a header row of 40
-    // cells, splits over eight pages. It takes 81,348 units: each part
+    // cells, splits over eight pages. It takes 150,428 units: each part
     // looks at its own lines only, where looking at every line on each
-    // page would take over 128,000.
+    // page would add over 128,000.
     let cell = |paras: String| {
         format!("<w:tc><w:tcPr><w:tcW w:w=\"234\" w:type=\"dxa\"/></w:tcPr>{paras}</w:tc>")
     };
@@ -1941,9 +1952,9 @@ fn the_work_budget_bounds_a_row_split_over_many_pages() {
     let txn = Txn::new(&doc);
     let main = doc.package().main_part_name().to_string();
     assert_eq!(layout(&txn, &main, Vec::new()).unwrap().pages, 9);
-    docrs::layout::set_test_layout_work(Some(80_000));
+    docrs::layout::set_test_layout_work(Some(140_000));
     let error = layout(&txn, &main, Vec::new()).unwrap_err();
-    docrs::layout::set_test_layout_work(Some(90_000));
+    docrs::layout::set_test_layout_work(Some(160_000));
     let within = layout(&txn, &main, Vec::new());
     docrs::layout::set_test_layout_work(None);
     assert_eq!(error.reason(), "max_layout_work");
@@ -3929,6 +3940,7 @@ fn text_broken_a_character_a_line_takes_at_most_a_line_a_unit() {
         let package = styled_package(&body, "");
         let error = layout_within(&package, 1_500).unwrap_err();
         assert_eq!(error.reason(), "max_layout_lines");
+        assert!(error.to_string().contains("max_xml_units"), "{error}");
         assert!(layout_within(&package, 5_000).is_ok());
     }
 }
@@ -3982,4 +3994,39 @@ fn leader_characters_count_as_layout_work() {
     };
     let (one, ten) = (leader(1), leader(10));
     assert!(ten - one > 9 * 5_000, "{one} {ten}");
+}
+
+#[test]
+fn a_header_s_leader_characters_count_as_layout_work() {
+    // A dot leader across a 1-point line on each of ten pages: about
+    // 1,600 dots a page.
+    let leader = |leader: &str| {
+        let header = format!(
+            "<w:p><w:pPr><w:tabs><w:tab w:val=\"right\"{leader} w:pos=\"9000\"/></w:tabs></w:pPr><w:r><w:rPr><w:sz w:val=\"2\"/></w:rPr><w:tab/><w:t>x</w:t></w:r></w:p>"
+        );
+        let body = "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>".repeat(9);
+        least_work(&with_header(&body, "", &header))
+    };
+    let (dots, none) = (leader(" w:leader=\"dot\""), leader(""));
+    assert!(dots - none > 10 * 1_000, "{dots} {none}");
+}
+
+#[test]
+fn a_row_split_over_pages_takes_work_for_each_cell_on_each_page() {
+    // A cell of 400 lines splits its row over eight pages; each page
+    // looks at and draws every other cell of the row.
+    let split = |cells: usize| {
+        let cell = |paras: String| {
+            format!("<w:tc><w:tcPr><w:tcW w:w=\"100\" w:type=\"dxa\"/></w:tcPr>{paras}</w:tc>")
+        };
+        let row: String = std::iter::once(cell((0..400).map(|_| para("x", "")).collect()))
+            .chain((0..cells).map(|_| cell(para("", ""))))
+            .collect();
+        let table = format!("<w:tbl><w:tr>{row}</w:tr></w:tbl>{}", para("", ""));
+        let package = styled_package(&table, "");
+        assert_eq!(layout_within(&package, 2_000_000).unwrap().pages, 8);
+        least_work(&package)
+    };
+    let (alone, beside) = (split(0), split(200));
+    assert!(beside - alone > 200 * 8 * 2, "{alone} {beside}");
 }

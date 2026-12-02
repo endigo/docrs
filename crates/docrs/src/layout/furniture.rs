@@ -319,12 +319,13 @@ impl<'m> Furniture<'m> {
     }
 
     /// Number the page, lay out and emit its header and footer, and give
-    /// the body area they leave. `charge` counts work.
+    /// the body area they leave. `charge` counts work and gives the lines
+    /// the line budget has left.
     pub(super) fn page<S: Sink>(
         &mut self,
         at: PageAt,
         sink: &mut S,
-        charge: &mut dyn FnMut(Work) -> Result<()>,
+        charge: &mut dyn FnMut(Work) -> Result<u64>,
     ) -> Result<Body> {
         let section = &self.model.sections[at.section];
         let number = self.number(at, section);
@@ -511,7 +512,7 @@ impl<'m> Furniture<'m> {
         at: PageAt,
         context: &Context<'_>,
         sink: &mut S,
-        charge: &mut dyn FnMut(Work) -> Result<()>,
+        charge: &mut dyn FnMut(Work) -> Result<u64>,
     ) -> Result<Room> {
         let Some(index) = story else {
             return Ok(Room::none());
@@ -527,14 +528,15 @@ impl<'m> Furniture<'m> {
             self.warnings
                 .extend(doubts.warnings(story.id, Some(at.page)));
             shown = blocks;
-            owned = story_layout(&shown, model, page.text_width);
+            owned = story_layout(&shown, model, page.text_width, charge(Work::default())?);
             charge(owned.work)?;
             &owned
         } else {
             match self.laid_out.entry((index, page.text_width.to_bits())) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
-                    let layout = story_layout(&story.blocks, model, page.text_width);
+                    let most = charge(Work::default())?;
+                    let layout = story_layout(&story.blocks, model, page.text_width, most);
                     charge(layout.work)?;
                     entry.insert(layout)
                 }
@@ -565,6 +567,10 @@ impl<'m> Furniture<'m> {
         // before a line whose inline object reaches past half the page, and
         // the rest takes no room (`leftovers-f1` to `f3`, `pr124`).
         let blocks = if story.fields { &shown } else { &story.blocks };
+        // What this page looks at: the story's paragraphs and items.
+        charge(Work::steps(
+            u64::try_from(blocks.len() + layout.drawn.len()).unwrap_or(u64::MAX),
+        ))?;
         let paras: HashSet<*const Para> = blocks
             .iter()
             .filter_map(|block| match block {
@@ -614,7 +620,7 @@ impl<'m> Furniture<'m> {
         };
         sink.margin_from(margin_top)?;
         let column = (page.left, page.left + page.text_width);
-        let wrap = |top: f64, charge: &mut dyn FnMut(Work) -> Result<()>| {
+        let wrap = |top: f64, charge: &mut dyn FnMut(Work) -> Result<u64>| {
             lay_out_at(
                 model, &page, at.odd, story.id, &items, top, margin_top, column, charge,
             )
@@ -686,7 +692,7 @@ impl<'m> Furniture<'m> {
                 sink.lines_moved(by)?;
                 moved = by;
             }
-            charge(Work::steps(1))?;
+            charge(emit_work(model, drawn, at.x))?;
             emit(sink, at.moved_down(by), drawn, top + height)?;
         }
         if moved != 0.0 {
@@ -795,14 +801,14 @@ impl<'m> Furniture<'m> {
         at: PageAt,
         context: &Context<'_>,
         sink: &mut S,
-        charge: &mut dyn FnMut(Work) -> Result<()>,
+        charge: &mut dyn FnMut(Work) -> Result<u64>,
     ) -> Result<()> {
         let model = self.model;
         let mut blocks = beside.blocks.clone();
         let doubts = fields::show(&mut blocks, context);
         self.warnings.extend(doubts.warnings(story, Some(at.page)));
-        let lay_out = |width: f64| story_layout(&blocks, model, width);
-        let wide = lay_out(page.text_width);
+        let wide = story_layout(&blocks, model, page.text_width, charge(Work::default())?);
+        charge(wide.work)?;
         let width = wide
             .drawn
             .iter()
@@ -811,17 +817,18 @@ impl<'m> Furniture<'m> {
                 Item::Row(..) | Item::Box(_) => None,
             })
             .fold(0.0, f64::max);
-        let layout = lay_out(width);
-        charge(wide.work + layout.work)?;
+        drop(wide);
+        let layout = story_layout(&blocks, model, width, charge(Work::default())?);
+        charge(layout.work)?;
         let place = beside.place;
         let x = frame_x(&place, page, at.odd, width);
         let y = from + place.y.unwrap_or(0.0);
         for drawn in &layout.drawn {
-            charge(Work::steps(1))?;
             let point = Point {
                 x: x + drawn.x,
                 y: y + drawn.offset + drawn.down,
             };
+            charge(emit_work(model, drawn, point.x))?;
             emit(sink, point, drawn, y + layout.content)?;
         }
         Ok(())
@@ -840,7 +847,7 @@ impl<'m> Furniture<'m> {
         at: PageAt,
         context: &Context<'_>,
         sink: &mut S,
-        charge: &mut dyn FnMut(Work) -> Result<()>,
+        charge: &mut dyn FnMut(Work) -> Result<u64>,
     ) -> Result<()> {
         let shown;
         let blocks = if fields::per_page(blocks) {
@@ -855,7 +862,7 @@ impl<'m> Furniture<'m> {
         let model = self.model;
         let [left, top, right, bottom] = framed.frame.text_insets();
         let width = (framed.rect.width - left - right).max(0.0);
-        let layout = story_layout(blocks, model, width);
+        let layout = story_layout(blocks, model, width, charge(Work::default())?);
         charge(layout.work)?;
         if framed.frame.fits {
             framed.rect.height = layout.content + top + bottom;
@@ -872,7 +879,7 @@ impl<'m> Furniture<'m> {
                 x: framed.rect.x + left + drawn.x,
                 y: framed.rect.y + top + down + drawn.offset + drawn.down,
             };
-            charge(Work::steps(1))?;
+            charge(emit_work(model, drawn, point.x))?;
             emit(sink, point, drawn, framed.rect.y + framed.rect.height)?;
         }
         sink.text_box_end()
@@ -895,6 +902,15 @@ fn frame_x(place: &FramePlace, page: &Page, odd: bool, width: f64) -> f64 {
         Some(_) => start,
         None => start + place.x.unwrap_or(0.0),
     }
+}
+
+/// What drawing `drawn` at `x` costs: a step, and one a leader character.
+fn emit_work(model: &Model, drawn: &Drawn<'_>, x: f64) -> Work {
+    let leaders = match &drawn.item {
+        Item::Line(para, line) => line.leader_count(para, model, x),
+        Item::Row(..) | Item::Box(_) => 0,
+    };
+    Work::steps(1 + leaders)
 }
 
 /// A story's line, row or paragraph box at `point`; a box is cut off at `bottom`.
@@ -994,7 +1010,7 @@ fn lay_out_at<'a>(
     top: f64,
     margin_top: f64,
     column: (f64, f64),
-    charge: &mut dyn FnMut(Work) -> Result<()>,
+    charge: &mut dyn FnMut(Work) -> Result<u64>,
 ) -> Result<Wrapped<'a>> {
     let mut previous = None;
     let lines: Vec<_> = items
@@ -1097,7 +1113,7 @@ fn text_beside(
     floating: &[Floating],
     lines: &[StoryLine<'_>],
     moves: &Moves,
-    charge: &mut dyn FnMut(Work) -> Result<()>,
+    charge: &mut dyn FnMut(Work) -> Result<u64>,
 ) -> Result<bool> {
     let beside = floating.iter().filter(|f| f.keeps == Keeps::Beside);
     for obstacle in beside.filter_map(|floating| Obstacle::of(floating, None, story)) {
@@ -1128,7 +1144,7 @@ fn below_bands(
     lines: &[StoryLine<'_>],
     bands: &[Band],
     column: (f64, f64),
-    charge: &mut dyn FnMut(Work) -> Result<()>,
+    charge: &mut dyn FnMut(Work) -> Result<u64>,
 ) -> Result<Moves> {
     let mut bands: Vec<_> = bands.iter().filter(|band| band.moves_lines).collect();
     bands.sort_by(|a, b| a.top.total_cmp(&b.top));

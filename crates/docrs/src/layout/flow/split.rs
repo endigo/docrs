@@ -374,7 +374,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 // No line can move on, only padding: Word moves the row whole.
                 return Ok(false);
             }
-            let refs = notes::row_refs(layout, |cell, _| rests[cell].held(cuts[cell]));
+            let (refs, looked) = notes::row_refs(layout, |cell, _| rests[cell].held(cuts[cell]));
+            self.charge(looked)?;
             let kept = slice_bottom(layout, &rests, &cuts, first);
             self.reserve(&refs, self.y + kept)?;
             // An earlier row's merged line reaches below all this part
@@ -529,10 +530,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let mut cuts = Vec::with_capacity(rests.len());
             for rest in rests {
                 let (cut, looked) = rest.cut(rest.top(first), available);
-                self.charge(looked)?;
+                self.charge(1 + looked)?;
                 cuts.push(cut);
             }
-            let refs = notes::row_refs(layout, |cell, _| rests[cell].held(cuts[cell]));
+            let (refs, looked) = notes::row_refs(layout, |cell, _| rests[cell].held(cuts[cell]));
+            self.charge(looked)?;
             let Some(kept) = kept_bottom(rests, &cuts, first) else {
                 return Ok(cuts);
             };
@@ -571,8 +573,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             f64::NEG_INFINITY
         };
         let from = origin.y + start;
-        let boxes = rest.boxes.between(start, end);
-        self.charge(boxes.len() as u64)?;
+        let (boxes, looked) = rest.boxes.between(start, end);
+        self.charge(looked)?;
         for item in boxes.into_iter().map(|index| &drawn[index]) {
             if let Item::Box(boxed) = &item.item {
                 let at = Point {

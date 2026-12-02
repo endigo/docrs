@@ -84,7 +84,7 @@ pub(super) struct Painter<'m, 't, 'c, 'b> {
 /// counts.
 #[derive(Clone, Copy)]
 struct LastGlyph {
-    key: (usize, char, bool),
+    key: (u32, char, bool),
     warning: Option<usize>,
     glyphed: Glyphed,
 }
@@ -339,9 +339,11 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(resource)
     }
 
-    /// How `ch` in `look` is drawn.
-    fn glyph(&mut self, look: &Appearance, ch: char, label: bool) -> Result<Glyphed> {
-        let key = (std::ptr::from_ref(look) as usize, ch, label);
+    /// How `ch` in the model's look `index` is drawn.
+    fn glyph(&mut self, index: u32, ch: char, label: bool) -> Result<Glyphed> {
+        let model = self.model;
+        let look = &model.looks[index as usize];
+        let key = (index, ch, label);
         if let Some(last) = self.last_glyph.filter(|last| last.key == key) {
             self.chain.paint_again(last.warning);
             return Ok(last.glyphed);
@@ -445,8 +447,8 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 open = false;
                 continue;
             };
-            let look = &model.looks[look as usize];
             let (font, code, advance, synthetic) = self.glyph(look, ch, label)?;
+            let look = &model.looks[look as usize];
             let size = look.caps.apply(ch, look.size).1;
             let glyph = Glyph { code, x, advance };
             match runs.last_mut() {

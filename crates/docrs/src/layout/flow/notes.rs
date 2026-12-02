@@ -503,20 +503,24 @@ fn line_refs(para: &Para, line: &Line) -> Vec<NoteId> {
         .collect()
 }
 
-/// The notes a row's lines refer to, those of nested rows included.
+/// The notes a row's lines refer to, those of nested rows included, and
+/// the items looked at.
 pub(super) fn row_refs(
     layout: &RowLayout<'_>,
     held: impl Fn(usize, &CellLayout<'_>) -> Range<usize>,
-) -> Vec<NoteId> {
+) -> (Vec<NoteId>, u64) {
     let mut refs = Vec::new();
+    let mut looked = 0;
     for (cell, part) in layout.cells.iter().enumerate() {
-        for drawn in &part.layout.drawn[held(cell, &part.layout)] {
+        let items = &part.layout.drawn[held(cell, &part.layout)];
+        looked += items.len() as u64;
+        for drawn in items {
             if let Item::Line(para, line) = &drawn.item {
                 refs.extend(line_refs(para, line));
             }
         }
     }
-    refs
+    (refs, looked)
 }
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
@@ -983,19 +987,19 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         } else {
             drawn.partition_point(|d| d.offset < end - EPSILON)
         };
-        let mut order = note.boxes.between(
+        let (mut order, looked) = note.boxes.between(
             if first { f64::NEG_INFINITY } else { start },
             if last { f64::INFINITY } else { end },
         );
         order.extend((from..to).filter(|&i| !matches!(drawn[i].item, Item::Box(_))));
         order.sort_unstable();
-        self.charge(order.len() as u64)?;
-        for drawn in order.into_iter().map(|index| &drawn[index]) {
+        self.charge(looked + (to - from) as u64)?;
+        for item in order.into_iter().map(|index| &drawn[index]) {
             let at = Point {
-                x: left + drawn.x,
-                y: y + drawn.offset + drawn.down - start,
+                x: left + item.x,
+                y: y + item.offset + item.down - start,
             };
-            if let Item::Box(boxed) = &drawn.item {
+            if let Item::Box(boxed) = &item.item {
                 let from = if first { f64::NEG_INFINITY } else { y };
                 let to = if last { f64::INFINITY } else { y + end - start };
                 if let Some(boxed) = boxed.moved(at).within(from, to) {
@@ -1003,7 +1007,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 continue;
             }
-            match &drawn.item {
+            match &item.item {
                 Item::Line(para, line) => self.line(at, para, line)?,
                 Item::Row(table, row, slice) => self.row(at, table, *row, slice)?,
                 Item::Box(_) => {}

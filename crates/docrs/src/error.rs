@@ -256,6 +256,20 @@ impl Error {
         }
     }
 
+    /// `max_layout_lines`: layout built more lines than the package's
+    /// `max_xml_units` allows.
+    pub(crate) fn layout_lines(allowed: u64, observed: u64) -> Self {
+        let message = format!(
+            "resource budget max_layout_lines exceeded: layout builds at most a line a unit of \
+             max_xml_units, allowed {allowed} lines, observed at least {observed}; this is a \
+             configured policy limit (max_xml_units), not evidence the input is malformed"
+        );
+        Error {
+            message,
+            ..Error::limit("max_layout_lines", allowed, observed)
+        }
+    }
+
     /// `max_xml_nodes` passed by the table grid slots layout builds, not
     /// by the nodes of a part.
     pub(crate) fn grid_slots(allowed: u64, observed: u64) -> Self {
