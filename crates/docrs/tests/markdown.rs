@@ -1780,6 +1780,28 @@ fn a_paragraph_after_a_table_gets_space_above() {
 }
 
 #[test]
+fn the_space_above_a_paragraph_after_a_table_is_normal_s_without_w_default() {
+    // Word for Mac takes the style named Normal as the default without w:default (def01).
+    let template = synthetic(Synthetic {
+        normal: Some(
+            "<w:style w:type=\"paragraph\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/>\
+             <w:pPr><w:spacing w:after=\"240\"/></w:pPr></w:style>",
+        ),
+        ..Synthetic::default()
+    });
+    let out = export_with(
+        "normal-without-default",
+        &format!("{TABLE_MARKDOWN}\nAfter the table.\n"),
+        Some(template),
+        &MarkdownOptions::default(),
+    );
+    let body = out.body();
+    let after = &body[body.find("</w:tbl>").unwrap()..];
+    let next = &after[..after.find("</w:p>").unwrap()];
+    assert!(next.contains("<w:spacing w:before=\"240\""), "{next}");
+}
+
+#[test]
 fn a_missing_toc_heading_follows_heading_1() {
     let out = advice_export("35-toc-heading");
     let toc = style_of(&out, "TOCHeading");
@@ -2472,6 +2494,8 @@ struct Synthetic<'a> {
     cover_height: Option<i64>,
     /// A default footer holding these paragraphs.
     footer: Option<&'a str>,
+    /// The Normal style in place of an empty one with `w:default`.
+    normal: Option<&'a str>,
 }
 
 fn synthetic(template: Synthetic<'_>) -> Document {
@@ -2568,11 +2592,15 @@ fn synthetic(template: Synthetic<'_>) -> Document {
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
          <w:styles xmlns:w=\"{W_NS}\">\
          <w:docDefaults>{rpr_default}<w:pPrDefault><w:pPr>{}</w:pPr></w:pPrDefault></w:docDefaults>\
-         <w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+         {}\
          <w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/>\
          <w:tblPr><w:tblInd w:w=\"0\" w:type=\"dxa\"/><w:tblCellMar><w:left w:w=\"108\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr></w:style>\
          {}</w:styles>",
-        template.ppr_default, template.styles
+        template.ppr_default,
+        template.normal.unwrap_or(
+            "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>"
+        ),
+        template.styles
     );
     let numbering = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:numbering xmlns:w=\"{W_NS}\">{}</w:numbering>",

@@ -360,6 +360,9 @@ pub(super) fn find_style(tree: &XmlTree, name: &str, kind: StyleType) -> Option<
 }
 
 fn default_style(tree: &XmlTree, kind: StyleType) -> Option<NodeId> {
+    if kind == StyleType::Paragraph {
+        return crate::styles::word_default_paragraph_style(tree);
+    }
     w_children(tree, tree.root(), "style").find(|style| {
         w_attr(tree, *style, "type").unwrap_or("paragraph") == kind.as_xml()
             && w_attr(tree, *style, "default").is_some_and(crate::styles::on_off)
@@ -1663,7 +1666,6 @@ impl Sample {
             return Ok(sample);
         };
         let mut body_runs: BTreeMap<Option<String>, Vec<(String, usize)>> = BTreeMap::new();
-        let mut default_style: Option<String> = None;
         let mut tables: Vec<SampleTable> = Vec::new();
         let mut list_runs: BTreeMap<bool, Vec<(String, usize)>> = BTreeMap::new();
         let related = |rel_type: &str| -> Result<Option<&XmlTree>> {
@@ -1674,6 +1676,12 @@ impl Sample {
         };
         let styles_tree = related(crate::package::rels::rt::STYLES)?;
         let numbering_tree = related(crate::package::rels::rt::NUMBERING)?;
+        let default_style = styles_tree
+            .and_then(|styles| {
+                crate::styles::word_default_paragraph_style(styles)
+                    .and_then(|style| w_attr(styles, style, "styleId"))
+            })
+            .map(str::to_string);
         let main = package.main_part_name();
         for part in txn.parts_related_by(
             main,
@@ -1696,11 +1704,6 @@ impl Sample {
                 let Some(id) = w_attr(styles, style, "styleId") else {
                     continue;
                 };
-                if w_attr(styles, style, "default").is_some_and(crate::styles::on_off)
-                    && w_attr(styles, style, "type").unwrap_or("paragraph") == "paragraph"
-                {
-                    default_style = Some(id.to_string());
-                }
                 let by_name = w_child(styles, style, "name")
                     .and_then(|n| w_attr(styles, n, "val"))
                     .and_then(|name| {

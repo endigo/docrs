@@ -1232,3 +1232,89 @@ fn the_gutter_and_mirror_margins_place_the_margins_as_word_does() {
         );
     }
 }
+
+/// The look of each paragraph's first character.
+fn first_looks(model: &Model) -> Vec<&Appearance> {
+    paras(&model.blocks)
+        .iter()
+        .filter_map(|para| {
+            para.pieces.iter().find_map(|piece| match piece {
+                Piece::Char { look, .. } => Some(&model.looks[*look as usize]),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+fn sizes(model: &Model) -> Vec<f64> {
+    first_looks(model).iter().map(|look| look.size).collect()
+}
+
+fn paragraph_style(id: &str, name: &str, default: &str, half_points: u32) -> String {
+    format!(
+        r#"<w:style w:type="paragraph"{default} w:styleId="{id}"><w:name w:val="{name}"/><w:rPr><w:sz w:val="{half_points}"/></w:rPr></w:style>"#
+    )
+}
+
+const TEN_POINT: &str = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="20"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>"#;
+const UNSTYLED_THEN_NORMAL: &str = r#"<w:p><w:r><w:t>a</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>"#;
+
+#[test]
+fn a_style_named_normal_without_w_default_is_the_default_paragraph_style() {
+    // def01: Word for Mac sets the unstyled paragraph, and one in a table cell, in Normal.
+    let styles = format!(
+        r#"{TEN_POINT}<w:style w:type="paragraph" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:b/><w:spacing w:val="15"/><w:sz w:val="32"/></w:rPr></w:style>"#
+    );
+    let body = format!(
+        "{UNSTYLED_THEN_NORMAL}{}",
+        table_xml("", "", 1, |_| String::new())
+    );
+    let model = model(&body, &styles);
+    let looks = first_looks(&model);
+    assert!(
+        looks[..2]
+            .iter()
+            .all(|look| look.size == 16.0 && look.bold && look.spacing == 0.75)
+    );
+    let Block::Table(table) = &model.blocks[2] else {
+        panic!("a table");
+    };
+    let cell = cell_look(&model, table, 0, 0);
+    assert!(cell.size == 16.0 && cell.bold);
+}
+
+#[test]
+fn the_default_paragraph_style_is_found_by_its_name_not_its_id() {
+    // def02a, def02d, def02b, def02c, def02e: 16 pt is the style named Normal.
+    for (styles, unstyled) in [
+        (paragraph_style("Standard", "Normal", "", 32), 16.0),
+        (paragraph_style("Body1", "normal", "", 32), 16.0),
+        (paragraph_style("Normal", "Custom Body", "", 32), 10.0),
+        (paragraph_style("Standard", "Standard", "", 32), 10.0),
+        (
+            paragraph_style("Normal", "Other Body", "", 32)
+                + &paragraph_style("Standard", "Normal", "", 48),
+            24.0,
+        ),
+    ] {
+        let model = model(UNSTYLED_THEN_NORMAL, &format!("{TEN_POINT}{styles}"));
+        assert_eq!(sizes(&model)[0], unstyled, "{styles}");
+    }
+}
+
+#[test]
+fn the_last_w_default_paragraph_style_wins_and_an_off_one_still_falls_back_to_normal() {
+    // def03b, def03c, def03a, def02g.
+    let normal = |default| paragraph_style("Normal", "Normal", default, 32);
+    let alt = |default| paragraph_style("Alt", "Alt Body", default, 48);
+    let on = r#" w:default="1""#;
+    for (styles, unstyled) in [
+        (normal(on) + &alt(on), 24.0),
+        (alt(on) + &normal(on), 16.0),
+        (normal("") + &alt(r#" w:default="true""#), 24.0),
+        (normal(r#" w:default="0""#), 16.0),
+    ] {
+        let model = model(UNSTYLED_THEN_NORMAL, &format!("{TEN_POINT}{styles}"));
+        assert_eq!(sizes(&model), [unstyled, 16.0], "{styles}");
+    }
+}
