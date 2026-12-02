@@ -1,9 +1,9 @@
 # Word for Mac single line height per family, in ems: 40 pt lines, top-to-top over one page, read back through AppleScript (2026-10-20). A row with a style in its fourth column is that face alone, read from the baselines of Word's PDF (2026-12-02). See README.md.
 # family	em	lines	style
-Abadi	1.15900	13
-Abadi Bold	1.15900	13
-Abadi Bold Italic	1.28127	12
-Abadi Italic	1.28127	12
+Abadi	1.15900	13	Regular
+Abadi	1.15900	13	Bold
+Abadi	1.28127	12	Bold Italic
+Abadi	1.28127	12	Italic
 Abadi MT Condensed Extra Bold	1.15019	14
 Abadi MT Condensed Light	1.15019	14
 Academy Engraved LET	1.05615	14
