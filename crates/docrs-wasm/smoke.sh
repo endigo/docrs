@@ -10,15 +10,14 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../../Cargo.toml" | head -1
 app=$(mktemp -d)/smoke
 cp -R "$here/smoke" "$app"
 cd "$app"
-# The bundler and test runner need Node 22; on Node 20 only the framework runs.
-tools="tsdown@0.23.7 vitest@5.1.2"
-[ "$(node -p 'process.versions.node.split(".")[0] >= 22')" = true ] || tools=
+# The tools come from package-lock.json, so a new release of one of their
+# dependencies cannot change what is installed.
+npm ci --no-audit --no-fund
 npm install --no-audit --no-fund \
-  "$here/pack/docrs-wasm-$version.tgz" "$here/pack/pdfrs-wasm-$version.tgz" \
-  $tools next@16.4.6 react@19.3.1 react-dom@19.3.1 \
-  typescript@5.9.3 @types/react@19 @types/node@24
+  "$here/pack/docrs-wasm-$version.tgz" "$here/pack/pdfrs-wasm-$version.tgz"
 
-if [ -n "$tools" ]; then
+# The bundler and test runner need Node 22; on Node 20 only the framework runs.
+if [ "$(node -p 'process.versions.node.split(".")[0] >= 22')" = true ]; then
   npx tsdown src/index.ts --format esm --out-dir dist
   node dist/index.*js
   npx vitest run
