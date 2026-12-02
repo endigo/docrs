@@ -613,14 +613,18 @@ impl Face {
         let ascender = f64::from(field(4)? as i16);
         let descender = -f64::from(field(6)? as i16);
         let line_gap = f64::from(field(8)? as i16);
-        let (line_gap, hhea_ascent) = word_measured_copy(
-            family,
-            (bold, italic),
-            [units_per_em, ascender, descender, line_gap],
-        )
-        .map_or((line_gap, ascender + line_gap), |face| {
-            (face.line_gap, face.hhea_ascent)
-        });
+        let (line_gap, hhea_ascent) =
+            word_measured_copy(family, (bold, italic), [units_per_em, ascender, descender]).map_or(
+                (line_gap, ascender + line_gap),
+                |face| {
+                    let hhea_ascent = if line_gap == 0.0 {
+                        face.hhea_ascent
+                    } else {
+                        ascender + line_gap
+                    };
+                    (face.line_gap, hhea_ascent)
+                },
+            );
         let metrics = usize::from(field(34)?);
         let hmtx = ttf
             .table(b"hmtx")
@@ -1618,18 +1622,16 @@ fn index(faces: &[Arc<Face>]) -> HashMap<String, [Option<usize>; 4]> {
     out
 }
 
-/// The bundled face whose line Word for Mac takes for a font file with no
-/// `hhea` gap: Word measures the system copy, not the file it draws with
-/// (Helvetica's one-em file measures 1.2007 em; Word's own Times New Roman
-/// lacks the system copy's gap). See tools/layout/README.md.
+/// The bundled face whose line Word for Mac takes for a font file of its
+/// family, style, units per em, ascender and descender: Word lays out with
+/// its own copy, whose line it was measured at (Helvetica's one-em file
+/// measures 1.2007 em; Word's own Times New Roman lacks the system copy's
+/// gap; Abadi's 0.148 em gap is not taken). See tools/layout/README.md.
 fn word_measured_copy(
     family: &str,
     (bold, italic): (bool, bool),
-    [units_per_em, ascender, descender, line_gap]: [f64; 4],
+    [units_per_em, ascender, descender]: [f64; 3],
 ) -> Option<&'static Face> {
-    if line_gap != 0.0 {
-        return None;
-    }
     builtin_index()
         .get(&family.to_lowercase())
         .into_iter()
@@ -2613,8 +2615,29 @@ mod hostile {
         let words = face("Times New Roman", 0);
         assert_eq!(words.line_height(), 2355.0 / 2048.0);
         assert_eq!(words.hhea_ascent(), 1912.0 / 2048.0);
-        assert_eq!(face("Times New Roman", 40).line_height(), 2308.0 / 2048.0);
+        assert_eq!(face("Times New Roman", 40).line_height(), 2355.0 / 2048.0);
         assert_eq!(face("Test", 0).line_height(), 2268.0 / 2048.0);
+    }
+
+    /// Word for Mac 16.115 (`line-heights` lh32 to lh35): a supplied Abadi
+    /// takes Word's measured line, not its `hhea` gap of 303 units.
+    #[test]
+    fn a_supplied_abadi_takes_words_measured_line() {
+        let face = |italic| {
+            let mut tables = base_tables(
+                2,
+                format4(&[(65, 65, 1u16.wrapping_sub(65)), (0xFFFF, 0xFFFF, 1)]),
+                2,
+            );
+            tables[0].1[18..20].copy_from_slice(&2048u16.to_be_bytes());
+            tables[1].1[4..6].copy_from_slice(&1817i16.to_be_bytes());
+            tables[1].1[6..8].copy_from_slice(&(-504i16).to_be_bytes());
+            tables[1].1[8..10].copy_from_slice(&303i16.to_be_bytes());
+            Face::try_parse(&sfnt(&tables), "Abadi", false, italic).unwrap()
+        };
+        assert!((face(false).line_height() - 1.15909).abs() < 0.001);
+        assert!((face(true).line_height() - 1.28127).abs() < 0.001);
+        assert_eq!(face(false).hhea_ascent(), 2120.0 / 2048.0);
     }
 
     /// Word for Mac 16.115 (`line-heights` lh30, lh31): Ebrima Bold's line

@@ -44,9 +44,11 @@ Word for Mac's single line height is the font's hhea `ascender + descender + lin
 
 Word for Windows uses the OS/2 win metrics instead. So for fonts where the two differ (Aptos, Times New Roman), Windows paginates differently.
 
-Some fonts don't follow the hhea rule. Helvetica measures 1.2007 em against an hhea total of 1.0, and several other Apple fonts deviate too. `line_heights.tsv` holds the line height Word was measured to use for every family in the table: one page (up to 14 lines) of 40 pt text per family, read back through AppleScript, about 0.001 em precise. Where that differs from the formula by more than 0.004 em, and no other copy of the font matches, the generator adjusts the face's line gap so the table gives the measured height. A family's measurement is its regular face's and applies to its other faces; a row naming a style (`Ebrima Bold`) is that face's own, measured from Word's PDF of 40 pt lines. Faces of one family can differ: Ebrima Bold is 1.2758 em against the regular's 1.3577.
+Some fonts don't follow the hhea rule. Helvetica measures 1.2007 em against an hhea total of 1.0, and several other Apple fonts deviate too. `line_heights.tsv` holds the line height Word was measured to use for every family in the table: one page (up to 14 lines) of 40 pt text per family, read back through AppleScript, about 0.001 em precise. Where that differs from the formula by more than 0.004 em, and no other copy of the font matches, the generator adjusts the face's line gap so the table gives the measured height. A family's measurement is its regular face's and applies to its other faces; a row naming a style (`Ebrima Bold`, `Abadi Italic`) is that face's own, measured from Word's PDF of 40 pt lines. Faces of one family can differ: Ebrima Bold is 1.2758 em against the regular's 1.3577, and Abadi's regular and bold are 1.1591 em while its italics are 1.2813, all four with the same `hhea`.
 
-`make_font_metrics.py --patch` applies the per-style rows to the committed table's faces, and `--family NAME` adds the faces of a family this machine has (a cloud font once Word has downloaded it).
+A font file supplied to lay out or draw a document takes the table's line for its family and style when its units per em, ascender and descender match the table's face: Word lays out with its own copy, so the file's `hhea` gap does not count.
+
+`make_font_metrics.py --patch --family NAME` adds the faces of a family this machine has (a cloud font once Word has downloaded it) to the committed table, and applies the per-style rows to the faces already there.
 
 ## Rules measured in Word for Mac
 
