@@ -1117,10 +1117,10 @@ fn a_header_object_s_effect_extent_widens_its_band() {
         460.0,
     );
     // Without it, 8 pt are left beside the picture, where no body word
-    // fits: the body's lines step past it.
+    // fits: the body starts below it (`rv06`).
     assert_eq!(
         mode_15_header(para(&(run("Header") + &short))),
-        (vec![36.0], 120.0, true)
+        (vec![36.0], 114.0, true)
     );
     let reaching = short.replace(
         r#"cy="914400"/>"#,
@@ -2897,15 +2897,46 @@ fn beside_picture(wrap: &str, x: f64, y: f64, width: f64, height: f64) -> String
 
 const SQUARE: &str = r#"<wp:wrapSquare wrapText="bothSides"/>"#;
 
-/// A body line's x, top, right end and text.
-type BodyLine = (f64, f64, f64, String);
+/// A body line's page, x, top, right end, height, baseline and text.
+#[derive(Debug, Clone, PartialEq)]
+struct BodyLine {
+    page: u32,
+    x: f64,
+    y: f64,
+    right: f64,
+    height: f64,
+    baseline: f64,
+    text: String,
+}
 
-/// Page 1's body lines and rows' tops, with a header holding `picture` and
-/// `content` in the body.
-fn beside(picture: &str, content: String) -> (Vec<BodyLine>, Vec<f64>) {
+/// The body's lines, its rows' pages and tops, and whether text wrap is
+/// reported, with `picture` in the header (or the footer) and `content` in
+/// the body.
+struct Laid {
+    lines: Vec<BodyLine>,
+    rows: Vec<(u32, f64)>,
+    warned: bool,
+}
+
+impl Laid {
+    fn page(&self, page: u32) -> Vec<BodyLine> {
+        self.lines
+            .iter()
+            .filter(|l| l.page == page)
+            .cloned()
+            .collect()
+    }
+}
+
+fn laid(picture: &str, footer: bool, content: String) -> Laid {
+    let (part, reference) = if footer {
+        ("f1", "footer:default:f1")
+    } else {
+        ("h1", "header:default:h1")
+    };
     let doc = Doc {
-        body: body(content, sect(&["header:default:h1"], "")),
-        stories: vec![("h1", para(picture))],
+        body: body(content, sect(&[reference], "")),
+        stories: vec![(part, para(picture))],
         even_and_odd: false,
     };
     let (mut lines, mut rows) = (Vec::new(), Vec::new());
@@ -2917,10 +2948,16 @@ fn beside(picture: &str, content: String) -> (Vec<BodyLine>, Vec<f64>) {
             |_, _| Ok(()),
             |record| {
                 match record {
-                    Record::Line(l) if l.page == 1 && l.story == "body" => {
-                        lines.push((l.x, l.y, l.x + l.width, l.text));
-                    }
-                    Record::Row(r) if r.page == 1 => rows.push(r.y),
+                    Record::Line(l) if l.story == "body" => lines.push(BodyLine {
+                        page: l.page,
+                        x: l.x,
+                        y: l.y,
+                        right: l.x + l.width,
+                        height: l.height,
+                        baseline: l.baseline,
+                        text: l.text,
+                    }),
+                    Record::Row(r) if r.story == "body" => rows.push((r.page, r.y)),
                     _ => {}
                 }
                 Ok(())
@@ -2928,7 +2965,21 @@ fn beside(picture: &str, content: String) -> (Vec<BodyLine>, Vec<f64>) {
         )
     })
     .unwrap();
-    (lines, rows)
+    let warned = doc
+        .settle()
+        .unwrap()
+        .warnings
+        .iter()
+        .any(|w| w.code == super::WRAP_IGNORED);
+    Laid {
+        lines,
+        rows,
+        warned,
+    }
+}
+
+fn beside(picture: &str, content: String) -> Laid {
+    laid(picture, false, content)
 }
 
 fn words(paragraphs: usize) -> String {
@@ -2936,54 +2987,175 @@ fn words(paragraphs: usize) -> String {
     para(&run(&text)).repeat(paragraphs)
 }
 
+/// A table `width` points wide of `rows` one-line rows.
+fn table(width: u32, rows: usize) -> String {
+    let twips = width * 20;
+    let row = format!(
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="{twips}" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr>"#
+    );
+    format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="{twips}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="{twips}"/></w:tblGrid>{}</w:tbl>"#,
+        row.repeat(rows)
+    )
+}
+
 /// `bw01`, `bw02`, `bw11`, `bw12` (Word for Mac 16.115, modes 12 to 15): a
 /// body line whose box crosses a header's square picture and its distance
 /// from text keeps the column beside it; the lines below it are whole.
 #[test]
 fn body_lines_crossing_a_header_picture_run_beside_it() {
-    let (right, _) = beside(&beside_picture(SQUARE, 380.0, 40.0, 150.0, 80.0), words(20));
+    let right = beside(&beside_picture(SQUARE, 380.0, 40.0, 150.0, 80.0), words(20)).page(1);
     let crossing = |lines: &[BodyLine]| {
         lines
             .iter()
-            .filter(|l| l.1 < 120.0)
+            .filter(|l| l.y < 120.0)
             .cloned()
             .collect::<Vec<_>>()
     };
     assert!(crossing(&right).len() > 1);
-    assert!(crossing(&right).iter().all(|l| l.0 == 72.0 && l.2 <= 371.0));
-    assert!(right.iter().any(|l| l.1 >= 120.0 && l.2 > 371.0));
-    let (left, _) = beside(&beside_picture(SQUARE, 20.0, 40.0, 150.0, 80.0), words(20));
-    assert!(crossing(&left).iter().all(|l| l.0 == 179.0));
-    assert!(left.iter().filter(|l| l.1 >= 120.0).all(|l| l.0 == 72.0));
+    assert!(
+        crossing(&right)
+            .iter()
+            .all(|l| l.x == 72.0 && l.right <= 371.0)
+    );
+    assert!(right.iter().any(|l| l.y >= 120.0 && l.right > 371.0));
+    let left = beside(&beside_picture(SQUARE, 20.0, 40.0, 150.0, 80.0), words(20)).page(1);
+    assert!(crossing(&left).iter().all(|l| l.x == 179.0));
+    assert!(left.iter().filter(|l| l.y >= 120.0).all(|l| l.x == 72.0));
 }
 
-/// `bw05`, `bw07`: with `bothSides` a line fills the room left of a
-/// picture and then the room right of it; with `right`, only the right.
+/// `bw22`: the body's last lines run beside a footer's picture; a
+/// paragraph carried to the next page is broken again across the column
+/// there.
+#[test]
+fn body_lines_run_beside_a_footer_picture_and_whole_on_the_next_page() {
+    let text = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo ".repeat(200);
+    let laid = laid(
+        &beside_picture(SQUARE, 380.0, 640.0, 150.0, 100.0),
+        true,
+        para(&run(&text)),
+    );
+    let page_1 = laid.page(1);
+    let low: Vec<_> = page_1.iter().filter(|l| l.y + l.height > 640.0).collect();
+    assert!(
+        !low.is_empty() && low.iter().all(|l| l.right <= 371.0),
+        "{low:?}"
+    );
+    assert!(page_1.iter().any(|l| l.right > 371.0));
+    let top_of_2: Vec<_> = laid.page(2).into_iter().filter(|l| l.y < 200.0).collect();
+    assert!(top_of_2.iter().any(|l| l.right > 371.0), "{top_of_2:?}");
+}
+
+/// Lines narrowed for a picture on the first page only are broken again
+/// across the column on the page they go to.
+#[test]
+fn lines_narrowed_on_one_page_are_whole_on_the_next() {
+    let text = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo ".repeat(6);
+    let content = para(&(run("Short") + r#"<w:r><w:br w:type="page"/></w:r>"# + &run(&text)));
+    let doc = Doc {
+        body: body(content, sect(&["header:first:h1"], "<w:titlePg/>")),
+        stories: vec![(
+            "h1",
+            para(&beside_picture(SQUARE, 380.0, 40.0, 150.0, 300.0)),
+        )],
+        even_and_odd: false,
+    };
+    let page_2: Vec<_> = doc
+        .lines()
+        .into_iter()
+        .filter(|l| l.0 == 2 && l.1 == "body")
+        .collect();
+    assert!(page_2.len() > 1, "{page_2:?}");
+    // Beside the picture it would hold 69 letters.
+    let first = &page_2[0].3;
+    assert!(first.len() > 100, "{first:?}");
+}
+
+/// A line with no room beside a picture near the body's bottom goes to
+/// the next page rather than below the bottom.
+#[test]
+fn a_line_moved_below_a_picture_still_fits_the_page() {
+    let long = para(&run("Longwordlongword tail")).repeat(60);
+    let laid = beside(&beside_picture(SQUARE, 121.0, 690.0, 410.0, 20.0), long);
+    assert!(laid.page(1).iter().all(|l| l.y + l.height <= 720.0 + 0.01));
+}
+
+/// `bw05`, `bw07`, `rv07`: with `bothSides` a line fills the room left of
+/// a picture and then the room right of it, on one top, height and
+/// baseline, the largest of the two; with `right`, only the right.
 #[test]
 fn a_line_fills_both_sides_of_a_picture_in_turn() {
-    let middle = |side: &str| {
+    let middle = |side: &str, content: String| {
         let wrap = format!(r#"<wp:wrapSquare wrapText="{side}"/>"#);
-        beside(&beside_picture(&wrap, 250.0, 40.0, 100.0, 80.0), words(20)).0
+        beside(&beside_picture(&wrap, 250.0, 40.0, 100.0, 80.0), content).page(1)
     };
-    let both = middle("bothSides");
-    assert_eq!(both[0].0, 72.0);
-    assert!(both[0].2 <= 241.0);
-    assert_eq!((both[1].0, both[1].1), (359.0, both[0].1));
-    assert!(
-        middle("right")
-            .iter()
-            .filter(|l| l.1 < 120.0)
-            .all(|l| l.0 == 359.0)
+    let both = middle("bothSides", words(20));
+    assert_eq!(both[0].x, 72.0);
+    assert!(both[0].right <= 241.0);
+    assert_eq!((both[1].x, both[1].y), (359.0, both[0].y));
+    let right = middle("right", words(20));
+    assert!(right.iter().filter(|l| l.y < 120.0).all(|l| l.x == 359.0));
+    let big = r#"<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="60"/></w:rPr><w:t>aa BIG</w:t></w:r>"#;
+    let tall = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>{big}{}</w:p>"#,
+        run(&" alpha bravo charlie delta".repeat(6))
     );
+    let row = middle("bothSides", tall);
+    assert_eq!((row[1].x, row[1].y), (359.0, row[0].y));
+    assert_eq!(
+        (row[1].height, row[1].baseline),
+        (row[0].height, row[0].baseline)
+    );
+    assert!(row[0].height > 20.0);
+    assert_eq!(row[2].y, row[0].y + row[0].height);
 }
 
-/// `bw15`: a table row crossing the picture starts below it.
+/// `bw15`, `rv01`, `rv02`: a table row whose extent crosses the picture
+/// starts below it, on every page; a table beside it stays.
 #[test]
 fn a_table_row_crossing_a_header_picture_starts_below_it() {
-    let table = r#"<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
-    let (_, rows) = beside(
-        &beside_picture(SQUARE, 380.0, 40.0, 150.0, 120.0),
-        words(1) + table,
+    let picture = beside_picture(SQUARE, 380.0, 40.0, 150.0, 120.0);
+    assert_eq!(
+        beside(&picture, words(1) + &table(468, 1)).rows,
+        vec![(1, 160.0)]
     );
-    assert_eq!(rows, vec![160.0]);
+    let narrow = beside(&picture, words(1) + &table(200, 3));
+    assert!(narrow.rows[0].1 < 120.0, "{:?}", narrow.rows);
+    let long = beside(&picture, words(1) + &table(468, 80));
+    let first_on_2 = long.rows.iter().find(|r| r.0 == 2).unwrap();
+    assert_eq!(first_on_2.1, 160.0);
+    assert!(!long.warned);
+}
+
+/// `rv03`: a table across a picture that leaves no room below it on the
+/// page stays where it is, reported (Word moves the table beside it).
+#[test]
+fn a_table_across_a_picture_as_tall_as_the_page_stays_and_is_reported() {
+    let laid = beside(
+        &beside_picture(SQUARE, 20.0, 40.0, 150.0, 740.0),
+        words(1) + &table(468, 6),
+    );
+    assert!(laid.rows.iter().all(|r| r.0 == 1), "{:?}", laid.rows);
+    assert!(laid.warned);
+}
+
+/// `rv05`, `rv06`: a paragraph whose first word fits no room beside a
+/// picture goes below a square one with its space before, and steps past a
+/// tight one by its height and space before.
+#[test]
+fn a_paragraph_with_no_room_beside_a_picture_keeps_its_space_before() {
+    let spaced = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="240" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>{}</w:p>"#,
+        run("Longwordlongword tail")
+    )
+    .repeat(5);
+    // The picture from 40 to 110; the first line at 84 (12 pt before).
+    let square = beside(
+        &beside_picture(SQUARE, 121.0, 40.0, 410.0, 70.0),
+        spaced.clone(),
+    );
+    assert_eq!(square.page(1)[0].y, 122.0);
+    let contour = tight(&rows(0, 21_600));
+    let tight = beside(&beside_picture(&contour, 121.0, 40.0, 410.0, 70.0), spaced);
+    assert_eq!(tight.page(1)[0].y, 132.0);
 }

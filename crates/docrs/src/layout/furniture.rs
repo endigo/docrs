@@ -173,8 +173,9 @@ fn spans(contour: &Contour, (left, right): (f64, f64)) -> bool {
         .is_some_and(|(start, end)| start <= left + EPSILON && end >= right - EPSILON)
 }
 
-/// The objects of a story's `floating` the body wraps beside.
+/// The objects of `story`'s `floating` the body wraps beside.
 fn obstacles<'a>(
+    story: StoryId,
     floating: &'a [Floating],
     column: (f64, f64),
 ) -> impl Iterator<Item = Obstacle> + 'a {
@@ -182,7 +183,7 @@ fn obstacles<'a>(
         let contour = (floating.keeps == Keeps::Contour)
             .then(|| Contour::new(&floating.anchor, floating.rect))
             .filter(|contour| !spans(contour, column));
-        Obstacle::of(floating, contour.as_ref())
+        Obstacle::of(floating, contour.as_ref(), story)
     })
 }
 
@@ -274,8 +275,10 @@ pub(super) struct Furniture<'m> {
     warnings: Vec<LayoutWarning>,
     /// The start of a continuous section on the open page.
     restarted: Option<i64>,
-    /// The open page's header and footer objects the body wraps beside.
+    /// The open page's header and footer objects the body wraps beside,
+    /// and the lowest of their bottoms.
     obstacles: Vec<Obstacle>,
+    obstacles_bottom: f64,
 }
 
 impl<'m> Furniture<'m> {
@@ -289,11 +292,16 @@ impl<'m> Furniture<'m> {
             warnings: model.warnings.clone(),
             restarted: None,
             obstacles: Vec::new(),
+            obstacles_bottom: f64::NEG_INFINITY,
         }
     }
 
     pub(super) fn obstacles(&self) -> &[Obstacle] {
         &self.obstacles
+    }
+
+    pub(super) fn obstacles_bottom(&self) -> f64 {
+        self.obstacles_bottom
     }
 
     pub(super) fn warn(&mut self, warning: LayoutWarning) {
@@ -398,10 +406,20 @@ impl<'m> Furniture<'m> {
         };
         let (header_extent, footer_extent) =
             (extent(header_story, &header), extent(footer_story, &footer));
-        self.obstacles = [&header, &footer]
-            .into_iter()
-            .flat_map(|room| obstacles(&room.floating, column))
-            .collect();
+        let story = |index: Option<usize>| index.map(|index| self.model.stories[index].id);
+        self.obstacles = [
+            (story(header_story), &header),
+            (story(footer_story), &footer),
+        ]
+        .into_iter()
+        .filter_map(|(story, room)| Some(obstacles(story?, &room.floating, column)))
+        .flatten()
+        .collect();
+        self.obstacles_bottom = self
+            .obstacles
+            .iter()
+            .map(Obstacle::bottom)
+            .fold(f64::NEG_INFINITY, f64::max);
         let stories = [
             (header_story, header.floating),
             (footer_story, footer.floating),
@@ -734,7 +752,7 @@ impl<'m> Furniture<'m> {
             });
         }
         let unmodelled = unmeasured
-            || text_beside(&floating, &lines, &moves)
+            || text_beside(story.id, &floating, &lines, &moves, charge)?
             || wraps_over(&lines, &bands, &moves);
         let text_boxes: Vec<_> = anchored
             .iter()
@@ -1076,23 +1094,30 @@ fn bands(story: StoryId, floating: &[Floating]) -> Vec<Band> {
 
 /// Whether one of a story's lines holds text across an object of its own
 /// that keeps text beside it, which Word wraps otherwise than modelled.
-fn text_beside(floating: &[Floating], lines: &[StoryLine<'_>], moves: &Moves) -> bool {
-    let mut beside = floating.iter().filter(|f| f.keeps == Keeps::Beside);
-    beside.any(|floating| {
-        let (top, bottom) = floating.reach();
-        let [_, _, before, after] = floating.anchor.distance;
-        let bounds = floating.bounds;
-        let (left, right) = (bounds.x - before, bounds.x + bounds.width + after);
-        lines.iter().any(|StoryLine { at, line, .. }| {
-            let y = at.y + moves.at(at.y);
+/// Each test is charged.
+fn text_beside(
+    story: StoryId,
+    floating: &[Floating],
+    lines: &[StoryLine<'_>],
+    moves: &Moves,
+    charge: &mut dyn FnMut(u64) -> Result<()>,
+) -> Result<bool> {
+    let beside = floating.iter().filter(|f| f.keeps == Keeps::Beside);
+    for obstacle in beside.filter_map(|floating| Obstacle::of(floating, None, story)) {
+        charge(lines.len() as u64)?;
+        let crosses = lines.iter().any(|StoryLine { at, line, .. }| {
             let x = at.x + line.start;
+            let across = obstacle.across(at.y + moves.at(at.y), line.height);
             line.width > EPSILON
-                && y < bottom - EPSILON
-                && y + line.height > top + EPSILON
-                && x < right - EPSILON
-                && x + line.width > left + EPSILON
-        })
-    })
+                && across.is_some_and(|(start, end)| {
+                    x < end - EPSILON && x + line.width > start + EPSILON
+                })
+        });
+        if crosses {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// How far a header's or footer's lines move down: each from compatibility

@@ -94,9 +94,11 @@ pub(crate) struct Line {
     pub fit: f64,
     pub page_break: bool,
     /// How far it moves down, above `height`, to where its first word fits
-    /// beside a header's or footer's object; less the height of the line
-    /// before when it continues that line's row on the object's other side.
+    /// beside a header's or footer's object.
     pub skip: f64,
+    /// It continues the row of the line before on the object's other side:
+    /// the same top, height and baseline.
+    pub beside: bool,
     /// Into the paragraph's pieces, trailing spaces and breaks included.
     pub pieces: Range<u32>,
     /// From the line top.
@@ -609,13 +611,17 @@ impl Open {
 struct Breaker<'a> {
     para: &'a Para,
     lanes: Option<Lanes<'a>>,
-    /// How far below the first line's top the open line starts.
+    /// How far below the first line's top the next row starts.
     y: f64,
-    /// The open line's [`Line::skip`], and how far right of its indent the
-    /// room beside an object moved it.
+    /// The open line's [`Line::skip`] and [`Line::beside`], and how far
+    /// right of its indent the room beside an object moved it.
     skip: f64,
+    beside: bool,
     shift: f64,
-    /// The stretches of the open line's row right of it.
+    /// The open row: its top, below the first line's top, its first line
+    /// in `out`, and its stretches right of the open line.
+    row_top: f64,
+    row_start: usize,
     row: Vec<(f64, f64)>,
     metrics: &'a [Metric],
     default_tab: f64,
@@ -715,6 +721,7 @@ impl Breaker<'_> {
             fit,
             page_break: ending == Ending::PageBreak,
             skip: self.skip,
+            beside: self.beside,
             pieces: open.first_piece as u32..next_piece as u32,
             baseline: baseline(para, height, &heights, open.object),
             below: heights.below,
@@ -739,64 +746,107 @@ impl Breaker<'_> {
                 .map(|label| para.left + para.first - label.lead() + offset + shift),
             hyphen: end.hyphen,
         });
-        self.y += self.skip + height;
+        self.y = self.y.max(self.row_top + height);
         self.first_line = false;
         self.open(next_piece, ending == Ending::Wrap);
     }
 
+    /// Gives the open row's lines one height and baseline, the largest
+    /// ascent and descent among them (`rv07`).
+    fn settle_row(&mut self) {
+        let start = self.row_start.min(self.out.len());
+        let row = &mut self.out[start..];
+        if row.len() < 2 {
+            return;
+        }
+        let largest = |f: &dyn Fn(&Line) -> f64| row.iter().map(f).fold(0.0, f64::max);
+        let baseline = largest(&|line| line.baseline);
+        let height = baseline + largest(&|line| line.height - line.baseline);
+        let fit = baseline + largest(&|line| line.fit - line.baseline);
+        for line in row.iter_mut() {
+            (line.baseline, line.height, line.fit) = (baseline, height, fit);
+        }
+        self.y = self.row_top + height;
+    }
+
+    /// The right indent is narrowed by an object.
+    fn narrowed(&self) -> bool {
+        self.right_limit < self.width - self.para.right - EPSILON
+    }
+
     /// Opens the line from `piece` in the room its lanes leave it: beside
     /// the line before when `wrapped` and its row has a stretch left that
-    /// holds the first word, else moved down by the height of the line
-    /// before until a stretch holds it (`hcp10`).
+    /// holds the first word, else in the next row with one that does.
     fn open(&mut self, piece: usize, wrapped: bool) {
         let para = self.para;
         let indent = para.left + if self.first_line { para.first } else { 0.0 };
         let right = self.width - para.right;
-        let word = first_word(para.pieces.get(piece..).unwrap_or_default());
-        let before = match (self.out.last(), &self.lanes) {
-            (Some(line), _) => line.height,
-            (None, Some(lanes)) => lanes.height,
-            (None, None) => self.mark,
-        };
+        let label = para.label.as_ref().filter(|_| self.first_line);
+        let word = first_word(para.pieces.get(piece..).unwrap_or_default())
+            + label.map_or(0.0, |label| label.width + label.space);
         let beside = self
             .row
             .iter()
-            .position(|&(a, b)| beside::holds(a, b, word));
-        let (skip, (x, limit)) = match beside.filter(|_| wrapped) {
+            .position(|&(a, b)| beside::holds(a, b, word))
+            .filter(|_| wrapped);
+        let (x, limit) = match beside {
             Some(at) => {
                 let stretch = self.row[at];
                 self.row.drain(..=at);
-                (-before, stretch)
+                self.skip = 0.0;
+                stretch
             }
-            None => self.next_row(word, (indent, right), before),
+            None => {
+                self.settle_row();
+                let (skip, stretch) = self.next_row(word, (indent, right));
+                self.skip = skip;
+                self.row_top = self.y + skip;
+                self.row_start = self.out.len();
+                stretch
+            }
         };
-        self.skip = skip;
+        // A right-aligned label keeps to the room beside the object.
+        let x = match label {
+            Some(label) if x > indent + EPSILON => x + label.lead(),
+            _ => x,
+        };
+        self.beside = beside.is_some();
         self.shift = x - indent;
         self.right_limit = limit;
         self.line = Open::new(piece, x, limit);
     }
 
     /// How far down the next row starts whose stretches hold `word`, and
-    /// its first: the whole `line` when no lane narrows it.
-    fn next_row(&mut self, word: f64, line: (f64, f64), height: f64) -> (f64, (f64, f64)) {
+    /// its first: the whole `line` when no lane narrows it, or when no row
+    /// above the body's bottom holds it.
+    fn next_row(&mut self, word: f64, line: (f64, f64)) -> (f64, (f64, f64)) {
         self.row.clear();
-        let mut skip = 0.0;
+        let first = self.out.is_empty();
+        let height = match (self.out.last(), &self.lanes) {
+            (Some(line), _) => line.height,
+            (None, Some(lanes)) => lanes.height,
+            (None, None) => self.mark,
+        };
+        let mut offset = self.y;
         loop {
             let Some(lanes) = &mut self.lanes else {
-                return (skip, line);
+                return (offset - self.y, line);
             };
-            let Some(stretches) = lanes.room(self.y + skip, height) else {
-                return (skip, line);
+            let Some(stretches) = lanes.room(offset, height) else {
+                return (offset - self.y, line);
             };
             let row = beside::row(&stretches, line, word);
-            if let Some((&first, rest)) = row.split_first() {
+            if let Some((&stretch, rest)) = row.split_first() {
                 self.row = rest.to_vec();
-                return (skip, first);
+                return (offset - self.y, stretch);
             }
-            if height < MIN_SKIP {
-                return (skip, line);
+            match lanes.next_offset(offset, height, first) {
+                Some(next) if height >= MIN_SKIP => offset = next,
+                _ => {
+                    lanes.unplaced = true;
+                    return (0.0, line);
+                }
             }
-            skip += height;
         }
     }
 
@@ -932,7 +982,7 @@ impl Breaker<'_> {
             None => tab_stop(self.para, x, self.first_line, self.default_tab),
         };
         let custom = positional.is_none() && self.para.tabs.contains(&stop);
-        if custom && stop.pos > self.line.limit + EPSILON {
+        if custom && stop.pos > self.line.limit + EPSILON && !self.narrowed() {
             self.pass_limit(stop);
         }
         let kind = stop.kind;
@@ -965,6 +1015,13 @@ impl Breaker<'_> {
             target
         }
         .max(x);
+        // Beside an object a tab reaches no further than the room there:
+        // unmeasured.
+        let target = if self.narrowed() {
+            target.min(self.line.limit).max(x)
+        } else {
+            target
+        };
         let past = target > self.line.limit + EPSILON && kind == TabKind::Left;
         // A list label is not text before the tab: the tab stays on its line
         // (`z2-mode15` O).
@@ -1028,7 +1085,10 @@ pub(super) fn lines_from<'a>(
         lanes,
         y: 0.0,
         skip: 0.0,
+        beside: false,
         shift: 0.0,
+        row_top: 0.0,
+        row_start: 0,
         row: Vec::new(),
         metrics,
         default_tab,
@@ -1096,6 +1156,7 @@ pub(super) fn lines_from<'a>(
     if b.line.has_content || !matches!(pieces.last(), Some(Piece::PageBreak)) {
         b.close(Ending::Paragraph, pieces.len(), b.line.end());
     }
+    b.settle_row();
     (b.out, b.lanes)
 }
 
@@ -2513,6 +2574,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         headers: Option<Headers<'_, 'm>>,
     ) -> Result<bool> {
         self.new_page()?;
+        self.y = self.below_obstacles(table, self.y, MIN_SKIP)?;
         match headers {
             Some(headers) => self.repeat_headers(table, headers),
             None => Ok(false),
@@ -2637,10 +2699,15 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// `para`'s lines from `line`'s first piece, the first at `top`, in the
-    /// room the page's header and footer objects leave them; and whether
-    /// they left one less than the column.
-    fn lines_beside(&mut self, para: &Para, line: &Line, top: f64) -> Result<(Vec<Line>, bool)> {
+    /// `para`'s lines from `line`'s first piece, the first at `top` with
+    /// `above` over it, in the room the page's header and footer objects
+    /// leave them; and whether they left one less than the column.
+    fn lines_beside(
+        &mut self,
+        para: &Para,
+        line: &Line,
+        (above, top): (f64, f64),
+    ) -> Result<(Vec<Line>, bool)> {
         let from = line.pieces.start as usize;
         let left = self.column_left();
         let width = self.text_width();
@@ -2648,36 +2715,63 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.furniture.obstacles(),
             (left, left + width),
             (top, self.bottom),
-            line.height,
+            (above, line.height),
+            self.budget.saturating_sub(self.work),
         );
         let tab = self.model.default_tab;
         let (lines, lanes) = lines_from(para, self.metrics(), (width, tab), from, Some(lanes));
-        let (work, touched) = lanes.map_or((0, false), |lanes| (lanes.work, lanes.touched));
+        let (work, touched, unplaced) = lanes.map_or((0, false, false), |lanes| {
+            (lanes.work, lanes.touched, lanes.unplaced)
+        });
         self.charge(work + (para.pieces.len() - from + lines.len()) as u64)?;
+        // A line with no room beside an object above the body's bottom stays
+        // where it was, across it: unmeasured.
+        if unplaced {
+            self.warn_obstacles();
+        }
         Ok((lines, touched))
     }
 
-    /// Whether an object on the page reaches below `y`.
-    fn obstacles_below(&self, y: f64) -> bool {
-        self.furniture
-            .obstacles()
-            .iter()
-            .any(|obstacle| obstacle.bottom() > y + EPSILON)
+    fn warn_obstacles(&mut self) {
+        if let Some(story) = self.furniture.obstacles().first().map(|o| o.story) {
+            self.furniture.warn_wrap(story, self.page);
+        }
     }
 
-    /// Where a row `height` tall from `y` goes: below the objects it
-    /// crosses (`bw15`).
-    fn below_obstacles(&mut self, mut y: f64, height: f64) -> Result<f64> {
-        let count = self.furniture.obstacles().len();
+    /// Where `table`'s row `height` tall from `y` goes: below the objects
+    /// that reach across the table there (`bw15`, `rv01`, `rv02`). One that
+    /// leaves no room below it on the page is left across the row, as
+    /// unmeasured (Word moves the table beside it, `rv03`, `rv04`).
+    fn below_obstacles(&mut self, table: &Table, mut y: f64, height: f64) -> Result<f64> {
+        let left = self.table_left(table);
+        let right = left + table.width();
         let mut moved = true;
         while moved {
             moved = false;
-            self.charge(count as u64)?;
+            let mut crossed = false;
+            let cost = self
+                .furniture
+                .obstacles()
+                .iter()
+                .map(beside::Obstacle::cost)
+                .sum();
+            self.charge(cost)?;
             for obstacle in self.furniture.obstacles() {
-                if obstacle.across(y, height).is_some() {
+                let across = obstacle.across(y, height);
+                if !across
+                    .is_some_and(|(start, end)| start < right - EPSILON && end > left + EPSILON)
+                {
+                    continue;
+                }
+                if obstacle.bottom() + height > self.bottom + EPSILON {
+                    crossed = true;
+                } else {
                     y = obstacle.bottom();
                     moved = true;
                 }
+            }
+            if crossed && !moved {
+                self.warn_obstacles();
             }
         }
         Ok(y)
@@ -2705,7 +2799,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let mut above = (after, gap);
         self.y += gap;
         let (lead, tail) = joins.extents(para);
-        let total: f64 = lead + lines.iter().map(|l| l.skip + l.height).sum::<f64>()
+        let total: f64 = lead + lines.iter().map(|l| l.height).sum::<f64>()
             - lines.last().map_or(0.0, |l| l.height - l.fit);
         // In mode 15 a line under footnotes also needs its paragraph's space
         // after above them, which `total` does not count.
@@ -2731,8 +2825,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             if self.at_top {
                 self.y = self.past_contour(self.y, lead + lines[index].fit);
             }
-            if narrowed || self.obstacles_below(self.y + lead) {
-                let (rest, touched) = self.lines_beside(para, &lines[index], self.y + lead)?;
+            if narrowed || self.furniture.obstacles_bottom() > self.y + lead + EPSILON {
+                let line = &lines[index];
+                let (rest, touched) = self.lines_beside(para, line, (above.1, self.y + lead))?;
                 lines.truncate(index);
                 lines.extend(rest);
                 narrowed = touched;
@@ -2748,6 +2843,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 if fit == 1 && first {
                     fit = 0;
                 }
+            }
+            // The pieces of a row beside an object stay on one page.
+            while fit > 0 && lines.get(index + fit).is_some_and(|l| l.beside) {
+                fit -= 1;
             }
             if fit == 0 {
                 if self.at_top {
@@ -2778,8 +2877,14 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 first = false;
             }
             let left = self.column_left();
+            let mut row_top = self.y;
             for line in &lines[index..index + fit] {
-                self.y += line.skip;
+                self.y = if line.beside {
+                    row_top
+                } else {
+                    self.y + line.skip
+                };
+                row_top = self.y;
                 self.reserve_line(para, line, self.y)?;
                 self.line(Point { x: left, y: self.y }, para, line)?;
                 self.y += line.height;
@@ -2827,8 +2932,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         mut y: f64,
     ) -> Result<usize> {
         let mut count = 0;
+        let mut row_top = y;
         for line in lines {
-            y += line.skip;
+            y = if line.beside { row_top } else { y + line.skip };
+            row_top = y;
             if !self.admit_line(area, para, line, y + line.fit)? {
                 break;
             }
@@ -2889,7 +2996,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             }
             let repeated = (row_index >= headers && headers > 0)
                 .then_some((header_layouts.as_slice(), header_height));
-            self.y = self.below_obstacles(self.y, layout.height)?;
+            self.y = self.below_obstacles(table, self.y, layout.height)?;
             let mut top = TopEdge::Row;
             let starts_chain = held_with_next(table, headers, row_index)
                 && (row_index == 0 || !held_with_next(table, headers, row_index - 1));
@@ -4054,6 +4161,61 @@ mod tests {
             geometry,
             [(0..10, 18.0, 45.0, 7.0), (10..14, 18.0, 20.0, 32.0)]
         );
+    }
+
+    /// A list label beside an object starts in the room beside it, a
+    /// right-aligned one too, and its first word counts the label.
+    #[test]
+    fn a_list_label_beside_an_object_starts_in_the_room_beside_it() {
+        let obstacles = [beside::Obstacle::boxed((0.0, 100.0), (-100.0, 50.0))];
+        for align in [Align::Left, Align::Right] {
+            let p = Para {
+                pieces: text("aaaa aaaa", 5.0),
+                left: 18.0,
+                first: -18.0,
+                label: Some(Label {
+                    pieces: Vec::new(),
+                    width: 10.0,
+                    space: 0.0,
+                    tab: false,
+                    metric: 0,
+                    align,
+                }),
+                ..Para::default()
+            };
+            let lanes = Lanes::new(
+                &obstacles,
+                (0.0, 200.0),
+                (0.0, 500.0),
+                (0.0, 10.0),
+                u64::MAX,
+            );
+            let (laid, _) = lines_from(&p, &METRICS, (200.0, 36.0), 0, Some(lanes));
+            assert_eq!(laid[0].label, Some(50.0), "{align:?}");
+            assert_eq!(laid[0].start, 60.0, "{align:?}");
+        }
+    }
+
+    /// A custom tab stop past the room beside an object does not carry the
+    /// text over the object.
+    #[test]
+    fn a_tab_stop_past_the_room_beside_an_object_wraps() {
+        let obstacles = [beside::Obstacle::boxed((0.0, 100.0), (100.0, 300.0))];
+        let p = Para {
+            pieces: text("aaaa\tbbbb", 5.0),
+            tabs: vec![stop(150.0, TabKind::Left)].into(),
+            mode_15: true,
+            ..Para::default()
+        };
+        let lanes = Lanes::new(
+            &obstacles,
+            (0.0, 200.0),
+            (0.0, 500.0),
+            (0.0, 10.0),
+            u64::MAX,
+        );
+        let (laid, _) = lines_from(&p, &METRICS, (200.0, 36.0), 0, Some(lanes));
+        assert!(laid.iter().all(|l| l.start + l.width <= 100.0), "{laid:?}");
     }
 
     #[test]

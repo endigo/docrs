@@ -308,6 +308,11 @@ impl Contour {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn from_points(points: Vec<(f64, f64)>, beside: [f64; 2]) -> Contour {
+        Contour { points, beside }
+    }
+
     pub(crate) fn points(&self) -> u64 {
         self.points.len() as u64
     }
