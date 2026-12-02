@@ -5,7 +5,7 @@
 //! attached at the end, so the body is only touched once everything built.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use super::ast::{
@@ -16,15 +16,17 @@ use super::frontmatter::Metadata;
 use super::styles::{Resolver, Role, TBL_LOOK_FLAGS, find_style, style_by_id, style_chain};
 use super::{MarkdownOptions, MarkdownReport, MarkdownWarning, Placement};
 use crate::authoring::{
-    A, R, SECT_PR_SEQ, WP, add_picture_named, append_run_content, block_width, body, clear_except,
-    new_tbl, paragraph_text, set_table_style_id,
+    A, R, SECT_PR_SEQ, WP, add_picture_with_id, append_run_content, block_width, body,
+    clear_except, new_tbl, next_id_in, paragraph_text, set_table_style_id,
 };
 use crate::coreprops::{CoreProperty, ensure_part as ensure_core_part, write as write_core};
 use crate::fields::{fld_char_run, instr_text_run, set_update_fields_on_open};
 use crate::image::Image;
 use crate::layout::FontSet;
 use crate::numbering::{add_previous, get_or_create_numbering, import_fragment, next_free_ids};
-use crate::oxml::{add_t, append, insert_before_successors, set_w, w_el};
+use crate::oxml::{
+    add_t, append, insert_all_before_successors, insert_before_successors, set_w, w_el,
+};
 use crate::package::rels::rt;
 use crate::styles::StyleType;
 use crate::txn::{RelTarget, Txn};
@@ -356,6 +358,13 @@ pub(crate) struct Renderer<'t, 'd, 'p> {
     toc_title_source: &'static str,
     /// The styles part, once ensured.
     styles_part: Option<String>,
+    /// The footnotes part and the id the next footnote takes, once known:
+    /// every note this renderer adds has the highest id so far.
+    next_footnote: Option<(String, i64)>,
+    /// The shape id the next picture in a part takes (`next_id` over the
+    /// part's attached tree), once read. Blocks are built detached, so only
+    /// attaching a footnote's content raises it.
+    next_shape_ids: HashMap<String, u128>,
 }
 
 struct TocState {
@@ -439,6 +448,8 @@ pub(crate) fn render(
         toc_title,
         toc_title_source,
         styles_part: None,
+        next_footnote: None,
+        next_shape_ids: HashMap::new(),
     };
     if matches!(options.placement, Placement::ReplaceBody) {
         drop_replaced_body_leftovers(renderer.txn, &main)?;
@@ -481,9 +492,7 @@ pub(crate) fn render(
         let tree = renderer.txn.tree_mut(&main)?;
         match anchor {
             Anchor::End => {
-                for node in nodes {
-                    insert_before_successors(tree, body_node, node, &["sectPr"])?;
-                }
+                insert_all_before_successors(tree, body_node, nodes, &["sectPr"])?;
             }
             Anchor::Replace(placeholder) => {
                 for node in nodes {
@@ -2410,7 +2419,11 @@ impl<'p> Renderer<'_, '_, 'p> {
         };
         let reference_style = self.style(Role::FootnoteReference)?;
         let text_style = self.style(Role::FootnoteText)?;
-        let (notes, id) = crate::notes::footnotes_part_and_next_id(self.txn)?;
+        let (notes, id) = match self.next_footnote.take() {
+            Some(next) => next,
+            None => crate::notes::footnotes_part_and_next_id(self.txn)?,
+        };
+        self.next_footnote = Some((notes.clone(), id + 1));
         self.report.counts.footnotes += 1;
         let note = {
             let tree = self.txn.tree_mut(&notes)?;
@@ -2460,6 +2473,9 @@ impl<'p> Renderer<'_, '_, 'p> {
         let at = usize::from(w_child(tree, first, "pPr").is_some());
         tree.insert(first, at, mark)?;
         tree.insert(first, at + 1, space)?;
+        if let Some(next) = self.next_shape_ids.get_mut(&notes) {
+            *next = (*next).max(next_id_in(tree, note));
+        }
         let tree = self.txn.tree_mut(part)?;
         let r = new_run(tree, parent, &mark_props)?;
         add_w_child(tree, r, "footnoteReference", &[("id", &id.to_string())])?;
@@ -2646,14 +2662,23 @@ impl<'p> Renderer<'_, '_, 'p> {
             return Ok(false);
         }
         let r = add_w_child(self.txn.tree_mut(part)?, parent, "r", &[])?;
-        add_picture_named(
+        let shape_id = match self.next_shape_ids.get(part) {
+            Some(id) => *id,
+            None => {
+                let tree = self.txn.tree(part)?;
+                let id = next_id_in(tree, tree.root());
+                self.next_shape_ids.insert(part.to_string(), id);
+                id
+            }
+        };
+        add_picture_with_id(
             self.txn,
             part,
             r,
             image.blob(),
             filename.as_deref(),
-            Some(width.max(1)),
-            Some(height.max(1)),
+            (Some(width.max(1)), Some(height.max(1))),
+            shape_id,
         )?;
         self.report.counts.images += 1;
         let tree = self.txn.tree_mut(part)?;
@@ -2690,9 +2715,10 @@ impl<'p> Renderer<'_, '_, 'p> {
         }
         for (part, ours) in by_part {
             let tree = self.txn.tree_mut(&part)?;
+            let ours_set: HashSet<NodeId> = ours.iter().copied().collect();
             let mut highest = 0u64;
             for node in tree.descendants(tree.root()) {
-                if ours.contains(&node) {
+                if ours_set.contains(&node) {
                     continue;
                 }
                 if (tree.is(node, WP, "docPr") || tree.is(node, A, "cNvPr"))

@@ -732,53 +732,6 @@ pub(crate) fn staged_handle(txn: &Txn<'_>, part: &str, element: NodeId) -> Resul
     Ok(Handle::capture(txn.document(), part, tree, element))
 }
 
-/// Upstream `ImageParts`: image parts reached by `IMAGE` relationships in a
-/// depth-first walk of the relationship graph, in first-encounter order.
-pub(crate) fn image_parts(txn: &Txn<'_>) -> Result<Vec<String>> {
-    fn walk(
-        txn: &Txn<'_>,
-        source: &str,
-        visited: &mut Vec<String>,
-        out: &mut Vec<String>,
-    ) -> Result<()> {
-        for (rel, member) in txn.resolved_relationships(source)? {
-            if rel.rel_type == rt::IMAGE && !out.contains(&member) {
-                out.push(member.clone());
-            }
-            if visited.contains(&member) {
-                continue;
-            }
-            visited.push(member.clone());
-            walk(txn, &member, visited, out)?;
-        }
-        Ok(())
-    }
-    let mut visited = Vec::new();
-    let mut out = Vec::new();
-    walk(txn, "/", &mut visited, &mut out)?;
-    Ok(out)
-}
-
-/// `PackURI.idx`: trailing number of `[a-zA-Z]+[1-9][0-9]*` at the start of
-/// the extension-less file name.
-fn partname_idx(member: &str) -> Option<u64> {
-    let filename = member.rsplit('/').next().unwrap_or(member);
-    let stem = match filename.rfind('.') {
-        Some(dot) if filename[..dot].chars().any(|c| c != '.') => &filename[..dot],
-        _ => filename,
-    };
-    let letters = stem.chars().take_while(|c| c.is_ascii_alphabetic()).count();
-    if letters == 0 {
-        return None;
-    }
-    let rest = &stem[letters..];
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() || digits.starts_with('0') {
-        return None;
-    }
-    digits.parse().ok()
-}
-
 /// `ImageParts._add_image_part(image)`: a new part at the next
 /// `word/media/image%d.<ext>`.
 pub(crate) fn add_image_part(txn: &mut Txn<'_>, image: &Image) -> Result<String> {
@@ -788,12 +741,7 @@ pub(crate) fn add_image_part(txn: &mut Txn<'_>, image: &Image) -> Result<String>
 /// [`add_image_part`] with an explicit extension (`Image.ext` is the file
 /// name's extension for an image loaded from a path).
 fn add_image_part_ext(txn: &mut Txn<'_>, image: &Image, ext: &str) -> Result<String> {
-    let parts = image_parts(txn)?;
-    let used: Vec<Option<u64>> = parts.iter().map(|p| partname_idx(p)).collect();
-    let count = parts.len() as u64;
-    let n = (1..=count)
-        .find(|n| !used.contains(&Some(*n)))
-        .unwrap_or(count + 1);
+    let n = txn.next_image_number()?;
     let name = format!("word/media/image{n}.{ext}");
     if txn.resolve(&name).is_some() {
         return Err(Error::refusal(
@@ -815,13 +763,8 @@ pub(crate) fn get_or_add_image_part(
     image: &Image,
     ext: Option<&str>,
 ) -> Result<(String, bool)> {
-    for part in image_parts(txn)? {
-        let matches = txn
-            .binary(&part)
-            .is_some_and(|bytes| crate::image::sha1_hex(&bytes) == image.sha1());
-        if matches {
-            return Ok((part, true));
-        }
+    if let Some(part) = txn.image_part_with_sha1(image.sha1())? {
+        return Ok((part, true));
     }
     let part = match ext {
         Some(ext) => add_image_part_ext(txn, image, ext)?,
@@ -832,8 +775,13 @@ pub(crate) fn get_or_add_image_part(
 
 /// `StoryPart.next_id`: one more than the largest all-digit `@id`.
 fn next_id(tree: &XmlTree) -> u128 {
+    next_id_in(tree, tree.root())
+}
+
+/// [`next_id`] over the subtree at `top`.
+pub(crate) fn next_id_in(tree: &XmlTree, top: NodeId) -> u128 {
     let mut max: Option<u128> = None;
-    for node in tree.descendants(tree.root()) {
+    for node in tree.descendants(top) {
         let Some(element) = tree.element(node) else {
             continue;
         };
@@ -942,12 +890,26 @@ pub(crate) fn add_picture_named(
     width: Option<i64>,
     height: Option<i64>,
 ) -> Result<InlineShape> {
+    let shape_id = next_id(txn.tree(part)?);
+    add_picture_with_id(txn, part, r, image, filename, (width, height), shape_id)
+}
+
+/// [`add_picture_named`] with the shape id the caller knows [`next_id`]
+/// gives for `part`.
+pub(crate) fn add_picture_with_id(
+    txn: &mut Txn<'_>,
+    part: &str,
+    r: NodeId,
+    image: &[u8],
+    filename: Option<&str>,
+    (width, height): (Option<i64>, Option<i64>),
+    shape_id: u128,
+) -> Result<InlineShape> {
     let image = Image::from_blob(image)?;
     let (image_part, reused) =
         get_or_add_image_part(txn, &image, filename.map(crate::image::py_splitext_ext))?;
     let r_id = txn.relate_to(part, rt::IMAGE, RelTarget::Part(&image_part))?;
     let (cx, cy) = image.scaled_dimensions(width, height)?;
-    let shape_id = next_id(txn.tree(part)?);
     for (value, what) in [(cx, "cx"), (cy, "cy")] {
         check_range(value, 0, 27_273_042_316_900, what)?;
     }
@@ -5025,15 +4987,6 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn partname_idx_follows_packuri() {
-        assert_eq!(partname_idx("word/media/image3.png"), Some(3));
-        assert_eq!(partname_idx("word/media/image.png"), None);
-        assert_eq!(partname_idx("word/media/image01.png"), None);
-        assert_eq!(partname_idx("word/media/img2x.png"), Some(2));
-        assert_eq!(partname_idx("word/media/2image.png"), None);
-    }
 
     #[test]
     fn universal_measures_convert_like_python() {

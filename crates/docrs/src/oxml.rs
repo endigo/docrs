@@ -138,16 +138,35 @@ pub fn insert_before_successors_in(
     ns: &str,
     successors: &[&str],
 ) -> Result<()> {
-    let position = tree.children(parent).iter().position(|existing| {
-        tree.ns_uri(*existing) == Some(ns)
-            && tree
-                .local_name(*existing)
-                .is_some_and(|local| successors.contains(&local))
-    });
-    match position {
-        Some(index) => tree.insert(parent, index, child),
-        None => append(tree, parent, child),
+    let index = successor_position(tree, parent, ns, successors);
+    tree.insert(parent, index, child)
+}
+
+/// [`insert_before_successors`] for several children, kept in order.
+pub fn insert_all_before_successors(
+    tree: &mut XmlTree,
+    parent: NodeId,
+    children: impl IntoIterator<Item = NodeId>,
+    successors: &[&str],
+) -> Result<()> {
+    let start = successor_position(tree, parent, W, successors);
+    for (offset, child) in children.into_iter().enumerate() {
+        tree.insert(parent, start + offset, child)?;
     }
+    Ok(())
+}
+
+fn successor_position(tree: &XmlTree, parent: NodeId, ns: &str, successors: &[&str]) -> usize {
+    let children = tree.children(parent);
+    children
+        .iter()
+        .position(|existing| {
+            tree.ns_uri(*existing) == Some(ns)
+                && tree
+                    .local_name(*existing)
+                    .is_some_and(|local| successors.contains(&local))
+        })
+        .unwrap_or(children.len())
 }
 
 /// Get or add `w:local` under `parent` honoring `sequence` order.

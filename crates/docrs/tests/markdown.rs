@@ -248,6 +248,88 @@ fn external_links_are_hyperlink_relationships() {
 }
 
 #[test]
+fn twenty_thousand_distinct_links_convert_in_linear_time() {
+    const LINKS: usize = 20_000;
+    let mut markdown: String = (0..LINKS)
+        .map(|i| format!("- [link {i}](https://example.com/page/{i})\n"))
+        .collect();
+    markdown.push_str("\n[again](https://example.com/page/0)\n");
+    let started = std::time::Instant::now();
+    let (doc, report) = convert(&markdown, None, &MarkdownOptions::default()).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed.as_secs() < 20, "{LINKS} links took {elapsed:?}");
+    assert_eq!(report.counts.links, LINKS + 1);
+    let rels = part_xml(&doc, "word/_rels/document.xml.rels");
+    assert_eq!(count(&rels, "TargetMode=\"External\""), LINKS);
+    let body = part_xml(&doc, "word/document.xml");
+    let first = rels
+        .split("<Relationship ")
+        .find(|rel| rel.contains("Target=\"https://example.com/page/0\""))
+        .and_then(|rel| rel.split("Id=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .unwrap();
+    assert_eq!(count(&body, &format!("r:id=\"{first}\"")), 2);
+}
+
+#[test]
+fn eight_thousand_distinct_pictures_convert_in_linear_time() {
+    const PICTURES: usize = 8_000;
+    let picture = |i: usize| {
+        let mut png = png_150dpi();
+        png.extend_from_slice(&i.to_le_bytes());
+        format!("![p{i}](data:image/png;base64,{})\n\n", base64(&png))
+    };
+    let mut markdown: String = (0..PICTURES).map(picture).collect();
+    markdown.push_str(&picture(0));
+    let started = std::time::Instant::now();
+    let (doc, report) = convert(&markdown, None, &MarkdownOptions::default()).unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed.as_secs() < 10,
+        "{PICTURES} pictures took {elapsed:?}"
+    );
+    assert_eq!(report.counts.images, PICTURES + 1);
+    let media = doc
+        .package()
+        .parts()
+        .filter(|part| part.name().starts_with("word/media/"))
+        .count();
+    assert_eq!(media, PICTURES);
+    assert!(doc.package().part("word/media/image8000.png").is_some());
+}
+
+#[test]
+fn eight_thousand_pictures_in_footnotes_convert_in_linear_time() {
+    const NOTES: usize = 8_000;
+    let picture = format!("![p](data:image/png;base64,{})", base64(&png_150dpi()));
+    let mut markdown: String = (0..NOTES).map(|i| format!("P{i}[^n{i}]\n\n")).collect();
+    markdown.extend((0..NOTES).map(|i| format!("[^n{i}]: {picture}\n")));
+    let started = std::time::Instant::now();
+    let (doc, report) = convert(&markdown, None, &MarkdownOptions::default()).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed.as_secs() < 10, "{NOTES} pictures took {elapsed:?}");
+    assert_eq!(report.counts.images, NOTES);
+    let notes = part_xml(&doc, "word/footnotes.xml");
+    assert_eq!(count(&notes, "<wp:docPr "), NOTES);
+    assert!(notes.contains(&format!("id=\"{NOTES}\" name=\"Picture {NOTES}\"")));
+}
+
+#[test]
+fn forty_thousand_footnotes_convert_in_linear_time() {
+    const NOTES: usize = 40_000;
+    let mut markdown: String = (0..NOTES).map(|i| format!("P{i}[^n{i}]\n\n")).collect();
+    markdown.extend((0..NOTES).map(|i| format!("[^n{i}]: Note {i}.\n")));
+    let started = std::time::Instant::now();
+    let (doc, report) = convert(&markdown, None, &MarkdownOptions::default()).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed.as_secs() < 20, "{NOTES} footnotes took {elapsed:?}");
+    assert_eq!(report.counts.footnotes, NOTES);
+    let notes = part_xml(&doc, "word/footnotes.xml");
+    assert!(notes.contains(&format!("w:id=\"{NOTES}\"")));
+    assert!(!notes.contains(&format!("w:id=\"{}\"", NOTES + 1)));
+}
+
+#[test]
 fn internal_links_point_to_heading_bookmarks() {
     let out = export(
         "06-internal-links",
