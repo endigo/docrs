@@ -3159,3 +3159,64 @@ fn a_paragraph_with_no_room_beside_a_picture_keeps_its_space_before() {
     let tight = beside(&beside_picture(&contour, 121.0, 40.0, 410.0, 70.0), spaced);
     assert_eq!(tight.page(1)[0].y, 132.0);
 }
+
+/// On a table's later pages its repeated header and the row after it go
+/// below a picture that starts below the body's top and crosses them; a
+/// split row's part goes on below it too.
+#[test]
+fn a_table_s_later_pages_start_below_the_picture() {
+    let header_row = r#"<w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Head</w:t></w:r></w:p></w:tc></w:tr>"#;
+    let headed = table(468, 80).replacen("<w:tr>", &format!("{header_row}<w:tr>"), 1);
+    let picture = beside_picture(SQUARE, 380.0, 78.0, 150.0, 82.0);
+    let laid = beside(&picture, words(1) + &headed);
+    let on_2: Vec<_> = laid.rows.iter().filter(|r| r.0 == 2).take(2).collect();
+    assert!(on_2.iter().all(|r| r.1 >= 160.0), "{on_2:?}");
+    let tall_cell = para(&run(&"alpha bravo charlie delta ".repeat(400)));
+    let split = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid><w:tr><w:tc>{tall_cell}</w:tc></w:tr></w:tbl>"#
+    );
+    let laid = beside(
+        &beside_picture(SQUARE, 380.0, 40.0, 150.0, 120.0),
+        words(1) + &split,
+    );
+    let part_2 = laid.rows.iter().find(|r| r.0 == 2).unwrap();
+    assert_eq!(part_2.1, 160.0);
+}
+
+/// A paragraph going on to the next page takes no space before there: its
+/// line with no room beside the picture goes just below it.
+#[test]
+fn a_paragraph_going_on_below_a_picture_takes_no_space_before_again() {
+    let spaced = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="480" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>{}</w:p>"#,
+        run(&"Longwordlongword ".repeat(400))
+    );
+    let laid = beside(&beside_picture(SQUARE, 121.0, 40.0, 410.0, 80.0), spaced);
+    assert_eq!(laid.page(1)[0].y, 144.0);
+    assert_eq!(laid.page(2)[0].y, 120.0);
+}
+
+/// Widow control never leaves one piece of a row beside a picture on a
+/// page without the other.
+#[test]
+fn widow_control_keeps_a_row_beside_a_picture_whole() {
+    let picture = beside_picture(SQUARE, 250.0, 600.0, 100.0, 200.0);
+    // The paragraph starts at 552 and ends somewhere across the bottom.
+    for words in 320..440 {
+        let content = lines(40)
+            + &format!(
+                r#"<w:p><w:pPr><w:widowControl/>{PPR}</w:pPr>{}</w:p>"#,
+                run(&"ab ".repeat(words))
+            );
+        let laid = laid(&picture, true, content);
+        let (page_1, page_2) = (laid.page(1), laid.page(2));
+        let lone = page_1
+            .iter()
+            .filter(|l| l.y + l.height > 600.0)
+            .find(|line| page_1.iter().filter(|l| l.y == line.y).count() == 1);
+        // A row of one piece ends the paragraph.
+        if let Some(line) = lone {
+            assert!(page_2.is_empty(), "{words} words: {line:?}");
+        }
+    }
+}

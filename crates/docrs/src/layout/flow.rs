@@ -2568,13 +2568,17 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     /// Opens the page a table goes on to before its row `row`: under its
     /// repeated headers, else under its top border.
-    fn continue_table(
+    /// `next` is the height of the row part that follows the headers there:
+    /// they go below the objects that block both.
+    pub(super) fn continue_table(
         &mut self,
         table: &'m Table,
         headers: Option<Headers<'_, 'm>>,
+        next: f64,
     ) -> Result<bool> {
         self.new_page()?;
-        self.y = self.below_obstacles(table, self.y, MIN_SKIP)?;
+        let headed = headers.map_or(0.0, |(_, height)| height);
+        self.y = self.below_obstacles(table, self.y, headed + next)?;
         match headers {
             Some(headers) => self.repeat_headers(table, headers),
             None => Ok(false),
@@ -2590,7 +2594,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         layout: &mut RowLayout<'m>,
         headers: Option<Headers<'_, 'm>>,
     ) -> Result<TopEdge> {
-        let headed = self.continue_table(table, headers)?;
+        let headed = self.continue_table(table, headers, layout.height)?;
         if row == 0 || headed {
             return Ok(TopEdge::Row);
         }
@@ -2901,6 +2905,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     self.cause = PageCause::Manual;
                 }
                 self.new_page()?;
+                above = (0.0, 0.0);
             }
         }
         if lines.is_empty() {

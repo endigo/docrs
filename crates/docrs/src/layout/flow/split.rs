@@ -3,8 +3,8 @@
 
 use super::merge::continues;
 use super::{
-    CellPart, EPSILON, Flow, HANGING_LINE, Headers, Item, ParaOffset, Placed, Point, RowLayout,
-    Sink, TopEdge, closing, notes,
+    CellPart, EPSILON, Flow, HANGING_LINE, Headers, Item, MIN_SKIP, ParaOffset, Placed, Point,
+    RowLayout, Sink, TopEdge, closing, notes,
 };
 use super::{RowSlice, Table};
 use crate::Result;
@@ -489,11 +489,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 self.y += height;
                 break;
             }
-            self.new_page()?;
-            let headed = match headers {
-                Some(headers) => self.repeat_headers(table, headers)?,
-                None => false,
-            };
+            // The part goes on below the objects blocking its first line.
+            let headed = self.continue_table(table, headers, MIN_SKIP)?;
             top = if headed {
                 TopEdge::Header
             } else {
