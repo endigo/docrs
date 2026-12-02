@@ -503,6 +503,26 @@ pub(crate) fn style_elements(tree: &XmlTree) -> impl Iterator<Item = NodeId> + '
     w_children(tree, tree.root(), "style")
 }
 
+/// The paragraph style Word for Mac gives a paragraph that names none: the
+/// last one with `w:default` on, else the one whose `w:name` is `Normal` in
+/// any case, not its `w:styleId` (measured). Of several named Normal, the
+/// first (unmeasured).
+pub(crate) fn word_default_paragraph_style(tree: &XmlTree) -> Option<NodeId> {
+    let paragraph =
+        |style: &NodeId| w_attr(tree, *style, "type").unwrap_or("paragraph") == "paragraph";
+    style_elements(tree)
+        .filter(paragraph)
+        .filter(|style| w_attr(tree, *style, "default").is_some_and(on_off))
+        .last()
+        .or_else(|| {
+            style_elements(tree).filter(paragraph).find(|style| {
+                w_child(tree, *style, "name")
+                    .and_then(|name| w_attr(tree, name, "val"))
+                    .is_some_and(|name| name.eq_ignore_ascii_case("normal"))
+            })
+        })
+}
+
 /// First `w:style` with `w:styleId == style_id` (`CT_Styles.get_by_id`).
 pub(crate) fn style_element_by_id(tree: &XmlTree, style_id: &str) -> Option<NodeId> {
     style_elements(tree).find(|style| w_attr(tree, *style, "styleId") == Some(style_id))

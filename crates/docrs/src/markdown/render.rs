@@ -981,10 +981,7 @@ fn effective_spacing(styles: &XmlTree, style_id: Option<&str>) -> (Option<i64>, 
     let root = styles.root();
     let start = match style_id {
         Some(id) => style_by_id(styles, id),
-        None => w_children(styles, root, "style").find(|s| {
-            w_attr(styles, *s, "type") == Some("paragraph")
-                && matches!(w_attr(styles, *s, "default"), Some("1" | "true" | "on"))
-        }),
+        None => crate::styles::word_default_paragraph_style(styles),
     };
     let (mut before, mut after) = (None, None);
     let read = |node: NodeId, name: &str| {

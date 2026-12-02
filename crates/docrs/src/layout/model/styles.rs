@@ -130,6 +130,9 @@ impl Styles {
             return styles;
         };
         let root = tree.root();
+        styles.default_para = crate::styles::word_default_paragraph_style(tree)
+            .and_then(|style| w_attr(tree, style, "styleId"))
+            .map(Arc::from);
         let doc_defaults = w_child(tree, root, "docDefaults");
         let half = |name| doc_defaults.and_then(|d| w_child(tree, d, name));
         match half("rPrDefault") {
@@ -154,9 +157,6 @@ impl Styles {
             };
             let kind = w_attr(tree, style, "type").unwrap_or("paragraph");
             let default = matches!(w_attr(tree, style, "default"), Some("1" | "true" | "on"));
-            if default && kind == "paragraph" && styles.default_para.is_none() {
-                styles.default_para = Some(id.into());
-            }
             styles.any_table |= kind == "table";
             if default && kind == "table" && styles.default_table.is_none() {
                 styles.default_table = Some(id.to_string());
