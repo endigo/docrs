@@ -458,21 +458,29 @@ pub struct UsedFont {
     pub italic: bool,
     /// The family it is drawn under with no fonts supplied: `family`,
     /// unless no font has that name and Word has its font table
-    /// `w:altName` or the family Word reads the name as, which it then is.
+    /// `w:altName` or the family Word reads the name as, which it then is,
+    /// or it is a list Word picks by class, drawn in Word's substitute.
     pub resolved: String,
     /// The families any of which, supplied, draws it, in the order they
     /// are tried, as Word for Mac tries them: the name itself, its font
     /// table `w:altName`, then the family Word reads the name as, or for a list
     /// Word picks by class Word's substitute (Cambria, or Calibri for a
-    /// font the font table declares sans or fixed-pitch). A theme font's
-    /// only candidate is its name. With none of them, a declared fallback
+    /// font the font table declares sans or fixed-pitch), a theme font's
+    /// as a direct one's. With none of them, a declared fallback
     /// (`--fallback`) stands in.
     pub candidates: Vec<String>,
     /// The document embeds a font program for it.
     pub embedded: bool,
-    /// The built-in symbol font draws every character set in it, so a PDF
-    /// needs no program for it.
+    /// Every character set in it is a space or one the built-in symbol font
+    /// draws (a bullet in a symbol font, a symbol of Word's cascade), so a
+    /// PDF needs no program for it.
     pub optional: bool,
+    /// Every character needing its program is one pagination may not draw:
+    /// a tab's leader, a soft hyphen's hyphen, a page field's or note mark's
+    /// characters when more than one face writes them, a note's
+    /// continuation separator, or text of a header or footer the first page
+    /// does not show. A PDF still refuses without it.
+    pub possible: bool,
 }
 
 /// How to export.
@@ -672,54 +680,76 @@ pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>> {
     let formats = chain::number_formats(&model);
     let mut alphabets = HashMap::new();
     let mut used: Vec<UsedFont> = Vec::new();
-    chain::each_drawn_para(&model, &mut |para| {
-        chain::each_char(para, &mut |look, ch, label| {
-            add_used(&model, &mut used, (look, ch, label))
+    chain::each_drawn_para(&model, &mut |para, shown| {
+        chain::each_char(para, &mut |g| {
+            add_used(&model, &mut used, (g.look, g.ch, g.label), shown && g.sure)
         });
-        chain::each_field_char(para, &formats, &mut |look, ch| {
-            add_used(&model, &mut used, (look, ch, false))
-        });
+        for field in chain::field_chars(para, &formats) {
+            add_one_of(&model, &mut used, &field, shown);
+        }
         let marks = para.pieces.iter().filter_map(|piece| match piece {
             Piece::NoteRef { note, look, .. } => Some((*note, model.notes.note(*note)?, *look)),
             _ => None,
         });
         for (id, note, look) in marks.filter(|(_, note, _)| !note.custom) {
             let alphabet = chain::alphabet_of(&mut alphabets, &model, id.kind);
-            for ch in alphabet.iter().copied().chain(note.mark.chars()) {
-                add_used(&model, &mut used, (look, ch, false));
-            }
+            let chars: Vec<(u32, char)> = alphabet
+                .iter()
+                .copied()
+                .chain(note.mark.chars())
+                .map(|ch| (look, ch))
+                .collect();
+            add_one_of(&model, &mut used, &chars, shown);
         }
     });
+    for font in &mut used {
+        font.possible &= !font.optional;
+    }
     Ok(used)
 }
 
-fn add_used(model: &Model, used: &mut Vec<UsedFont>, (look, ch, label): (u32, char, bool)) {
+/// Characters some of which pagination draws, as a page field's digits or
+/// a note's mark: surely drawn only when one face draws them all.
+fn add_one_of(model: &Model, used: &mut Vec<UsedFont>, chars: &[(u32, char)], shown: bool) {
+    let face = |(look, ch): (u32, char)| model.looks[look as usize].face(ch);
+    let one_face = chars.windows(2).all(|pair| face(pair[0]) == face(pair[1]));
+    for (look, ch) in chars {
+        add_used(model, used, (*look, *ch, false), shown && one_face);
+    }
+}
+
+fn add_used(
+    model: &Model,
+    used: &mut Vec<UsedFont>,
+    (look, ch, label): (u32, char, bool),
+    sure: bool,
+) {
     let look = &model.looks[look as usize];
     let run = &model.faces[look.face(ch) as usize];
-    let optional = chain::own_shape(run, look.caps.apply(ch, look.size).0, label).is_some();
+    let drawn = look.caps.apply(ch, look.size).0;
+    let optional = chain::needs_no_program(run, drawn, label);
+    let possible = optional || !sure;
     let known = used
         .iter_mut()
         .find(|u| u.family == run.name && (u.bold, u.italic) == (run.bold, run.italic));
     match known {
         Some(font) => {
-            // A theme run needing a program decides the entry for every run
-            // of its name, as the refusal does, whichever comes first.
-            let theme = run.theme && !optional && font.candidates.len() > 1;
-            let direct = !run.theme && !optional && font.optional;
-            if theme || direct {
-                font.resolved = run.family.clone();
-                font.candidates = model.font_table.candidates(&run.name, run.theme);
-            }
             font.optional &= optional;
+            font.possible &= possible;
         }
         None => used.push(UsedFont {
             family: run.name.clone(),
             bold: run.bold,
             italic: run.italic,
-            resolved: run.family.clone(),
-            candidates: model.font_table.candidates(&run.name, run.theme),
+            resolved: if run.source == FaceSource::Document {
+                run.family.clone()
+            } else {
+                model.font_table.resolved(&run.family)
+            },
+            candidates: model.font_table.candidates(&run.name),
             embedded: run.source == FaceSource::Document,
             optional,
+            possible,
         }),
     }
 }

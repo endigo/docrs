@@ -67,14 +67,20 @@ const KEY: &str = "{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}";
 const SINGLE: &str = "<w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr>";
 
 fn package(font: &[u8]) -> Vec<u8> {
+    package_as(font, "Arial")
+}
+
+fn package_as(font: &[u8], family: &str) -> Vec<u8> {
     let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    let run = "<w:r><w:rPr><w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\"/><w:sz w:val=\"20\"/></w:rPr><w:t>Text</w:t></w:r>";
+    let run = format!(
+        "<w:r><w:rPr><w:rFonts w:ascii=\"{family}\" w:hAnsi=\"{family}\"/><w:sz w:val=\"20\"/></w:rPr><w:t>Text</w:t></w:r>"
+    );
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{w}\"><w:body><w:p>{SINGLE}{run}</w:p><w:p>{SINGLE}{run}</w:p></w:body></w:document>"
     );
     let font_table = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:fonts xmlns:w=\"{w}\" xmlns:r=\"{r}\"><w:font w:name=\"Arial\"><w:family w:val=\"swiss\"/><w:embedRegular r:id=\"rId1\" w:fontKey=\"{KEY}\"/></w:font></w:fonts>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:fonts xmlns:w=\"{w}\" xmlns:r=\"{r}\"><w:font w:name=\"{family}\"><w:family w:val=\"swiss\"/><w:embedRegular r:id=\"rId1\" w:fontKey=\"{KEY}\"/></w:font></w:fonts>"
     );
     let ct = CT_XML.replace(
         "</Types>",
@@ -122,6 +128,21 @@ fn an_embedded_font_is_measured_before_the_bundled_table() {
     assert!(estimate.embedded_fonts.is_empty());
     let pitch = estimate.placed[1].y - estimate.placed[0].y;
     assert!((pitch - 11.499).abs() < 0.01, "{pitch}");
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn an_embedded_font_list_is_drawn_as_itself() {
+    let name = "Brand-SemiBold;Calibri";
+    let doc = Document::open_bytes(
+        &package_as(&tiny_font(2000, 1000), name),
+        &Limits::default(),
+    )
+    .unwrap();
+    let used = docrs::pdf::used_fonts(&doc).unwrap();
+    let face = used.iter().find(|u| u.family == name).unwrap();
+    assert!(face.embedded);
+    assert_eq!(face.resolved, name);
 }
 
 fn sfnt(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
@@ -322,7 +343,7 @@ fn missing_fonts_name_the_families_word_tries_for_them() {
                 vec!["Brand;Calibri", "Brand Text", "Calibri"]
             ),
             ("Brand", vec!["Brand", "Brand Text"]),
-            ("Brand Theme", vec!["Brand Theme"]),
+            ("Brand Theme", vec!["Brand Theme", "Brand Text"]),
         ]
     );
 }

@@ -108,8 +108,8 @@ pub struct Layout {
 /// supplied, measures or draws it, in the order Word for Mac tries them:
 /// the name itself, its font table `w:altName`, then the family Word reads the name as, or
 /// for a list Word picks by class Word's substitute (Cambria, or Calibri for
-/// a font the font table declares sans or fixed-pitch). A theme font's only
-/// candidate is its name.
+/// a font the font table declares sans or fixed-pitch), a theme font's as
+/// a direct one's.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct FontCandidates {
@@ -542,23 +542,12 @@ impl flow::Sink for PassRecord {
     }
 }
 
-/// A name a theme font draws under has only that name as a candidate,
-/// whichever run names it first.
 fn font_candidates(names: &[String], model: &model::Model) -> Vec<FontCandidates> {
-    let themes: HashSet<String> = model
-        .faces
-        .iter()
-        .filter(|face| face.theme)
-        .map(|face| face.family.to_ascii_lowercase())
-        .collect();
     names
         .iter()
-        .map(|name| {
-            let theme = themes.contains(&name.to_ascii_lowercase());
-            FontCandidates {
-                name: name.clone(),
-                candidates: model.font_table.candidates(name, theme),
-            }
+        .map(|name| FontCandidates {
+            name: name.clone(),
+            candidates: model.font_table.candidates(name),
         })
         .collect()
 }

@@ -226,6 +226,7 @@ pub struct UsedFont {
     pub italic: bool,
     pub resolved: String,
     pub candidates: Vec<String>,
+    pub possible: bool,
 }
 
 /// The families and styles `document` needs font programs for, sorted.
@@ -239,6 +240,7 @@ pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>, Error> {
             italic: used.italic,
             resolved: used.resolved,
             candidates: used.candidates,
+            possible: used.possible,
         })
         .collect();
     needed.sort_by(|a, b| (&a.family, a.bold, a.italic).cmp(&(&b.family, b.bold, b.italic)));
@@ -487,15 +489,21 @@ export interface UsedFont {
   family: string;
   bold: boolean;
   italic: boolean;
-  /** The family it is drawn under with no `fonts`: `family`, unless no font has that name and Word has its font table `w:altName` or the family Word reads the name as, which it then is. */
+  /** The family it is drawn under with no `fonts`: `family`, unless no font has that name and Word has its font table `w:altName` or the family Word reads the name as, which it then is, or it is a list Word picks by class, drawn in Word's substitute. */
   resolved: string;
   /**
    * The families any of which, in `fonts`, draws it, in the order they are tried, as Word for Mac
    * tries them: the name itself, its font table `w:altName`, then the family Word reads the name as, or for a list Word picks by class
    * Word's substitute (Cambria, or Calibri for a font the font table declares sans or fixed-pitch).
-   * A theme font's only candidate is its name. Fetch the first one you have.
+   * A theme font's are those of the same name set directly. Fetch the first one you have.
    */
   candidates: string[];
+  /**
+   * Pagination may draw none of its characters: a tab's leader, a soft hyphen's hyphen, a page
+   * field's or note mark's characters when more than one face writes them, a note's continuation
+   * separator, or a header or footer the first page does not show. A PDF still refuses without it.
+   */
+  possible: boolean;
 }
 
 /** A source to convert, with the options of its conversion (no `fonts`, `pdf` or `docx`). */
@@ -788,16 +796,23 @@ pub(crate) mod tests {
                 { "family": "Inter", "bold": true, "italic": false, "resolved": "Inter", "candidates": ["Inter"] },
             ])
         );
+        let as_missing = |used: Vec<UsedFont>| {
+            let mut json = serde_json::json!(used);
+            for font in json.as_array_mut().unwrap() {
+                assert_eq!(font["possible"], false);
+                font.as_object_mut().unwrap().remove("possible");
+            }
+            json
+        };
         let document = Document::open_bytes(&docx(), &docrs::Limits::default()).unwrap();
-        let used = used_fonts(&document).unwrap();
-        assert_eq!(serde_json::json!(used), *missing);
+        assert_eq!(as_missing(used_fonts(&document).unwrap()), *missing);
         let used = source_fonts(
             SOURCE,
             InputFormat::Markdown,
             options(None),
             Timestamp::from_unix(0),
         );
-        assert_eq!(serde_json::json!(used.unwrap()), *missing);
+        assert_eq!(as_missing(used.unwrap()), *missing);
         assert!(to_pdf(docx(), with_inter()).is_ok());
     }
 

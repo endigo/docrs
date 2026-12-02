@@ -652,6 +652,16 @@ fn a_font_whose_licence_forbids_embedding_is_missing_for_a_pdf() {
 }
 
 #[test]
+fn a_font_list_whose_licence_forbids_embedding_says_so() {
+    let name = "Brand-SemiBold;Calibri";
+    let document = runs(&[(name, "<w:t>Licensed text</w:t>")]);
+    let file = with_fs_type(&renamed(font(SERIF), name), 0x0002);
+    let restricted = set(vec![file], |_| {});
+    let error = render(&document, &options(&restricted)).unwrap_err();
+    assert!(error.message().contains("licence"), "{}", error.message());
+}
+
+#[test]
 fn allow_unembedded_references_a_font_by_name_with_layouts_widths() {
     let document = serif_paragraph();
     let restricted = set(vec![with_fs_type(&font(SERIF), 0x0002)], |_| {});

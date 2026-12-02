@@ -255,7 +255,7 @@ not embed, so a server fetches only those from its font storage:
 
 ```js
 usedFonts(docx);
-// [{ family: "Inter", bold: false, italic: false, resolved: "Inter", candidates: ["Inter"] },
+// [{ family: "Inter", bold: false, italic: false, resolved: "Inter", candidates: ["Inter"], possible: false },
 //  { family: "Inter", bold: true, ... }]
 usedFonts({ html, reference, styles }); // or { markdown } or { json }, with the conversion's options
 ```
@@ -278,24 +278,32 @@ the engine tries them, which is the order Word for Mac tries them:
    Word's substitute: Cambria, or Calibri when the font table declares the
    font sans or fixed-pitch.
 
-A theme font (`w:asciiTheme`) is drawn only by its own name, so that is its
-only candidate.
+A theme font (`w:asciiTheme`) is read as the same name set directly, so
+its candidates are the same.
 
 Word never draws a list's later members. A family Word has itself (Cambria,
 Calibri, Arial, Georgia, ...) ends the list, since the run resolves to it
 whether you supply it or not (a PDF still needs its file). `resolved` is the
 `w:altName` or the family Word reads the name as when Word has that family,
-else `family`. A run in `"Brand-SemiBold;Calibri"` whose font table entry
+else Word's substitute for a list Word picks by class, else `family`. A run in `"Brand-SemiBold;Calibri"` whose font table entry
 has `w:altName` Cambria is drawn in Cambria, as Word draws it, so its
 `resolved` is `"Cambria"` and its `candidates` are
-`["Brand-SemiBold;Calibri", "Cambria"]`; without the `w:altName` its
-`resolved` is the list and its `candidates` are
-`["Brand-SemiBold;Calibri", "Cambria"]`, or end in `"Calibri"` for a sans
-entry. A run in `"Brand"` whose
+`["Brand-SemiBold;Calibri", "Cambria"]`, named directly or by the theme;
+without the `w:altName` its `resolved` is `"Cambria"` and its `candidates` are
+`["Brand-SemiBold;Calibri", "Cambria"]`, or `"Calibri"` for a sans entry,
+and a refusal names that substitute. A run in `"Brand"` whose
 entry has `w:altName` Courier New resolves to Courier New, but its
 `candidates` are `["Brand", "Courier New"]`: a supplied `Brand` draws it.
 Fetch the first candidate you have, through your aliases. The 1.1 recipe, which fetches by
 `family`, still fetches every font 1.1 drew.
+
+`usedFonts` leaves out a face whose characters are only spaces or symbols
+the built-in symbol font draws, and notes no drawn text references. `possible`
+is `true` for a face pagination may not draw at all: one needed only for a
+tab's leader, a soft hyphen's hyphen, a page field's or note mark's
+characters when more than one face writes them, a note's continuation
+separator, or a header or footer the first page does not show. `toPdf` still refuses without it, since fonts are
+checked before the pages are laid out, so fetch it too.
 
 `limits: "serverless"` sets budgets for a 512 MB function: the PDF caps
 above, the [font budgets](#fonts-experimental), and 384 KiB of source and 12

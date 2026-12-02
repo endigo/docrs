@@ -556,7 +556,7 @@ const ADVICE_JSON = JSON.stringify({
 const SERIF_ALIAS = { "Times New Roman": "Liberation Serif" };
 const tenantFonts = () => lib.loadFonts([INTER, SERIF], { aliases: SERIF_ALIAS });
 const isPdf = (bytes) => bytes instanceof Uint8Array && Buffer.from(bytes.subarray(0, 5)).toString("latin1") === "%PDF-";
-const face = (family, bold = false, italic = false) => ({ family, bold, italic, resolved: family, candidates: [family] });
+const face = (family, bold = false, italic = false) => ({ family, bold, italic, resolved: family, candidates: [family], possible: false });
 const ADVICE_FACES = [face("Inter"), face("Inter", true), face("Times New Roman")];
 const sorted = (result) => Object.keys(result).sort();
 
@@ -630,7 +630,9 @@ test("a missing font refuses with each family and style in details, and the inst
   const serif = lib.loadFonts([SERIF]);
   const instance = wasmOf(lib);
   const missing = (faces) => (err) =>
-    err.refusal === true && err.reason === "pdf_font_program_missing" && assert.deepEqual(err.details.missing_fonts, faces) === undefined;
+    err.refusal === true &&
+    err.reason === "pdf_font_program_missing" &&
+    assert.deepEqual(err.details.missing_fonts, faces.map(({ possible, ...missing }) => missing)) === undefined;
   assert.throws(() => lib.fromHtml(ADVICE, { reference: INTER_REFERENCE, fonts: serif, pdf: true }), missing(ADVICE_FACES));
   const { docx } = lib.fromHtml(ADVICE, { reference: INTER_REFERENCE });
   assert.throws(() => lib.toPdf(docx), missing(ADVICE_FACES));
@@ -806,12 +808,13 @@ const drawn: ToPdfResult = toPdf(new Uint8Array(4), { fonts, strict: true, limit
 drawn.docx;
 const used: UsedFont[] = usedFonts({ html: "<p>x</p>", reference: new Uint8Array(4) });
 const fetched: string[] = used.flatMap((face) => [face.family, face.resolved, ...face.candidates]);
+const possible: boolean[] = used.map((face) => face.possible);
 usedFonts(new Uint8Array(4), { limits: "serverless" });
 // @ts-expect-error usedFonts needs a source
 usedFonts({ reference: new Uint8Array(4) });
 // @ts-expect-error usedFonts takes no fonts
 usedFonts({ html: "<p>x</p>", fonts });
-void bytes; void pages; void used; void fetched;
+void bytes; void pages; void used; void fetched; void possible;
 // @ts-expect-error only a handle from loadFonts or loadFontManifest
 fromMarkdown("x", { fonts: { faces: [], free() {} } });
 // @ts-expect-error inspectReference takes no fonts

@@ -1003,8 +1003,8 @@ pub struct RunFace {
     /// The font as the document names it, which [`Self::family`] is read
     /// as.
     pub name: String,
-    /// A theme or default font, which is never read through the font
-    /// table: only its own name draws it.
+    /// Named by the theme or the default: read as a direct name is, but a
+    /// face of its own beside a direct run of the same name.
     pub theme: bool,
     pub bold: bool,
     pub italic: bool,
@@ -1475,6 +1475,29 @@ impl Model {
                     || (section.title_page && slots.first == Some(index))
                     || (self.even_and_odd && slots.even == Some(index))
             })
+        })
+    }
+
+    /// Whether the first page shows `story`, as pagination picks its
+    /// header and footer; the body and notes count as shown.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn shows_first(&self, story: StoryId) -> bool {
+        let Some(index) = self.stories.iter().position(|s| s.id == story) else {
+            return self.shows(story);
+        };
+        let Some(section) = self.sections.first() else {
+            return false;
+        };
+        let even = self.even_and_odd && section.page_start.unwrap_or(1) % 2 == 0;
+        [section.headers, section.footers].iter().any(|slots| {
+            let slot = if section.title_page {
+                slots.first
+            } else if even {
+                slots.even
+            } else {
+                slots.default
+            };
+            slot == Some(index)
         })
     }
 }

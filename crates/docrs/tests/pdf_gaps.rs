@@ -46,6 +46,8 @@ struct Parts {
     /// `(relationship id, kind, content)` of each header and footer.
     stories: Vec<(&'static str, &'static str, String)>,
     footnote: Option<String>,
+    /// The footnote separator's paragraphs, for a footnote; else Word's line.
+    separator: Option<String>,
     endnote: Option<String>,
     /// `dc:` and `cp:` elements of the core properties.
     core: String,
@@ -59,6 +61,8 @@ struct Parts {
     font_table: Option<String>,
     /// The theme's minor font.
     minor_font: Option<&'static str>,
+    /// The theme's major font, with a minor font.
+    major_font: Option<&'static str>,
 }
 
 fn document(body: &str, parts: &Parts) -> Document {
@@ -86,8 +90,10 @@ fn document(body: &str, parts: &Parts) -> Document {
         part(id, kind, root, content);
     }
     if let Some(note) = &parts.footnote {
+        let line = r#"<w:p><w:r><w:separator/></w:r></w:p>"#;
+        let separator = parts.separator.as_deref().unwrap_or(line);
         let content = format!(
-            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:id="1">{note}</w:footnote>"#
+            r#"<w:footnote w:type="separator" w:id="-1">{separator}</w:footnote><w:footnote w:id="1">{note}</w:footnote>"#
         );
         part("footnotes", "footnotes", "w:footnotes", &content);
     }
@@ -107,6 +113,9 @@ fn document(body: &str, parts: &Parts) -> Document {
         part("fontTable", "fontTable", "w:fonts", table);
     }
     if let Some(font) = parts.minor_font {
+        let major = parts.major_font.map_or_else(String::new, |major| {
+            format!(r#"<a:majorFont><a:latin typeface="{major}"/></a:majorFont>"#)
+        });
         types.push_str(r#"<Override PartName="/word/theme.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#);
         rels.push_str(&format!(
             r#"<Relationship Id="theme" Type="{RELS}/theme" Target="theme.xml"/>"#
@@ -114,7 +123,7 @@ fn document(body: &str, parts: &Parts) -> Document {
         members.push((
             "word/theme.xml".to_string(),
             format!(
-                r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:fontScheme name="t"><a:minorFont><a:latin typeface="{font}"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#
+                r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:fontScheme name="t">{major}<a:minorFont><a:latin typeface="{font}"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#
             ),
         ));
     }
@@ -1137,14 +1146,14 @@ fn list_and_converted_font_names_need_the_family_word_draws() {
         .collect();
     let expected = [
         ("*Arial-Bold-Identity-H", "Cambria"),
-        ("Eurostile;Arial", "Eurostile;Arial"),
+        ("Eurostile;Arial", "Cambria"),
         ("Arial-BoldMT", "Arial"),
     ]
     .map(|(name, family)| (name.to_string(), family.to_string()));
     assert_eq!(resolved, expected);
     let error = render(&document, &PdfOptions::default()).unwrap_err();
     assert_eq!(error.reason(), "pdf_font_program_missing");
-    assert!(error.to_string().contains("Eurostile;Arial"), "{error}");
+    assert!(error.to_string().contains("Cambria Regular;"), "{error}");
 }
 
 fn font_entry(name: &str, alt: Option<&str>, family: &str) -> String {
@@ -1187,21 +1196,21 @@ fn used_fonts_name_the_families_word_tries_for_a_name_in_its_order() {
             "Brand;Calibri",
             None,
             "roman",
-            "Brand;Calibri",
+            "Cambria",
             &["Brand;Calibri", "Cambria"],
         ),
         (
             "Brand;Calibri",
             None,
             "swiss",
-            "Brand;Calibri",
+            "Calibri",
             &["Brand;Calibri", "Calibri"],
         ),
         (
             "Brand;Georgia",
             None,
             "swiss",
-            "Brand;Georgia",
+            "Calibri",
             &["Brand;Georgia", "Calibri"],
         ),
         (
@@ -1273,7 +1282,7 @@ fn a_font_list_draws_in_its_alt_name_and_refuses_naming_what_to_supply() {
         .iter()
         .find(|font| font["family"] == name)
         .unwrap();
-    assert_eq!(list["resolved"], name);
+    assert_eq!(list["resolved"], "Cambria");
     assert_eq!(
         list["candidates"],
         serde_json::json!([name, "Inter", "Cambria"])
@@ -1568,34 +1577,71 @@ fn a_title_page_or_alignment_starting_mid_page_is_warned_of() {
 }
 
 #[test]
-fn a_theme_font_s_only_candidate_is_its_name_whichever_run_names_it_first() {
-    let theme = in_font(
+fn a_theme_font_is_read_through_its_alt_name_as_a_direct_one() {
+    // word-evidence/font-report-faces/theme-altname-m12 and -m15 (Word for
+    // Mac 16.115): the theme and direct runs of each name draw its altName.
+    let minor = "BrandT-SemiBold;Calibri";
+    let major = "BrandU";
+    let theme = |slot: &str| {
+        in_font(
+            &format!(r#"w:asciiTheme="{slot}HAnsi" w:hAnsiTheme="{slot}HAnsi""#),
+            "theme",
+        )
+    };
+    let direct = |name: &str| in_font(&format!(r#"w:ascii="{name}" w:hAnsi="{name}""#), "direct");
+    let body = [
+        paragraph(&theme("minor")),
+        paragraph(&direct(minor)),
+        paragraph(&theme("major")),
+        paragraph(&direct(major)),
+        section(6000, 8000, ""),
+    ]
+    .concat();
+    let font_table = font_entry(minor, Some("Georgia"), "swiss")
+        + &font_entry(major, Some("Courier New"), "roman");
+    let parts = Parts {
+        font_table: Some(font_table),
+        minor_font: Some(minor),
+        major_font: Some(major),
+        ..Parts::default()
+    };
+    let document = document(&body, &parts);
+    let named = |name: &str, alt: &str| {
+        let candidates = vec![name.to_string(), alt.to_string()];
+        (name.to_string(), alt.to_string(), candidates)
+    };
+    assert_eq!(
+        candidates_of(&document),
+        [named(minor, "Georgia"), named(major, "Courier New")]
+    );
+    let error = render(&document, &PdfOptions::default()).unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains("Courier New Regular, Georgia Regular;"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_supplied_alt_name_draws_a_theme_font() {
+    let body = paragraph(&in_font(
         r#"w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi""#,
         "theme",
-    );
-    let named = in_font(r#"w:ascii="Brand" w:hAnsi="Brand""#, "named");
-    for runs in [[&theme, &named], [&named, &theme]] {
-        let body = paragraph(&format!("{}{}", runs[0], runs[1])) + &section(6000, 8000, "");
-        let parts = Parts {
-            font_table: Some(font_entry("Brand", Some("Courier New"), "roman")),
-            minor_font: Some("Brand"),
-            ..Parts::default()
-        };
-        let document = document(&body, &parts);
-        let brand = vec!["Brand".to_string()];
-        assert_eq!(
-            candidates_of(&document),
-            [("Brand".to_string(), "Brand".to_string(), brand)]
-        );
-        let error = render(&document, &PdfOptions::default()).unwrap_err();
-        assert!(error.to_string().contains("for Brand Regular;"), "{error}");
-        let missing = &error.to_json()["error"]["details"]["missing_fonts"];
-        assert_eq!(missing.as_array().unwrap().len(), 1);
-        assert_eq!(
-            (&missing[0]["resolved"], &missing[0]["candidates"]),
-            (&"Brand".into(), &vec!["Brand"].into())
-        );
-    }
+    )) + &section(6000, 8000, "");
+    let parts = Parts {
+        font_table: Some(font_entry("Brand", Some("Inter"), "roman")),
+        minor_font: Some("Brand"),
+        ..Parts::default()
+    };
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (_, report) = render(&document(&body, &parts), &options).unwrap();
+    let drawn: Vec<_> = report
+        .fonts
+        .iter()
+        .map(|f| (f.requested_family.as_str(), f.source))
+        .collect();
+    assert_eq!(drawn, [("Inter", "supplied")]);
 }
 
 #[test]
@@ -1654,4 +1700,292 @@ fn an_alias_on_the_documents_own_name_comes_before_what_word_reads_it_as() {
             .collect();
         assert_eq!(drawn, [(Some("Inter"), "alias")], "{name}");
     }
+}
+
+#[test]
+fn a_theme_font_list_with_no_alt_name_names_the_substitute_it_is_drawn_in() {
+    let name = "Brand-SemiBold;Calibri";
+    for (kind, substitute) in [("roman", "Cambria"), ("swiss", "Calibri")] {
+        let body = paragraph(&in_font(
+            r#"w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi""#,
+            "theme",
+        )) + &section(6000, 8000, "");
+        let parts = Parts {
+            font_table: Some(font_entry(name, None, kind)),
+            minor_font: Some(name),
+            ..Parts::default()
+        };
+        let document = document(&body, &parts);
+        let candidates = vec![name.to_string(), substitute.to_string()];
+        assert_eq!(
+            candidates_of(&document),
+            [(name.to_string(), substitute.to_string(), candidates)],
+            "{kind}"
+        );
+        let error = render(&document, &PdfOptions::default()).unwrap_err();
+        let message = format!("no font program for {substitute} Regular;");
+        assert!(error.to_string().contains(&message), "{error}");
+        let missing = &error.to_json()["error"]["details"]["missing_fonts"];
+        assert_eq!(
+            missing,
+            &serde_json::json!([{
+                "family": name, "bold": false, "italic": false,
+                "resolved": substitute, "candidates": [name, substitute],
+            }])
+        );
+    }
+}
+
+/// Each listed face's family with whether it is optional and possible.
+fn certainty(document: &Document) -> Vec<(String, bool, bool)> {
+    used_fonts(document)
+        .unwrap()
+        .into_iter()
+        .filter(|u| u.family != "Liberation Serif")
+        .map(|u| (u.family, u.optional, u.possible))
+        .collect()
+}
+
+fn flags(family: &str, optional: bool, possible: bool) -> (String, bool, bool) {
+    (family.to_string(), optional, possible)
+}
+
+#[test]
+fn spaces_in_a_bundled_face_need_no_program() {
+    let body = paragraph(&format!(
+        "{}{}",
+        run("text"),
+        in_font(r#"w:ascii="Arial" w:hAnsi="Arial""#, " \u{a0} ")
+    )) + &section(6000, 8000, "");
+    let document = document(&body, &Parts::default());
+    assert_eq!(certainty(&document), [flags("Arial", true, false)]);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (_, report) = render(&document, &options).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn a_note_separator_counts_only_with_notes() {
+    let courier = in_font(
+        r#"w:ascii="Courier New" w:hAnsi="Courier New""#,
+        "continued",
+    );
+    let note = format!(
+        r#"{}</w:footnote><w:footnote w:type="continuationSeparator" w:id="0">{}"#,
+        paragraph(&run("note")),
+        paragraph(&courier)
+    );
+    let parts = Parts {
+        footnote: Some(note),
+        ..Parts::default()
+    };
+    let reference = paragraph(r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#);
+    let none = paragraph(&run("text")) + &section(6000, 8000, "");
+    assert_eq!(certainty(&document(&none, &parts)), []);
+    let one = reference + &section(6000, 8000, "");
+    assert_eq!(
+        certainty(&document(&one, &parts)),
+        [flags("Courier New", false, true)]
+    );
+}
+
+#[test]
+fn a_tab_leader_and_a_soft_hyphen_are_possibly_drawn() {
+    let tabs =
+        r#"<w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="3000"/></w:tabs></w:pPr>"#;
+    let courier = r#"<w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/></w:rPr><w:tab/></w:r>"#;
+    let georgia = r#"<w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/></w:rPr><w:softHyphen/></w:r>"#;
+    let body = paragraph(&format!("{tabs}{}{courier}{}", run("a"), run("b")))
+        + &paragraph(&format!("{}{georgia}{}", run("hy"), run("phen")))
+        + &section(6000, 8000, "");
+    assert_eq!(
+        certainty(&document(&body, &Parts::default())),
+        [
+            flags("Courier New", false, true),
+            flags("Georgia", false, true)
+        ]
+    );
+}
+
+#[test]
+fn only_the_first_page_s_header_is_surely_shown() {
+    let named = |family: &str| {
+        paragraph(&in_font(
+            &format!(r#"w:ascii="{family}" w:hAnsi="{family}""#),
+            "h",
+        ))
+    };
+    let headers = r#"<w:headerReference w:type="default" r:id="odd"/><w:headerReference w:type="even" r:id="even"/><w:headerReference w:type="first" r:id="first"/><w:titlePg/>"#;
+    let body = paragraph(&run("one page")) + &section(6000, 8000, headers);
+    let parts = Parts {
+        stories: vec![
+            ("odd", "header", named("Courier New")),
+            ("even", "header", named("Georgia")),
+            ("first", "header", named("Arial")),
+        ],
+        settings: Some("<w:evenAndOddHeaders/>".to_string()),
+        ..Parts::default()
+    };
+    let mut found = certainty(&document(&body, &parts));
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            flags("Arial", false, false),
+            flags("Courier New", false, true),
+            flags("Georgia", false, true),
+        ]
+    );
+}
+
+#[test]
+fn a_page_field_in_one_face_is_surely_drawn() {
+    let page = r#"<w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/></w:rPr><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    let body = paragraph(page) + &section(6000, 8000, "");
+    assert_eq!(
+        certainty(&document(&body, &Parts::default())),
+        [flags("Courier New", false, false)]
+    );
+}
+
+#[test]
+fn a_symbol_word_s_cascade_draws_needs_no_program() {
+    let body = paragraph(&format!(
+        "{}{}",
+        run("done"),
+        in_font(r#"w:ascii="Arial" w:hAnsi="Arial""#, "\u{2713}")
+    )) + &section(6000, 8000, "");
+    let document = document(&body, &Parts::default());
+    assert_eq!(certainty(&document), [flags("Arial", true, false)]);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    render(&document, &options).unwrap();
+}
+
+fn named(family: &str, text: &str) -> String {
+    in_font(&format!(r#"w:ascii="{family}" w:hAnsi="{family}""#), text)
+}
+
+fn sorted_certainty(document: &Document) -> Vec<(String, bool, bool)> {
+    let mut found = certainty(document);
+    found.sort();
+    found
+}
+
+#[test]
+fn a_referenced_note_and_its_separator_are_surely_drawn_and_another_note_is_not() {
+    let notes = format!(
+        r#"{}</w:footnote><w:footnote w:id="2">{}"#,
+        paragraph(&named("Georgia", "note")),
+        paragraph(&named("Arial", "unreferenced"))
+    );
+    let parts = Parts {
+        footnote: Some(notes),
+        separator: Some(paragraph(&named("Courier New", "-"))),
+        ..Parts::default()
+    };
+    let body =
+        paragraph(r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#) + &section(6000, 8000, "");
+    assert_eq!(
+        sorted_certainty(&document(&body, &parts)),
+        [
+            flags("Courier New", false, false),
+            flags("Georgia", false, false)
+        ]
+    );
+}
+
+#[test]
+fn an_even_first_page_surely_shows_the_even_header() {
+    let header = |family: &str| paragraph(&named(family, "h"));
+    let headers = r#"<w:headerReference w:type="default" r:id="odd"/><w:headerReference w:type="even" r:id="even"/><w:pgNumType w:start="2"/>"#;
+    let parts = Parts {
+        stories: vec![
+            ("odd", "header", header("Courier New")),
+            ("even", "header", header("Georgia")),
+        ],
+        settings: Some("<w:evenAndOddHeaders/>".to_string()),
+        ..Parts::default()
+    };
+    let body = paragraph(&run("one page")) + &section(6000, 8000, headers);
+    assert_eq!(
+        sorted_certainty(&document(&body, &parts)),
+        [
+            flags("Courier New", false, true),
+            flags("Georgia", false, false)
+        ]
+    );
+}
+
+#[test]
+fn a_note_mark_written_by_two_faces_is_possibly_drawn_in_each() {
+    // Chicago marks: `*` takes the ascii font, `†`, `‡` and `§` the hAnsi.
+    let mark = r#"<w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Georgia"/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#;
+    let numbering = r#"<w:footnotePr><w:numFmt w:val="chicago"/></w:footnotePr>"#;
+    let body = paragraph(mark) + &section(6000, 8000, numbering);
+    let parts = Parts {
+        footnote: Some(paragraph(&run("note"))),
+        ..Parts::default()
+    };
+    assert_eq!(
+        sorted_certainty(&document(&body, &parts)),
+        [
+            flags("Courier New", false, true),
+            flags("Georgia", false, true)
+        ]
+    );
+}
+
+#[test]
+fn a_face_with_any_surely_drawn_character_is_surely_needed() {
+    let tabs =
+        r#"<w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="3000"/></w:tabs></w:pPr>"#;
+    let leader = r#"<w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/></w:rPr><w:tab/></w:r>"#;
+    let body = paragraph(&format!(
+        "{tabs}{}{leader}{}",
+        run("a"),
+        named("Courier New", "b")
+    )) + &section(6000, 8000, "");
+    assert_eq!(
+        certainty(&document(&body, &Parts::default())),
+        [flags("Courier New", false, false)]
+    );
+}
+
+#[test]
+fn a_theme_font_with_no_alt_name_is_read_as_a_direct_one() {
+    // word-evidence/font-report-faces/theme-readas-m12 and -m15 (Word for
+    // Mac 16.115): the theme and direct runs of `Arial;X` draw Arial, of
+    // `Calibri;X` Word's substitute for a roman font, Cambria.
+    let (minor, major) = ("Arial;X", "Calibri;X");
+    let theme = |slot: &str| {
+        in_font(
+            &format!(r#"w:asciiTheme="{slot}HAnsi" w:hAnsiTheme="{slot}HAnsi""#),
+            "theme",
+        )
+    };
+    let body = paragraph(&theme("minor")) + &paragraph(&theme("major")) + &section(6000, 8000, "");
+    let parts = Parts {
+        font_table: Some(font_entry(minor, None, "roman") + &font_entry(major, None, "roman")),
+        minor_font: Some(minor),
+        major_font: Some(major),
+        ..Parts::default()
+    };
+    let document = document(&body, &parts);
+    let read = |name: &str, family: &str| {
+        let candidates = vec![name.to_string(), family.to_string()];
+        (name.to_string(), family.to_string(), candidates)
+    };
+    assert_eq!(
+        candidates_of(&document),
+        [read(minor, "Arial"), read(major, "Cambria")]
+    );
+    let error = render(&document, &PdfOptions::default()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Arial Regular, Cambria Regular;"),
+        "{error}"
+    );
 }

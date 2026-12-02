@@ -117,11 +117,17 @@ impl FontTable {
     }
 
     /// The families that draw text set in `name`, in the order Word tries
-    /// them ([`candidates`]); a theme font's only one is its name.
-    pub(crate) fn candidates(&self, name: &str, theme: bool) -> Vec<String> {
-        if theme {
-            return vec![name.to_string()];
-        }
+    /// them ([`candidates`]).
+    pub(crate) fn candidates(&self, name: &str) -> Vec<String> {
         candidates(name, self.alt_name(name), self.kind(name))
+    }
+
+    /// The family a run read as `family` is drawn under with no fonts
+    /// supplied: a list Word picks by class takes the substitute.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn resolved(&self, family: &str) -> String {
+        use crate::layout::fonts::{substitute_family, word_picks_by_class};
+        let substitute = word_picks_by_class(family).then(|| substitute_family(self.kind(family)));
+        substitute.unwrap_or(family).to_string()
     }
 }
