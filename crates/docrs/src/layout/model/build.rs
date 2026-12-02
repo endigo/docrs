@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
 use super::numbering::Suffix;
 use super::object::{self, Drawing, Placement};
-use super::props::{BODY_TEXT, FontRef, Frame, RPr, length, number, read_rpr};
+use super::props::{BODY_TEXT, FontRef, Frame, RPr, length, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
@@ -22,11 +22,12 @@ use crate::layout::fonts::{
     fallback_symbol, unicode_symbol_font, word_reads_as,
 };
 use crate::layout::variation::Style;
-use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH, TWIPS_PER_PT};
+use crate::units::TWIPS_PER_PT;
 use crate::wml::{M, R, W, first_choice_children, w_attr, w_child};
 use crate::xml::{NodeData, NodeId, XmlTree};
 
 const VML: &str = "urn:schemas-microsoft-com:vml";
+const OFFICE: &str = "urn:schemas-microsoft-com:office:office";
 
 /// Tables nested deeper are laid out as their paragraphs.
 const MAX_TABLE_DEPTH: usize = 32;
@@ -1150,40 +1151,7 @@ impl Builder<'_> {
                     para.pieces.push(piece);
                 }
                 "drawing" => self.drawing(tree, child, para),
-                "pict" | "object" => {
-                    // VML: the horizontal rule and sized shapes.
-                    for node in tree.descendants(child) {
-                        if tree.ns_uri(node) == Some(VML)
-                            && let Some(style) = tree.attr(node, None, "style")
-                        {
-                            let (width, height) = vml_size(style);
-                            if height > 0.0 {
-                                let hr = tree.attr(
-                                    node,
-                                    Some("urn:schemas-microsoft-com:office:office"),
-                                    "hr",
-                                ) == Some("t");
-                                let (width, kind) = if hr {
-                                    (0.0, ObjectKind::Rule)
-                                } else {
-                                    (width, ObjectKind::Unsupported)
-                                };
-                                let object = self.object(Object {
-                                    width,
-                                    height,
-                                    effect: [0.0; 4],
-                                    kind,
-                                });
-                                para.pieces.push(Piece::Object {
-                                    width,
-                                    height,
-                                    object,
-                                });
-                                break;
-                            }
-                        }
-                    }
-                }
+                "pict" | "object" => self.vml(tree, child, para),
                 _ => {}
             }
         }
@@ -1192,6 +1160,40 @@ impl Builder<'_> {
     fn object(&mut self, object: Object) -> u32 {
         self.objects.push(object);
         self.objects.len() as u32 - 1
+    }
+
+    /// A VML shape (`w:pict`, `w:object`) in the line or placed as an
+    /// anchored drawing; a horizontal rule takes no width.
+    fn vml(&mut self, tree: &XmlTree, node: NodeId, para: &mut Para) {
+        let Some((shape, style, (width, height))) = tree.descendants(node).find_map(|n| {
+            let style = tree
+                .attr(n, None, "style")
+                .filter(|_| tree.ns_uri(n) == Some(VML))?;
+            let size = object::vml_size(style);
+            (size.1 > 0.0).then_some((n, style, size))
+        }) else {
+            return;
+        };
+        let rule = tree.attr(shape, Some(OFFICE), "hr") == Some("t");
+        let (width, kind) = if rule {
+            (0.0, ObjectKind::Rule)
+        } else {
+            (width, ObjectKind::Unsupported)
+        };
+        let object = self.object(Object {
+            width,
+            height,
+            effect: [0.0; 4],
+            kind,
+        });
+        match object::vml_placement(tree, shape, style) {
+            Some(placement) => push_anchor(para, object, placement),
+            None => para.pieces.push(Piece::Object {
+                width,
+                height,
+                object,
+            }),
+        }
     }
 
     /// An inline drawing's box in the line, or an anchored one's place.
@@ -1214,29 +1216,7 @@ impl Builder<'_> {
                 height,
                 object: index,
             }),
-            Some(Placement {
-                id,
-                x,
-                y,
-                behind,
-                order,
-                wrap,
-                wrap_text,
-                polygon,
-                distance,
-            }) => para.anchors.push(Anchor {
-                object: index,
-                id,
-                piece: para.pieces.len() as u32,
-                x,
-                y,
-                behind,
-                order,
-                wrap,
-                wrap_text,
-                polygon,
-                distance,
-            }),
+            Some(placement) => push_anchor(para, index, placement),
         }
     }
 
@@ -1300,44 +1280,40 @@ pub(crate) fn field_link(code: &str) -> Option<Link> {
     }
 }
 
+/// Anchors `object` in `para` after its pieces so far.
+fn push_anchor(para: &mut Para, object: u32, placement: Placement) {
+    let Placement {
+        id,
+        x,
+        y,
+        behind,
+        order,
+        wrap,
+        wrap_text,
+        polygon,
+        distance,
+    } = placement;
+    para.anchors.push(Anchor {
+        object,
+        id,
+        piece: para.pieces.len() as u32,
+        x,
+        y,
+        behind,
+        order,
+        wrap,
+        wrap_text,
+        polygon,
+        distance,
+    });
+}
+
 /// The names of `node`'s bookmark starts, itself included.
 fn bookmark_names(tree: &XmlTree, node: NodeId) -> impl Iterator<Item = String> + '_ {
     tree.descendants(node)
         .filter(|&n| tree.is(n, W, "bookmarkStart"))
         .filter_map(|n| w_attr(tree, n, "name"))
         .map(str::to_string)
-}
-
-fn vml_size(style: &str) -> (f64, f64) {
-    let mut width = 0.0;
-    let mut height = 0.0;
-    for decl in style.split(';') {
-        let mut parts = decl.splitn(2, ':');
-        let (Some(key), Some(value)) = (parts.next(), parts.next()) else {
-            continue;
-        };
-        let value = value.trim();
-        let number =
-            number(value.trim_end_matches(|c: char| c.is_ascii_alphabetic())).unwrap_or(0.0);
-        let points = if value.ends_with("in") {
-            number * PT_PER_INCH as f64
-        } else if value.ends_with("px") {
-            number * (EMU_PER_PX as f64 / EMU_PER_PT as f64)
-        } else if value.ends_with("cm") {
-            number * PT_PER_INCH as f64 / 2.54
-        } else if value.ends_with("mm") {
-            number * PT_PER_INCH as f64 / 25.4
-        } else {
-            number
-        };
-        let points = length(points);
-        match key.trim() {
-            "width" => width = points,
-            "height" => height = points,
-            _ => {}
-        }
-    }
-    (width, height)
 }
 
 /// The advance Word for Mac adds to each glyph of a bold run set in a face
