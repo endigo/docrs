@@ -505,8 +505,8 @@ struct Open {
     /// Width of the spaces between words since the last tab.
     spaces: f64,
     object: f64,
-    /// Text other than spaces (a tab and a line break count): a line
-    /// ending with an object and only spaces has the object alone.
+    /// Text other than spaces and tabs (a line break counts): a line with
+    /// an object and only spaces and tabs has the object alone (`hl02`).
     ink: bool,
     has_content: bool,
     /// Last break opportunity (piece index to restart from).
@@ -896,7 +896,6 @@ impl Breaker<'_> {
             return self.tab(index, metric, positional);
         }
         self.line.text.add(self.metrics, metric, self.extra);
-        self.line.ink = true;
         if past && self.line.has_content {
             self.line.tabs.push(TabPlace {
                 piece: index as u32,

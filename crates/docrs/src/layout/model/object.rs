@@ -1,18 +1,19 @@
-//! Drawings: an inline one takes its place in a line, an anchored one is
-//! placed by its position; only a header's or footer's wrapping one takes
-//! room from the body.
+//! Drawings and VML shapes: an inline one takes its place in a line, an
+//! anchored (absolutely positioned) one is placed by its position; only a
+//! header's or footer's wrapping one takes room from the body.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::TextBox;
 use super::props::{length, number};
-use crate::units::EMU_PER_PT;
+use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH};
 use crate::wml::{A, PIC, R, WP, first_choice_children};
 use crate::xml::{NodeId, XmlTree};
 
 const PICTURE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const WP14: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing";
+const W10: &str = "urn:schemas-microsoft-com:office:word";
 /// Word names its watermark shapes with these prefixes.
 pub(crate) const WATERMARK_PREFIXES: &[&str] =
     &["PowerPlusWaterMarkObject", "WordPictureWatermark"];
@@ -403,5 +404,194 @@ fn align(value: &str) -> Place {
         "inside" => Place::Inside,
         "outside" => Place::Outside,
         _ => Place::Start,
+    }
+}
+
+/// A VML shape's `style` declarations (`key:value;...`).
+pub(super) fn vml_declarations(style: &str) -> impl Iterator<Item = (&str, &str)> {
+    style.split(';').filter_map(|decl| {
+        let (key, value) = decl.split_once(':')?;
+        Some((key.trim(), value.trim()))
+    })
+}
+
+/// A VML shape's `width` and `height` in points.
+pub(super) fn vml_size(style: &str) -> (f64, f64) {
+    let mut size = (0.0, 0.0);
+    for (key, value) in vml_declarations(style) {
+        match key {
+            "width" => size.0 = vml_length(value),
+            "height" => size.1 = vml_length(value),
+            _ => {}
+        }
+    }
+    size
+}
+
+/// A VML length in points: `pt`, `in`, `cm`, `mm` or `px`; a bare number is points.
+pub(super) fn vml_length(value: &str) -> f64 {
+    let number = number(value.trim_end_matches(|c: char| c.is_ascii_alphabetic())).unwrap_or(0.0);
+    let points = match value.get(value.len().saturating_sub(2)..) {
+        Some("in") => number * PT_PER_INCH as f64,
+        Some("px") => number * (EMU_PER_PX as f64 / EMU_PER_PT as f64),
+        Some("cm") => number * PT_PER_INCH as f64 / 2.54,
+        Some("mm") => number * PT_PER_INCH as f64 / 25.4,
+        _ => number,
+    };
+    length(points)
+}
+
+/// Where an absolutely positioned VML shape is placed, as an anchored
+/// drawing; `None` for one in the line. Without a `w10:wrap` type it takes
+/// no room (`hl20` to `hl22`, `hl26`); its sides keep 9 pt from text by
+/// default (`hl27`).
+pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Option<Placement> {
+    let get = |name: &str| {
+        vml_declarations(style)
+            .find(|(key, _)| *key == name)
+            .map(|(_, v)| v)
+    };
+    if get("position") != Some("absolute") {
+        return None;
+    }
+    let offset =
+        |names: [&str; 2]| Place::Offset(names.into_iter().find_map(get).map_or(0.0, vml_length));
+    let place = |align: Option<&str>, offset: Place| match align {
+        Some("left" | "top") => Place::Start,
+        Some("center") => Place::Center,
+        Some("right" | "bottom") => Place::End,
+        Some("inside") => Place::Inside,
+        Some("outside") => Place::Outside,
+        _ => offset,
+    };
+    let x = Position {
+        from: match get("mso-position-horizontal-relative") {
+            Some("margin") => Relative::Margin,
+            Some("page") => Relative::Page,
+            Some("char") => Relative::Character,
+            Some("left-margin-area") => Relative::LeftMargin,
+            Some("right-margin-area") => Relative::RightMargin,
+            Some("inner-margin-area") => Relative::InsideMargin,
+            Some("outer-margin-area") => Relative::OutsideMargin,
+            _ => Relative::Column,
+        },
+        place: place(
+            get("mso-position-horizontal"),
+            offset(["margin-left", "left"]),
+        ),
+    };
+    let y = Position {
+        from: match get("mso-position-vertical-relative") {
+            Some("margin") => Relative::Margin,
+            Some("page") => Relative::Page,
+            Some("line") => Relative::Line,
+            Some("top-margin-area") => Relative::TopMargin,
+            Some("bottom-margin-area") => Relative::BottomMargin,
+            Some("inner-margin-area") => Relative::InsideMargin,
+            Some("outer-margin-area") => Relative::OutsideMargin,
+            _ => Relative::Paragraph,
+        },
+        place: place(get("mso-position-vertical"), offset(["margin-top", "top"])),
+    };
+    let z = get("z-index")
+        .and_then(|z| z.parse::<i64>().ok())
+        .unwrap_or(0);
+    let wrapping = tree
+        .child_elements(shape)
+        .find(|&n| tree.is(n, W10, "wrap"));
+    let wrap = match wrapping.and_then(|n| tree.attr(n, None, "type")) {
+        Some("topAndBottom") => Wrap::TopAndBottom,
+        Some("square") => Wrap::Square,
+        Some("tight" | "through") => Wrap::Contour,
+        _ => Wrap::None,
+    };
+    let wrap_text = (wrap != Wrap::None && wrap != Wrap::TopAndBottom).then(|| {
+        match wrapping.and_then(|n| tree.attr(n, None, "side")) {
+            Some("left") => "left",
+            Some("right") => "right",
+            Some("largest") => "largest",
+            _ => "bothSides",
+        }
+    });
+    let distance =
+        [("top", 0.0), ("bottom", 0.0), ("left", 9.0), ("right", 9.0)].map(|(side, default)| {
+            get(&format!("mso-wrap-distance-{side}")).map_or(default, vml_length)
+        });
+    Some(Placement {
+        id: None,
+        x,
+        y,
+        behind: z < 0,
+        order: u32::try_from(z.unsigned_abs()).unwrap_or(u32::MAX),
+        wrap,
+        wrap_text,
+        polygon: Vec::new(),
+        distance,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xml::parse_str;
+
+    fn placement(style: &str, wrap: &str) -> Option<Placement> {
+        let tree = parse_str(&format!(
+            r#"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="{W10}"><w10:wrap{wrap}/></v:shape>"#
+        ))
+        .unwrap();
+        vml_placement(&tree, tree.root(), style)
+    }
+
+    /// The production headers `rb2-P23` and `hl27` (Word for Mac 16.115):
+    /// what VML's `style` and `w10:wrap` give an anchored picture.
+    #[test]
+    fn a_vml_shape_s_style_places_it() {
+        let first = placement(
+            "position:absolute;margin-left:-72.35pt;margin-top:-108.5pt;width:602.35pt;height:844.7pt;z-index:-251658240;mso-position-horizontal-relative:margin;mso-position-vertical-relative:margin",
+            "",
+        )
+        .unwrap();
+        assert_eq!(
+            (first.x, first.y),
+            (
+                Position {
+                    from: Relative::Margin,
+                    place: Place::Offset(-72.35)
+                },
+                Position {
+                    from: Relative::Margin,
+                    place: Place::Offset(-108.5)
+                },
+            )
+        );
+        assert!(first.behind);
+        assert_eq!((first.wrap, first.wrap_text), (Wrap::None, None));
+        let centred = placement(
+            "position:absolute;margin-left:0;margin-top:0;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin",
+            "",
+        )
+        .unwrap();
+        assert_eq!(
+            (centred.x.place, centred.y.place),
+            (Place::Center, Place::Center)
+        );
+        // hl27: 9 pt beside the picture, as Word wraps the lines at 72 + 200 + 9.
+        let square = placement(
+            "position:absolute;margin-left:0;margin-top:0;width:200pt;height:100pt;z-index:251658240;mso-position-horizontal-relative:text;mso-position-vertical-relative:text",
+            r#" type="square""#,
+        )
+        .unwrap();
+        assert_eq!(
+            (square.x.from, square.y.from),
+            (Relative::Column, Relative::Paragraph)
+        );
+        assert_eq!(
+            (square.wrap, square.wrap_text),
+            (Wrap::Square, Some("bothSides"))
+        );
+        assert_eq!(square.distance, [0.0, 0.0, 9.0, 9.0]);
+        assert!(!square.behind);
+        assert!(placement("width:100pt;height:50pt", "").is_none());
     }
 }

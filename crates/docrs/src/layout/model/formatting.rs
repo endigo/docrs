@@ -73,9 +73,11 @@ impl Formatting {
     ) -> ParaFormat {
         let ppr_node = w_child(tree, p, "pPr");
         let direct = read_ppr(tree, ppr_node, &self.theme.palette);
+        // Word for Mac lays out a paragraph whose style is not defined in the default one.
         let named = ppr_node
             .and_then(|pp| w_child(tree, pp, "pStyle"))
-            .and_then(|s| w_attr(tree, s, "val"));
+            .and_then(|s| w_attr(tree, s, "val"))
+            .filter(|id| self.styles.defs.contains_key(*id));
         let chain = match named {
             Some(id) => self.styles.chain(id),
             None => self.styles.default_para_chain(),
