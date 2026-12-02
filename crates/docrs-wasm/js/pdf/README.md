@@ -301,8 +301,8 @@ Fetch the first candidate you have, through your aliases. The 1.1 recipe, which 
 the built-in symbol font draws, and notes no drawn text references. `possible`
 is `true` for a face pagination may not draw at all: one needed only for a
 tab's leader, a soft hyphen's hyphen, a page field's or note mark's
-characters when more than one face writes them, or a header or footer the
-first page does not show. `toPdf` still refuses without it, since fonts are
+characters when more than one face writes them, a note's continuation
+separator, or a header or footer the first page does not show. `toPdf` still refuses without it, since fonts are
 checked before the pages are laid out, so fetch it too.
 
 `limits: "serverless"` sets budgets for a 512 MB function: the PDF caps

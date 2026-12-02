@@ -4,7 +4,7 @@
 //! chain, the built-in symbol font, a font referenced by name
 //! (`allow_unembedded`), or not at all (a refusal naming what is missing).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::font::{Shape, win_ansi};
@@ -201,17 +201,15 @@ impl<'b> Chain<'b> {
 
     fn refusal(&self, model: &Model) -> Option<Error> {
         if !self.missing.is_empty() {
-            let faces: BTreeSet<(String, bool, bool)> = self
-                .missing
-                .iter()
-                .map(|((_, bold, italic), family)| {
-                    (model.font_table.resolved(family), *bold, *italic)
-                })
-                .collect();
+            let mut faces: BTreeMap<(String, bool, bool), bool> = BTreeMap::new();
+            for ((_, bold, italic), family) in &self.missing {
+                let face = (model.font_table.resolved(family), *bold, *italic);
+                *faces.entry(face).or_default() |= self.restricted.contains(family);
+            }
             let names: Vec<String> = faces
                 .into_iter()
-                .map(|(family, bold, italic)| {
-                    let restricted = if self.restricted.contains(&family) {
+                .map(|((family, bold, italic), restricted)| {
+                    let restricted = if restricted {
                         " (its licence does not allow embedding)"
                     } else {
                         ""
@@ -686,33 +684,32 @@ fn each_para(blocks: &[Block], visit: &mut dyn FnMut(&Para)) {
 }
 
 /// Every paragraph a PDF draws: the body, the headers and footers some
-/// page shows with their text boxes, and the notes they reference with
+/// page shows with their text boxes, and the notes the body references with
 /// their separators, with whether it is surely drawn: a header or footer
 /// only the first page is sure to show, a continuation separator never.
 pub(super) fn each_drawn_para(model: &Model, f: &mut dyn FnMut(&Para, bool)) {
-    let mut referenced: HashMap<NoteId, bool> = HashMap::new();
+    let mut referenced: HashSet<NoteId> = HashSet::new();
     for (story, blocks) in model.texts().filter(|(story, _)| model.shows(*story)) {
         let sure = model.shows_first(story);
         each_para(blocks, &mut |para| {
-            for note in note_refs(para) {
-                *referenced.entry(note).or_default() |= sure;
-            }
+            referenced.extend(note_refs(para));
             f(para, sure);
         });
     }
     for kind in [NoteKind::Footnote, NoteKind::Endnote] {
         let story = model.notes.story(kind);
-        let mut shown: Option<bool> = None;
-        for index in 0..story.notes.len() as u32 {
-            if let Some(&sure) = referenced.get(&NoteId { kind, index }) {
-                each_para(&story.notes[index as usize].blocks, &mut |para| {
-                    f(para, sure)
-                });
-                *shown.get_or_insert(sure) |= sure;
+        let mut shown = false;
+        for (index, note) in story.notes.iter().enumerate() {
+            if referenced.contains(&NoteId {
+                kind,
+                index: index as u32,
+            }) {
+                each_para(&note.blocks, &mut |para| f(para, true));
+                shown = true;
             }
         }
-        if let Some(sure) = shown {
-            each_para(&story.separator, &mut |para| f(para, sure));
+        if shown {
+            each_para(&story.separator, &mut |para| f(para, true));
             each_para(&story.continuation, &mut |para| f(para, false));
         }
     }

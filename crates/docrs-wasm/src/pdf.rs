@@ -500,8 +500,8 @@ export interface UsedFont {
   candidates: string[];
   /**
    * Pagination may draw none of its characters: a tab's leader, a soft hyphen's hyphen, a page
-   * field's or note mark's characters when more than one face writes them, or a header or footer
-   * the first page does not show. A PDF still refuses without it.
+   * field's or note mark's characters when more than one face writes them, a note's continuation
+   * separator, or a header or footer the first page does not show. A PDF still refuses without it.
    */
   possible: boolean;
 }

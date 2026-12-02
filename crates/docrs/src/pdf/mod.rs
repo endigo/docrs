@@ -477,9 +477,9 @@ pub struct UsedFont {
     pub optional: bool,
     /// Every character needing its program is one pagination may not draw:
     /// a tab's leader, a soft hyphen's hyphen, a page field's or note mark's
-    /// characters when more than one face writes them, or text of a header
-    /// or footer the first page does not show. A PDF still refuses without
-    /// it.
+    /// characters when more than one face writes them, a note's
+    /// continuation separator, or text of a header or footer the first page
+    /// does not show. A PDF still refuses without it.
     pub possible: bool,
 }
 
@@ -729,12 +729,6 @@ fn add_used(
     let drawn = look.caps.apply(ch, look.size).0;
     let optional = chain::needs_no_program(run, drawn, label);
     let possible = optional || !sure;
-    let resolved = if run.source == FaceSource::Document {
-        run.family.clone()
-    } else {
-        model.font_table.resolved(&run.family)
-    };
-    let candidates = || model.font_table.candidates(&run.name);
     let known = used
         .iter_mut()
         .find(|u| u.family == run.name && (u.bold, u.italic) == (run.bold, run.italic));
@@ -747,8 +741,12 @@ fn add_used(
             family: run.name.clone(),
             bold: run.bold,
             italic: run.italic,
-            resolved,
-            candidates: candidates(),
+            resolved: if run.source == FaceSource::Document {
+                run.family.clone()
+            } else {
+                model.font_table.resolved(&run.family)
+            },
+            candidates: model.font_table.candidates(&run.name),
             embedded: run.source == FaceSource::Document,
             optional,
             possible,

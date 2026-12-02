@@ -46,6 +46,8 @@ struct Parts {
     /// `(relationship id, kind, content)` of each header and footer.
     stories: Vec<(&'static str, &'static str, String)>,
     footnote: Option<String>,
+    /// The footnote separator's paragraphs, for a footnote; else Word's line.
+    separator: Option<String>,
     endnote: Option<String>,
     /// `dc:` and `cp:` elements of the core properties.
     core: String,
@@ -88,8 +90,10 @@ fn document(body: &str, parts: &Parts) -> Document {
         part(id, kind, root, content);
     }
     if let Some(note) = &parts.footnote {
+        let line = r#"<w:p><w:r><w:separator/></w:r></w:p>"#;
+        let separator = parts.separator.as_deref().unwrap_or(line);
         let content = format!(
-            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:id="1">{note}</w:footnote>"#
+            r#"<w:footnote w:type="separator" w:id="-1">{separator}</w:footnote><w:footnote w:id="1">{note}</w:footnote>"#
         );
         part("footnotes", "footnotes", "w:footnotes", &content);
     }
@@ -1857,4 +1861,131 @@ fn a_symbol_word_s_cascade_draws_needs_no_program() {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
     render(&document, &options).unwrap();
+}
+
+fn named(family: &str, text: &str) -> String {
+    in_font(&format!(r#"w:ascii="{family}" w:hAnsi="{family}""#), text)
+}
+
+fn sorted_certainty(document: &Document) -> Vec<(String, bool, bool)> {
+    let mut found = certainty(document);
+    found.sort();
+    found
+}
+
+#[test]
+fn a_referenced_note_and_its_separator_are_surely_drawn_and_another_note_is_not() {
+    let notes = format!(
+        r#"{}</w:footnote><w:footnote w:id="2">{}"#,
+        paragraph(&named("Georgia", "note")),
+        paragraph(&named("Arial", "unreferenced"))
+    );
+    let parts = Parts {
+        footnote: Some(notes),
+        separator: Some(paragraph(&named("Courier New", "-"))),
+        ..Parts::default()
+    };
+    let body =
+        paragraph(r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#) + &section(6000, 8000, "");
+    assert_eq!(
+        sorted_certainty(&document(&body, &parts)),
+        [
+            flags("Courier New", false, false),
+            flags("Georgia", false, false)
+        ]
+    );
+}
+
+#[test]
+fn an_even_first_page_surely_shows_the_even_header() {
+    let header = |family: &str| paragraph(&named(family, "h"));
+    let headers = r#"<w:headerReference w:type="default" r:id="odd"/><w:headerReference w:type="even" r:id="even"/><w:pgNumType w:start="2"/>"#;
+    let parts = Parts {
+        stories: vec![
+            ("odd", "header", header("Courier New")),
+            ("even", "header", header("Georgia")),
+        ],
+        settings: Some("<w:evenAndOddHeaders/>".to_string()),
+        ..Parts::default()
+    };
+    let body = paragraph(&run("one page")) + &section(6000, 8000, headers);
+    assert_eq!(
+        sorted_certainty(&document(&body, &parts)),
+        [
+            flags("Courier New", false, true),
+            flags("Georgia", false, false)
+        ]
+    );
+}
+
+#[test]
+fn a_note_mark_written_by_two_faces_is_possibly_drawn_in_each() {
+    // Chicago marks: `*` takes the ascii font, `†`, `‡` and `§` the hAnsi.
+    let mark = r#"<w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Georgia"/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#;
+    let numbering = r#"<w:footnotePr><w:numFmt w:val="chicago"/></w:footnotePr>"#;
+    let body = paragraph(mark) + &section(6000, 8000, numbering);
+    let parts = Parts {
+        footnote: Some(paragraph(&run("note"))),
+        ..Parts::default()
+    };
+    assert_eq!(
+        sorted_certainty(&document(&body, &parts)),
+        [
+            flags("Courier New", false, true),
+            flags("Georgia", false, true)
+        ]
+    );
+}
+
+#[test]
+fn a_face_with_any_surely_drawn_character_is_surely_needed() {
+    let tabs =
+        r#"<w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="3000"/></w:tabs></w:pPr>"#;
+    let leader = r#"<w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/></w:rPr><w:tab/></w:r>"#;
+    let body = paragraph(&format!(
+        "{tabs}{}{leader}{}",
+        run("a"),
+        named("Courier New", "b")
+    )) + &section(6000, 8000, "");
+    assert_eq!(
+        certainty(&document(&body, &Parts::default())),
+        [flags("Courier New", false, false)]
+    );
+}
+
+#[test]
+fn a_theme_font_with_no_alt_name_is_read_as_a_direct_one() {
+    // word-evidence/font-report-faces/theme-readas-m12 and -m15 (Word for
+    // Mac 16.115): the theme and direct runs of `Arial;X` draw Arial, of
+    // `Calibri;X` Word's substitute for a roman font, Cambria.
+    let (minor, major) = ("Arial;X", "Calibri;X");
+    let theme = |slot: &str| {
+        in_font(
+            &format!(r#"w:asciiTheme="{slot}HAnsi" w:hAnsiTheme="{slot}HAnsi""#),
+            "theme",
+        )
+    };
+    let body = paragraph(&theme("minor")) + &paragraph(&theme("major")) + &section(6000, 8000, "");
+    let parts = Parts {
+        font_table: Some(font_entry(minor, None, "roman") + &font_entry(major, None, "roman")),
+        minor_font: Some(minor),
+        major_font: Some(major),
+        ..Parts::default()
+    };
+    let document = document(&body, &parts);
+    let read = |name: &str, family: &str| {
+        let candidates = vec![name.to_string(), family.to_string()];
+        (name.to_string(), family.to_string(), candidates)
+    };
+    assert_eq!(
+        candidates_of(&document),
+        [read(minor, "Arial"), read(major, "Cambria")]
+    );
+    let error = render(&document, &PdfOptions::default()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Arial Regular, Cambria Regular;"),
+        "{error}"
+    );
 }
