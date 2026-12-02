@@ -90,6 +90,10 @@ pub struct Page {
     pub height: f64,
     pub top: f64,
     pub bottom: f64,
+    /// `w:top` (`w:bottom`) is negative: the margin is its absolute value
+    /// and the header (footer) never moves the body.
+    pub exact_top: bool,
+    pub exact_bottom: bool,
     pub header: f64,
     pub footer: f64,
     pub left: f64,
@@ -111,6 +115,25 @@ impl Page {
                 right: self.even.1,
                 ..*self
             }
+        }
+    }
+
+    /// Where the body starts below a header whose lines take `height` from
+    /// the header distance, or with no header.
+    pub(crate) fn body_top(&self, header: Option<f64>) -> f64 {
+        match header {
+            Some(height) if !self.exact_top => self.top.max(self.header + height),
+            _ => self.top,
+        }
+    }
+
+    /// How far above the paper's bottom edge the body ends above a footer
+    /// whose lines take `height` from the footer distance, or with no
+    /// footer.
+    pub(crate) fn body_bottom(&self, footer: Option<f64>) -> f64 {
+        match footer {
+            Some(height) if !self.exact_bottom => self.bottom.max(self.footer + height),
+            _ => self.bottom,
         }
     }
 }
@@ -1020,6 +1043,10 @@ pub struct Model {
     pub compatibility_mode: Option<i64>,
     pub notes: Notes,
     pub font_table: FontTable,
+    /// With a page background (`w:background`), the header and footer a
+    /// page with none of its own shows.
+    pub background_header: Option<usize>,
+    pub background_footer: Option<usize>,
 }
 
 /// Bytes of property text one document's fields show.
@@ -1191,8 +1218,9 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     let mut sections = Vec::new();
     let mut stories: Vec<Story> = Vec::new();
     let mut by_part: HashMap<&str, usize> = HashMap::new();
+    let background = w_child(tree, tree.root(), "background").is_some();
     let (mut headers, mut footers) = (Slots::default(), Slots::default());
-    for (sect, notes) in sects.iter().zip(&section_notes) {
+    for (number, (sect, notes)) in sects.iter().zip(&section_notes).enumerate() {
         for StoryRef {
             kind,
             which,
@@ -1219,6 +1247,9 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 builder.loose.clear();
                 let mut blocks = Vec::new();
                 builder.blocks(story, story.root(), None, &mut blocks);
+                if background && kind == "header" && number == 0 {
+                    blocks.extend(builder.background_paragraphs(None));
+                }
                 show_properties(&mut blocks);
                 let (beside, frames_flowed) = if kind == "footer" {
                     take_beside(&mut blocks)
@@ -1289,6 +1320,32 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             chapter_numbers: false,
         });
     }
+    let mut background_story = |header: bool| {
+        let count = stories.iter().filter(|s| s.is_header() == header).count() as u32 + 1;
+        builder.story = if header {
+            StoryId::Header(count)
+        } else {
+            StoryId::Footer(count)
+        };
+        builder.parts = HashMap::new();
+        let name = if header { "header" } else { "footer" };
+        let style = styles.and_then(|tree| paragraph_style_named(tree, name));
+        let mut blocks = builder.background_paragraphs(style);
+        if header {
+            blocks.extend(builder.background_paragraphs(None));
+        }
+        stories.push(Story {
+            id: builder.story,
+            part: main.to_string(),
+            blocks,
+            beside: Vec::new(),
+            frames_flowed: false,
+            fields: false,
+        });
+        stories.len() - 1
+    };
+    let background_header = background.then(|| background_story(true));
+    let background_footer = background.then(|| background_story(false));
     builder.story = StoryId::Body;
     builder.hyperlinks = hyperlinks(txn, main)?;
     builder.loose.clear();
@@ -1344,6 +1401,8 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         compatibility_mode,
         notes,
         font_table: builder.table,
+        background_header,
+        background_footer,
     };
     model.warn_number_format();
     Ok(model)
@@ -1418,6 +1477,48 @@ impl Model {
             })
         })
     }
+}
+
+/// With a page background, Word for Mac 16.115 lays out each header the
+/// first section names with an empty paragraph after its own, but not a
+/// later section's (`bq02`); a page with no header shows an empty paragraph
+/// in the style named `header` and that one, and a page with no footer one
+/// in the style named `footer` (`hm45` to `hm57`, `bq01` to `bq09`, modes
+/// 12 to 15).
+impl Builder<'_> {
+    /// One empty paragraph, in the style `style` (its id) when given.
+    fn background_paragraphs(&mut self, style: Option<&str>) -> Vec<Block> {
+        let mut tree = crate::xml::parse_str(&format!(
+            r#"<w:hdr xmlns:w="{W}"><w:p><w:pPr><w:pStyle w:val=""/></w:pPr></w:p></w:hdr>"#
+        ))
+        .expect("fixed markup");
+        let p_style = tree
+            .descendants(tree.root())
+            .find(|&node| tree.is(node, W, "pStyle"))
+            .expect("fixed markup");
+        match style {
+            Some(id) => tree
+                .set_attr(p_style, Some(W), "val", id)
+                .expect("an element"),
+            None => tree.detach(p_style).expect("an element"),
+        }
+        let mut blocks = Vec::new();
+        self.blocks(&tree, tree.root(), None, &mut blocks);
+        blocks
+    }
+}
+
+/// The id of the paragraph style Word names `name` (any case), which Word
+/// takes for its header and footer whatever the id (`bq07`, `bq08`).
+fn paragraph_style_named<'t>(tree: &'t XmlTree, name: &str) -> Option<&'t str> {
+    crate::wml::w_children(tree, tree.root(), "style")
+        .filter(|&style| w_attr(tree, style, "type").is_none_or(|kind| kind == "paragraph"))
+        .find(|&style| {
+            w_child(tree, style, "name")
+                .and_then(|n| w_attr(tree, n, "val"))
+                .is_some_and(|val| val.eq_ignore_ascii_case(name))
+        })
+        .and_then(|style| w_attr(tree, style, "styleId"))
 }
 
 impl Story {
@@ -1528,6 +1629,7 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
     let width = get(size, "w", 612.0);
     let height = get(size, "h", 792.0);
     let top = get(mar, "top", 72.0);
+    let bottom = get(mar, "bottom", 72.0);
     let (left, right) = (get(mar, "left", 72.0), get(mar, "right", 72.0));
     let gutter = get(mar, "gutter", 0.0);
     let rtl = sect
@@ -1543,6 +1645,8 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
     // Word for Mac 16.115 (`mm01` to `mm13`): a gutter at the top stops the
     // margins mirroring; with distinct even headers alone the gutter goes
     // to the other side on even pages.
+    let (exact_top, exact_bottom) = (top < 0.0, bottom < 0.0);
+    let top = top.abs();
     let (top, odd, even) = if binding.gutter_at_top {
         (top + gutter, (left, right), (left, right))
     } else if binding.mirror {
@@ -1555,7 +1659,9 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
         width,
         height,
         top,
-        bottom: get(mar, "bottom", 72.0),
+        bottom: bottom.abs(),
+        exact_top,
+        exact_bottom,
         header: get(mar, "header", 36.0),
         footer: get(mar, "footer", 36.0),
         left: odd.0,

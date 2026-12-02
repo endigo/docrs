@@ -465,8 +465,8 @@ impl<F: FnMut(PageRecord) -> Result<()>> Sink for FrameDump<'_, F> {
             page_width: page.width,
             page_height: page.height,
             margins: Margins {
-                top: page.top,
-                bottom: page.bottom,
+                top: signed(page.top, page.exact_top),
+                bottom: signed(page.bottom, page.exact_bottom),
                 header: page.header,
                 footer: page.footer,
                 left: page.left,
@@ -554,4 +554,9 @@ impl<F: FnMut(PageRecord) -> Result<()>> Sink for FrameDump<'_, F> {
         }
         Ok(())
     }
+}
+
+/// A margin as `w:pgMar` gives it: negative when exact.
+fn signed(margin: f64, exact: bool) -> f64 {
+    if exact { -margin } else { margin }
 }

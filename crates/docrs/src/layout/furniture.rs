@@ -306,20 +306,26 @@ impl<'m> Furniture<'m> {
             values: self.values,
             page: Some(number),
         };
-        let header_story = self.pick(section.headers, at, number);
-        let footer_story = self.pick(section.footers, at, number);
+        let header_story = self
+            .pick(section.headers, at, number)
+            .or(self.model.background_header.filter(|_| !at.blank));
+        let footer_story = self
+            .pick(section.footers, at, number)
+            .or(self.model.background_footer.filter(|_| !at.blank));
         let header = self.place(header_story, Side::Header, at, &context, sink, charge)?;
         // Word pushes the body down (up) when the header (footer) runs past
-        // the top (bottom) margin. A footer leaves the body at least its
-        // least height below the header. The bands of their wrapping
-        // objects at its edge move it further (`hw01` to `hw14`), to at
-        // most its bottom, where one line goes on each page (`e01`, `e07`).
-        let top = page.top.max(page.header + header.keeps);
+        // the top (bottom) margin, unless that margin is exact; with no
+        // header (footer) the body starts at the margin (`hm01` to `hm15`).
+        // A footer leaves the body at least its least height below the
+        // header. The bands of their wrapping objects at its edge move it
+        // further (`hw01` to `hw14`), to at most its bottom, where one line
+        // goes on each page (`e01`, `e07`).
+        let top = page.body_top(header_story.map(|_| header.keeps));
         sink.margin_from(top)?;
         let room = page.height - page.footer - top - MIN_BODY;
         let side = Side::Footer { room, top };
         let footer = self.place(footer_story, side, at, &context, sink, charge)?;
-        let bottom = page.height - page.bottom.max(page.footer + footer.keeps);
+        let bottom = page.height - page.body_bottom(footer_story.map(|_| footer.keeps));
         let shift = header.floating.len();
         let footer_bands = footer.bands.iter().map(|band| Band {
             floating: band.floating + shift,
@@ -562,7 +568,7 @@ impl<'m> Furniture<'m> {
             .filter(|drawn| !in_table(drawn))
             .collect();
         let margin_top = match side {
-            Side::Header => page.top.max(page.header + height),
+            Side::Header => page.body_top(Some(height)),
             Side::Footer { top, .. } => top,
         };
         sink.margin_from(margin_top)?;

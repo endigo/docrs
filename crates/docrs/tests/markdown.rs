@@ -2529,6 +2529,8 @@ struct Synthetic<'a> {
     footer: Option<&'a str>,
     /// The Normal style in place of an empty one with `w:default`.
     normal: Option<&'a str>,
+    /// Before the body: a page background (`w:background`).
+    background: &'a str,
 }
 
 fn synthetic(template: Synthetic<'_>) -> Document {
@@ -2615,11 +2617,11 @@ fn synthetic(template: Synthetic<'_>) -> Document {
     };
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-         <w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:body>{}\
+         <w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">{}<w:body>{}\
          <w:sectPr>{section}<w:pgSz w:w=\"12240\" w:h=\"15840\"/>\
          <w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>\
          {title_pg}</w:sectPr></w:body></w:document>",
-        template.body
+        template.background, template.body
     );
     let styles = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -3451,6 +3453,43 @@ fn export_synthetic(name: &str, styles: &str, body: &str) -> Export {
         ..Synthetic::default()
     });
     export_with(name, SECTIONS, Some(template), &MarkdownOptions::default())
+}
+
+/// The reference's page background (`w:background`) is kept as it is,
+/// which moves Word's headers, and none is added.
+#[test]
+fn the_reference_page_background_is_kept_as_it_is() {
+    let background = r#"<w:background w:color="FFF2CC" w:themeColor="accent4" w:themeTint="33"/>"#;
+    let template = || {
+        synthetic(Synthetic {
+            background,
+            ..Synthetic::default()
+        })
+    };
+    let markdown = export_with(
+        "background-md",
+        SECTIONS,
+        Some(template()),
+        &MarkdownOptions::default(),
+    );
+    let html = export_html_with(
+        "background-html",
+        template(),
+        SECTIONS_HTML,
+        &MarkdownOptions::default(),
+    );
+    for out in [markdown, html] {
+        let body = out.body();
+        assert_eq!(body.matches("<w:background").count(), 1);
+        assert!(body.contains(background) && body.find(background) < body.find("<w:body"));
+    }
+    let plain = export_with(
+        "no-background",
+        SECTIONS,
+        Some(synthetic(Synthetic::default())),
+        &MarkdownOptions::default(),
+    );
+    assert!(!plain.body().contains("<w:background"));
 }
 
 fn first_paragraph_style(rpr: &str) -> String {

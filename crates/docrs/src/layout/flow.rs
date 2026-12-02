@@ -3261,6 +3261,8 @@ mod tests {
                     height,
                     top: 10.0,
                     bottom: 10.0,
+                    exact_top: false,
+                    exact_bottom: false,
                     header: 0.0,
                     footer: 0.0,
                     left: 10.0,
@@ -3293,6 +3295,8 @@ mod tests {
             compatibility_mode: None,
             notes: Notes::default(),
             font_table: Default::default(),
+            background_header: None,
+            background_footer: None,
         }
     }
 
