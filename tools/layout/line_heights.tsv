@@ -1,4 +1,4 @@
-# Word for Mac single line height per family, in ems: 40 pt lines, top-to-top over one page (2026-10-20). See README.md.
+# Word for Mac single line height per family (a row naming a style: that face alone), in ems: 40 pt lines, top-to-top over one page (2026-10-20). See README.md.
 # family	em	lines
 Abadi MT Condensed Extra Bold	1.15019	14
 Abadi MT Condensed Light	1.15019	14
@@ -89,6 +89,7 @@ Didot	1.26337	14
 DIN Alternate	1.16327	14
 DIN Condensed	1.19971	14
 Ebrima	1.35771	13
+Ebrima Bold	1.27582	12
 Edwardian Script ITC	1.17846	14
 Engravers MT	1.16433	14
 Eurostile	1.15019	14

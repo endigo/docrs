@@ -35,10 +35,11 @@ is kept for text faces between the code points of KERN_CODEPOINTS:
 documents written by recent Word turn kerning on (`w:kern`), and it moves
 line breaks.
 
-    python3 tools/layout/make_font_metrics.py --patch [font directories...]
+    python3 tools/layout/make_font_metrics.py --patch [--family NAME...] [font directories...]
 
 extends the committed table instead (see patch()): a full run drops the
-faces this machine lacks.
+faces this machine lacks. A row of line_heights.tsv naming a family and a
+style ("Ebrima Bold") is that face's own measurement.
 
 Format (little-endian, zlib-compressed): b"DCFM", u16 version (4), u16
 code point set count, per set a u16 count and the code points (u32 each),
@@ -242,6 +243,22 @@ def measured_line_heights():
     return out
 
 
+STYLE_WORDS = {(True, False): "bold", (False, True): "italic", (True, True): "bold italic"}
+
+
+def face_target(measured, name, bold, italic):
+    """A face's own measured line height (a row naming the family and the
+    style, "Ebrima Bold"), else its family's; whether it is its own."""
+    style = STYLE_WORDS.get((bold, italic))
+    own = measured.get(f"{name} {style}".lower()) if style else None
+    return (own, True) if own is not None else (measured.get(name.lower()), False)
+
+
+def measured_gap(face_metrics, target):
+    units_per_em, ascender, descender = face_metrics[:3]
+    return round(target * units_per_em) - (ascender + descender)
+
+
 def measured_entries():
     """Every face this machine has, as records, in table order."""
     measured = measured_line_heights()
@@ -258,11 +275,11 @@ def measured_entries():
     adjusted = 0
     for name, bold, italic, face, symbol in entries:
         line_gap = face.hhea_line_gap
-        target = measured.get(name.lower())
-        base = regular.get(name.lower(), face)
+        target, own = face_target(measured, name, bold, italic)
+        base = face if own else regular.get(name.lower(), face)
         formula = (base.hhea_ascender - base.hhea_descender + base.hhea_line_gap) / base.units_per_em
         if target and abs(target - formula) > 0.004:
-            line_gap = round(target * face.units_per_em) - (face.hhea_ascender - face.hhea_descender)
+            line_gap = measured_gap((face.units_per_em, face.hhea_ascender, -face.hhea_descender), target)
             adjusted += 1
         codepoints = SYMBOL_CODEPOINTS if symbol else CODEPOINTS
         advances = [face.advance(c) for c in codepoints]
@@ -363,11 +380,15 @@ def read():
     return records
 
 
-def patch():
-    """Extends the committed table to this script's code points and
-    cascade faces, face by face. A face this machine has whose committed
-    numbers it reproduces gains its new advances; any other keeps its own
-    and records the new ones as UNKNOWN. Nothing committed changes."""
+def patch(families=()):
+    """Extends the committed table to this script's code points, cascade
+    faces and `families`, face by face. A face this machine has whose
+    committed numbers it reproduces gains its new advances; any other keeps
+    its own and records the new ones as UNKNOWN. A face with a measured
+    line height of its own (a row naming its style) takes it; no other
+    committed number changes."""
+    measured = measured_line_heights()
+    wanted = {family.lower() for family in families}
     local = {key(record): record for record in measured_entries()[0]}
     out = []
     extended = 0
@@ -387,11 +408,19 @@ def patch():
         extended += reproduced
         advances = [record["advances"].get(c, new.get(c, UNKNOWN)) for c in codepoints]
         flags = record["flags"] | (mine["flags"] & 48 if reproduced else 0)
-        out.append({**record, "flags": flags, "set": 1 if symbol else 0, "advances": advances})
+        metrics = record["metrics"]
+        target, own = face_target(measured, record["name"], bool(flags & 1), bool(flags & 2))
+        if own:
+            metrics = (*metrics[:3], measured_gap(metrics, target), metrics[4])
+        out.append({**record, "flags": flags, "set": 1 if symbol else 0, "advances": advances, "metrics": metrics})
     known = {key(record) for record in out}
-    added = [record for k, record in local.items() if record["flags"] & 8 and k not in known]
+    added = [
+        record
+        for k, record in local.items()
+        if k not in known and (record["flags"] & 8 or k[0] in wanted)
+    ]
     write(out + added)
-    print(f"{extended} of {len(out)} faces measured here, {len(added)} cascade faces added")
+    print(f"{extended} of {len(out)} faces measured here, {len(added)} faces added")
 
 
 def main():
@@ -400,8 +429,13 @@ def main():
     args = sys.argv[1:]
     if "--patch" in args:
         args.remove("--patch")
+        families = []
+        while "--family" in args:
+            at = args.index("--family")
+            families.append(args[at + 1])
+            del args[at : at + 2]
         DIRECTORIES.extend(args)
-        patch()
+        patch(families)
         return
     DIRECTORIES.extend(args)
     records, adjusted = measured_entries()

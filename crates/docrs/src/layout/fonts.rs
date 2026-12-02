@@ -2617,6 +2617,21 @@ mod hostile {
         assert_eq!(face("Test", 0).line_height(), 2268.0 / 2048.0);
     }
 
+    /// Word for Mac 16.115 (`line-heights` lh30, lh31): Ebrima Bold's line
+    /// is its own, not the regular face's.
+    #[test]
+    fn ebrima_bold_has_its_own_measured_line() {
+        let line = |bold| {
+            builtin()
+                .iter()
+                .find(|face| face.family == "Ebrima" && face.bold == bold && !face.italic)
+                .unwrap()
+                .line_height()
+        };
+        assert!((line(false) - 1.35780).abs() < 0.001);
+        assert!((line(true) - 1.27560).abs() < 0.001);
+    }
+
     pub(super) fn format4(segments: &[(u16, u16, u16)]) -> Vec<u8> {
         let segments: Vec<_> = segments.iter().map(|&(s, e, d)| (s, e, d, 0)).collect();
         format4_with(&segments, &[])

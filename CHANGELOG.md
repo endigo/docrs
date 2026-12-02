@@ -96,6 +96,7 @@ module, stay on 1.1.x.
 - A space, or a tab without a leader, in a larger font no longer raises a line that holds other text, as in Word for Mac 16.115, in a PDF and in a `.docx`'s contents page numbers: a 7 pt line with an 18 pt space or a 12 pt tab is 8.54 pt tall, where it was 21.97 or 14.65 pt. A line of only spaces and tabs keeps their height.
 - A list label whose level hides it (`w:vanish` in the level's run properties) is not drawn and takes no height; the text still starts at the label's tab, as in Word for Mac 16.115. It was drawn, and a Symbol bullet raised a 1.15-spaced Aptos 12 pt line by 0.79 pt.
 - A list label is measured in the face that draws its first character, as Word for Mac 16.115 measures it, in a PDF and in a `.docx`'s contents page numbers. A label in a font that lacks its character (a ● in an embedded Noto Sans Symbols without it, drawn from Word's fallback) took that font's ascent: each such list item's first line was 5.6 pt taller than Word's, five pages over a production template.
+- Ebrima Bold takes its own line height, 1.2758 em as Word for Mac 16.115 measures it, where the bundled metrics gave it the regular face's 1.3577 em: a 10 pt bold line was 0.8 pt taller than Word's, and a page of a production template's bold headings was a line short. `tools/layout/line_heights.tsv` takes rows naming a style ("Ebrima Bold"), each that face's own measurement, and `make_font_metrics.py --patch` applies them to the committed table.
 
 ### Command line
 
