@@ -656,6 +656,7 @@ pub(crate) fn leaves_toc_to_word(error: &Error) -> bool {
     matches!(
         error.reason(),
         "max_layout_work"
+            | "max_layout_lines"
             | "max_property_text"
             | "max_label_text"
             | "max_link_text"

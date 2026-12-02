@@ -802,6 +802,44 @@ fn notes_count_toward_the_work_budget() {
     assert_eq!(error.reason(), "max_layout_work");
 }
 
+/// The least work budget `doc` lays out within.
+fn least_work(doc: &Document) -> u64 {
+    let (mut low, mut high) = (0, 1 << 24);
+    while low + 1 < high {
+        let mid = (low + high) / 2;
+        TEST_LAYOUT_WORK.set(Some(mid));
+        let fits = paginate_into(doc, &mut Vec::new()).is_ok();
+        TEST_LAYOUT_WORK.set(None);
+        if fits { high = mid } else { low = mid }
+    }
+    high
+}
+
+#[test]
+fn a_note_split_over_many_pages_takes_work_by_its_lines() {
+    // Bordered paragraphs, alternating so that each draws a box of its own.
+    let split = |lines: usize| {
+        let paras: String = (0..lines)
+            .map(|line| {
+                let kind = if line % 2 == 0 { "single" } else { "double" };
+                format!(
+                    r#"<w:p><w:pPr><w:pStyle w:val="FootnoteText"/><w:pBdr><w:top w:val="{kind}" w:sz="4" w:space="1" w:color="000000"/></w:pBdr></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#
+                )
+            })
+            .collect();
+        let notes = format!(r#"<w:footnote w:id="1">{paras}</w:footnote>"#);
+        let doc = document(Parts {
+            body: &cited("Cited", &[1]),
+            footnotes: &notes,
+            ..NONE
+        });
+        assert!(estimate(&doc).pages as usize > lines / 20, "{lines}");
+        least_work(&doc)
+    };
+    let (once, twice) = (split(400), split(800));
+    assert!(twice < once * 21 / 10, "{once} {twice}");
+}
+
 #[test]
 fn notes_sit_on_the_body_bottom_a_tall_footer_raises() {
     // Four footer lines (50.6 pt) pass the 36 pt margin: the body ends at

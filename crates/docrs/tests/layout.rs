@@ -3898,3 +3898,88 @@ fn a_kept_heading_needs_a_cant_split_row_after_kept_rows_whole() {
     let whole = keep_records(43, &chain("<w:cantSplit/>"), 15);
     assert_eq!(pages_of(&whole, &["Body 43", "Heading", "T3L1"]), [1, 2, 2]);
 }
+
+/// No width for text: a line a character.
+const NO_WIDTH: &str = "<w:ind w:left=\"12000\"/>";
+
+/// `content` in a one-cell table 200 twips wide.
+fn in_cell(content: &str) -> String {
+    format!(
+        "<w:tbl><w:tblGrid><w:gridCol w:w=\"200\"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w=\"200\" w:type=\"dxa\"/></w:tcPr>{content}</w:tc></w:tr></w:tbl>{}",
+        para("", "")
+    )
+}
+
+fn layout_within(package: &[u8], max_xml_units: u64) -> docrs::Result<docrs::layout::Layout> {
+    let limits = Limits {
+        max_xml_units,
+        ..Limits::default()
+    };
+    let doc = Document::open_bytes(package, &limits)?;
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    layout(&txn, &main, Vec::new())
+}
+
+#[test]
+fn text_broken_a_character_a_line_takes_at_most_a_line_a_unit() {
+    // 4,000 hyphens: about 250 units of text, 2,000 lines and more.
+    let text = "-".repeat(4_000);
+    for body in [para(&text, NO_WIDTH), in_cell(&para(&text, ""))] {
+        let package = styled_package(&body, "");
+        let error = layout_within(&package, 1_500).unwrap_err();
+        assert_eq!(error.reason(), "max_layout_lines");
+        assert!(layout_within(&package, 5_000).is_ok());
+    }
+}
+
+/// The least work budget `package` lays out within.
+fn least_work(package: &[u8]) -> u64 {
+    let doc = Document::open_bytes(package, &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let (mut low, mut high) = (0, 1 << 26);
+    while low + 1 < high {
+        let mid = (low + high) / 2;
+        docrs::layout::set_test_layout_work(Some(mid));
+        let fits = layout(&txn, &main, Vec::new()).is_ok();
+        docrs::layout::set_test_layout_work(None);
+        if fits { high = mid } else { low = mid }
+    }
+    high
+}
+
+#[test]
+fn a_cell_split_over_many_pages_takes_work_by_its_lines() {
+    // Bordered paragraphs, alternating so that each draws a box of its own.
+    let split = |lines: usize| {
+        let paras: String = (0..lines)
+            .map(|line| {
+                let kind = if line % 2 == 0 { "single" } else { "double" };
+                para("x", &format!("<w:pBdr><w:top w:val=\"{kind}\" w:sz=\"4\" w:space=\"1\" w:color=\"000000\"/></w:pBdr>"))
+            })
+            .collect();
+        let package = styled_package(&in_cell(&paras), "");
+        assert!(layout_within(&package, 2_000_000).unwrap().pages as usize > lines / 60);
+        least_work(&package)
+    };
+    let (once, twice) = (split(1_000), split(2_000));
+    assert!(twice < once * 21 / 10, "{once} {twice}");
+}
+
+#[test]
+fn leader_characters_count_as_layout_work() {
+    // A dot leader across a 22-inch page in 1-point text: about 5,400 dots
+    // a paragraph.
+    let leader = |paragraphs: usize| {
+        let ppr = "<w:tabs><w:tab w:val=\"right\" w:leader=\"dot\" w:pos=\"31000\"/></w:tabs>";
+        let run = "<w:r><w:rPr><w:sz w:val=\"2\"/></w:rPr><w:tab/><w:t>x</w:t></w:r>";
+        let body: String = (0..paragraphs)
+            .map(|_| format!("<w:p><w:pPr>{ppr}</w:pPr>{run}</w:p>"))
+            .collect();
+        let sect = "<w:sectPr><w:pgSz w:w=\"31680\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"0\" w:bottom=\"1440\" w:left=\"0\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/></w:sectPr>";
+        least_work(&package_with(&format!("{body}{sect}"), "", None))
+    };
+    let (one, ten) = (leader(1), leader(10));
+    assert!(ten - one > 9 * 5_000, "{one} {ten}");
+}

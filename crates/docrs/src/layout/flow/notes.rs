@@ -12,7 +12,9 @@
 //! separator without changing the page's lines.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
+use super::boxes::BoxIndex;
 use super::{CellLayout, Column, EPSILON, Flow, Item, Line, Point, RowLayout, Sink, cell_layout};
 use crate::Result;
 use crate::layout::FEATURE_IGNORED;
@@ -60,6 +62,7 @@ struct Laid<'m> {
     /// continued one too; the area's first note drops it (Word for Mac,
     /// `an13`, `an21`, `an22`).
     lead: f64,
+    boxes: BoxIndex,
 }
 
 impl Laid<'_> {
@@ -501,13 +504,14 @@ fn line_refs(para: &Para, line: &Line) -> Vec<NoteId> {
 }
 
 /// The notes a row's lines refer to, those of nested rows included.
-pub(super) fn row_refs(layout: &RowLayout<'_>, kept: impl Fn(usize, f64) -> bool) -> Vec<NoteId> {
+pub(super) fn row_refs(
+    layout: &RowLayout<'_>,
+    held: impl Fn(usize, &CellLayout<'_>) -> Range<usize>,
+) -> Vec<NoteId> {
     let mut refs = Vec::new();
     for (cell, part) in layout.cells.iter().enumerate() {
-        for drawn in &part.layout.drawn {
-            if let Item::Line(para, line) = &drawn.item
-                && kept(cell, drawn.offset)
-            {
+        for drawn in &part.layout.drawn[held(cell, &part.layout)] {
+            if let Item::Line(para, line) = &drawn.item {
                 refs.extend(line_refs(para, line));
             }
         }
@@ -556,6 +560,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             _ => 0.0,
         };
         let laid = Laid {
+            boxes: BoxIndex::new(&layout.drawn),
             layout,
             table,
             spaced,
@@ -613,6 +618,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.text_width(),
             model.default_tab,
             Column::Story,
+            self.lines_left(),
         );
         self.charge(layout.work)?;
         Ok(layout)
@@ -965,22 +971,36 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     fn draw_note_part(&mut self, note: &Laid<'m>, part: &Part, left: f64, y: f64) -> Result<()> {
         let (start, end) = (note.start(part.from), note.end(part.to));
         let last = part.to >= note.len();
-        for drawn in &note.layout.drawn {
+        let drawn = &note.layout.drawn;
+        let first = part.from == 0;
+        let from = if first {
+            0
+        } else {
+            drawn.partition_point(|d| d.offset < start - EPSILON)
+        };
+        let to = if last {
+            drawn.len()
+        } else {
+            drawn.partition_point(|d| d.offset < end - EPSILON)
+        };
+        let mut order = note.boxes.between(
+            if first { f64::NEG_INFINITY } else { start },
+            if last { f64::INFINITY } else { end },
+        );
+        order.extend((from..to).filter(|&i| !matches!(drawn[i].item, Item::Box(_))));
+        order.sort_unstable();
+        self.charge(order.len() as u64)?;
+        for drawn in order.into_iter().map(|index| &drawn[index]) {
             let at = Point {
                 x: left + drawn.x,
                 y: y + drawn.offset + drawn.down - start,
             };
             if let Item::Box(boxed) = &drawn.item {
-                let from = if part.from == 0 { f64::NEG_INFINITY } else { y };
+                let from = if first { f64::NEG_INFINITY } else { y };
                 let to = if last { f64::INFINITY } else { y + end - start };
                 if let Some(boxed) = boxed.moved(at).within(from, to) {
                     self.para_box(boxed)?;
                 }
-                continue;
-            }
-            let inside = (part.from == 0 || drawn.offset >= start - EPSILON)
-                && (last || drawn.offset < end - EPSILON);
-            if !inside {
                 continue;
             }
             match &drawn.item {

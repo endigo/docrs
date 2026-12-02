@@ -16,7 +16,9 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use super::{CellLayout, CellLine, CellPart, Drawn, EPSILON, Item, ParaOffset, Table, row_layout};
+use super::{
+    CellLayout, CellLine, CellPart, Drawn, EPSILON, Item, ParaOffset, Table, Work, row_layout,
+};
 use crate::layout::model::{Cell, Metric};
 
 /// A merge's first line: the space above it and its height. The default,
@@ -55,7 +57,7 @@ pub(super) struct Merges<'m> {
     /// in them are not measured in turn.
     pub(super) measuring: bool,
     /// What measuring the shifts took.
-    pub(super) work: u64,
+    pub(super) work: Work,
 }
 
 /// A merge by its first row and grid column.
@@ -188,7 +190,12 @@ impl<'m> Merges<'m> {
 
     /// The merges of `table`, which is first laid out to measure the room
     /// its rows leave when a merge in it is centred or bottom-aligned.
-    pub(super) fn of(table: &'m Table, metrics: &[Metric], default_tab: f64) -> Merges<'m> {
+    pub(super) fn of(
+        table: &'m Table,
+        metrics: &[Metric],
+        default_tab: f64,
+        most: u64,
+    ) -> Merges<'m> {
         let aligns = table.rows.iter().enumerate().any(|(row, cells)| {
             cells.cells.iter().any(|cell| {
                 cell.vmerge == 1 && cell.valign.share() > 0.0 && continues(table, row, cell.column)
@@ -198,9 +205,14 @@ impl<'m> Merges<'m> {
             return Merges::default();
         }
         let mut measured = Merges::measuring();
-        let work = (0..table.rows.len())
-            .map(|row| row_layout(table, row, metrics, default_tab, &mut measured).work)
-            .sum();
+        let mut work = Work::default();
+        for row in 0..table.rows.len() {
+            if work.lines > most {
+                break;
+            }
+            let room = most.saturating_sub(work.lines);
+            work += row_layout(table, row, metrics, default_tab, &mut measured, room).work;
+        }
         Merges {
             shifts: measured.found,
             work,

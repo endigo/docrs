@@ -5,12 +5,66 @@
 //! the top border above the first, `between` above each of the others, the
 //! bottom border below the last.
 
-use super::{EPSILON, Point};
+use super::{Drawn, EPSILON, Item, Point};
 use crate::layout::model::{Block, Border, Para, Rgb, StoryId};
 
 /// Word for Mac draws a paragraph's box this far outside its indents
 /// (measured: borders and fills alike, with or without side borders).
 const OUTSET: f64 = 1.44;
+
+/// A layout's paragraph boxes by their tops, so a part of a layout split
+/// over pages finds those reaching into it without looking at the others.
+pub(super) struct BoxIndex {
+    /// Each box's top, index into the drawn items and bottom, top down.
+    boxes: Vec<(f64, usize, f64)>,
+    /// The lowest bottom of the boxes up to each.
+    reach: Vec<f64>,
+}
+
+/// Far wider than the rounding of a box's edges moved onto a page.
+const SLACK: f64 = 1.0;
+
+impl BoxIndex {
+    pub(super) fn new(drawn: &[Drawn<'_>]) -> BoxIndex {
+        let mut boxes: Vec<(f64, usize, f64)> = drawn
+            .iter()
+            .enumerate()
+            .filter_map(|(index, drawn)| match &drawn.item {
+                Item::Box(boxed) => {
+                    let at = drawn.offset + drawn.down;
+                    let bottom = boxed.bottom.max(boxed.sides.1);
+                    Some((at + boxed.top, index, at + bottom))
+                }
+                Item::Line(..) | Item::Row(..) => None,
+            })
+            .collect();
+        boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut lowest = f64::NEG_INFINITY;
+        let reach = boxes
+            .iter()
+            .map(|&(_, _, bottom)| {
+                lowest = lowest.max(bottom);
+                lowest
+            })
+            .collect();
+        BoxIndex { boxes, reach }
+    }
+
+    /// The drawn items of the boxes that may show between content offsets
+    /// `from` and `to`, in order: a superset of those
+    /// [`ParaBox::within`] keeps.
+    pub(super) fn between(&self, from: f64, to: f64) -> Vec<usize> {
+        let first = self.reach.partition_point(|&bottom| bottom < from - SLACK);
+        let end = self.boxes.partition_point(|&(top, ..)| top < to + SLACK);
+        let mut out: Vec<usize> = self.boxes[first..end.max(first)]
+            .iter()
+            .filter(|&&(_, _, bottom)| bottom >= from - SLACK)
+            .map(|&(_, index, _)| index)
+            .collect();
+        out.sort_unstable();
+        out
+    }
+}
 
 /// `para` shares `previous`'s box.
 fn joins(previous: &Para, para: &Para) -> bool {
@@ -607,7 +661,7 @@ mod tests {
             ..ParaBorders::default()
         };
         let blocks = [with(ruled, para(1, 20.0)), with(ruled, para(1, 20.0))].map(Block::Para);
-        let layout = cell_layout(&blocks, &METRICS, 100.0, 36.0, Column::Story);
+        let layout = cell_layout(&blocks, &METRICS, 100.0, 36.0, Column::Story, u64::MAX);
         assert_eq!(layout.content, 21.75);
         let boxes: Vec<_> = layout
             .drawn
