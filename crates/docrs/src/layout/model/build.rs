@@ -831,10 +831,16 @@ impl Builder<'_> {
                 } else {
                     0.0
                 };
+                // Measured in the face drawing its first character, which
+                // may not be its own (`line-heights` lh15, lh37b).
+                let drawn = pieces.iter().find_map(|piece| match piece {
+                    Piece::Char { metric, .. } => Some(*metric),
+                    _ => None,
+                });
                 para.label = Some(Label {
                     pieces,
                     width,
-                    metric: (!hidden).then_some(measurer.metric),
+                    metric: (!hidden).then(|| drawn.unwrap_or(measurer.metric)),
                     tab: suffix == Suffix::Tab,
                     space,
                     align,

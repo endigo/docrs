@@ -959,6 +959,31 @@ fn a_list_suffix_is_a_tab_a_space_or_nothing() {
     assert_eq!(kinds, [tab, tab, space, nothing, nothing]);
 }
 
+/// Word for Mac 16.115 (`line-heights` lh15, lh37b): a label is measured
+/// in the face that draws it, not in a font that lacks its character.
+#[test]
+fn a_label_takes_the_height_of_the_face_drawing_it() {
+    let numbering = |font: &str| {
+        format!(
+            r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="●"/><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#
+        )
+    };
+    let item = r#"<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Item</w:t></w:r></w:p>"#;
+    let label_height = |font| {
+        let model = limited_list(&Limits::default(), item, &numbering(font)).unwrap();
+        let metric = paras(&model.blocks)[0]
+            .label
+            .as_ref()
+            .unwrap()
+            .metric
+            .unwrap();
+        model.metrics[metric as usize].height
+    };
+    // Zapfino's line is 3.38 em; the bullet is drawn, and measured, in Arial.
+    assert_eq!(label_height("Zapfino"), label_height("Arial"));
+    assert!((label_height("Arial") - 12.65).abs() < 0.01);
+}
+
 #[test]
 fn list_label_characters_are_bounded_over_the_document() {
     // 200 characters a label.
