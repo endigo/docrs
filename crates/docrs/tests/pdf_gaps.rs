@@ -59,6 +59,8 @@ struct Parts {
     font_table: Option<String>,
     /// The theme's minor font.
     minor_font: Option<&'static str>,
+    /// The theme's major font, with a minor font.
+    major_font: Option<&'static str>,
 }
 
 fn document(body: &str, parts: &Parts) -> Document {
@@ -107,6 +109,9 @@ fn document(body: &str, parts: &Parts) -> Document {
         part("fontTable", "fontTable", "w:fonts", table);
     }
     if let Some(font) = parts.minor_font {
+        let major = parts.major_font.map_or_else(String::new, |major| {
+            format!(r#"<a:majorFont><a:latin typeface="{major}"/></a:majorFont>"#)
+        });
         types.push_str(r#"<Override PartName="/word/theme.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#);
         rels.push_str(&format!(
             r#"<Relationship Id="theme" Type="{RELS}/theme" Target="theme.xml"/>"#
@@ -114,7 +119,7 @@ fn document(body: &str, parts: &Parts) -> Document {
         members.push((
             "word/theme.xml".to_string(),
             format!(
-                r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:fontScheme name="t"><a:minorFont><a:latin typeface="{font}"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#
+                r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:fontScheme name="t">{major}<a:minorFont><a:latin typeface="{font}"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#
             ),
         ));
     }
@@ -1568,34 +1573,71 @@ fn a_title_page_or_alignment_starting_mid_page_is_warned_of() {
 }
 
 #[test]
-fn a_theme_font_s_only_candidate_is_its_name_whichever_run_names_it_first() {
-    let theme = in_font(
+fn a_theme_font_is_read_through_its_alt_name_as_a_direct_one() {
+    // word-evidence/font-report-faces/theme-altname-m12 and -m15 (Word for
+    // Mac 16.115): the theme and direct runs of each name draw its altName.
+    let minor = "BrandT-SemiBold;Calibri";
+    let major = "BrandU";
+    let theme = |slot: &str| {
+        in_font(
+            &format!(r#"w:asciiTheme="{slot}HAnsi" w:hAnsiTheme="{slot}HAnsi""#),
+            "theme",
+        )
+    };
+    let direct = |name: &str| in_font(&format!(r#"w:ascii="{name}" w:hAnsi="{name}""#), "direct");
+    let body = [
+        paragraph(&theme("minor")),
+        paragraph(&direct(minor)),
+        paragraph(&theme("major")),
+        paragraph(&direct(major)),
+        section(6000, 8000, ""),
+    ]
+    .concat();
+    let font_table = font_entry(minor, Some("Georgia"), "swiss")
+        + &font_entry(major, Some("Courier New"), "roman");
+    let parts = Parts {
+        font_table: Some(font_table),
+        minor_font: Some(minor),
+        major_font: Some(major),
+        ..Parts::default()
+    };
+    let document = document(&body, &parts);
+    let named = |name: &str, alt: &str| {
+        let candidates = vec![name.to_string(), alt.to_string()];
+        (name.to_string(), alt.to_string(), candidates)
+    };
+    assert_eq!(
+        candidates_of(&document),
+        [named(minor, "Georgia"), named(major, "Courier New")]
+    );
+    let error = render(&document, &PdfOptions::default()).unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains("Courier New Regular, Georgia Regular;"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_supplied_alt_name_draws_a_theme_font() {
+    let body = paragraph(&in_font(
         r#"w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi""#,
         "theme",
-    );
-    let named = in_font(r#"w:ascii="Brand" w:hAnsi="Brand""#, "named");
-    for runs in [[&theme, &named], [&named, &theme]] {
-        let body = paragraph(&format!("{}{}", runs[0], runs[1])) + &section(6000, 8000, "");
-        let parts = Parts {
-            font_table: Some(font_entry("Brand", Some("Courier New"), "roman")),
-            minor_font: Some("Brand"),
-            ..Parts::default()
-        };
-        let document = document(&body, &parts);
-        let brand = vec!["Brand".to_string()];
-        assert_eq!(
-            candidates_of(&document),
-            [("Brand".to_string(), "Brand".to_string(), brand)]
-        );
-        let error = render(&document, &PdfOptions::default()).unwrap_err();
-        assert!(error.to_string().contains("for Brand Regular;"), "{error}");
-        let missing = &error.to_json()["error"]["details"]["missing_fonts"];
-        assert_eq!(missing.as_array().unwrap().len(), 1);
-        assert_eq!(
-            (&missing[0]["resolved"], &missing[0]["candidates"]),
-            (&"Brand".into(), &vec!["Brand"].into())
-        );
-    }
+    )) + &section(6000, 8000, "");
+    let parts = Parts {
+        font_table: Some(font_entry("Brand", Some("Inter"), "roman")),
+        minor_font: Some("Brand"),
+        ..Parts::default()
+    };
+    let mut options = PdfOptions::default();
+    options.fonts = fonts();
+    let (_, report) = render(&document(&body, &parts), &options).unwrap();
+    let drawn: Vec<_> = report
+        .fonts
+        .iter()
+        .map(|f| (f.requested_family.as_str(), f.source))
+        .collect();
+    assert_eq!(drawn, [("Inter", "supplied")]);
 }
 
 #[test]
@@ -1657,7 +1699,7 @@ fn an_alias_on_the_documents_own_name_comes_before_what_word_reads_it_as() {
 }
 
 #[test]
-fn a_theme_font_list_names_the_substitute_it_is_drawn_in() {
+fn a_theme_font_list_with_no_alt_name_names_the_substitute_it_is_drawn_in() {
     let name = "Brand-SemiBold;Calibri";
     for (kind, substitute) in [("roman", "Cambria"), ("swiss", "Calibri")] {
         let body = paragraph(&in_font(
@@ -1665,7 +1707,7 @@ fn a_theme_font_list_names_the_substitute_it_is_drawn_in() {
             "theme",
         )) + &section(6000, 8000, "");
         let parts = Parts {
-            font_table: Some(font_entry(name, Some("Cambria"), kind)),
+            font_table: Some(font_entry(name, None, kind)),
             minor_font: Some(name),
             ..Parts::default()
         };

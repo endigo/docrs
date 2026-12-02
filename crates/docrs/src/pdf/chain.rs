@@ -71,9 +71,8 @@ pub(super) struct Chain<'b> {
     stand_in: bool,
     /// By face index, character, the character drawn, and label.
     decided: HashMap<(u32, char, char, bool), Option<Drawn>>,
-    /// By name and style, the family it is drawn under and whether a theme
-    /// font names it, which then holds for every run of that name.
-    missing: BTreeMap<(String, bool, bool), (String, bool)>,
+    /// By name and style, the family it is drawn under.
+    missing: BTreeMap<(String, bool, bool), String>,
     restricted: BTreeSet<String>,
     no_glyph: BTreeSet<String>,
     warnings: Vec<Warning>,
@@ -205,7 +204,7 @@ impl<'b> Chain<'b> {
             let faces: BTreeSet<(String, bool, bool)> = self
                 .missing
                 .iter()
-                .map(|((_, bold, italic), (family, _))| {
+                .map(|((_, bold, italic), family)| {
                     (model.font_table.resolved(family), *bold, *italic)
                 })
                 .collect();
@@ -224,12 +223,12 @@ impl<'b> Chain<'b> {
                 missing_fonts: self
                     .missing
                     .iter()
-                    .map(|((name, bold, italic), (family, theme))| MissingFont {
+                    .map(|((name, bold, italic), family)| MissingFont {
                         family: name.clone(),
                         bold: *bold,
                         italic: *italic,
                         resolved: model.font_table.resolved(family),
-                        candidates: model.font_table.candidates(name, *theme),
+                        candidates: model.font_table.candidates(name),
                     })
                     .collect(),
                 ..ErrorDetails::default()
@@ -328,13 +327,9 @@ impl<'b> Chain<'b> {
         if run.restricted {
             self.restricted.insert(run.family.clone());
         }
-        let missing = self
-            .missing
+        self.missing
             .entry((run.name.clone(), run.bold, run.italic))
-            .or_insert_with(|| (run.family.clone(), run.theme));
-        if run.theme {
-            *missing = (run.family.clone(), true);
-        }
+            .or_insert_with(|| run.family.clone());
         None
     }
 

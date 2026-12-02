@@ -322,7 +322,7 @@ fn missing_fonts_name_the_families_word_tries_for_them() {
                 vec!["Brand;Calibri", "Brand Text", "Calibri"]
             ),
             ("Brand", vec!["Brand", "Brand Text"]),
-            ("Brand Theme", vec!["Brand Theme"]),
+            ("Brand Theme", vec!["Brand Theme", "Brand Text"]),
         ]
     );
 }

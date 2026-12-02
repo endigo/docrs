@@ -1003,8 +1003,8 @@ pub struct RunFace {
     /// The font as the document names it, which [`Self::family`] is read
     /// as.
     pub name: String,
-    /// A theme or default font, which is never read through the font
-    /// table: only its own name draws it.
+    /// Named by the theme or the default: read as a direct name is, but a
+    /// face of its own beside a direct run of the same name.
     pub theme: bool,
     pub bold: bool,
     pub italic: bool,

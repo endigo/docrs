@@ -465,10 +465,9 @@ pub struct UsedFont {
     /// are tried, as Word for Mac tries them: the name itself, its font
     /// table `w:altName`, then the family Word reads the name as, or for a list
     /// Word picks by class Word's substitute (Cambria, or Calibri for a
-    /// font the font table declares sans or fixed-pitch). A theme font's
-    /// candidates are its name and, for a list Word picks by class, the
-    /// substitute. With none of them, a declared fallback (`--fallback`)
-    /// stands in.
+    /// font the font table declares sans or fixed-pitch), a theme font's
+    /// as a direct one's. With none of them, a declared fallback
+    /// (`--fallback`) stands in.
     pub candidates: Vec<String>,
     /// The document embeds a font program for it.
     pub embedded: bool,
@@ -735,20 +734,12 @@ fn add_used(
     } else {
         model.font_table.resolved(&run.family)
     };
-    let candidates = || model.font_table.candidates(&run.name, run.theme);
+    let candidates = || model.font_table.candidates(&run.name);
     let known = used
         .iter_mut()
         .find(|u| u.family == run.name && (u.bold, u.italic) == (run.bold, run.italic));
     match known {
         Some(font) => {
-            // A theme run needing a program decides the entry for every run
-            // of its name, as the refusal does, whichever comes first.
-            let theme = run.theme && !optional;
-            let direct = !run.theme && !optional && font.optional;
-            if theme || direct {
-                font.resolved = resolved;
-                font.candidates = candidates();
-            }
             font.optional &= optional;
             font.possible &= possible;
         }

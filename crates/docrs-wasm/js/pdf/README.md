@@ -278,9 +278,8 @@ the engine tries them, which is the order Word for Mac tries them:
    Word's substitute: Cambria, or Calibri when the font table declares the
    font sans or fixed-pitch.
 
-A theme font (`w:asciiTheme`) is not read through the font table: its
-candidates are its name and, for a list Word picks by class, Word's
-substitute.
+A theme font (`w:asciiTheme`) is read as the same name set directly, so
+its candidates are the same.
 
 Word never draws a list's later members. A family Word has itself (Cambria,
 Calibri, Arial, Georgia, ...) ends the list, since the run resolves to it
@@ -289,8 +288,8 @@ whether you supply it or not (a PDF still needs its file). `resolved` is the
 else Word's substitute for a list Word picks by class, else `family`. A run in `"Brand-SemiBold;Calibri"` whose font table entry
 has `w:altName` Cambria is drawn in Cambria, as Word draws it, so its
 `resolved` is `"Cambria"` and its `candidates` are
-`["Brand-SemiBold;Calibri", "Cambria"]`; without the `w:altName`, or
-named by the theme, its `resolved` is `"Cambria"` and its `candidates` are
+`["Brand-SemiBold;Calibri", "Cambria"]`, named directly or by the theme;
+without the `w:altName` its `resolved` is `"Cambria"` and its `candidates` are
 `["Brand-SemiBold;Calibri", "Cambria"]`, or `"Calibri"` for a sans entry,
 and a refusal names that substitute. A run in `"Brand"` whose
 entry has `w:altName` Courier New resolves to Courier New, but its

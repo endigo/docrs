@@ -193,16 +193,6 @@ pub(super) struct FontName {
     theme: bool,
 }
 
-impl FontName {
-    fn theme(name: String) -> FontName {
-        FontName {
-            family: name.clone(),
-            name,
-            theme: true,
-        }
-    }
-}
-
 impl Builder<'_> {
     pub(super) fn metric(&mut self, height: f64, ascent: f64) -> u32 {
         let key = (height.to_bits(), ascent.to_bits());
@@ -526,38 +516,35 @@ impl Builder<'_> {
     }
 
     /// A name no font has, supplied or aliased, is read as Word for Mac
-    /// reads it: as the font table's `w:altName` when a font has that, else
-    /// as another family ([`word_reads_as`]).
+    /// reads it, a theme font's too (measured): as the font table's
+    /// `w:altName` when a font has that, else as another family
+    /// ([`word_reads_as`]).
     fn font_named(&self, font: &Option<FontRef>) -> FontName {
-        let name = match font {
-            Some(FontRef::Name(name)) => name.to_string(),
+        let (name, theme) = match font {
+            Some(FontRef::Name(name)) => (name.to_string(), false),
             Some(FontRef::Theme(major)) => {
                 let theme = if *major {
                     &self.fmt.theme.major
                 } else {
                     &self.fmt.theme.minor
                 };
-                return FontName::theme(theme.clone().unwrap_or_else(|| "Calibri".to_string()));
+                (theme.clone().unwrap_or_else(|| "Calibri".to_string()), true)
             }
-            None => return FontName::theme("Times New Roman".to_string()),
+            None => ("Times New Roman".to_string(), true),
         };
-        if self.fonts.knows(&name) {
-            return FontName {
-                family: name.clone(),
-                name,
-                theme: false,
-            };
-        }
-        let family = self
-            .table
-            .alt_name(&name)
-            .filter(|alt| self.fonts.knows(alt))
-            .or_else(|| word_reads_as(&name, self.kind(&name)))
-            .map_or_else(|| name.clone(), str::to_string);
+        let family = if self.fonts.knows(&name) {
+            name.clone()
+        } else {
+            self.table
+                .alt_name(&name)
+                .filter(|alt| self.fonts.knows(alt))
+                .or_else(|| word_reads_as(&name, self.kind(&name)))
+                .map_or_else(|| name.clone(), str::to_string)
+        };
         FontName {
             name,
             family,
-            theme: false,
+            theme,
         }
     }
 
