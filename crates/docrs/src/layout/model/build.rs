@@ -816,8 +816,10 @@ impl Builder<'_> {
                     measurer,
                     link: None,
                 };
+                // Only the level's own `w:vanish` hides it: a hidden mark
+                // (a style separator) keeps it (`review-pr175` r02).
+                let hidden = level_rpr.vanish == Some(true);
                 // A soft hyphen draws nothing in a label, which never breaks.
-                let hidden = label_rpr.vanish == Some(true);
                 let pieces: Vec<Piece> = text
                     .chars()
                     .filter(|ch| *ch != SOFT_HYPHEN && !hidden)

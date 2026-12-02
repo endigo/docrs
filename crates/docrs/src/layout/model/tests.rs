@@ -984,6 +984,32 @@ fn a_label_takes_the_height_of_the_face_drawing_it() {
     assert!((label_height("Arial") - 12.65).abs() < 0.01);
 }
 
+/// Word for Mac 16.115: `w:vanish` on the level hides the label
+/// (`line-heights` lh14); on the paragraph mark only, as a style separator
+/// writes it, the label is drawn (`review-pr175` r02).
+#[test]
+fn only_the_levels_own_vanish_hides_a_label() {
+    let numbering = |rpr: &str| {
+        format!(
+            r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:rPr>{rpr}</w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#
+        )
+    };
+    let item = |mark: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:rPr>{mark}</w:rPr></w:pPr><w:r><w:t>Item</w:t></w:r></w:p>"#
+        )
+    };
+    let label = |mark: &str, level: &str| {
+        let model = limited_list(&Limits::default(), &item(mark), &numbering(level)).unwrap();
+        let label = paras(&model.blocks)[0].label.clone().unwrap();
+        (label.pieces.len(), label.metric.is_some())
+    };
+    assert_eq!(label("", ""), (2, true));
+    assert_eq!(label("", "<w:vanish/>"), (0, false));
+    assert_eq!(label("<w:vanish/><w:specVanish/>", ""), (2, true));
+    assert_eq!(label("<w:vanish/>", ""), (2, true));
+}
+
 #[test]
 fn list_label_characters_are_bounded_over_the_document() {
     // 200 characters a label.
