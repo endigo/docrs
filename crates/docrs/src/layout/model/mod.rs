@@ -90,6 +90,10 @@ pub struct Page {
     pub height: f64,
     pub top: f64,
     pub bottom: f64,
+    /// `w:top` (`w:bottom`) is negative: the margin is its absolute value
+    /// and the header (footer) never moves the body.
+    pub exact_top: bool,
+    pub exact_bottom: bool,
     pub header: f64,
     pub footer: f64,
     pub left: f64,
@@ -111,6 +115,25 @@ impl Page {
                 right: self.even.1,
                 ..*self
             }
+        }
+    }
+
+    /// Where the body starts below a header whose lines take `height` from
+    /// the header distance, or with no header.
+    pub(crate) fn body_top(&self, header: Option<f64>) -> f64 {
+        match header {
+            Some(height) if !self.exact_top => self.top.max(self.header + height),
+            _ => self.top,
+        }
+    }
+
+    /// How far above the paper's bottom edge the body ends above a footer
+    /// whose lines take `height` from the footer distance, or with no
+    /// footer.
+    pub(crate) fn body_bottom(&self, footer: Option<f64>) -> f64 {
+        match footer {
+            Some(height) if !self.exact_bottom => self.bottom.max(self.footer + height),
+            _ => self.bottom,
         }
     }
 }
@@ -1528,6 +1551,7 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
     let width = get(size, "w", 612.0);
     let height = get(size, "h", 792.0);
     let top = get(mar, "top", 72.0);
+    let bottom = get(mar, "bottom", 72.0);
     let (left, right) = (get(mar, "left", 72.0), get(mar, "right", 72.0));
     let gutter = get(mar, "gutter", 0.0);
     let rtl = sect
@@ -1543,6 +1567,8 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
     // Word for Mac 16.115 (`mm01` to `mm13`): a gutter at the top stops the
     // margins mirroring; with distinct even headers alone the gutter goes
     // to the other side on even pages.
+    let (exact_top, exact_bottom) = (top < 0.0, bottom < 0.0);
+    let top = top.abs();
     let (top, odd, even) = if binding.gutter_at_top {
         (top + gutter, (left, right), (left, right))
     } else if binding.mirror {
@@ -1555,7 +1581,9 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
         width,
         height,
         top,
-        bottom: get(mar, "bottom", 72.0),
+        bottom: bottom.abs(),
+        exact_top,
+        exact_bottom,
         header: get(mar, "header", 36.0),
         footer: get(mar, "footer", 36.0),
         left: odd.0,

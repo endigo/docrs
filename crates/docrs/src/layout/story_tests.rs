@@ -650,6 +650,76 @@ fn a_story_ends_before_a_picture_past_half_the_page() {
     assert_ne!(footer(cell).2, 0);
 }
 
+/// Each page's body lines' tops, with `margins` in place of `PAGE`'s
+/// `w:pgMar` attributes and `extra` in the section's properties.
+fn body_tops(
+    margins: &str,
+    refs: &[&str],
+    extra: &str,
+    stories: Vec<(&'static str, String)>,
+) -> Vec<Vec<f64>> {
+    let page = PAGE.replace(
+        r#"w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720""#,
+        &format!(r#"w:right="1440" w:left="1440" {margins}"#),
+    );
+    let sect_pr = sect(refs, extra).replace(PAGE, &page);
+    let doc = Doc {
+        body: body(lines(2 * LINES_PER_PAGE), sect_pr),
+        stories,
+        even_and_odd: false,
+    };
+    let lines = doc.lines();
+    let pages = lines.iter().map(|l| l.0).max().unwrap_or(0);
+    (1..=pages)
+        .map(|page| {
+            lines
+                .iter()
+                .filter(|l| l.0 == page && l.1 == "body")
+                .map(|l| l.2)
+                .collect()
+        })
+        .collect()
+}
+
+/// `hm01` to `hm10` (Word for Mac 16.115, compatibility modes 12, 14 and
+/// 15): a negative top or bottom margin is exact. The body keeps its
+/// absolute value however tall the header or footer, and without one.
+#[test]
+fn a_negative_margin_is_exact() {
+    let six = || lines(6);
+    let stories = || vec![("h1", six()), ("f1", six())];
+    let refs = ["header:default:h1", "footer:default:f1"];
+    let exact = r#"w:top="-1440" w:bottom="-1440" w:header="720" w:footer="720""#;
+    let pages = body_tops(exact, &refs, "", stories());
+    assert_eq!((pages[0][0], pages[0].len()), (72.0, LINES_PER_PAGE));
+    let pages = body_tops(exact, &[], "", Vec::new());
+    assert_eq!((pages[0][0], pages[0].len()), (72.0, LINES_PER_PAGE));
+    // A positive margin gives way to the six lines: 36 + 72 down to 108,
+    // and up from 792 - 36 - 72 = 684.
+    let pushed = r#"w:top="1440" w:bottom="1440" w:header="720" w:footer="720""#;
+    let pages = body_tops(pushed, &refs, "", stories());
+    assert_eq!((pages[0][0], pages[0].len()), (108.0, 48));
+}
+
+/// `hm11` to `hm16` (Word for Mac 16.115, modes 12, 14 and 15): with no
+/// header (footer) the body starts (ends) at the top (bottom) margin,
+/// even where the header (footer) distance is past it. An empty header
+/// still pushes it.
+#[test]
+fn with_no_header_or_footer_the_body_reaches_the_margins() {
+    let near = r#"w:top="567" w:bottom="567" w:header="720" w:footer="720""#;
+    // 28.35 down to 763.65: 61 lines, where the distances would leave 60.
+    let pages = body_tops(near, &[], "", Vec::new());
+    assert_eq!((pages[0][0], pages[0].len()), (28.35, 61));
+    let empty = vec![("h1", para(""))];
+    let pages = body_tops(near, &["header:default:h1"], "", empty);
+    assert_eq!((pages[0][0], pages[0].len()), (48.0, 59));
+    // A first page with no header of its own shows none.
+    let header = vec![("h1", para(&run("Header")))];
+    let pages = body_tops(near, &["header:default:h1"], "<w:titlePg/>", header);
+    assert_eq!((pages[0][0], pages[1][0]), (28.35, 48.0));
+}
+
 #[test]
 fn an_oversized_header_and_footer_leave_the_body_its_least_height() {
     let sect_pr = format!(
