@@ -1517,6 +1517,55 @@ fn a_header_s_and_footer_s_wrapping_logos_take_room_from_the_body() {
 }
 
 #[test]
+fn a_mode_15_footer_s_line_starts_below_its_logo_which_grows_it_up() {
+    // `yq04` (Word for Mac 16.115): the logo stays at its paragraph's top,
+    // the footer's line starts below it and its 6 pt distance, and the
+    // footer grows up from the footer distance.
+    let wrapped = anchor(
+        100.0,
+        72.0,
+        r#"relativeHeight="1""#,
+        &offset("H", "column", 300.0),
+        &offset("V", "paragraph", 0.0),
+    )
+    .replace(r#"distT="0" distB="0""#, r#"distT="76200" distB="76200""#)
+    .replace("<wp:wrapNone/>", "<wp:wrapTopAndBottom/>");
+    let mode_15 = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+    let package = Package {
+        body: format!(
+            r#"{}<w:sectPr><w:footerReference w:type="default" r:id="rIdS1"/>{SECTION}</w:sectPr>"#,
+            para(&text("Words."))
+        ),
+        stories: vec![
+            ("footer1.xml", "ftr", para(&(text("Footer") + &wrapped))),
+            ("settings.xml", "settings", mode_15.to_string()),
+        ],
+        media: vec![("logo.png", logo())],
+    };
+    let document = package.document();
+    let (pdf, report) = rendered(&document);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let pages = page_images(&pdf);
+    let [(_, footer)] = &pages[0][..] else {
+        panic!("{:?}", pages[0]);
+    };
+    let footer_lines: Vec<(f64, f64)> = lines(&document)
+        .iter()
+        .filter(|l| l.page == 1 && l.story == "footer1")
+        .map(|l| (l.y, l.height))
+        .collect();
+    let [(line, height)] = footer_lines[..] else {
+        panic!("{footer_lines:?}");
+    };
+    // The line and its 8 pt space after end at the footer distance.
+    assert!(
+        (line + height + 8.0 - 756.0).abs() < 0.01,
+        "{footer_lines:?}"
+    );
+    assert_near(*footer, [390.0, line - 78.0, 490.0, line - 6.0], "logo");
+}
+
+#[test]
 fn a_mode_15_header_s_line_starts_below_its_logo_which_stays() {
     // `ha01` (Word for Mac 16.115): the logo stays at its paragraph's top
     // and the header's line starts below it and its 6 pt distance.

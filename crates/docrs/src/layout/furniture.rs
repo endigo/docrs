@@ -124,7 +124,7 @@ struct Band {
     top: f64,
     bottom: f64,
     story: StoryId,
-    /// From compatibility mode 15, a header's lines it crosses move below it.
+    /// From compatibility mode 15, its story's lines it crosses move below it.
     moves_lines: bool,
     /// Into the page's floating objects.
     floating: usize,
@@ -169,6 +169,8 @@ impl Band {
 struct Room {
     top: f64,
     height: f64,
+    /// The height it keeps the body out of from its edge.
+    keeps: f64,
     bands: Vec<Band>,
     floating: Vec<Floating>,
 }
@@ -178,6 +180,7 @@ impl Room {
         Room {
             top: 0.0,
             height: 0.0,
+            keeps: 0.0,
             bands: Vec::new(),
             floating: Vec::new(),
         }
@@ -306,12 +309,12 @@ impl<'m> Furniture<'m> {
         // least height below the header. The bands of their wrapping
         // objects at its edge move it further (`hw01` to `hw14`), to at
         // most its bottom, where one line goes on each page (`e01`, `e07`).
-        let top = page.top.max(page.header + header.height);
+        let top = page.top.max(page.header + header.keeps);
         sink.margin_from(top)?;
         let room = page.height - page.footer - top - MIN_BODY;
         let side = Side::Footer { room, top };
         let footer = self.place(footer_story, side, at, &context, sink, charge)?;
-        let bottom = page.height - page.bottom.max(page.footer + footer.height);
+        let bottom = page.height - page.bottom.max(page.footer + footer.keeps);
         let shift = header.floating.len();
         let footer_bands = footer.bands.iter().map(|band| Band {
             floating: band.floating + shift,
@@ -547,71 +550,66 @@ impl<'m> Furniture<'m> {
             layout.content
         }
         .min(room);
-        let top = match side {
-            Side::Header => page.header,
-            Side::Footer { .. } => page.height - page.footer - height,
-        };
-        let point = |drawn: &Drawn<'_>| Point {
-            x: page.left + drawn.x,
-            y: top + drawn.offset + drawn.down,
-        };
-        let mut previous = None;
-        let lines: Vec<_> = layout
+        let items: Vec<&Drawn<'_>> = layout
             .drawn
             .iter()
             .filter(shown)
             .filter(|drawn| !in_table(drawn))
-            .filter_map(|drawn| match &drawn.item {
-                Item::Line(para, line) => Some((point(drawn), *para, line)),
-                Item::Row(..) | Item::Box(_) => None,
-            })
-            .map(|(at, para, line)| {
-                let first = line.pieces.start == 0;
-                let above = if first {
-                    at.y - anchor::para_top(para, at.y, previous)
-                } else {
-                    0.0
-                };
-                previous = Some(at.y + line.height);
-                StoryLine {
-                    at,
-                    para,
-                    line,
-                    above,
-                }
-            })
             .collect();
         let margin_top = match side {
             Side::Header => page.top.max(page.header + height),
             Side::Footer { top, .. } => top,
         };
         sink.margin_from(margin_top)?;
-        let anchored = anchored(&page, at.odd, &lines, margin_top);
-        let floating: Vec<Floating> = anchored
-            .iter()
-            .map(|(anchor, spot, _)| {
-                let object = &model.objects[anchor.object as usize];
-                let (rect, bounds, keeps) = anchor::furniture(anchor, object, spot);
-                Floating {
-                    anchor: (*anchor).clone(),
-                    rect,
-                    bounds,
-                    keeps,
-                    took_room: false,
-                }
-            })
-            .collect();
-        let bands = bands(story.id, &floating);
-        // Placing a contour, kept or not, and testing each line against it,
-        // walks its points.
-        let walks = 3 + lines.len() as u64;
-        for floating in floating.iter().filter(|f| f.anchor.wrap == Wrap::Contour) {
-            charge(walks * floating.anchor.polygon.len().max(4) as u64)?;
-        }
         let column = (page.left, page.left + page.text_width);
-        let moves = match side {
-            Side::Header => below_bands(&lines, &bands, column, charge)?,
-            Side::Footer { .. } => Moves::default(),
+        let wrap = |top: f64, charge: &mut dyn FnMut(u64) -> Result<()>| {
+            lay_out_at(model, &page, at.odd, story.id, &items, top, margin_top, column, charge)
+        };
+        let below = |height: f64| page.height - page.footer - height.min(room);
+        let (wrapped, keeps) = match side {
+            Side::Header => {
+                let wrapped = wrap(page.header, charge)?;
+                let height = height + wrapped.moves.total();
+                (wrapped, height)
+            }
+            Side::Footer { .. } => {
+                let plain = wrap(below(height), charge)?;
+                if !plain.has_line_moving_band() {
+                    (plain, height)
+                } else {
+                    // Word for Mac lays a mode 15 footer out from the bottom
+                    // margin: that height (s1) ends the body. Laid out again
+                    // from s1, its height places it at s2, unless the layout
+                    // from s2 moves no line where the one from s1 did: then
+                    // it keeps that one (`yq04`, `fb01` to `fb05`, `rq01`).
+                    let first = wrap(page.height - page.bottom, charge)?;
+                    let keeps = (height + first.moves.total()).min(room);
+                    let second = if keeps == height {
+                        plain
+                    } else {
+                        wrap(below(keeps), charge)?
+                    };
+                    let third = wrap(below(height + second.moves.total()), charge)?;
+                    let drawn = if third.moves.is_empty() && !second.moves.is_empty() {
+                        second
+                    } else {
+                        third
+                    };
+                    (drawn, keeps)
+                }
+            }
+        };
+        let Wrapped {
+            top,
+            lines,
+            anchored,
+            floating,
+            bands,
+            moves,
+        } = wrapped;
+        let point = |drawn: &Drawn<'_>| Point {
+            x: page.left + drawn.x,
+            y: top + drawn.offset + drawn.down,
         };
         let height = height + moves.total();
         let mut moved = 0.0;
@@ -711,6 +709,7 @@ impl<'m> Furniture<'m> {
         Ok(Room {
             top,
             height,
+            keeps,
             bands,
             floating,
         })
@@ -889,13 +888,107 @@ fn anchored<'a>(
     out
 }
 
+/// A story's lines with its top at `top`, their objects and bands, and
+/// how far its lines move below the bands.
+struct Wrapped<'a> {
+    top: f64,
+    lines: Vec<StoryLine<'a>>,
+    anchored: Vec<(&'a Anchor, Spot<'a>, &'a Para)>,
+    floating: Vec<Floating>,
+    bands: Vec<Band>,
+    moves: Moves,
+}
+
+impl Wrapped<'_> {
+    /// A mode 15 line and a band or contour that moves lines below it.
+    fn has_line_moving_band(&self) -> bool {
+        self.bands.iter().any(|band| band.moves_lines)
+            && self.lines.iter().any(|line| line.para.mode_15)
+    }
+}
+
+/// Places a story's `items` from `top` and moves its lines below the bands
+/// of its objects; each test against a contour is charged its points.
+#[allow(clippy::too_many_arguments)]
+fn lay_out_at<'a>(
+    model: &'a Model,
+    page: &'a Page,
+    odd: bool,
+    story: StoryId,
+    items: &[&'a Drawn<'a>],
+    top: f64,
+    margin_top: f64,
+    column: (f64, f64),
+    charge: &mut dyn FnMut(u64) -> Result<()>,
+) -> Result<Wrapped<'a>> {
+    let mut previous = None;
+    let lines: Vec<_> = items
+        .iter()
+        .filter_map(|drawn| match &drawn.item {
+            Item::Line(para, line) => {
+                let at = Point {
+                    x: page.left + drawn.x,
+                    y: top + drawn.offset + drawn.down,
+                };
+                Some((at, *para, line))
+            }
+            Item::Row(..) | Item::Box(_) => None,
+        })
+        .map(|(at, para, line)| {
+            let above = if line.pieces.start == 0 {
+                at.y - anchor::para_top(para, at.y, previous)
+            } else {
+                0.0
+            };
+            previous = Some(at.y + line.height);
+            StoryLine {
+                at,
+                para,
+                line,
+                above,
+            }
+        })
+        .collect();
+    let anchored = anchored(page, odd, &lines, margin_top);
+    let floating: Vec<Floating> = anchored
+        .iter()
+        .map(|(anchor, spot, _)| {
+            let object = &model.objects[anchor.object as usize];
+            let (rect, bounds, keeps) = anchor::furniture(anchor, object, spot);
+            Floating {
+                anchor: (*anchor).clone(),
+                rect,
+                bounds,
+                keeps,
+                took_room: false,
+            }
+        })
+        .collect();
+    let bands = bands(story, &floating);
+    // Placing a contour, kept or not, and testing each line against it,
+    // walks its points.
+    let walks = 3 + lines.len() as u64;
+    for floating in floating.iter().filter(|f| f.anchor.wrap == Wrap::Contour) {
+        charge(walks * floating.anchor.polygon.len().max(4) as u64)?;
+    }
+    let moves = below_bands(&lines, &bands, column, charge)?;
+    Ok(Wrapped {
+        top,
+        lines,
+        anchored,
+        floating,
+        bands,
+        moves,
+    })
+}
+
 /// The bands of a story's wrapping objects.
 fn bands(story: StoryId, floating: &[Floating]) -> Vec<Band> {
     floating
         .iter()
         .enumerate()
         .filter_map(|(index, floating)| {
-            let moves_lines = moves_lines(&floating.anchor);
+            let moves_lines = from_page_or_paragraph(&floating.anchor);
             let (top, bottom, contour) = match floating.keeps {
                 Keeps::Band => {
                     let (top, bottom) = floating.reach();
@@ -926,12 +1019,12 @@ fn beside(floating: &[Floating]) -> bool {
         .any(|floating| floating.keeps == Keeps::Beside)
 }
 
-/// How far a header's lines move down: each from compatibility mode 15
-/// that a band crosses, with the space above it, starts at its bottom
-/// (`hw18`, `ha01` to `ha21`, `hc05`); one a contour keeps out moves down
-/// by its single height and space above until it clears it (`hc01`,
-/// `hc04`, `hcp07` to `hcp11`). Those after it follow. Below mode 15 they
-/// stay.
+/// How far a header's or footer's lines move down: each from compatibility
+/// mode 15 that a band crosses, with the space above it, starts at its
+/// bottom (`hw18`, `ha01` to `ha21`, `hc05`, `fb01`); one a contour keeps
+/// out moves down by its single height and space above until it clears it
+/// (`hc01`, `hc04`, `hcp07` to `hcp11`; a footer's, `rq05`). Those after
+/// it follow. Below mode 15 they stay.
 /// Each test against a contour is charged its points.
 fn below_bands(
     lines: &[StoryLine<'_>],
@@ -1017,13 +1110,18 @@ impl Moves {
     fn total(&self) -> f64 {
         self.0.last().map_or(0.0, |(_, by)| *by)
     }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
-/// Word for Mac moves a mode 15 header's lines below an object placed
-/// from the page or its paragraph (`ha10`, `ha21`); one placed from a
-/// margin leaves them and lands elsewhere than its position (`ha09`,
-/// `ha19`, `ha20`).
-fn moves_lines(anchor: &Anchor) -> bool {
+/// Word for Mac moves a mode 15 header's or footer's lines below an object
+/// placed from the page or its paragraph (`ha10`, `ha21`, `fb01`, `fb03`);
+/// one placed from a margin leaves a header's and lands elsewhere than its
+/// position (`ha09`, `ha19`, `ha20`), and moves a footer's otherwise than
+/// modelled (`mp01`, `mp07`).
+fn from_page_or_paragraph(anchor: &Anchor) -> bool {
     matches!(anchor.y.from, Relative::Page | Relative::Paragraph)
 }
 

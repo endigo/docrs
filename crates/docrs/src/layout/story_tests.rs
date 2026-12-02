@@ -1333,6 +1333,135 @@ fn an_object_from_the_margin_is_placed_below_a_long_header() {
     assert_eq!(long, (132.0, ((720.0 - 132.0) / 12.0) as usize, false));
 }
 
+/// Page 1's footer line tops and body line count, and whether text wrap
+/// is reported, with `settings`.
+fn footer_page(footer: String, settings: &str) -> (Vec<f64>, usize, bool) {
+    let doc = Doc {
+        body: body(lines(2 * LINES_PER_PAGE), sect(&["footer:default:f1"], "")),
+        stories: vec![("f1", footer)],
+        even_and_odd: false,
+    };
+    let lines = doc.lines_with(settings);
+    let on_page_1 = |story: &str| {
+        lines
+            .iter()
+            .filter(|l| l.0 == 1 && l.1 == story)
+            .map(|l| l.2)
+            .collect::<Vec<_>>()
+    };
+    let warned = doc
+        .settle_with(settings)
+        .unwrap()
+        .warnings
+        .iter()
+        .any(|w| w.code == super::WRAP_IGNORED);
+    (on_page_1("footer1"), on_page_1("body").len(), warned)
+}
+
+/// `yq04`, `fb03` (Word for Mac 16.115): from compatibility mode 15 a
+/// footer's line starts below the band of its paragraph's object, and the
+/// footer grows up from the footer distance by the band.
+#[test]
+fn a_mode_15_footer_grows_up_by_its_line_s_band() {
+    // The band runs 6 pt round the 72 pt logo: the footer is 90 pt tall
+    // and starts at 666, the band at 660.
+    let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
+    let footer = para(&(run("Footer") + &logo));
+    let body = ((660.0 - 72.0) / 12.0) as usize;
+    assert_eq!(
+        footer_page(footer.clone(), MODE_15),
+        (vec![744.0], body, false)
+    );
+    // `yq05`: below mode 15 the logo is moved up onto the page (`hw12`).
+    let body = ((714.0 - 72.0) / 12.0) as usize;
+    assert_eq!(footer_page(footer, ""), (vec![744.0], body, false));
+}
+
+/// `fb01`, `fb02`, `fb05` (Word for Mac 16.115, mode 15): Word lays the
+/// footer out from the bottom margin, where its height ends the body, then
+/// again from where that height puts it, and that height places it.
+#[test]
+fn a_mode_15_footer_is_placed_by_its_second_layout() {
+    // The 36 pt logo's band is 724-772. From 720 the first line moves
+    // below it: 76 pt end the body at 680. From 680 nothing moves: 24 pt
+    // start the footer at 732, where its first line moves below it again.
+    let logo = floating("wrapTopAndBottom", "page", 730.0, 300.0, 100.0)
+        .replace(r#"cy="914400""#, r#"cy="457200""#);
+    let footer = para(&(run("One") + &logo)) + &para(&run("Two"));
+    let body = ((680.0 - 72.0) / 12.0) as usize;
+    assert_eq!(
+        footer_page(footer.clone(), MODE_15),
+        (vec![772.0, 784.0], body, false)
+    );
+    // `fb06`: below mode 15 the lines stay under the band.
+    assert_eq!(footer_page(footer, ""), (vec![732.0, 744.0], 54, false));
+}
+
+/// A `height` pt logo placed from the page `v` pt down, wrapped top and
+/// bottom 6 pt from text.
+fn page_logo(v: f64, height: f64) -> String {
+    floating("wrapTopAndBottom", "page", v, 300.0, 100.0).replace(
+        r#"cy="914400""#,
+        &format!(r#"cy="{}""#, (height * 12_700.0) as i64),
+    )
+}
+
+/// `rq01` (Word for Mac 16.115, mode 15): when the layout that places the
+/// footer moves no line but the one before it did, Word keeps that one.
+#[test]
+fn a_mode_15_footer_keeps_its_last_layout_that_moved_a_line() {
+    // The band is 713-727. From 720 and from 725 the first line moves to
+    // 727; from 730 nothing moves, so the lines stay where 725 put them.
+    let footer = para(&(run("One") + &page_logo(719.0, 2.0))) + &para(&run("Two"));
+    assert_eq!(
+        footer_page(footer, MODE_15),
+        (vec![727.0, 739.0], 53, false)
+    );
+}
+
+/// `rq06`: a band reaching the page's foot moves the footer's second line
+/// off the page, as in Word.
+#[test]
+fn a_mode_15_footer_s_band_can_move_a_line_off_the_page() {
+    // The band is 724-792: 96 pt from 720 end the body at 660.
+    let footer = para(&(run("One") + &page_logo(730.0, 56.0))) + &para(&run("Two"));
+    let body = ((660.0 - 72.0) / 12.0) as usize;
+    assert_eq!(
+        footer_page(footer, MODE_15),
+        (vec![792.0, 804.0], body, false)
+    );
+}
+
+/// `rq04`: the paragraph's space before moves down with its line, below a
+/// logo placed from above that space.
+#[test]
+fn a_mode_15_footer_line_keeps_its_space_before_below_the_band() {
+    // The band is 6 pt round the logo at the paragraph's top: the line,
+    // 12 pt below the band, ends the 102 pt footer at the footer distance.
+    let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
+    let spacing = r#"<w:spacing w:before="240" w:after="0" w:line="240" w:lineRule="exact"/>"#;
+    let footer = format!(
+        "<w:p><w:pPr>{spacing}</w:pPr>{}{}</w:p>",
+        run("Footer"),
+        logo
+    );
+    let body = ((648.0 - 72.0) / 12.0) as usize;
+    assert_eq!(footer_page(footer, MODE_15), (vec![744.0], body, false));
+}
+
+/// `mp01`, `mp07`: a footer's lines under an object placed from the margin
+/// stay, and the wrap is reported.
+#[test]
+fn a_mode_15_footer_s_lines_stay_under_an_object_from_the_margin() {
+    let logo = floating("wrapTopAndBottom", "margin", 650.0, 300.0, 100.0);
+    let footer = para(&(run("One") + &logo)) + &para(&run("Two"));
+    let body = ((714.0 - 72.0) / 12.0) as usize;
+    assert_eq!(
+        footer_page(footer, MODE_15),
+        (vec![732.0, 744.0], body, true)
+    );
+}
+
 /// `hw11`: only the pages showing the header with the object lose room.
 #[test]
 fn only_pages_whose_header_holds_the_object_lose_room() {
