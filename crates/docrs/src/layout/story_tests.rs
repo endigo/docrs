@@ -1336,9 +1336,26 @@ fn an_object_from_the_margin_is_placed_below_a_long_header() {
 /// Page 1's footer line tops and body line count, and whether text wrap
 /// is reported, with `settings`.
 fn footer_page(footer: String, settings: &str) -> (Vec<f64>, usize, bool) {
+    footer_page_under(None, footer, settings)
+}
+
+/// [`footer_page`], with `header` as the default header.
+fn footer_page_under(
+    header: Option<String>,
+    footer: String,
+    settings: &str,
+) -> (Vec<f64>, usize, bool) {
+    let (refs, mut stories): (&[&str], _) = match header {
+        Some(header) => (
+            &["header:default:h1", "footer:default:f1"],
+            vec![("h1", header)],
+        ),
+        None => (&["footer:default:f1"], vec![]),
+    };
+    stories.push(("f1", footer));
     let doc = Doc {
-        body: body(lines(2 * LINES_PER_PAGE), sect(&["footer:default:f1"], "")),
-        stories: vec![("f1", footer)],
+        body: body(lines(2 * LINES_PER_PAGE), sect(refs, "")),
+        stories,
         even_and_odd: false,
     };
     let lines = doc.lines_with(settings);
@@ -1387,6 +1404,21 @@ fn a_mode_15_footer_frame_follows_its_moved_line() {
     assert_eq!(
         footer_page(footer, MODE_15),
         (vec![744.0, 756.0], body, false)
+    );
+}
+
+/// `fp02`, `fp03`: a footer frame before a line the band moves sits where
+/// that line starts before it moves.
+#[test]
+fn a_mode_15_footer_frame_before_a_moved_line_keeps_its_place() {
+    let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
+    let placed = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
+    let footer = placed + &para(&(run("Footer") + &logo));
+    let body = ((660.0 - 72.0) / 12.0) as usize;
+    // The line, then the frame.
+    assert_eq!(
+        footer_page(footer, MODE_15),
+        (vec![744.0, 666.0], body, false)
     );
 }
 
@@ -1462,16 +1494,83 @@ fn a_mode_15_footer_line_keeps_its_space_before_below_the_band() {
     assert_eq!(footer_page(footer, MODE_15), (vec![744.0], body, false));
 }
 
-/// `mp01`, `mp07`: a footer's lines under an object placed from the margin
-/// stay, and the wrap is reported.
+/// A `height` pt logo placed from the margin `v` pt down, wrapped top and
+/// bottom 6 pt from text.
+fn margin_logo(v: f64, height: f64) -> String {
+    page_logo(v, height).replace(r#"relativeFrom="page""#, r#"relativeFrom="margin""#)
+}
+
+/// `mq01` to `mq03` (Word for Mac 16.115, mode 15): under a header within
+/// the top margin, a footer object placed from the margin moves the lines
+/// as one placed from the page there does.
 #[test]
-fn a_mode_15_footer_s_lines_stay_under_an_object_from_the_margin() {
-    let logo = floating("wrapTopAndBottom", "margin", 650.0, 300.0, 100.0);
-    let footer = para(&(run("One") + &logo)) + &para(&run("Two"));
-    let body = ((714.0 - 72.0) / 12.0) as usize;
+fn a_mode_15_footer_under_an_object_from_the_margin_is_placed_as_from_the_page() {
+    let two = |logo: &str| para(&(run("One") + logo)) + &para(&run("Two"));
+    // `mq01`: `a_mode_15_footer_is_placed_by_its_second_layout` from the
+    // margin.
+    let body = ((680.0 - 72.0) / 12.0) as usize;
+    assert_eq!(
+        footer_page(two(&margin_logo(658.0, 36.0)), MODE_15),
+        (vec![772.0, 784.0], body, false)
+    );
+    // `mq02`: eight lines, the band across the fourth.
+    let eight = |logo: &str| para(&(run("One") + logo)) + &lines(7);
+    assert_eq!(
+        footer_page(eight(&margin_logo(632.0, 10.0)), MODE_15),
+        footer_page(eight(&page_logo(704.0, 10.0)), MODE_15)
+    );
+    // `mq03`: tight, the polygon the picture's box.
+    let tight_logo = |logo: String| {
+        logo.replace("wrapTopAndBottom", "wrapTight")
+            .replace("<wp:wrapTight/>", &tight(&rows(0, 21_600)))
+    };
+    assert_eq!(
+        footer_page(two(&tight_logo(margin_logo(658.0, 36.0))), MODE_15),
+        footer_page(two(&tight_logo(page_logo(730.0, 36.0))), MODE_15)
+    );
+}
+
+/// `fp05` (Word for Mac 16.115, mode 15): a frame, then an empty paragraph
+/// holding a picture placed from the margin. Laid out from s1 nothing moves,
+/// nor from s2; Word keeps the layout from s1, and the frame sits there.
+#[test]
+fn a_mode_15_footer_frame_over_an_object_from_the_margin_keeps_its_first_layout() {
+    let placed = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
+    // The band is 712-730. From 720 the line moves to 730: 22 pt put the
+    // footer at 734, below the band; the page rule would draw it at 744.
+    let footer = placed + &para(&margin_logo(646.0, 6.0));
+    let body = ((712.0 - 72.0) / 12.0) as usize;
     assert_eq!(
         footer_page(footer, MODE_15),
-        (vec![732.0, 744.0], body, true)
+        (vec![734.0, 734.0], body, false)
+    );
+}
+
+/// `mq04` (Word for Mac 16.115, mode 15): under a header past the top
+/// margin, Word draws the footer's last layout even where it moves nothing
+/// and the one before did; that is reported.
+#[test]
+fn a_mode_15_footer_kept_under_a_long_header_is_reported() {
+    let footer = para(&(run("One") + &page_logo(719.0, 2.0))) + &para(&run("Two"));
+    assert!(!footer_page(footer.clone(), MODE_15).2);
+    assert!(footer_page_under(Some(lines(8)), footer, MODE_15).2);
+}
+
+/// `mp01`, `mp07` (Word for Mac 16.115, mode 15): under a header past the
+/// top margin, Word draws a footer under an object placed from the margin
+/// from where its layout from the bottom margin puts it, and the body
+/// keeps the footer's own height.
+#[test]
+fn a_mode_15_footer_under_an_object_from_the_margin_and_a_long_header() {
+    // Eight header lines leave the body at 132, so the band is 724-772.
+    // From 720 the first line moves to 772: 76 pt put the footer at 680,
+    // where nothing crosses it. The page rule would draw it at 772 / 784.
+    let logo = margin_logo(598.0, 36.0);
+    let footer = para(&(run("One") + &logo)) + &para(&run("Two"));
+    let body = ((720.0 - 132.0) / 12.0) as usize;
+    assert_eq!(
+        footer_page_under(Some(lines(8)), footer, MODE_15),
+        (vec![680.0, 692.0], body, false)
     );
 }
 
