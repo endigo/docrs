@@ -38,8 +38,8 @@ line breaks.
     python3 tools/layout/make_font_metrics.py --patch [--family NAME...] [font directories...]
 
 extends the committed table instead (see patch()): a full run drops the
-faces this machine lacks. A row of line_heights.tsv naming a family and a
-style ("Ebrima Bold") is that face's own measurement.
+faces this machine lacks. A row of line_heights.tsv with a style in its
+fourth column ("Bold") is that face's own measurement.
 
 Format (little-endian, zlib-compressed): b"DCFM", u16 version (4), u16
 code point set count, per set a u16 count and the code points (u32 each),
@@ -230,28 +230,36 @@ def choose(found, measured):
 LINE_HEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "line_heights.tsv")
 
 
-def measured_line_heights():
-    out = {}
+STYLES = {"regular": (False, False), "bold": (True, False), "italic": (False, True), "bold italic": (True, True)}
+
+
+def measured_rows():
+    """Family rows by family, and rows with a style column by (family,
+    bold, italic)."""
+    families, faces = {}, {}
     if os.path.exists(LINE_HEIGHTS):
         for line in open(LINE_HEIGHTS, encoding="utf-8"):
             parts = line.rstrip("\n").split("\t")
-            if len(parts) >= 2 and not line.startswith("#"):
-                try:
-                    out[parts[0].lower()] = float(parts[1])
-                except ValueError:
-                    pass
-    return out
+            if len(parts) < 2 or line.startswith("#"):
+                continue
+            try:
+                em = float(parts[1])
+            except ValueError:
+                continue
+            style = parts[3].lower() if len(parts) > 3 and parts[3] else None
+            if style is None:
+                families[parts[0].lower()] = em
+            elif style in STYLES:
+                faces[(parts[0].lower(), *STYLES[style])] = em
+    return families, faces
 
 
-STYLE_WORDS = {(True, False): "bold", (False, True): "italic", (True, True): "bold italic"}
-
-
-def face_target(measured, name, bold, italic):
-    """A face's own measured line height (a row naming the family and the
-    style, "Ebrima Bold"), else its family's; whether it is its own."""
-    style = STYLE_WORDS.get((bold, italic))
-    own = measured.get(f"{name} {style}".lower()) if style else None
-    return (own, True) if own is not None else (measured.get(name.lower()), False)
+def face_target(rows, name, bold, italic):
+    """A face's own measured line height (a row with its style), else its
+    family's; whether it is its own."""
+    families, faces = rows
+    own = faces.get((name.lower(), bold, italic))
+    return (own, True) if own is not None else (families.get(name.lower()), False)
 
 
 def measured_gap(face_metrics, target):
@@ -261,7 +269,8 @@ def measured_gap(face_metrics, target):
 
 def measured_entries():
     """Every face this machine has, as records, in table order."""
-    measured = measured_line_heights()
+    rows = measured_rows()
+    measured = rows[0]
     substituted = {
         family
         for family, em in measured.items()
@@ -275,7 +284,7 @@ def measured_entries():
     adjusted = 0
     for name, bold, italic, face, symbol in entries:
         line_gap = face.hhea_line_gap
-        target, own = face_target(measured, name, bold, italic)
+        target, own = face_target(rows, name, bold, italic)
         base = face if own else regular.get(name.lower(), face)
         formula = (base.hhea_ascender - base.hhea_descender + base.hhea_line_gap) / base.units_per_em
         if target and abs(target - formula) > 0.004:
@@ -387,7 +396,7 @@ def patch(families=()):
     its own and records the new ones as UNKNOWN. A face with a measured
     line height of its own (a row naming its style) takes it; no other
     committed number changes."""
-    measured = measured_line_heights()
+    rows = measured_rows()
     wanted = {family.lower() for family in families}
     local = {key(record): record for record in measured_entries()[0]}
     out = []
@@ -409,8 +418,9 @@ def patch(families=()):
         advances = [record["advances"].get(c, new.get(c, UNKNOWN)) for c in codepoints]
         flags = record["flags"] | (mine["flags"] & 48 if reproduced else 0)
         metrics = record["metrics"]
-        target, own = face_target(measured, record["name"], bool(flags & 1), bool(flags & 2))
-        if own:
+        target, own = face_target(rows, record["name"], bool(flags & 1), bool(flags & 2))
+        units_per_em, ascender, descender, gap = metrics[:4]
+        if own and abs(target - (ascender + descender + gap) / units_per_em) > 0.004:
             metrics = (*metrics[:3], measured_gap(metrics, target), metrics[4])
         out.append({**record, "flags": flags, "set": 1 if symbol else 0, "advances": advances, "metrics": metrics})
     known = {key(record) for record in out}
