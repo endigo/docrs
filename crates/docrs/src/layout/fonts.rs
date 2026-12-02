@@ -1810,7 +1810,7 @@ pub(crate) fn word_reads_as(name: &str, kind: FontKind) -> Option<&'static str> 
 /// Any other list: Word draws a font it picks by the font's class, which
 /// differs between machines, so it is missing and drawn in `kind`'s
 /// substitute.
-fn word_picks_by_class(name: &str) -> bool {
+pub(crate) fn word_picks_by_class(name: &str) -> bool {
     name.contains(';') && word_reads_as(name, FontKind::Serif).is_none()
 }
 

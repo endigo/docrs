@@ -108,8 +108,9 @@ pub struct Layout {
 /// supplied, measures or draws it, in the order Word for Mac tries them:
 /// the name itself, its font table `w:altName`, then the family Word reads the name as, or
 /// for a list Word picks by class Word's substitute (Cambria, or Calibri for
-/// a font the font table declares sans or fixed-pitch). A theme font's only
-/// candidate is its name.
+/// a font the font table declares sans or fixed-pitch). A theme font's
+/// candidates are its name and, for a list Word picks by class, the
+/// substitute.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct FontCandidates {

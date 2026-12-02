@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::colour::{Palette, Rgb, SCHEME_SLOTS};
 use super::props::MAX_FONT_NAME;
-use crate::layout::fonts::{FontKind, candidates};
+use crate::layout::fonts::{FontKind, candidates, substitute_family, word_picks_by_class};
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
@@ -117,11 +117,25 @@ impl FontTable {
     }
 
     /// The families that draw text set in `name`, in the order Word tries
-    /// them ([`candidates`]); a theme font's only one is its name.
+    /// them ([`candidates`]). A theme font is never read through the font
+    /// table: its name, then for a list Word picks by class the substitute.
     pub(crate) fn candidates(&self, name: &str, theme: bool) -> Vec<String> {
         if theme {
-            return vec![name.to_string()];
+            let substitute = self.class_substitute(name).map(str::to_string);
+            return std::iter::once(name.to_string())
+                .chain(substitute)
+                .collect();
         }
         candidates(name, self.alt_name(name), self.kind(name))
+    }
+
+    /// The family a run read as `family` is drawn under with no fonts
+    /// supplied: a list Word picks by class takes the substitute.
+    pub(crate) fn resolved(&self, family: &str) -> String {
+        self.class_substitute(family).unwrap_or(family).to_string()
+    }
+
+    fn class_substitute(&self, name: &str) -> Option<&'static str> {
+        word_picks_by_class(name).then(|| substitute_family(self.kind(name)))
     }
 }

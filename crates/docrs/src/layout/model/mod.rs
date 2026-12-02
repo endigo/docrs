@@ -1477,6 +1477,28 @@ impl Model {
             })
         })
     }
+
+    /// Whether the first page shows `story`, as pagination picks its
+    /// header and footer; the body and notes count as shown.
+    pub(crate) fn shows_first(&self, story: StoryId) -> bool {
+        let Some(index) = self.stories.iter().position(|s| s.id == story) else {
+            return self.shows(story);
+        };
+        let Some(section) = self.sections.first() else {
+            return false;
+        };
+        let even = self.even_and_odd && section.page_start.unwrap_or(1) % 2 == 0;
+        [section.headers, section.footers].iter().any(|slots| {
+            let slot = if section.title_page {
+                slots.first
+            } else if even {
+                slots.even
+            } else {
+                slots.default
+            };
+            slot == Some(index)
+        })
+    }
 }
 
 /// With a page background, Word for Mac 16.115 lays out each header the
