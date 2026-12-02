@@ -76,7 +76,7 @@ impl FontTable {
             return out;
         };
         for font in w_children(tree, tree.root(), "font") {
-            let Some(name) = w_attr(tree, font, "name") else {
+            let Some(name) = w_attr(tree, font, "name").filter(|n| n.len() <= MAX_FONT_NAME) else {
                 continue;
             };
             let key = name.to_lowercase();
@@ -91,7 +91,7 @@ impl FontTable {
             let alt = w_child(tree, font, "altName")
                 .and_then(|a| w_attr(tree, a, "val"))
                 .map(str::trim)
-                .filter(|alt| !alt.is_empty());
+                .filter(|alt| !alt.is_empty() && alt.len() <= MAX_FONT_NAME);
             if let Some(alt) = alt {
                 out.alt_names.insert(key.clone(), alt.to_string());
             }

@@ -26,13 +26,21 @@ pub(super) fn list_id(value: &str) -> Option<&str> {
     (value.len() <= MAX_ID).then_some(value)
 }
 
+/// `w:suff`: what follows a list label.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Suffix {
+    Tab,
+    Space,
+    Nothing,
+}
+
 pub(super) struct Level {
     format: String,
     text: String,
     start: i64,
     /// Its paragraph and run properties; `None` when it has neither.
     pub(super) look: Option<Box<(PPr, RPr)>>,
-    pub(super) suffix: String,
+    pub(super) suffix: Suffix,
     pub(super) align: Align,
 }
 
@@ -71,7 +79,11 @@ fn read_level(tree: &XmlTree, lvl: NodeId, palette: &Palette) -> Level {
                 read_rpr(tree, rpr, palette),
             ))),
         },
-        suffix: val("suff").unwrap_or("tab").to_string(),
+        suffix: match val("suff") {
+            None | Some("tab") => Suffix::Tab,
+            Some("space") => Suffix::Space,
+            Some(_) => Suffix::Nothing,
+        },
         align: match val("lvlJc") {
             Some("center") => Align::Center,
             Some("right" | "end") => Align::Right,

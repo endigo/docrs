@@ -3,7 +3,7 @@ use std::rc::Rc;
 use super::Styles;
 use crate::layout::model::cascade::Part;
 use crate::layout::model::props::FontRef;
-use crate::layout::model::theme::read_theme;
+use crate::layout::model::theme::{FontTable, read_theme};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -108,4 +108,12 @@ fn font_names_are_read_up_to_255_bytes() {
     };
     assert_eq!(theme(&fits).map(|name| name.len()), Some(255));
     assert_eq!(theme(&long), None);
+    let fonts = format!(
+        r#"<w:fonts xmlns:w="{W}"><w:font w:name="a"><w:altName w:val="{fits}"/></w:font><w:font w:name="b"><w:altName w:val="{long}"/></w:font><w:font w:name="{long}"/></w:fonts>"#
+    );
+    let table = FontTable::read(Some(&crate::xml::parse_str(&fonts).unwrap()));
+    assert_eq!(table.alt_name("a").map(str::len), Some(255));
+    assert_eq!(table.alt_name("b"), None);
+    assert_eq!(table.kind("a"), table.kind("b"));
+    assert_ne!(table.kind(&long), table.kind("a"));
 }

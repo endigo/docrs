@@ -3,6 +3,7 @@ use super::formatting::ParaFormat;
 use std::sync::Arc;
 
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
+use super::numbering::Suffix;
 use super::object::{self, Drawing, Placement};
 use super::props::{BODY_TEXT, FontRef, Frame, RPr, length, number, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
@@ -801,7 +802,7 @@ impl Builder<'_> {
                 && self.charge_label(&text)
             {
                 let level = self.fmt.numbering.level(&id, ilvl);
-                let suffix = level.map_or("tab".to_string(), |l| l.suffix.clone());
+                let suffix = level.map_or(Suffix::Tab, |l| l.suffix);
                 let align = level.map_or(Align::Left, |l| l.align);
                 let level_rpr = level
                     .and_then(|l| l.look.as_deref())
@@ -829,7 +830,7 @@ impl Builder<'_> {
                         _ => 0.0,
                     })
                     .sum();
-                let space = if suffix == "space" {
+                let space = if suffix == Suffix::Space {
                     measurer.width(' ')
                 } else {
                     0.0
@@ -838,7 +839,7 @@ impl Builder<'_> {
                     pieces,
                     width,
                     metric: measurer.metric,
-                    tab: suffix == "tab",
+                    tab: suffix == Suffix::Tab,
                     space,
                     align,
                 });

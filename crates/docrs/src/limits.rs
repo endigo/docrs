@@ -12,7 +12,10 @@
 //! [`Limits::default`] mirrors lxml's effective XML limits, sets generous
 //! package ceilings and bounds what a package's XML takes once laid out to
 //! about 2 GB (its other parts are bounded by their bytes alone);
-//! [`Limits::trusted`] is for local, trusted input.
+//! [`Limits::trusted`] is for local, trusted input. Not bounded yet: the
+//! number of lines text breaks into (a narrow column can make a line of
+//! every character, about 5 KB a unit) and the time to split a footnote or
+//! table cell over many pages.
 //!
 //! These defaults are a documented policy difference from upstream, not a
 //! claim that larger documents are invalid.
@@ -37,9 +40,11 @@ pub struct Limits {
     /// the source wrote.
     pub max_xml_nodes: u64,
     /// XML read across the package's parts, in units weighted by the memory
-    /// they take once parsed and laid out (at most about 1.1 KB a unit): one
-    /// a node, one per 8 attributes and one per 16 bytes of text, comments
-    /// and attribute values. Parts are charged as they are first parsed.
+    /// they take once parsed and laid out (at most about 1.1 KB a unit, but
+    /// for text broken into many more lines than usual, which nothing bounds
+    /// yet): one a node, one per 8 attributes and one per 16 bytes of text,
+    /// comments, processing instructions, attribute values and names past 32
+    /// bytes. Parts are charged as they are first parsed.
     pub max_xml_units: u64,
     /// Attributes on one element.
     pub max_xml_attributes: u32,
@@ -80,8 +85,10 @@ impl Limits {
     /// A profile for a serverless function with 512 MB of memory. The
     /// crafted files measured at the cap peaked at 195 to 234 MB of process
     /// memory in the WebAssembly build's `toPdf`, and real runs that convert,
-    /// load fonts and draw a PDF in one process at 208 to 305 MB. Ordinary
-    /// templates (well under 2 MB, under 80,000 XML units) are far inside it.
+    /// load fonts and draw a PDF in one process at 208 to 305 MB. Text broken
+    /// into a line a character is not bounded yet: 3.9 KB of it took 1,080 MB.
+    /// Ordinary templates (well under 2 MB, under 80,000 XML units) are far
+    /// inside it.
     pub fn serverless() -> Self {
         Limits {
             max_archive_bytes: 8 << 20,

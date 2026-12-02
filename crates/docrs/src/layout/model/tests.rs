@@ -924,6 +924,42 @@ fn paragraphs_share_one_copy_of_the_default_style_id() {
 }
 
 #[test]
+fn a_list_suffix_is_a_tab_a_space_or_nothing() {
+    let level = |id: usize, suff: &str| {
+        format!(
+            r#"<w:abstractNum w:abstractNumId="{id}"><w:lvl w:ilvl="0"><w:lvlText w:val="1."/>{suff}</w:lvl></w:abstractNum><w:num w:numId="{id}"><w:abstractNumId w:val="{id}"/></w:num>"#
+        )
+    };
+    let suffixes = [
+        String::new(),
+        r#"<w:suff w:val="tab"/>"#.to_string(),
+        r#"<w:suff w:val="space"/>"#.to_string(),
+        r#"<w:suff w:val="nothing"/>"#.to_string(),
+        format!(r#"<w:suff w:val="{}"/>"#, "s".repeat(100_000)),
+    ];
+    let numbering: String = suffixes
+        .iter()
+        .enumerate()
+        .map(|(id, s)| level(id + 1, s))
+        .collect();
+    let body: String = (1..=suffixes.len())
+        .map(|id| {
+            format!(r#"<w:p><w:pPr><w:numPr><w:numId w:val="{id}"/></w:numPr></w:pPr></w:p>"#)
+        })
+        .collect();
+    let model = limited_list(&Limits::default(), &body, &numbering).unwrap();
+    let kinds: Vec<(bool, bool)> = paras(&model.blocks)
+        .iter()
+        .map(|para| {
+            let label = para.label.as_ref().unwrap();
+            (label.tab, label.space > 0.0)
+        })
+        .collect();
+    let (tab, space, nothing) = ((true, false), (false, true), (false, false));
+    assert_eq!(kinds, [tab, tab, space, nothing, nothing]);
+}
+
+#[test]
 fn list_label_characters_are_bounded_over_the_document() {
     // 200 characters a label.
     let numbering = format!(

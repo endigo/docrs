@@ -24,7 +24,7 @@ pub mod zip_write;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use content_types::{ContentTypes, content_type_matches, parse_content_types_within};
 use rels::{
@@ -229,14 +229,15 @@ pub struct Package {
     units: UnitsRead,
 }
 
-/// The `max_xml_units` the parts were charged, together.
+/// The `max_xml_units` the parts were charged, together, and the lock held
+/// over a part's check, charge and record.
 #[derive(Debug, Default)]
-struct UnitsRead(AtomicU64);
+struct UnitsRead(AtomicU64, Mutex<()>);
 
 impl Clone for Package {
-    /// The copy is charged what its copied parts record, so a part being
-    /// read meanwhile is charged again when the copy reads it, never left
-    /// uncharged.
+    /// The copy is charged what its copied parts record. A part being read
+    /// meanwhile is copied with its units or without them: the copy charges
+    /// it once when it reads it, or not at all.
     fn clone(&self) -> Self {
         let parts = self.parts.clone();
         let units = parts.iter().filter_map(|part| part.units.get()).sum();
@@ -249,7 +250,7 @@ impl Clone for Package {
             content_types: self.content_types.clone(),
             main_part: self.main_part.clone(),
             limits: self.limits.clone(),
-            units: UnitsRead(AtomicU64::new(units)),
+            units: UnitsRead(AtomicU64::new(units), Mutex::default()),
         }
     }
 }
@@ -710,7 +711,8 @@ impl Package {
             return Ok(tree);
         }
         let bytes = part.current_bytes();
-        let before = self.units.0.load(Ordering::Relaxed);
+        let own = part.units.get().copied().unwrap_or(0);
+        let before = self.units.0.load(Ordering::Relaxed).saturating_sub(own);
         let (mut tree, units) =
             xml::parse_counted(&bytes, &self.limits, before).map_err(|err| err.into_error(name))?;
         tree.set_incarnation(part.incarnation);
@@ -722,19 +724,22 @@ impl Package {
     }
 
     /// Charges `part` its `units` against what every other part holds now,
-    /// once: a part another reader charged first keeps that charge.
+    /// once: a part that already records its units (another reader's, or
+    /// its relationships read without a tree) is not charged again.
     fn admit(&self, part: &Part, units: u64, name: &str) -> Result<()> {
-        let total = self.units.0.fetch_add(units, Ordering::Relaxed) + units;
+        let _held = self.units.1.lock().unwrap_or_else(PoisonError::into_inner);
+        if part.units.get().is_some() {
+            return Ok(());
+        }
+        let total = self.units.0.load(Ordering::Relaxed) + units;
         if total > self.limits.max_xml_units {
-            self.units.0.fetch_sub(units, Ordering::Relaxed);
             return Err(
                 Error::limit("max_xml_units", self.limits.max_xml_units, total)
                     .context(format!("parsing XML part {name:?}")),
             );
         }
-        if part.units.set(units).is_err() {
-            self.units.0.fetch_sub(units, Ordering::Relaxed);
-        }
+        self.units.0.fetch_add(units, Ordering::Relaxed);
+        let _ = part.units.set(units);
         Ok(())
     }
 

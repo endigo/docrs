@@ -216,3 +216,70 @@ fn diagnosis_reports_relationships_past_the_limits() {
     assert!(!diagnosis.readable);
     assert_eq!(diagnosis.kind, "resource-limit");
 }
+
+#[test]
+fn a_part_charged_at_open_is_not_charged_again_as_a_tree() {
+    let opened = charged(&Package::open(&package(0), &Limits::default()).unwrap());
+    let limits = Limits {
+        max_xml_units: opened,
+        ..Limits::default()
+    };
+    let package = Package::open(&package(0), &limits).unwrap();
+    package.xml("_rels/.rels").unwrap();
+    package.xml("[Content_Types].xml").unwrap();
+    assert_eq!(charged(&package), opened);
+    assert_eq!(recorded(&package), opened);
+}
+
+#[test]
+fn two_first_reads_of_one_part_on_threads_both_succeed() {
+    let more = [("word/a.xml", paragraphs(20_000))];
+    let bytes = package_with(0, &more);
+    let probe = Package::open(&bytes, &Limits::default()).unwrap();
+    let opened = charged(&probe);
+    probe.xml("word/a.xml").unwrap();
+    let limits = Limits {
+        max_xml_units: charged(&probe) + 10_000,
+        ..Limits::default()
+    };
+    let refused = (0..200)
+        .filter(|_| {
+            let package = Package::open(&bytes, &limits).unwrap();
+            let barrier = std::sync::Barrier::new(2);
+            let read = || {
+                barrier.wait();
+                package.xml("word/a.xml").is_ok()
+            };
+            let both = std::thread::scope(|scope| {
+                let a = scope.spawn(read);
+                let b = scope.spawn(read);
+                a.join().unwrap() && b.join().unwrap()
+            });
+            assert_eq!(charged(&package), recorded(&package));
+            assert!(charged(&package) > opened);
+            !both
+        })
+        .count();
+    assert_eq!(refused, 0, "a read was refused in {refused} of 200 rounds");
+}
+
+#[test]
+fn a_copy_holding_a_parts_units_without_its_tree_reads_it() {
+    let more = [("word/a.xml", paragraphs(20_000))];
+    let bytes = package_with(0, &more);
+    let probe = Package::open(&bytes, &Limits::default()).unwrap();
+    probe.xml("word/a.xml").unwrap();
+    let limits = Limits {
+        max_xml_units: charged(&probe) + 10_000,
+        ..Limits::default()
+    };
+    let package = Package::open(&bytes, &limits).unwrap();
+    let units = charged(&probe) - charged(&package);
+    // What a copy taken between another reader's charge and its tree holds.
+    let part = package.part("word/a.xml").unwrap();
+    part.units.set(units).unwrap();
+    package.units.0.fetch_add(units, Ordering::Relaxed);
+    let copy = package.clone();
+    copy.xml("word/a.xml").unwrap();
+    assert_eq!(charged(&copy), recorded(&copy));
+}
