@@ -1390,6 +1390,21 @@ fn a_mode_15_footer_frame_follows_its_moved_line() {
     );
 }
 
+/// `fp02`, `fp03`: a footer frame before a line the band moves sits where
+/// that line starts before it moves.
+#[test]
+fn a_mode_15_footer_frame_before_a_moved_line_keeps_its_place() {
+    let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
+    let placed = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
+    let footer = placed + &para(&(run("Footer") + &logo));
+    let body = ((660.0 - 72.0) / 12.0) as usize;
+    // The line, then the frame.
+    assert_eq!(
+        footer_page(footer, MODE_15),
+        (vec![744.0, 666.0], body, false)
+    );
+}
+
 /// `fb01`, `fb02`, `fb05` (Word for Mac 16.115, mode 15): Word lays the
 /// footer out from the bottom margin, where its height ends the body, then
 /// again from where that height puts it, and that height places it.
@@ -1462,16 +1477,21 @@ fn a_mode_15_footer_line_keeps_its_space_before_below_the_band() {
     assert_eq!(footer_page(footer, MODE_15), (vec![744.0], body, false));
 }
 
-/// `mp01`, `mp07`: a footer's lines under an object placed from the margin
-/// stay, and the wrap is reported.
+/// `fp01` to `fp05`, `mp01`, `mp07` (Word for Mac 16.115, mode 15): below
+/// an object placed from the margin, Word draws the footer from where its
+/// layout from the bottom margin puts it, and the body keeps the footer's
+/// own height.
 #[test]
-fn a_mode_15_footer_s_lines_stay_under_an_object_from_the_margin() {
+fn a_mode_15_footer_under_an_object_from_the_margin_is_drawn_from_its_first_layout() {
+    // The picture is moved up onto the page: its band is 714-798. From 720
+    // the first line moves to 798: 102 pt put the footer at 654, where no
+    // line crosses it.
     let logo = floating("wrapTopAndBottom", "margin", 650.0, 300.0, 100.0);
     let footer = para(&(run("One") + &logo)) + &para(&run("Two"));
     let body = ((714.0 - 72.0) / 12.0) as usize;
     assert_eq!(
         footer_page(footer, MODE_15),
-        (vec![732.0, 744.0], body, true)
+        (vec![654.0, 666.0], body, false)
     );
 }
 

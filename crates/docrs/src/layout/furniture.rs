@@ -584,20 +584,27 @@ impl<'m> Furniture<'m> {
                     // from s1, its height places it at s2, unless the layout
                     // from s2 moves no line where the one from s1 did: then
                     // it keeps that one (`yq04`, `fb01` to `fb05`, `rq01`).
+                    // Below an object from the margin it draws the layout
+                    // from s1, and the body keeps the footer's own height
+                    // (`fp01` to `fp05`, `mp01`, `mp07`).
                     let first = wrap(page.height - page.bottom, charge)?;
-                    let keeps = (height + first.moves.total()).min(room);
-                    let second = if keeps == height {
+                    let grown = (height + first.moves.total()).min(room);
+                    let second = if grown == height {
                         plain
                     } else {
-                        wrap(below(keeps), charge)?
+                        wrap(below(grown), charge)?
                     };
-                    let third = wrap(below(height + second.moves.total()), charge)?;
-                    let drawn = if third.moves.is_empty() && !second.moves.is_empty() {
-                        second
+                    if second.has_margin_band() {
+                        (second, height)
                     } else {
-                        third
-                    };
-                    (drawn, keeps)
+                        let third = wrap(below(height + second.moves.total()), charge)?;
+                        let drawn = if third.moves.is_empty() && !second.moves.is_empty() {
+                            second
+                        } else {
+                            third
+                        };
+                        (drawn, grown)
+                    }
                 }
             }
         };
@@ -641,12 +648,12 @@ impl<'m> Furniture<'m> {
                     (BesideFrom::Before(_), Some(Block::Para(para))) => lines
                         .iter()
                         .find(|l| std::ptr::eq(l.para, para) && l.line.pieces.start == 0)
-                        .map(|l| l.at.y + moves.at(l.at.y)),
+                        .map(|l| l.at.y),
                     (BesideFrom::Before(_), Some(Block::Table(table))) => layout
                         .drawn
                         .iter()
                         .find(|d| matches!(d.item, Item::Row(t, ..) if std::ptr::eq(t, table)))
-                        .map(|d| point(d).y + moves.at(point(d).y)),
+                        .map(|d| point(d).y),
                     _ => None,
                 };
                 from.unwrap_or(top + height)
@@ -902,6 +909,13 @@ struct Wrapped<'a> {
 }
 
 impl Wrapped<'_> {
+    /// A band that moves lines, of an object placed from the margin.
+    fn has_margin_band(&self) -> bool {
+        self.bands.iter().any(|band| {
+            band.moves_lines && self.floating[band.floating].anchor.y.from == Relative::Margin
+        })
+    }
+
     /// A mode 15 line and a band or contour that moves lines below it.
     fn has_line_moving_band(&self) -> bool {
         self.bands.iter().any(|band| band.moves_lines)
@@ -990,7 +1004,7 @@ fn bands(story: StoryId, floating: &[Floating]) -> Vec<Band> {
         .iter()
         .enumerate()
         .filter_map(|(index, floating)| {
-            let moves_lines = from_page_or_paragraph(&floating.anchor);
+            let moves_lines = moves_lines(story, &floating.anchor);
             let (top, bottom, contour) = match floating.keeps {
                 Keeps::Band => {
                     let (top, bottom) = floating.reach();
@@ -1119,12 +1133,16 @@ impl Moves {
 }
 
 /// Word for Mac moves a mode 15 header's or footer's lines below an object
-/// placed from the page or its paragraph (`ha10`, `ha21`, `fb01`, `fb03`);
-/// one placed from a margin leaves a header's and lands elsewhere than its
-/// position (`ha09`, `ha19`, `ha20`), and moves a footer's otherwise than
-/// modelled (`mp01`, `mp07`).
-fn from_page_or_paragraph(anchor: &Anchor) -> bool {
-    matches!(anchor.y.from, Relative::Page | Relative::Paragraph)
+/// placed from the page or its paragraph (`ha10`, `ha21`, `fb01`, `fb03`),
+/// and a footer's below one placed from the margin (`fp01` to `fp05`); one
+/// placed from a margin leaves a header's and lands elsewhere than its
+/// position (`ha09`, `ha19`, `ha20`).
+fn moves_lines(story: StoryId, anchor: &Anchor) -> bool {
+    match anchor.y.from {
+        Relative::Page | Relative::Paragraph => true,
+        Relative::Margin => matches!(story, StoryId::Footer(_)),
+        _ => false,
+    }
 }
 
 fn holds_object(drawn: &Drawn<'_>) -> bool {
