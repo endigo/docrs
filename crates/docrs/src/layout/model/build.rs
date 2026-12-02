@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
 use super::numbering::Suffix;
 use super::object::{self, Drawing, Placement};
-use super::props::{BODY_TEXT, FontRef, Frame, RPr, length, read_rpr};
+use super::props::{BODY_TEXT, FontRef, Frame, RPr, indent, length, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
@@ -756,6 +756,7 @@ impl Builder<'_> {
             &self.fmt.theme.palette,
         ));
         let mark = self.measurer(&mark_rpr);
+        let char_unit = self.fmt.char_unit();
         let mut para = Para {
             story: self.story,
             node: Some(p),
@@ -769,8 +770,8 @@ impl Builder<'_> {
                 Some((line, LineRule::Exact)) => LineSpacing::Exact(line / TWIPS_PER_PT as f64),
                 Some((line, LineRule::AtLeast)) => LineSpacing::AtLeast(line / TWIPS_PER_PT as f64),
             },
-            left: ppr.left.unwrap_or(0.0),
-            right: ppr.right.unwrap_or(0.0),
+            left: indent(ppr.left, ppr.left_chars, char_unit),
+            right: indent(ppr.right, ppr.right_chars, char_unit),
             first: ppr.first.unwrap_or(0.0),
             frame: match ppr.frame {
                 Some(Frame::Frame(anchor)) => Some(anchor),
