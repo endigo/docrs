@@ -16,7 +16,7 @@ mod notes;
 mod split;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
 use boxes::Joins;
@@ -1504,6 +1504,68 @@ fn splittable(row: &Row, layout: &RowLayout<'_>) -> bool {
     !row.cant_split && !row.header && layout.height > 0.0
 }
 
+/// Word keeps a row with the next when the first paragraph of its first
+/// cell, inside nested tables too, is kept with the next; its other
+/// paragraphs do not count.
+fn keeps_with_next(mut row: &Row) -> bool {
+    loop {
+        match row.cells.first().and_then(|cell| cell.blocks.first()) {
+            Some(Block::Para(para)) => return para.keep_next,
+            Some(Block::Table(nested)) => match nested.rows.first() {
+                Some(first) => row = first,
+                None => return false,
+            },
+            None => return false,
+        }
+    }
+}
+
+/// Whether row `row` is kept with the next; the `headers` header rows go
+/// with the first row below them when it is kept.
+fn held_with_next(table: &Table, headers: usize, row: usize) -> bool {
+    let kept = |row: usize| table.rows.get(row).is_some_and(keeps_with_next);
+    kept(row) || row < headers && kept(headers)
+}
+
+/// The row a chain of rows kept with the next, from `from` on, keeps with:
+/// the first not kept; None when the chain goes on past the table.
+fn chain_next(table: &Table, headers: usize, from: usize) -> Option<usize> {
+    (from..table.rows.len()).find(|&row| !held_with_next(table, headers, row))
+}
+
+fn leading_headers(table: &Table) -> usize {
+    table.rows.iter().take_while(|row| row.header).count()
+}
+
+/// Whether the keep-with-next chain starting `blocks` reaches a table whose
+/// first row is kept with the next.
+fn reaches_kept_rows(blocks: &[Block]) -> bool {
+    for block in blocks {
+        if let Block::Table(table) = block
+            && held_with_next(table, leading_headers(table), 0)
+        {
+            return true;
+        }
+        if !holds_next(block) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether `block` keeps with the block after it: a paragraph kept with
+/// the next, or a table whose last row is.
+fn holds_next(block: &Block) -> bool {
+    match block {
+        Block::Para(para) => para.keep_next,
+        Block::Table(table) => table
+            .rows
+            .len()
+            .checked_sub(1)
+            .is_some_and(|last| held_with_next(table, leading_headers(table), last)),
+    }
+}
+
 const HANGING_LINE: &str = "merged cell line beside a page break";
 
 /// How far below `y` row `row` needs to be on the page there, with merged
@@ -2348,6 +2410,24 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
+    /// Opens a new page for row `row` of `table`, as `continue_table` does.
+    /// Without repeated headers the row's part starts under the table's cut
+    /// border. Returns the edge to draw above the part.
+    fn break_before_row(
+        &mut self,
+        (table, row): (&'m Table, usize),
+        layout: &mut RowLayout<'m>,
+        headers: Option<Headers<'_, 'm>>,
+    ) -> Result<TopEdge> {
+        let headed = self.continue_table(table, headers)?;
+        if row == 0 || headed {
+            return Ok(TopEdge::Row);
+        }
+        let row = &table.rows[row];
+        layout.lower(row.border_cut - row.border_top);
+        Ok(TopEdge::Table)
+    }
+
     /// Whether `table`'s row `row` starts on this page at `y`, whole or in
     /// part.
     fn starts_at(
@@ -2616,7 +2696,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         });
     }
 
-    fn place_table(&mut self, table: &'m Table) -> Result<()> {
+    /// `rest`: the blocks after the table. `in_chain`: a block before it
+    /// keeps with it.
+    fn place_table(&mut self, table: &'m Table, rest: &'m [Block], in_chain: bool) -> Result<()> {
         let after = match self.previous {
             Some(previous) if !self.at_top => previous.after_spacing(),
             _ => 0.0,
@@ -2624,7 +2706,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.close_box(after, after, None)?;
         self.y += after;
         self.hanging = 0.0;
-        let headers = table.rows.iter().take_while(|r| r.header).count();
+        let headers = leading_headers(table);
         let mut merges = Merges::of(table, self.metrics(), self.model.default_tab);
         self.charge(merges.work)?;
         let mut header_merges = merges.repeated(headers);
@@ -2632,39 +2714,53 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             .map(|row| self.row_layout(table, row, &mut header_merges))
             .collect::<Result<Vec<_>>>()?;
         let header_height: f64 = header_layouts.iter().map(|layout| layout.height).sum();
-        let mut next = None;
+        let mut ahead = VecDeque::new();
         for (row_index, row) in table.rows.iter().enumerate() {
-            let mut layout = match next.take() {
+            let mut layout = match ahead.pop_front() {
                 Some(layout) => layout,
                 None => self.row_layout(table, row_index, &mut merges)?,
             };
-            if row_index + 1 < table.rows.len() {
-                next = Some(self.row_layout(table, row_index + 1, &mut merges)?);
+            if ahead.is_empty() && row_index + 1 < table.rows.len() {
+                ahead.push_back(self.row_layout(table, row_index + 1, &mut merges)?);
             }
-            let headers = (row_index >= headers && headers > 0)
+            let repeated = (row_index >= headers && headers > 0)
                 .then_some((header_layouts.as_slice(), header_height));
             let mut top = TopEdge::Row;
+            let starts_chain = held_with_next(table, headers, row_index)
+                && (row_index == 0 || !held_with_next(table, headers, row_index - 1));
+            // Word for Mac: rows a chain from before the table reaches move
+            // on their own only in mode 15, and without what follows the table.
+            let kept_with = match row_index {
+                0 if in_chain => self
+                    .model
+                    .compatibility_mode
+                    .is_some_and(|mode| mode >= 15)
+                    .then_some(&[][..]),
+                _ => Some(rest),
+            };
+            if let Some(kept_with) = kept_with.filter(|_| !self.at_top && starts_chain) {
+                let rows = (table, headers, row_index);
+                if self.chain_breaks(rows, &layout, (&mut ahead, &mut merges), kept_with)? {
+                    top = self.break_before_row((table, row_index), &mut layout, repeated)?;
+                }
+            }
             let refs = notes::row_refs(&layout, |_, _| true);
             let splittable = splittable(row, &layout);
             let needed = reach(table, row_index, &layout, (self.y, self.hanging));
             let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
-            let following = next.as_ref();
+            let following = ahead.front();
             let own = layout.height + closing(table, row_index);
             if !whole && self.hang_alone_breaks(&refs, needed, own)? {
                 self.doubt_table(table, HANGING_LINE);
             }
             if !whole || (splittable && going_on) {
                 if splittable
-                    && self.split_row(table, (row_index, &layout), top, headers, following)?
+                    && self.split_row(table, (row_index, &layout), top, repeated, following)?
                 {
                     continue;
                 }
                 if !whole && !self.at_top {
-                    let headed = self.continue_table(table, headers)?;
-                    if row_index > 0 && !headed {
-                        layout.lower(row.border_cut - row.border_top);
-                        top = TopEdge::Table;
-                    }
+                    top = self.break_before_row((table, row_index), &mut layout, repeated)?;
                     let refs = notes::row_refs(&layout, |_, _| true);
                     let needed = reach(table, row_index, &layout, (self.y, self.hanging));
                     let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
@@ -2674,7 +2770,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     }
                     if splittable
                         && (!whole || going_on)
-                        && self.split_row(table, (row_index, &layout), top, headers, following)?
+                        && self.split_row(table, (row_index, &layout), top, repeated, following)?
                     {
                         continue;
                     }
@@ -2728,21 +2824,18 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     fn place_blocks(&mut self, blocks: &'m [Block]) -> Result<()> {
-        let mut chain_until = 0;
         for (index, block) in blocks.iter().enumerate() {
+            let in_chain = index > 0 && holds_next(&blocks[index - 1]);
             match block {
                 Block::Para(para) => {
-                    if para.keep_next && index >= chain_until {
+                    if para.keep_next && !in_chain {
                         self.keep_chain(blocks, index)?;
-                        chain_until = index
-                            + blocks[index..]
-                                .iter()
-                                .take_while(|b| matches!(b, Block::Para(p) if p.keep_next))
-                                .count();
                     }
                     self.place_para(para, Joins::of(blocks, index))?;
                 }
-                Block::Table(table) => self.place_table(table)?,
+                Block::Table(table) => {
+                    self.place_table(table, &blocks[index + 1..], in_chain)?;
+                }
             }
         }
         Ok(())
@@ -2750,73 +2843,166 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     /// Before a keep-with-next chain: break the page when the chain and
     /// the first lines of what follows it, with their footnotes, do not fit.
-    /// A manual page break ends what has to fit, with its line.
+    /// Word for Mac moves a chain taller than a page only when it reaches
+    /// rows kept with the next.
     fn keep_chain(&mut self, blocks: &'m [Block], start: usize) -> Result<()> {
-        let mut need = 0.0;
-        let mut previous = self.previous;
-        let mut at_top = self.at_top;
-        let mut index = start;
-        let mut area = self.notes.area.clone();
-        let mut admitted = true;
-        let mut broken = false;
-        while let Some(Block::Para(para)) = blocks.get(index) {
-            let lines = self.lines(para)?;
-            let (lead, tail) = Joins::of(blocks, index).extents(para);
-            let space = lead + if at_top { 0.0 } else { gap(previous, para) };
-            let y = self.y + need + space;
-            let to_break = lines.iter().position(|l| l.page_break).map(|at| at + 1);
-            if !para.keep_next {
-                let mut count = if para.widow_control { 2 } else { 1 }.min(lines.len());
-                // A paragraph that moves whole takes all its lines along.
-                let height: f64 = lines.iter().map(|l| l.height).sum();
-                if to_break.is_none()
-                    && (para.keep_lines && height <= self.body_height()
-                        || para.widow_control && lines.len() <= 3)
-                {
-                    count = lines.len();
-                }
-                count = count.min(to_break.unwrap_or(count));
-                // In mode 15 lines under the page's footnotes need their full
-                // height above them; a paragraph that ends with these lines,
-                // or that moves whole, its space after too.
-                let under_notes = !self.notes.legacy && !self.notes.area.is_empty();
-                let whole = count == lines.len();
-                let taken = &lines[..count];
-                admitted &= self.admitted(&mut area, para, taken, y)? == count;
-                need += space + taken.iter().map(|l| l.height).sum::<f64>();
-                if !under_notes {
-                    // The last of them only needs its fitting height.
-                    need -= taken.last().map_or(0.0, |l| l.height - l.fit);
-                } else if whole {
-                    need += para.after_spacing();
-                }
-                break;
-            }
-            let taken = &lines[..to_break.unwrap_or(lines.len())];
-            admitted &= self.admitted(&mut area, para, taken, y)? == taken.len();
-            need += space + taken.iter().map(|l| l.height).sum::<f64>();
-            if to_break.is_some() {
-                broken = true;
-                break;
-            }
-            need += tail;
-            previous = Some(para);
-            at_top = false;
-            index += 1;
-        }
-        if let Some(Block::Table(table)) = blocks.get(index)
-            && !broken
-            && !table.rows.is_empty()
-        {
-            let after = previous.map_or(0.0, |p| p.after_spacing());
-            need += after + self.row_layout(table, 0, &mut Merges::default())?.height;
-        }
-        let fits = admitted && self.y + need <= self.bottom + EPSILON;
-        if !self.at_top && !fits && need <= self.body_height() {
+        let chain = self.chain_need(blocks, start, (self.previous, self.at_top), self.y)?;
+        let movable = || chain.need <= self.body_height() || reaches_kept_rows(&blocks[start..]);
+        if !self.at_top && !chain.fits && movable() {
             self.new_page()?;
         }
         Ok(())
     }
+
+    /// What a keep-with-next chain from `blocks[start]` at `y` needs, with
+    /// the first lines of what follows it. A manual page break ends what
+    /// has to fit, with its line; a table's rows kept with the next carry
+    /// the chain through it. Measuring stops past a page's height.
+    fn chain_need(
+        &mut self,
+        blocks: &'m [Block],
+        start: usize,
+        (mut previous, mut at_top): (Option<&'m Para>, bool),
+        y: f64,
+    ) -> Result<Chain> {
+        let mut need = 0.0;
+        let mut index = start;
+        let mut area = self.notes.area.clone();
+        let mut admitted = true;
+        loop {
+            if need > self.body_height() + EPSILON {
+                return Ok(Chain { need, fits: false });
+            }
+            match blocks.get(index) {
+                Some(Block::Para(para)) => {
+                    let lines = self.lines(para)?;
+                    let (lead, tail) = Joins::of(blocks, index).extents(para);
+                    let space = lead + if at_top { 0.0 } else { gap(previous, para) };
+                    let top = y + need + space;
+                    let to_break = lines.iter().position(|l| l.page_break).map(|at| at + 1);
+                    if !para.keep_next {
+                        let mut count = if para.widow_control { 2 } else { 1 }.min(lines.len());
+                        // A paragraph that moves whole takes all its lines along.
+                        let height: f64 = lines.iter().map(|l| l.height).sum();
+                        if to_break.is_none()
+                            && (para.keep_lines && height <= self.body_height()
+                                || para.widow_control && lines.len() <= 3)
+                        {
+                            count = lines.len();
+                        }
+                        count = count.min(to_break.unwrap_or(count));
+                        // In mode 15 lines under the page's footnotes need their full
+                        // height above them; a paragraph that ends with these lines,
+                        // or that moves whole, its space after too.
+                        let under_notes = !self.notes.legacy && !self.notes.area.is_empty();
+                        let whole = count == lines.len();
+                        let taken = &lines[..count];
+                        admitted &= self.admitted(&mut area, para, taken, top)? == count;
+                        need += space + taken.iter().map(|l| l.height).sum::<f64>();
+                        if !under_notes {
+                            // The last of them only needs its fitting height.
+                            need -= taken.last().map_or(0.0, |l| l.height - l.fit);
+                        } else if whole {
+                            need += para.after_spacing();
+                        }
+                        break;
+                    }
+                    let taken = &lines[..to_break.unwrap_or(lines.len())];
+                    admitted &= self.admitted(&mut area, para, taken, top)? == taken.len();
+                    need += space + taken.iter().map(|l| l.height).sum::<f64>();
+                    if to_break.is_some() {
+                        break;
+                    }
+                    need += tail;
+                    previous = Some(para);
+                }
+                Some(Block::Table(table)) if !table.rows.is_empty() => {
+                    need += previous.map_or(0.0, |p| p.after_spacing());
+                    let (height, starts) = self.leading_rows(table, y + need)?;
+                    need += height;
+                    match starts {
+                        Some(starts) => {
+                            admitted &= starts;
+                            break;
+                        }
+                        None => previous = None,
+                    }
+                }
+                _ => break,
+            }
+            at_top = false;
+            index += 1;
+        }
+        Ok(Chain {
+            need,
+            fits: admitted && y + need <= self.bottom + EPSILON,
+        })
+    }
+
+    /// The height of `table`'s first rows that a chain coming to it at `y`
+    /// takes: its first row when that is not kept, else the rows kept with
+    /// the next. With it, whether the row after the kept rows starts on the
+    /// page, or None when the kept rows go on past the table.
+    fn leading_rows(&mut self, table: &'m Table, y: f64) -> Result<(f64, Option<bool>)> {
+        let mut merges = Merges::default();
+        let next = chain_next(table, leading_headers(table), 0);
+        let mut height = 0.0;
+        for row in 0..next.unwrap_or(table.rows.len()) {
+            if height > self.body_height() {
+                return Ok((height, next.map(|_| false)));
+            }
+            height += self.row_layout(table, row, &mut merges)?.height;
+        }
+        let Some(next) = next else {
+            return Ok((height, None));
+        };
+        let layout = self.row_layout(table, next, &mut merges)?;
+        if next == 0 {
+            height += layout.height;
+            return Ok((height, Some(true)));
+        }
+        let starts = self.starts_at(table, next, &layout, y + height)?;
+        Ok((height, Some(starts)))
+    }
+
+    /// Whether the chain of rows kept with the next starting at `table`'s
+    /// row `from`, here at `self.y`, does not fit with the start of what
+    /// it keeps with: the row after it, else the blocks after the table.
+    /// `ahead` holds the rows laid out after `from`, and takes those the
+    /// chain needs.
+    fn chain_breaks(
+        &mut self,
+        (table, headers, from): (&'m Table, usize, usize),
+        layout: &RowLayout<'m>,
+        (ahead, merges): (&mut VecDeque<RowLayout<'m>>, &mut Merges<'m>),
+        rest: &'m [Block],
+    ) -> Result<bool> {
+        let next = chain_next(table, headers, from);
+        let last = next.unwrap_or(table.rows.len()).min(table.rows.len() - 1);
+        let mut height = layout.height;
+        for row in from + 1..=last {
+            if self.y + height > self.bottom + EPSILON {
+                return Ok(true);
+            }
+            let at = row - from - 1;
+            if ahead.len() <= at {
+                ahead.push_back(self.row_layout(table, row, merges)?);
+            }
+            if Some(row) == next {
+                return Ok(!self.starts_at(table, row, &ahead[at], self.y + height)?);
+            }
+            height += ahead[at].height;
+        }
+        let start = self.y + height;
+        Ok(!self.chain_need(rest, 0, (None, false), start)?.fits)
+    }
+}
+
+/// What a keep-with-next chain needs below where it starts.
+struct Chain {
+    need: f64,
+    /// It fits there, with its footnotes.
+    fits: bool,
 }
 
 /// Paginate the model into `sink`, headers and footers showing `values`.
@@ -3807,6 +3993,71 @@ mod tests {
         let mut plain = repeated.clone();
         plain.rows[0].header = false;
         assert!(need(repeated) - need(plain) >= 3 * (26 + 5 + 1));
+    }
+
+    /// 2,000 one-line rows, kept with the next or not.
+    fn long_table(keep_next: bool) -> Table {
+        let row = || Row {
+            cells: vec![super::super::model::Cell {
+                width: 100.0,
+                blocks: vec![Block::Para(Para {
+                    keep_next,
+                    ..para(1, 10.0)
+                })],
+                ..Default::default()
+            }],
+            ..Row::default()
+        };
+        Table {
+            rows: (0..2000).map(|_| row()).collect(),
+            ..Table::default()
+        }
+    }
+
+    #[test]
+    fn kept_rows_are_charged_once() {
+        // Below a paragraph, kept rows move to page 2, and placing them
+        // reuses the layouts the chain's measure took.
+        let need = |keep_next| {
+            let blocks = vec![
+                Block::Para(para(1, 10.0)),
+                Block::Table(long_table(keep_next)),
+            ];
+            least_budget(&model(blocks, 120.0))
+        };
+        let (kept, free) = (need(true), need(false));
+        assert!(kept.abs_diff(free) <= 10, "{kept} {free}");
+    }
+
+    #[test]
+    fn a_kept_heading_measures_kept_rows_to_a_page_only() {
+        // After a kept heading, the heading's measure stops a page down
+        // instead of laying all the kept rows out again.
+        let heading = Para {
+            keep_next: true,
+            ..para(1, 10.0)
+        };
+        let need = |keep_next| {
+            let blocks = vec![
+                Block::Para(para(1, 10.0)),
+                Block::Para(heading.clone()),
+                Block::Table(long_table(keep_next)),
+            ];
+            least_budget(&model(blocks, 120.0))
+        };
+        let (kept, free) = (need(true), need(false));
+        assert!(kept.abs_diff(free) <= 200, "{kept} {free}");
+    }
+
+    fn least_budget(model: &Model) -> u64 {
+        let fits =
+            |budget| paginate_within(model, &Values::default(), &mut Vec::new(), budget).is_ok();
+        let (mut low, mut high) = (0, 1 << 24);
+        while low < high {
+            let mid = (low + high) / 2;
+            if fits(mid) { high = mid } else { low = mid + 1 }
+        }
+        low
     }
 
     #[test]
