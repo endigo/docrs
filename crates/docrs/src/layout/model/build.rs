@@ -68,11 +68,13 @@ struct LiveField {
     case: Case,
     piece: u32,
     span: usize,
-    pen: FieldPen,
+    /// `None` under `\* MERGEFORMAT` until its end, which knows the saved
+    /// result's first run.
+    pen: Option<FieldPen>,
 }
 
 impl LiveField {
-    fn new((kind, case): (FieldKind, Case), para: &Para, pen: FieldPen) -> LiveField {
+    fn new((kind, case): (FieldKind, Case), para: &Para, pen: Option<FieldPen>) -> LiveField {
         LiveField {
             kind,
             case,
@@ -86,6 +88,9 @@ impl LiveField {
     /// nested in its result. One that ends inside an earlier field's result
     /// (fields closed out of order) keeps its stored result.
     fn close(self, para: &mut Para) {
+        let Some(pen) = self.pen else {
+            return;
+        };
         para.fields.truncate(self.span);
         if para
             .fields
@@ -98,7 +103,7 @@ impl LiveField {
             kind: self.kind,
             case: self.case,
             pieces: self.piece..para.pieces.len() as u32,
-            pen: self.pen,
+            pen,
         });
     }
 }
@@ -928,10 +933,8 @@ impl Builder<'_> {
                             Some(r) => self.fmt.run(tree, r, para_rpr),
                             None => para_rpr.clone(),
                         };
-                        {
-                            let pen = self.field_pen(&kind, &rpr, self.link);
-                            LiveField::new(kind, para, pen)
-                        }
+                        let pen = self.field_pen(&kind, &rpr, self.link);
+                        LiveField::new(kind, para, Some(pen))
                     });
                     self.inline(tree, child, para_rpr, para, fields);
                     if let Some(live) = live {
@@ -1008,8 +1011,9 @@ impl Builder<'_> {
                         let code = std::mem::take(&mut last.code);
                         last.merge_format = merge_format(&code);
                         if let Some(kind) = self.field_kind(&code) {
-                            let pen =
-                                self.field_pen(&kind, last.code_rpr.as_ref().unwrap_or(&rpr), link);
+                            let pen = (!last.merge_format).then(|| {
+                                self.field_pen(&kind, last.code_rpr.as_ref().unwrap_or(&rpr), link)
+                            });
                             last.live = Some(LiveField::new(kind, para, pen));
                         }
                     }
@@ -1028,18 +1032,23 @@ impl Builder<'_> {
                                     && !field.unmeasured;
                                 let kind = (!nothing).then(|| self.field_kind(&field.code));
                                 kind.flatten().map(|kind| {
-                                    let pen = self.field_pen(&kind, &rpr, link);
-                                    LiveField::new(kind, para, pen)
+                                    let format = field.code_rpr.as_ref().unwrap_or(&rpr);
+                                    let pen = self.field_pen(&kind, format, link);
+                                    LiveField::new(kind, para, Some(pen))
                                 })
                             }
-                            _ => match (field.live, field.result_rpr) {
-                                (Some(mut live), Some(result)) if field.merge_format => {
+                            _ => field.live.map(|mut live| {
+                                if live.pen.is_none() {
+                                    let format = field
+                                        .result_rpr
+                                        .as_ref()
+                                        .or(field.code_rpr.as_ref())
+                                        .unwrap_or(&rpr);
                                     let kind = (live.kind.clone(), live.case);
-                                    live.pen = self.field_pen(&kind, &result, link);
-                                    Some(live)
+                                    live.pen = Some(self.field_pen(&kind, format, link));
                                 }
-                                (live, _) => live,
-                            },
+                                live
+                            }),
                         };
                         if let Some(live) = live {
                             live.close(para);
@@ -1094,7 +1103,7 @@ impl Builder<'_> {
                 "pgNum" => {
                     let kind = (FieldKind::Page(Default::default()), Case::AsIs);
                     let pen = self.field_pen(&kind, &rpr, link);
-                    LiveField::new(kind, para, pen).close(para);
+                    LiveField::new(kind, para, Some(pen)).close(para);
                 }
                 name @ ("tab" | "ptab") => {
                     let pen = self.pen(&mut pen, &rpr, link);
