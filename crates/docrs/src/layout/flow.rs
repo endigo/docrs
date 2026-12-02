@@ -355,6 +355,20 @@ impl Extent {
         self.label = Some(metrics.get(metric as usize).map_or(9.6, |m| m.ascent));
     }
 
+    /// This extent, or `blank`'s where it has no text: spaces and tabs
+    /// without a leader raise a line only when nothing else is on it
+    /// (Word for Mac 16.115, `line-heights` lh06 to lh08).
+    fn or_blank(self, blank: Extent) -> Extent {
+        if self.single > 0.0 {
+            self
+        } else {
+            Extent {
+                label: self.label,
+                ..blank
+            }
+        }
+    }
+
     fn height(self, mark: f64, extra: f64) -> f64 {
         let label = self.label.map_or(0.0, |ascent| {
             let text = if self.single > 0.0 { self.single } else { mark };
@@ -516,6 +530,8 @@ struct Open {
     /// Width of the spaces between words since the last tab.
     spaces: f64,
     object: f64,
+    /// The spaces' and leaderless tabs' fonts.
+    blank: Extent,
     /// Text other than spaces, tabs and a line break: a line with an
     /// object and only those has the object alone (`hl02`, `hv10`, `hv13`).
     ink: bool,
@@ -543,6 +559,7 @@ impl Open {
             text: Extent::default(),
             spaces: 0.0,
             object: 0.0,
+            blank: Extent::default(),
             ink: false,
             has_content: false,
             last_break: None,
@@ -641,7 +658,7 @@ struct Breaker<'a> {
 
 impl Breaker<'_> {
     fn heights(&self, paragraph_end: bool) -> Heights {
-        let text = &self.line.text;
+        let text = &self.line.text.or_blank(self.line.blank);
         let height = text.height(self.mark_single, self.extra);
         let below = if text.below > 0.0 {
             text.below
@@ -916,11 +933,12 @@ impl Breaker<'_> {
         }
         let line = &mut self.line;
         line.x += width;
-        line.text.add(self.metrics, metric, self.extra);
         if is_space {
+            line.blank.add(self.metrics, metric, self.extra);
             line.space(width);
             line.mark_break(index + 1);
         } else {
+            line.text.add(self.metrics, metric, self.extra);
             line.ink = true;
             line.word();
             if breaks_after(ch) {
@@ -1035,7 +1053,11 @@ impl Breaker<'_> {
             return self.tab(index, metric, positional);
         }
         let before = self.line.end();
-        self.line.text.add(self.metrics, metric, self.extra);
+        if stop.leader == Leader::None {
+            self.line.blank.add(self.metrics, metric, self.extra);
+        } else {
+            self.line.text.add(self.metrics, metric, self.extra);
+        }
         if past && self.line.has_content {
             self.line.tabs.push(TabPlace {
                 piece: index as u32,
@@ -3656,6 +3678,48 @@ mod tests {
             align: Align::Left,
         });
         assert_eq!(lines(&p, &metrics, 100.0, 36.0)[0].height, 10.0);
+    }
+
+    /// Word for Mac 16.115 (`line-heights` lh06 to lh08): a space or a tab
+    /// in a taller font does not raise a 7 pt line, which stays 8.54.
+    #[test]
+    fn spaces_and_tabs_raise_only_a_line_of_nothing_else() {
+        let metrics = [
+            Metric {
+                height: 8.54,
+                ascent: 6.58,
+            },
+            Metric {
+                height: 21.97,
+                ascent: 16.9,
+            },
+        ];
+        let piece = |ch, metric| Piece::Char {
+            ch,
+            width: 1.0,
+            metric,
+            look: 0,
+        };
+        let tab = Piece::Tab {
+            metric: 1,
+            look: 0,
+            positional: None,
+        };
+        let height = |pieces| {
+            let p = Para {
+                pieces,
+                mark: 0,
+                ..Para::default()
+            };
+            lines(&p, &metrics, 100.0, 36.0)[0].height
+        };
+        assert_eq!(
+            height(vec![piece('x', 0), piece(' ', 1), piece('x', 0)]),
+            8.54
+        );
+        assert_eq!(height(vec![piece('x', 0), piece(' ', 1)]), 8.54);
+        assert_eq!(height(vec![piece('x', 0), tab, piece('x', 0)]), 8.54);
+        assert_eq!(height(vec![piece(' ', 1), piece(' ', 1)]), 21.97);
     }
 
     #[test]
