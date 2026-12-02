@@ -769,7 +769,16 @@ fn named_style_body(doc: &Doc<'_>) -> Vec<(u32, f64)> {
 
 /// Each body line's page and top, with `styles` in the styles part.
 fn styled_body(doc: &Doc<'_>, styles: &str) -> Vec<(u32, f64)> {
-    let document = doc.document();
+    styled_lines(doc, styles, "")
+        .into_iter()
+        .map(|(page, _, y)| (page, y))
+        .collect()
+}
+
+/// Each body line's page, left and top, with `styles` in the styles part
+/// and `settings` in the settings part.
+fn styled_lines(doc: &Doc<'_>, styles: &str, settings: &str) -> Vec<(u32, f64, f64)> {
+    let document = doc.document_with(settings);
     let mut txn = Txn::new(&document);
     let main = document.package().main_part_name().to_string();
     let part = txn.part_related_by(&main, rt::STYLES).unwrap().unwrap();
@@ -785,7 +794,7 @@ fn styled_body(doc: &Doc<'_>, styles: &str) -> Vec<(u32, f64)> {
             if let Record::Line(line) = record
                 && line.story == "body"
             {
-                out.push((line.page, line.y));
+                out.push((line.page, line.x, line.y));
             }
             Ok(())
         },
@@ -2707,12 +2716,12 @@ fn inline_picture(height: f64) -> String {
     )
 }
 
-/// `hl01` to `hl03` and the production header `rb2-P01` (Word for Mac
-/// 16.115, mode 15): a picture whose line holds only tabs and spaces
-/// besides it has the picture alone, without the text's descent; text
-/// beside it adds the descent.
+/// `hl01` to `hl03`, `hv10`, `hv13` and the production header `rb2-P01`
+/// (Word for Mac 16.115, mode 15): a picture whose line holds only tabs,
+/// spaces or a line break besides it has the picture alone, without the
+/// text's descent; text beside it adds the descent.
 #[test]
-fn a_picture_beside_only_tabs_and_spaces_is_alone_on_its_line() {
+fn a_picture_beside_only_tabs_spaces_or_a_line_break_is_alone_on_its_line() {
     let header = |content: &str| {
         let line = format!(
             r#"<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>{content}{}</w:p>"#,
@@ -2721,6 +2730,12 @@ fn a_picture_beside_only_tabs_and_spaces_is_alone_on_its_line() {
         mode_15_header(line).1
     };
     let alone = header("");
+    let broken = format!(
+        r#"<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>{}<w:r>{RPR}<w:br/></w:r></w:p>"#,
+        inline_picture(47.94)
+    );
+    let after_break = mode_15_header(broken).0[1];
+    assert_eq!(after_break, alone);
     let blank = header(&format!(
         r#"<w:r>{RPR}<w:tab/><w:tab/><w:t xml:space="preserve">      </w:t></w:r>"#
     ));
@@ -2793,4 +2808,44 @@ fn an_absolutely_placed_vml_picture_with_no_wrap_takes_no_room() {
         doc.lines().iter().map(|l| l.2).collect::<Vec<_>>()
     };
     assert_eq!(tops(&vml_picture(behind, "")), tops(""));
+}
+
+/// `hv01` and `hv04` (Word for Mac 16.115): a header's VML picture wrapped
+/// top and bottom keeps the body below it, here 50 pt below the margin; a
+/// tight one 200 pt wide leaves the body at the margin, as a square one does.
+#[test]
+fn a_header_s_wrapping_vml_picture_takes_room_as_word_wraps_it() {
+    let header = |wrap: &str| {
+        let style = "position:absolute;margin-left:0;margin-top:-50pt;width:200pt;height:100pt;z-index:1;mso-position-horizontal-relative:margin;mso-position-vertical-relative:margin";
+        let header = format!(
+            "<w:p>{}</w:p>",
+            vml_picture(style, &format!(r#" type="{wrap}""#))
+        );
+        wrapped_body(&["header:default:h1"], vec![("h1", header)])
+    };
+    assert_eq!(header("topAndBottom"), (122.0, 49, false));
+    assert_eq!(header("tight").0, 72.0);
+    assert_eq!(header("tight"), header("square"));
+}
+
+/// `hv23` (Word for Mac 16.115): a table whose `w:tblStyle` names no style
+/// takes the default table style, as a table that names none does.
+#[test]
+fn a_table_naming_an_undefined_style_takes_the_default_one() {
+    let styles = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>"#;
+    let lines = |style: &str| {
+        let table = format!(
+            r#"<w:tbl><w:tblPr>{style}<w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr></w:tbl>"#,
+            para(&run("Cell"))
+        );
+        let doc = Doc {
+            body: body(table + &lines(2), sect(&[], "")),
+            stories: Vec::new(),
+            even_and_odd: false,
+        };
+        styled_lines(&doc, styles, MODE_15)
+    };
+    let missing = lines(r#"<w:tblStyle w:val="Missing"/>"#);
+    assert_eq!(missing, lines(""));
+    assert_eq!(missing[0].1, 77.4);
 }

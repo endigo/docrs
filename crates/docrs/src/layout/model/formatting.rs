@@ -73,7 +73,8 @@ impl Formatting {
     ) -> ParaFormat {
         let ppr_node = w_child(tree, p, "pPr");
         let direct = read_ppr(tree, ppr_node, &self.theme.palette);
-        // Word for Mac lays out a paragraph whose style is not defined in the default one.
+        // Word for Mac lays out a paragraph whose style is not defined in the
+        // default one (`rb2-P20`, `hv20`).
         let named = ppr_node
             .and_then(|pp| w_child(tree, pp, "pStyle"))
             .and_then(|s| w_attr(tree, s, "val"))
@@ -179,9 +180,12 @@ impl Formatting {
     /// A table's style (its own, else the default) and its `w:tblLook`.
     pub(crate) fn table(&mut self, tree: &XmlTree, tbl: NodeId) -> TableFormat {
         let tbl_pr = w_child(tree, tbl, "tblPr");
+        // Word for Mac lays out a table whose style is not defined in the
+        // default one (`hv23`).
         let named = tbl_pr
             .and_then(|p| w_child(tree, p, "tblStyle"))
-            .and_then(|s| w_attr(tree, s, "val"));
+            .and_then(|s| w_attr(tree, s, "val"))
+            .filter(|id| self.styles.defs.contains_key(*id));
         let style = match named {
             Some(id) => self.styles.table_style(Some(id)),
             None => self.styles.default_table_style(),

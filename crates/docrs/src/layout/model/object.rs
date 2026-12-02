@@ -408,7 +408,7 @@ fn align(value: &str) -> Place {
 }
 
 /// A VML shape's `style` declarations (`key:value;...`).
-pub(super) fn vml_declarations(style: &str) -> impl Iterator<Item = (&str, &str)> {
+fn vml_declarations(style: &str) -> impl Iterator<Item = (&str, &str)> {
     style.split(';').filter_map(|decl| {
         let (key, value) = decl.split_once(':')?;
         Some((key.trim(), value.trim()))
@@ -429,7 +429,7 @@ pub(super) fn vml_size(style: &str) -> (f64, f64) {
 }
 
 /// A VML length in points: `pt`, `in`, `cm`, `mm` or `px`; a bare number is points.
-pub(super) fn vml_length(value: &str) -> f64 {
+fn vml_length(value: &str) -> f64 {
     let number = number(value.trim_end_matches(|c: char| c.is_ascii_alphabetic())).unwrap_or(0.0);
     let points = match value.get(value.len().saturating_sub(2)..) {
         Some("in") => number * PT_PER_INCH as f64,
@@ -443,17 +443,23 @@ pub(super) fn vml_length(value: &str) -> f64 {
 
 /// Where an absolutely positioned VML shape is placed, as an anchored
 /// drawing; `None` for one in the line. Without a `w10:wrap` type it takes
-/// no room (`hl20` to `hl22`, `hl26`); its sides keep 9 pt from text by
-/// default (`hl27`).
+/// no room (`hl20` to `hl22`, `hl26`), with `topAndBottom` it does (`hv01`,
+/// `hv07`); `tight` and `through` wrap as `square` (`hv04`). Its sides keep
+/// 9 pt from text by default (`hl27`).
 pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Option<Placement> {
     let get = |name: &str| {
         vml_declarations(style)
-            .find(|(key, _)| *key == name)
+            .filter(|(key, _)| *key == name)
             .map(|(_, v)| v)
+            .last()
     };
     if get("position") != Some("absolute") {
         return None;
     }
+    let wrapping = tree
+        .child_elements(shape)
+        .find(|&n| tree.is(n, W10, "wrap"));
+    let anchor = |name: &str| wrapping.and_then(|n| tree.attr(n, None, name));
     let offset =
         |names: [&str; 2]| Place::Offset(names.into_iter().find_map(get).map_or(0.0, vml_length));
     let place = |align: Option<&str>, offset: Place| match align {
@@ -465,7 +471,7 @@ pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Optio
         _ => offset,
     };
     let x = Position {
-        from: match get("mso-position-horizontal-relative") {
+        from: match get("mso-position-horizontal-relative").or_else(|| anchor("anchorx")) {
             Some("margin") => Relative::Margin,
             Some("page") => Relative::Page,
             Some("char") => Relative::Character,
@@ -481,7 +487,7 @@ pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Optio
         ),
     };
     let y = Position {
-        from: match get("mso-position-vertical-relative") {
+        from: match get("mso-position-vertical-relative").or_else(|| anchor("anchory")) {
             Some("margin") => Relative::Margin,
             Some("page") => Relative::Page,
             Some("line") => Relative::Line,
@@ -495,23 +501,18 @@ pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Optio
     };
     let z = get("z-index")
         .and_then(|z| z.parse::<i64>().ok())
-        .unwrap_or(0);
-    let wrapping = tree
-        .child_elements(shape)
-        .find(|&n| tree.is(n, W10, "wrap"));
-    let wrap = match wrapping.and_then(|n| tree.attr(n, None, "type")) {
+        .unwrap_or(0)
+        .clamp(i32::MIN.into(), i32::MAX.into());
+    let wrap = match anchor("type") {
         Some("topAndBottom") => Wrap::TopAndBottom,
-        Some("square") => Wrap::Square,
-        Some("tight" | "through") => Wrap::Contour,
+        Some("square" | "tight" | "through") => Wrap::Square,
         _ => Wrap::None,
     };
-    let wrap_text = (wrap != Wrap::None && wrap != Wrap::TopAndBottom).then(|| {
-        match wrapping.and_then(|n| tree.attr(n, None, "side")) {
-            Some("left") => "left",
-            Some("right") => "right",
-            Some("largest") => "largest",
-            _ => "bothSides",
-        }
+    let wrap_text = (wrap == Wrap::Square).then(|| match anchor("side") {
+        Some("left") => "left",
+        Some("right") => "right",
+        Some("largest") => "largest",
+        _ => "bothSides",
     });
     let distance =
         [("top", 0.0), ("bottom", 0.0), ("left", 9.0), ("right", 9.0)].map(|(side, default)| {
@@ -522,7 +523,8 @@ pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Optio
         x,
         y,
         behind: z < 0,
-        order: u32::try_from(z.unsigned_abs()).unwrap_or(u32::MAX),
+        // z-index shifted to unsigned, so a higher one still draws above a lower one.
+        order: u32::try_from(z - i64::from(i32::MIN)).unwrap_or(u32::MAX),
         wrap,
         wrap_text,
         polygon: Vec::new(),
@@ -593,5 +595,53 @@ mod tests {
         assert_eq!(square.distance, [0.0, 0.0, 9.0, 9.0]);
         assert!(!square.behind);
         assert!(placement("width:100pt;height:50pt", "").is_none());
+    }
+
+    /// `hv01` to `hv07` (Word for Mac 16.115): wrap types, frames, alignment,
+    /// distances and units.
+    #[test]
+    fn a_vml_shape_s_wrap_and_frames_are_read() {
+        let absolute = "position:absolute;width:20px;height:10pt";
+        let wrap = |kind: &str| {
+            let p = placement(absolute, &format!(r#" type="{kind}" side="left""#)).unwrap();
+            (p.wrap, p.wrap_text)
+        };
+        assert_eq!(wrap("topAndBottom"), (Wrap::TopAndBottom, None));
+        assert_eq!(wrap("square"), (Wrap::Square, Some("left")));
+        assert_eq!(wrap("tight"), (Wrap::Square, Some("left")));
+        assert_eq!(wrap("through"), (Wrap::Square, Some("left")));
+        assert_eq!(wrap("none"), (Wrap::None, None));
+        let placed = placement(
+            "position:absolute;margin-left:30px;margin-top:2in;mso-position-horizontal:right;mso-position-horizontal-relative:page;mso-position-vertical:bottom;mso-position-vertical-relative:page;mso-wrap-distance-left:1pt;mso-wrap-distance-right:2pt;mso-wrap-distance-top:3pt;mso-wrap-distance-bottom:4pt",
+            "",
+        )
+        .unwrap();
+        assert_eq!(
+            (placed.x.from, placed.x.place, placed.y.from, placed.y.place),
+            (Relative::Page, Place::End, Relative::Page, Place::End)
+        );
+        assert_eq!(placed.distance, [3.0, 4.0, 1.0, 2.0]);
+        let offsets = placement("position:absolute;margin-left:30px;margin-top:2in", "").unwrap();
+        assert_eq!(
+            (offsets.x.place, offsets.y.place),
+            (Place::Offset(22.5), Place::Offset(144.0))
+        );
+        // Without the style's frames, w10:wrap's anchors give them.
+        let anchored =
+            placement("position:absolute", r#" anchorx="page" anchory="margin""#).unwrap();
+        assert_eq!(
+            (anchored.x.from, anchored.y.from),
+            (Relative::Page, Relative::Margin)
+        );
+        // A later declaration wins.
+        let later = placement("position:absolute;margin-left:1pt;margin-left:2pt", "").unwrap();
+        assert_eq!(later.x.place, Place::Offset(2.0));
+        let order = |z: &str| {
+            placement(&format!("position:absolute;z-index:{z}"), "")
+                .unwrap()
+                .order
+        };
+        assert!(order("-251658240") < order("-251657216"));
+        assert!(order("-1") < order("1"));
     }
 }

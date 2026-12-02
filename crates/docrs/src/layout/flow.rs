@@ -505,8 +505,8 @@ struct Open {
     /// Width of the spaces between words since the last tab.
     spaces: f64,
     object: f64,
-    /// Text other than spaces and tabs (a line break counts): a line with
-    /// an object and only spaces and tabs has the object alone (`hl02`).
+    /// Text other than spaces, tabs and a line break: a line with an
+    /// object and only those has the object alone (`hl02`, `hv10`, `hv13`).
     ink: bool,
     has_content: bool,
     /// Last break opportunity (piece index to restart from).
@@ -982,7 +982,6 @@ pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f6
             }
             Piece::LineBreak { metric, .. } => {
                 b.line.text.add(metrics, metric, extra);
-                b.line.ink = true;
                 b.manual_break(index, Ending::LineBreak);
                 index + 1
             }
