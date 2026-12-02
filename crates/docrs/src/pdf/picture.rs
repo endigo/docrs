@@ -2,6 +2,7 @@
 //! anchored one where its position puts it, behind or in front of the text.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use super::image::{self, ImageResources};
 use super::preflight::unsupported_image;
@@ -25,7 +26,7 @@ pub(super) struct Pictures {
     images: ImageResources,
     limits: PdfLimits,
     /// Parts already counted in a warning.
-    warned: HashSet<String>,
+    warned: HashSet<Arc<str>>,
     layers: Vec<Layer>,
     /// The bytes of `layers`' content.
     layered: usize,

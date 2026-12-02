@@ -145,10 +145,20 @@ pub fn diagnose_bytes(path: &str, bytes: &[u8], limits: &Limits) -> PackageDiagn
         .map(|name| format!("required part {name:?} is missing"))
         .collect();
     let mut main_part = "word/document.xml".to_string();
-    if let Some(rels) = contents.get("_rels/.rels")
-        && let Ok(rels) =
-            parse_relationships_within(rels, "/", "parsing XML part \"_rels/.rels\"", limits)
+    let rels = contents.get("_rels/.rels").map(|rels| {
+        parse_relationships_within(rels, "/", "parsing XML part \"_rels/.rels\"", limits)
+    });
+    if let Some(Err(err)) = &rels
+        && err.kind() == ErrorKind::ResourceLimit
     {
+        return result(
+            path,
+            false,
+            "resource-limit",
+            vec![err.message().to_string()],
+        );
+    }
+    if let Some(Ok(rels)) = rels {
         let mut sorted = rels.clone();
         sorted
             .sort_by(|a, b| (&a.id, &a.rel_type, &a.target).cmp(&(&b.id, &b.rel_type, &b.target)));

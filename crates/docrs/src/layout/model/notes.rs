@@ -270,7 +270,7 @@ pub(super) struct NotePart<'t> {
     tree: &'t XmlTree,
     hyperlinks: Hyperlinks,
     /// The parts its relationships name, which its pictures draw.
-    parts: HashMap<String, String>,
+    parts: HashMap<String, Arc<str>>,
     ids: HashMap<String, u32>,
     notes: Vec<NodeId>,
     separator: Option<NodeId>,
@@ -283,7 +283,7 @@ impl<'t> NotePart<'t> {
     fn read(
         tree: &'t XmlTree,
         hyperlinks: Hyperlinks,
-        parts: HashMap<String, String>,
+        parts: HashMap<String, Arc<str>>,
     ) -> NotePart<'t> {
         let mut part = NotePart {
             tree,

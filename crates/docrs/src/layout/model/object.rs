@@ -3,6 +3,7 @@
 //! room from the body.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::TextBox;
 use super::props::{length, number};
@@ -55,7 +56,7 @@ pub enum ObjectKind {
 pub struct Picture {
     /// The media part; `None` when the blip's relationship names none in
     /// the package (a linked picture).
-    pub part: Option<String>,
+    pub part: Option<Arc<str>>,
     /// `a:srcRect` (left, top, right, bottom): the share of the image cut
     /// off each side; negative adds space.
     pub crop: [f64; 4],
@@ -193,7 +194,7 @@ pub(super) struct Placement {
 pub(super) fn read(
     tree: &XmlTree,
     drawing: NodeId,
-    parts: &HashMap<String, String>,
+    parts: &HashMap<String, Arc<str>>,
 ) -> Option<Drawing> {
     let frame = tree
         .child_elements(drawing)
@@ -228,7 +229,7 @@ pub(crate) fn is_watermark(name: &str) -> bool {
     WATERMARK_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
-fn picture(tree: &XmlTree, frame: NodeId, parts: &HashMap<String, String>) -> Option<Picture> {
+fn picture(tree: &XmlTree, frame: NodeId, parts: &HashMap<String, Arc<str>>) -> Option<Picture> {
     let data = tree
         .descendants(frame)
         .find(|&n| tree.is(n, A, "graphicData"))

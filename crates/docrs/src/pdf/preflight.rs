@@ -250,12 +250,16 @@ struct Scan<'s, 'd> {
     /// Automatic (HTML) paragraph spacing applies: no
     /// `w:doNotUseHTMLParagraphAutoSpacing`.
     html_spacing: bool,
-    part: String,
+    part: Rc<str>,
     kind: &'static str,
     /// The current part's relationships by id.
     rels: HashMap<String, Relationship>,
     /// The current part's relationships as links, read once by id.
     links: HashMap<String, Target>,
+    /// The current part's relationships as pictures, read once by id:
+    /// `None` when the package holds no such part, else the format a PDF
+    /// does not draw.
+    images: HashMap<String, Option<Option<&'static str>>>,
     ordinal: usize,
     /// Subjects noted once per paragraph, for the current one.
     in_paragraph: Vec<(&'static str, &'static str)>,
@@ -276,7 +280,7 @@ struct Scan<'s, 'd> {
     bookmarks: HashSet<String>,
     /// Links to bookmarks with their subject, checked once every story is
     /// read.
-    anchors: Vec<(Rc<str>, &'static str, PdfLocation)>,
+    anchors: Vec<AnchorLink>,
     /// The first page number or page reference field Word computes.
     page_field: Option<PdfLocation>,
     /// A section numbers its pages with chapter numbers (`w:chapStyle`).
@@ -295,10 +299,11 @@ impl<'s, 'd> Scan<'s, 'd> {
             unmeasured: Unmeasured::default(),
             balances_byte_widths: false,
             html_spacing: true,
-            part: String::new(),
+            part: "".into(),
             kind: "body",
             rels: HashMap::new(),
             links: HashMap::new(),
+            images: HashMap::new(),
             ordinal: 0,
             in_paragraph: Vec::new(),
             para_rpr: RPr::default(),
@@ -464,7 +469,7 @@ impl<'s, 'd> Scan<'s, 'd> {
     }
 
     fn enter(&mut self, part: &str, kind: &'static str) -> Result<()> {
-        self.part = part.to_string();
+        self.part = part.into();
         self.kind = kind;
         self.rels = self
             .txn
@@ -473,6 +478,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             .map(|rel| (rel.id.clone(), rel))
             .collect();
         self.links.clear();
+        self.images.clear();
         self.ordinal = 0;
         self.in_paragraph.clear();
         self.para_rpr = RPr::default();
@@ -856,8 +862,13 @@ impl<'s, 'd> Scan<'s, 'd> {
 
     fn anchor(&mut self, anchor: Rc<str>, subject: &'static str) {
         self.note(NOT_YET_DRAWN, subject);
-        let location = self.location();
-        self.anchors.push((anchor, subject, location));
+        self.anchors.push(AnchorLink {
+            anchor,
+            subject,
+            part: self.part.clone(),
+            ordinal: self.ordinal,
+            kind: self.kind,
+        });
     }
 
     /// `Some` in a contents' result: whether its contents has `\n`.
@@ -1104,25 +1115,41 @@ impl<'s, 'd> Scan<'s, 'd> {
     /// and one the package does not hold is a placeholder. A DrawingML
     /// picture is `drawn`; a VML one is not yet, whatever its part.
     fn image(&mut self, id: Option<&str>, drawn: bool) {
-        let source = source_part_name(&self.part);
-        let base = base_uri(&source);
-        let part = id
-            .and_then(|id| self.rels.get(id))
-            .filter(|rel| !rel.external)
-            .and_then(|rel| self.txn.resolve(&rel.target_part_name(base)));
-        let Some(part) = part else {
+        let image = match id {
+            Some(id) => match self.images.get(id) {
+                Some(&image) => image,
+                None => {
+                    let image = self.read_image(id);
+                    self.images.insert(id.to_string(), image);
+                    image
+                }
+            },
+            None => None,
+        };
+        let Some(unsupported) = image else {
             return if drawn {
                 self.note(IMAGE, "missing image")
             } else {
                 self.note(NOT_YET_DRAWN, "image")
             };
         };
-        let content_type = self.txn.content_type(&part).unwrap_or_default();
-        match unsupported_image(&content_type, &part) {
+        match unsupported {
             Some(format) => self.note(IMAGE, format),
             None if !drawn => self.note(NOT_YET_DRAWN, "image"),
             None => {}
         }
+    }
+
+    fn read_image(&self, id: &str) -> Option<Option<&'static str>> {
+        let source = source_part_name(&self.part);
+        let base = base_uri(&source);
+        let part = self
+            .rels
+            .get(id)
+            .filter(|rel| !rel.external)
+            .and_then(|rel| self.txn.resolve(&rel.target_part_name(base)))?;
+        let content_type = self.txn.content_type(&part).unwrap_or_default();
+        Some(unsupported_image(&content_type, &part))
     }
 
     fn note(&mut self, code: &'static str, subject: &'static str) {
@@ -1156,7 +1183,7 @@ impl<'s, 'd> Scan<'s, 'd> {
 
     fn location(&self) -> PdfLocation {
         PdfLocation {
-            story: self.part.clone(),
+            story: self.part.to_string(),
             ordinal: self.ordinal,
             page: None,
             kind: self.kind,
@@ -1174,16 +1201,23 @@ impl<'s, 'd> Scan<'s, 'd> {
             );
         }
         let mut found = HashMap::new();
-        for (anchor, subject, location) in std::mem::take(&mut self.anchors) {
+        for link in std::mem::take(&mut self.anchors) {
+            let anchor = &link.anchor;
             let bookmarked = *found
-                .entry(Rc::as_ptr(&anchor).cast::<u8>())
+                .entry(Rc::as_ptr(anchor).cast::<u8>())
                 .or_insert_with(|| {
-                    is_document_start(&anchor) || self.bookmarks.contains(&bookmark_key(&anchor))
+                    is_document_start(anchor) || self.bookmarks.contains(&bookmark_key(anchor))
                 });
             if !bookmarked {
+                let location = PdfLocation {
+                    story: link.part.to_string(),
+                    ordinal: link.ordinal,
+                    page: None,
+                    kind: link.kind,
+                };
                 let sample = anchor.chars().take(SAMPLE_CHARS).collect();
                 self.tally
-                    .note(LINK_TARGET, subject, Some(location), Some(sample));
+                    .note(LINK_TARGET, link.subject, Some(location), Some(sample));
             }
         }
         PdfReport {
@@ -1191,6 +1225,15 @@ impl<'s, 'd> Scan<'s, 'd> {
             ..PdfReport::default()
         }
     }
+}
+
+/// A link to a bookmark, checked once every story is read.
+struct AnchorLink {
+    anchor: Rc<str>,
+    subject: &'static str,
+    part: Rc<str>,
+    ordinal: usize,
+    kind: &'static str,
 }
 
 /// A link's target as the preflight reads it.
@@ -1457,11 +1500,12 @@ mod tests {
         let tree = txn.tree(&main).unwrap();
         let mut scan = Scan::new(&txn, Formatting::read(None, None, None, None)).unwrap();
         scan.story(&main, "body", tree, tree.root()).unwrap();
-        let [(a, ..), (b, ..), (c, ..)] = &scan.anchors[..] else {
+        let [a, b, c] = &scan.anchors[..] else {
             panic!("three links: {}", scan.anchors.len())
         };
-        assert_eq!(&**a, &target[1..]);
-        assert!(Rc::ptr_eq(a, b) && Rc::ptr_eq(a, c));
+        assert_eq!(&*a.anchor, &target[1..]);
+        assert!(Rc::ptr_eq(&a.anchor, &b.anchor) && Rc::ptr_eq(&a.anchor, &c.anchor));
+        assert!(Rc::ptr_eq(&a.part, &b.part) && Rc::ptr_eq(&a.part, &c.part));
         let warnings = scan.finish().warnings;
         let missing = warnings.iter().find(|w| w.code == LINK_TARGET).unwrap();
         assert_eq!(missing.count, 3);

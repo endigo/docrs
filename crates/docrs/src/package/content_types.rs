@@ -38,7 +38,17 @@ fn malformed(reason: &'static str, message: impl Into<String>) -> Error {
 }
 
 pub(crate) fn parse_tree(data: &[u8], limits: &Limits) -> Result<XmlTree> {
-    xml::parse(data, limits).map_err(|err| match err {
+    parse_tree_counted(data, limits, 0).map(|(tree, _)| tree)
+}
+
+/// [`parse_tree`] after `units_before` of `max_xml_units`; also returns its
+/// units.
+pub(crate) fn parse_tree_counted(
+    data: &[u8],
+    limits: &Limits,
+    units_before: u64,
+) -> Result<(XmlTree, u64)> {
+    xml::parse_counted(data, limits, units_before).map_err(|err| match err {
         xml::XmlError::Malformed {
             reason: "dtd_prohibited",
             ..
@@ -61,7 +71,10 @@ pub fn parse_content_types(data: &[u8]) -> Result<ContentTypes> {
 
 /// [`parse_content_types`] under `limits`.
 pub(crate) fn parse_content_types_within(data: &[u8], limits: &Limits) -> Result<ContentTypes> {
-    let tree = parse_tree(data, limits)?;
+    content_types_from_tree(&parse_tree(data, limits)?)
+}
+
+pub(crate) fn content_types_from_tree(tree: &XmlTree) -> Result<ContentTypes> {
     let root = tree.root();
     if !tree.is(root, CT_NS, "Types") {
         return Err(malformed(

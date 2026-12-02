@@ -27,7 +27,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use content_types::{ContentTypes, content_type_matches, parse_content_types_within};
-use rels::{Relationship, is_relationship_type, parse_relationships_within, rels_member_for, rt};
+use rels::{
+    Relationship, is_relationship_type, parse_relationships_counted, parse_relationships_within,
+    rels_member_for, rt,
+};
 
 use crate::unicode::casefold;
 use crate::xml::{self, XmlTree};
@@ -203,8 +206,17 @@ impl Part {
     }
 }
 
+/// The base URI of the part a relationships member belongs to.
+fn rels_source_base(member: &str) -> String {
+    let member = member.trim_start_matches('/');
+    match member.rfind("_rels/") {
+        Some(at) => format!("/{}", &member[..at]),
+        None => "/".to_string(),
+    }
+}
+
 /// A validated OPC package.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Package {
     source: Option<Arc<[u8]>>,
     parts: Vec<Part>,
@@ -217,13 +229,28 @@ pub struct Package {
     units: UnitsRead,
 }
 
-/// The `max_xml_units` the parts' trees were charged, together.
+/// The `max_xml_units` the parts were charged, together.
 #[derive(Debug, Default)]
 struct UnitsRead(AtomicU64);
 
-impl Clone for UnitsRead {
+impl Clone for Package {
+    /// The copy is charged what its copied parts record, so a part being
+    /// read meanwhile is charged again when the copy reads it, never left
+    /// uncharged.
     fn clone(&self) -> Self {
-        UnitsRead(AtomicU64::new(self.0.load(Ordering::Relaxed)))
+        let parts = self.parts.clone();
+        let units = parts.iter().filter_map(|part| part.units.get()).sum();
+        Package {
+            source: self.source.clone(),
+            parts,
+            index: self.index.clone(),
+            fold_index: self.fold_index.clone(),
+            directories: self.directories.clone(),
+            content_types: self.content_types.clone(),
+            main_part: self.main_part.clone(),
+            limits: self.limits.clone(),
+            units: UnitsRead(AtomicU64::new(units)),
+        }
     }
 }
 
@@ -396,7 +423,13 @@ impl Package {
         replaced: impl IntoIterator<Item = &'a str>,
         removed: &BTreeSet<String>,
         content_types: Option<&XmlTree>,
+        relationships: impl IntoIterator<Item = (&'a str, &'a XmlTree)>,
     ) -> Result<Option<ContentTypes>> {
+        for (name, tree) in relationships {
+            let what = format!("parsing XML part {name:?}");
+            let base = rels_source_base(name);
+            parse_relationships_within(&xml::serialize(tree), &base, &what, &self.limits)?;
+        }
         let mut seen = HashSet::new();
         for name in new_parts {
             let member = name.strip_prefix('/').unwrap_or(name);
@@ -448,11 +481,15 @@ impl Package {
                 "required part '[Content_Types].xml' is missing",
             )
         })?;
-        let types = parse_content_types_within(
-            self.parts[content_types_index].original().unwrap_or(&[]),
+        let part = &self.parts[content_types_index];
+        let before = self.units.0.load(Ordering::Relaxed);
+        let (tree, units) = content_types::parse_tree_counted(
+            part.original().unwrap_or(&[]),
             &self.limits,
+            before,
         )?;
-        self.content_types = types;
+        self.admit(part, units, &part.name)?;
+        self.content_types = content_types::content_types_from_tree(&tree)?;
 
         let package_rels = self.relationships_at("/")?;
         let office: Vec<&Relationship> = package_rels
@@ -558,11 +595,11 @@ impl Package {
     }
 
     /// Open validated the graph, so a target missing now just ends its branch.
-    pub(crate) fn refresh_reachability(&mut self) {
+    pub(crate) fn refresh_reachability(&mut self) -> Result<()> {
         let mut reached = HashSet::new();
         let mut stack = vec!["/".to_string()];
         while let Some(source) = stack.pop() {
-            for rel in self.relationships_at(&source).unwrap_or_default() {
+            for rel in self.relationships_at(&source)? {
                 if rel.external {
                     continue;
                 }
@@ -577,6 +614,7 @@ impl Package {
         for (position, part) in self.parts.iter_mut().enumerate() {
             part.reachable = reached.contains(&position);
         }
+        Ok(())
     }
 
     /// Relationships whose source is `part_name` (`/` for the package),
@@ -585,9 +623,27 @@ impl Package {
         let rels_member = rels_member_for(part_name);
         match self.member_by_fold(&rels_member) {
             Some(index) if !self.parts[index].removed => {
-                let bytes = self.parts[index].current_bytes();
-                let what = format!("parsing XML part {:?}", self.parts[index].name);
-                parse_relationships_within(&bytes, rels::base_uri(part_name), &what, &self.limits)
+                let part = &self.parts[index];
+                let bytes = part.current_bytes();
+                let what = format!("parsing XML part {:?}", part.name);
+                // Charged once, on the first read of the bytes it was opened with.
+                let charge = !part.is_modified() && part.units.get().is_none();
+                let before = if charge {
+                    self.units.0.load(Ordering::Relaxed)
+                } else {
+                    0
+                };
+                let (rels, units) = parse_relationships_counted(
+                    &bytes,
+                    rels::base_uri(part_name),
+                    &what,
+                    &self.limits,
+                    before,
+                )?;
+                if charge {
+                    self.admit(part, units, &part.name)?;
+                }
+                Ok(rels)
             }
             _ => Ok(Vec::new()),
         }
@@ -658,12 +714,28 @@ impl Package {
         let (mut tree, units) =
             xml::parse_counted(&bytes, &self.limits, before).map_err(|err| err.into_error(name))?;
         tree.set_incarnation(part.incarnation);
-        if part.tree.set(tree).is_ok() && part.units.set(units).is_ok() {
-            self.units.0.fetch_add(units, Ordering::Relaxed);
-        }
+        self.admit(part, units, name)?;
+        let _ = part.tree.set(tree);
         part.tree
             .get()
             .ok_or_else(|| Error::internal("tree_cell", "parsed tree was not retained"))
+    }
+
+    /// Charges `part` its `units` against what every other part holds now,
+    /// once: a part another reader charged first keeps that charge.
+    fn admit(&self, part: &Part, units: u64, name: &str) -> Result<()> {
+        let total = self.units.0.fetch_add(units, Ordering::Relaxed) + units;
+        if total > self.limits.max_xml_units {
+            self.units.0.fetch_sub(units, Ordering::Relaxed);
+            return Err(
+                Error::limit("max_xml_units", self.limits.max_xml_units, total)
+                    .context(format!("parsing XML part {name:?}")),
+            );
+        }
+        if part.units.set(units).is_err() {
+            self.units.0.fetch_sub(units, Ordering::Relaxed);
+        }
+        Ok(())
     }
 
     /// Replace the parsed tree of `name` (transaction commit).
@@ -681,6 +753,9 @@ impl Package {
         }
         part.tree = OnceLock::new();
         let _ = part.tree.set(tree);
+        if let Some(units) = part.units.take() {
+            self.units.0.fetch_sub(units, Ordering::Relaxed);
+        }
         part.dirty = true;
         part.generation += 1;
         Ok(())

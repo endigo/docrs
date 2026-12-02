@@ -226,21 +226,34 @@ pub(crate) fn parse_relationships_within(
     what: &str,
     limits: &Limits,
 ) -> Result<Vec<Relationship>> {
-    let tree = xml::parse(data, limits).map_err(|err| match err {
-        xml::XmlError::Malformed {
-            reason: "dtd_prohibited",
-            ..
-        } => malformed(
-            "relationships_dtd",
-            format!("relationships for {base:?} contain a prohibited DTD"),
-        ),
-        xml::XmlError::Malformed { .. } => malformed(
-            "relationships_malformed",
-            format!("relationships for {base:?} are malformed"),
-        ),
-        xml::XmlError::Limit(error) => error.context(what.to_string()),
-    })?;
-    relationships_from_tree(&tree, base)
+    parse_relationships_counted(data, base, what, limits, 0).map(|(rels, _)| rels)
+}
+
+/// [`parse_relationships_within`] after `units_before` of `max_xml_units`;
+/// also returns the part's units.
+pub(crate) fn parse_relationships_counted(
+    data: &[u8],
+    base: &str,
+    what: &str,
+    limits: &Limits,
+    units_before: u64,
+) -> Result<(Vec<Relationship>, u64)> {
+    let (tree, units) =
+        xml::parse_counted(data, limits, units_before).map_err(|err| match err {
+            xml::XmlError::Malformed {
+                reason: "dtd_prohibited",
+                ..
+            } => malformed(
+                "relationships_dtd",
+                format!("relationships for {base:?} contain a prohibited DTD"),
+            ),
+            xml::XmlError::Malformed { .. } => malformed(
+                "relationships_malformed",
+                format!("relationships for {base:?} are malformed"),
+            ),
+            xml::XmlError::Limit(error) => error.context(what.to_string()),
+        })?;
+    Ok((relationships_from_tree(&tree, base)?, units))
 }
 
 /// Validate and read relationships from a parsed relationships part.

@@ -30,6 +30,13 @@ pub fn parse(bytes: &[u8], limits: &Limits) -> Result<XmlTree, XmlError> {
     parse_counted(bytes, limits, 0).map(|(tree, _)| tree)
 }
 
+/// Bytes of an element, prefix or attribute name counted as text: what is
+/// past the first 32, so a short name costs nothing and a long one costs as
+/// text does.
+fn charged_name(name: &str) -> usize {
+    name.len().saturating_sub(32)
+}
+
 /// [`parse`] after `units_before` of `max_xml_units` were read elsewhere in
 /// the package; also returns the units this part reads.
 pub(crate) fn parse_counted(
@@ -535,7 +542,11 @@ impl<'a> Parser<'a> {
         }
 
         self.attributes += raw_attrs.len() as u64;
-        let value_bytes: usize = raw_attrs.iter().map(|attr| attr.value.len()).sum();
+        let value_bytes: usize = raw_attrs
+            .iter()
+            .map(|attr| attr.value.len() + charged_name(attr.name))
+            .sum::<usize>()
+            + charged_name(raw_name);
         let mut seen: HashSet<&str> = HashSet::with_capacity(raw_attrs.len());
         for attr in &raw_attrs {
             if !seen.insert(attr.name) {

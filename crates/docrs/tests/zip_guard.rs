@@ -470,3 +470,22 @@ fn budgets_are_resource_limits_not_malformed() {
     );
     assert!(Document::open_bytes(&minimal_package_with(&shallow), &Limits::default()).is_ok());
 }
+
+#[test]
+fn part_names_are_read_up_to_1024_bytes_under_every_profile() {
+    let package = |length: usize| {
+        let mut members = minimal_members();
+        let name = format!("word/{}.xml", "n".repeat(length - 9));
+        members.push(RawMember::new(&name, b"<x/>"));
+        build_zip(&members)
+    };
+    for limits in [Limits::default(), Limits::serverless(), Limits::trusted()] {
+        assert!(Document::open_bytes(&package(1_024), &limits).is_ok());
+        let err = Document::open_bytes(&package(1_025), &limits).unwrap_err();
+        let limit = err.limit_exceeded().unwrap();
+        assert_eq!(
+            (limit.limit, limit.allowed, limit.observed),
+            ("max_part_name_bytes", 1_024, 1_025)
+        );
+    }
+}

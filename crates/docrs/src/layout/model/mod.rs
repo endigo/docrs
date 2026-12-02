@@ -1051,7 +1051,7 @@ pub(super) struct Builder<'a> {
     link_index: HashMap<Link, u32>,
     hyperlinks: Hyperlinks,
     /// The story part's internal relationships: id to the part named.
-    parts: HashMap<String, String>,
+    parts: HashMap<String, Arc<str>>,
     objects: Vec<Object>,
     /// The link of the `w:hyperlink` or `w:fldSimple` being read.
     link: Option<u32>,
@@ -1462,11 +1462,13 @@ fn section_start(tree: &XmlTree, sect: NodeId) -> SectionStart {
     }
 }
 
-fn related_parts(txn: &Txn<'_>, part: &str) -> Result<HashMap<String, String>> {
+/// A story part's relationships: id to the part named, which every picture
+/// of it shares.
+fn related_parts(txn: &Txn<'_>, part: &str) -> Result<HashMap<String, Arc<str>>> {
     Ok(readable(txn.resolved_relationships(part))?
         .unwrap_or_default()
         .into_iter()
-        .map(|(rel, member)| (rel.id, member))
+        .map(|(rel, member)| (rel.id, member.into()))
         .collect())
 }
 

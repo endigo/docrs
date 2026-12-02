@@ -77,12 +77,11 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// A profile for a serverless function with 512 MB of memory. Together
-    /// with a caller's own caps on the source text and image bytes, a crafted
-    /// file at the cap peaked at 234 MB of process memory in `toPdf` (Node 24,
-    /// the WebAssembly build), and one process that converts, loads fonts and
-    /// draws a PDF needs more. Ordinary templates
-    /// (well under 2 MB, under 80,000 XML units) are far inside it.
+    /// A profile for a serverless function with 512 MB of memory. The
+    /// crafted files measured at the cap peaked at 195 to 234 MB of process
+    /// memory in the WebAssembly build's `toPdf`, and real runs that convert,
+    /// load fonts and draw a PDF in one process at 208 to 305 MB. Ordinary
+    /// templates (well under 2 MB, under 80,000 XML units) are far inside it.
     pub fn serverless() -> Self {
         Limits {
             max_archive_bytes: 8 << 20,

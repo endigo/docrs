@@ -100,7 +100,7 @@ fn header_parts_each_under_the_node_cap_are_bounded_together() {
     assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{err}");
     assert!(err.to_string().contains("max_xml_units"), "{err}");
     assert!(err.to_string().contains("word/header"), "{err}");
-    lay_out(&bytes, &units(2_000)).unwrap();
+    lay_out(&bytes, &units(2_100)).unwrap();
 }
 
 #[test]
