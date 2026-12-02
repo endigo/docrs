@@ -28,6 +28,7 @@ use notes::Area;
 
 use super::FEATURE_IGNORED;
 use super::anchor::Framed;
+use super::beside::{self, Lanes};
 use super::fields::{LayoutWarning, Values};
 use super::furniture::{Across, Frame, Furniture, PageAt, Pages};
 use super::model::{
@@ -92,6 +93,10 @@ pub(crate) struct Line {
     /// extra height of multiple line spacing overflow it.
     pub fit: f64,
     pub page_break: bool,
+    /// How far it moves down, above `height`, to where its first word fits
+    /// beside a header's or footer's object; less the height of the line
+    /// before when it continues that line's row on the object's other side.
+    pub skip: f64,
     /// Into the paragraph's pieces, trailing spaces and breaks included.
     pub pieces: Range<u32>,
     /// From the line top.
@@ -290,6 +295,10 @@ pub(super) const EPSILON: f64 = 0.01;
 /// Word for Mac 16.115 breaks a cell's word 0.003 points wider than the
 /// cell, so text gets only float error's slack.
 const TEXT_EPSILON: f64 = 0.001;
+
+/// A line under this tall is not moved down past an object it has no room
+/// beside: it bounds the moves.
+const MIN_SKIP: f64 = 1.0;
 
 /// Where Word for Mac 16.115 wraps text after a tab stop past the right
 /// indent below compatibility mode 15, from the column's left edge: 22 in,
@@ -599,6 +608,15 @@ impl Open {
 /// The lines of a paragraph so far and the one being filled.
 struct Breaker<'a> {
     para: &'a Para,
+    lanes: Option<Lanes<'a>>,
+    /// How far below the first line's top the open line starts.
+    y: f64,
+    /// The open line's [`Line::skip`], and how far right of its indent the
+    /// room beside an object moved it.
+    skip: f64,
+    shift: f64,
+    /// The stretches of the open line's row right of it.
+    row: Vec<(f64, f64)>,
     metrics: &'a [Metric],
     default_tab: f64,
     /// The multiple less one of multiple line spacing.
@@ -656,6 +674,7 @@ impl Breaker<'_> {
             &mut self.line,
             Open::new(next_piece, para.left, self.right_limit),
         );
+        let shift = self.shift;
         // Word for Mac (the corpus's showcase pictures): an object alone on
         // its line keeps the mark's extra spacing below it, not its descent.
         let alone = open.object > 0.0 && !end.ink && open.text.label.is_none();
@@ -695,6 +714,7 @@ impl Breaker<'_> {
             height,
             fit,
             page_break: ending == Ending::PageBreak,
+            skip: self.skip,
             pieces: open.first_piece as u32..next_piece as u32,
             baseline: baseline(para, height, &heights, open.object),
             below: heights.below,
@@ -716,10 +736,68 @@ impl Breaker<'_> {
                 .label
                 .as_ref()
                 .filter(|_| first_line)
-                .map(|label| para.left + para.first - label.lead() + offset),
+                .map(|label| para.left + para.first - label.lead() + offset + shift),
             hyphen: end.hyphen,
         });
+        self.y += self.skip + height;
         self.first_line = false;
+        self.open(next_piece, ending == Ending::Wrap);
+    }
+
+    /// Opens the line from `piece` in the room its lanes leave it: beside
+    /// the line before when `wrapped` and its row has a stretch left that
+    /// holds the first word, else moved down by the height of the line
+    /// before until a stretch holds it (`hcp10`).
+    fn open(&mut self, piece: usize, wrapped: bool) {
+        let para = self.para;
+        let indent = para.left + if self.first_line { para.first } else { 0.0 };
+        let right = self.width - para.right;
+        let word = first_word(para.pieces.get(piece..).unwrap_or_default());
+        let before = match (self.out.last(), &self.lanes) {
+            (Some(line), _) => line.height,
+            (None, Some(lanes)) => lanes.height,
+            (None, None) => self.mark,
+        };
+        let beside = self
+            .row
+            .iter()
+            .position(|&(a, b)| beside::holds(a, b, word));
+        let (skip, (x, limit)) = match beside.filter(|_| wrapped) {
+            Some(at) => {
+                let stretch = self.row[at];
+                self.row.drain(..=at);
+                (-before, stretch)
+            }
+            None => self.next_row(word, (indent, right), before),
+        };
+        self.skip = skip;
+        self.shift = x - indent;
+        self.right_limit = limit;
+        self.line = Open::new(piece, x, limit);
+    }
+
+    /// How far down the next row starts whose stretches hold `word`, and
+    /// its first: the whole `line` when no lane narrows it.
+    fn next_row(&mut self, word: f64, line: (f64, f64), height: f64) -> (f64, (f64, f64)) {
+        self.row.clear();
+        let mut skip = 0.0;
+        loop {
+            let Some(lanes) = &mut self.lanes else {
+                return (skip, line);
+            };
+            let Some(stretches) = lanes.room(self.y + skip, height) else {
+                return (skip, line);
+            };
+            let row = beside::row(&stretches, line, word);
+            if let Some((&first, rest)) = row.split_first() {
+                self.row = rest.to_vec();
+                return (skip, first);
+            }
+            if height < MIN_SKIP {
+                return (skip, line);
+            }
+            skip += height;
+        }
     }
 
     /// Whether `width` more fits on the line, its spaces shrunk when
@@ -928,6 +1006,18 @@ impl Breaker<'_> {
 
 /// Break `para` into lines `width` points wide.
 pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f64) -> Vec<Line> {
+    lines_from(para, metrics, (width, default_tab), 0, None).0
+}
+
+/// Break `para` from piece `from` into lines `width` points wide, each in
+/// the room `lanes` leave it.
+pub(super) fn lines_from<'a>(
+    para: &'a Para,
+    metrics: &'a [Metric],
+    (width, default_tab): (f64, f64),
+    from: usize,
+    lanes: Option<Lanes<'a>>,
+) -> (Vec<Line>, Option<Lanes<'a>>) {
     let extra = match para.line {
         LineSpacing::Multiple(multiple) => multiple - 1.0,
         _ => 0.0,
@@ -935,6 +1025,11 @@ pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f6
     let mark = metric(metrics, para.mark);
     let mut b = Breaker {
         para,
+        lanes,
+        y: 0.0,
+        skip: 0.0,
+        shift: 0.0,
+        row: Vec::new(),
         metrics,
         default_tab,
         extra,
@@ -943,11 +1038,12 @@ pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f6
         mark_below: mark.height - mark.ascent,
         width,
         right_limit: width - para.right,
-        first_line: true,
+        first_line: from == 0,
         out: Vec::new(),
-        line: Open::new(0, para.left + para.first, width - para.right),
+        line: Open::new(from, para.left, width - para.right),
     };
-    if let Some(label) = &para.label {
+    b.open(from, false);
+    if let Some(label) = para.label.as_ref().filter(|_| from == 0) {
         let line = &mut b.line;
         line.text.add_label(metrics, label.metric);
         line.x += label.width - label.lead() + label.space;
@@ -959,7 +1055,7 @@ pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f6
         line.content = line.x;
     }
     let pieces = &para.pieces;
-    let mut index = 0;
+    let mut index = from;
     while index < pieces.len() {
         index = match pieces[index] {
             Piece::Char {
@@ -1000,7 +1096,22 @@ pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f6
     if b.line.has_content || !matches!(pieces.last(), Some(Piece::PageBreak)) {
         b.close(Ending::Paragraph, pieces.len(), b.line.end());
     }
-    b.out
+    (b.out, b.lanes)
+}
+
+/// The width of the first word in `pieces`, after any spaces.
+fn first_word(pieces: &[Piece]) -> f64 {
+    let mut width = 0.0;
+    for piece in pieces {
+        match piece {
+            Piece::Char { ch, .. } if is_space(*ch) && width == 0.0 => {}
+            Piece::Char { ch, width: w, .. } if !is_space(*ch) => width += w,
+            Piece::Object { width: w, .. } | Piece::NoteRef { width: w, .. } => width += w,
+            Piece::SoftHyphen { .. } => {}
+            _ => break,
+        }
+    }
+    width
 }
 
 /// Blocks stacked in `width`: a header or footer.
@@ -2526,8 +2637,54 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
+    /// `para`'s lines from `line`'s first piece, the first at `top`, in the
+    /// room the page's header and footer objects leave them; and whether
+    /// they left one less than the column.
+    fn lines_beside(&mut self, para: &Para, line: &Line, top: f64) -> Result<(Vec<Line>, bool)> {
+        let from = line.pieces.start as usize;
+        let left = self.column_left();
+        let width = self.text_width();
+        let lanes = Lanes::new(
+            self.furniture.obstacles(),
+            (left, left + width),
+            (top, self.bottom),
+            line.height,
+        );
+        let tab = self.model.default_tab;
+        let (lines, lanes) = lines_from(para, self.metrics(), (width, tab), from, Some(lanes));
+        let (work, touched) = lanes.map_or((0, false), |lanes| (lanes.work, lanes.touched));
+        self.charge(work + (para.pieces.len() - from + lines.len()) as u64)?;
+        Ok((lines, touched))
+    }
+
+    /// Whether an object on the page reaches below `y`.
+    fn obstacles_below(&self, y: f64) -> bool {
+        self.furniture
+            .obstacles()
+            .iter()
+            .any(|obstacle| obstacle.bottom() > y + EPSILON)
+    }
+
+    /// Where a row `height` tall from `y` goes: below the objects it
+    /// crosses (`bw15`).
+    fn below_obstacles(&mut self, mut y: f64, height: f64) -> Result<f64> {
+        let count = self.furniture.obstacles().len();
+        let mut moved = true;
+        while moved {
+            moved = false;
+            self.charge(count as u64)?;
+            for obstacle in self.furniture.obstacles() {
+                if obstacle.across(y, height).is_some() {
+                    y = obstacle.bottom();
+                    moved = true;
+                }
+            }
+        }
+        Ok(y)
+    }
+
     fn place_para(&mut self, para: &'m Para, joins: Joins) -> Result<()> {
-        let lines = self.lines(para)?;
+        let mut lines = self.lines(para)?;
         let gap = if para.page_break_before && !self.at_top {
             let previous = self.previous;
             self.cause = PageCause::PageBreakBefore;
@@ -2548,7 +2705,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let mut above = (after, gap);
         self.y += gap;
         let (lead, tail) = joins.extents(para);
-        let total: f64 = lead + lines.iter().map(|l| l.height).sum::<f64>()
+        let total: f64 = lead + lines.iter().map(|l| l.skip + l.height).sum::<f64>()
             - lines.last().map_or(0.0, |l| l.height - l.fit);
         // In mode 15 a line under footnotes also needs its paragraph's space
         // after above them, which `total` does not count.
@@ -2568,10 +2725,17 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
         let mut first = true;
         let mut index = 0;
+        let mut narrowed = false;
         while index < lines.len() {
             let lead = if first { lead } else { 0.0 };
             if self.at_top {
                 self.y = self.past_contour(self.y, lead + lines[index].fit);
+            }
+            if narrowed || self.obstacles_below(self.y + lead) {
+                let (rest, touched) = self.lines_beside(para, &lines[index], self.y + lead)?;
+                lines.truncate(index);
+                lines.extend(rest);
+                narrowed = touched;
             }
             let mut area = self.notes.area.clone();
             let mut fit = self.admitted(&mut area, para, &lines[index..], self.y + lead)?;
@@ -2615,6 +2779,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             }
             let left = self.column_left();
             for line in &lines[index..index + fit] {
+                self.y += line.skip;
                 self.reserve_line(para, line, self.y)?;
                 self.line(Point { x: left, y: self.y }, para, line)?;
                 self.y += line.height;
@@ -2663,6 +2828,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     ) -> Result<usize> {
         let mut count = 0;
         for line in lines {
+            y += line.skip;
             if !self.admit_line(area, para, line, y + line.fit)? {
                 break;
             }
@@ -2723,6 +2889,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             }
             let repeated = (row_index >= headers && headers > 0)
                 .then_some((header_layouts.as_slice(), header_height));
+            self.y = self.below_obstacles(self.y, layout.height)?;
             let mut top = TopEdge::Row;
             let starts_chain = held_with_next(table, headers, row_index)
                 && (row_index == 0 || !held_with_next(table, headers, row_index - 1));

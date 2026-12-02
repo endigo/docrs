@@ -944,7 +944,8 @@ fn wrapped_body(refs: &[&str], stories: Vec<(&'static str, String)>) -> (f64, us
 /// `hw01` to `hw17` (Word for Mac 16.115, compatibility mode 14): a
 /// header's top-and-bottom object keeps the body below it and its distance
 /// from text, from wherever it is anchored; a square one too when it spans
-/// the column. Others are reported.
+/// the column, and lines run beside one that does not (`bw01`). One across
+/// the body's middle is reported.
 #[test]
 fn a_header_s_wrapping_object_starts_the_body_below_it() {
     let header = |object: String| {
@@ -981,18 +982,16 @@ fn a_header_s_wrapping_object_starts_the_body_below_it() {
     }
     let none = floating("wrapNone", "paragraph", 0.0, 300.0, 100.0);
     assert_eq!(header(none), (72.0, LINES_PER_PAGE, false));
-    for unmodelled in [
-        floating(
-            "wrapSquare wrapText=\"bothSides\"",
-            "page",
-            40.0,
-            300.0,
-            100.0,
-        ),
-        floating("wrapTopAndBottom", "page", 400.0, 300.0, 100.0),
-    ] {
-        assert_eq!(header(unmodelled), (72.0, LINES_PER_PAGE, true));
-    }
+    let beside = floating(
+        "wrapSquare wrapText=\"bothSides\"",
+        "page",
+        40.0,
+        300.0,
+        100.0,
+    );
+    assert_eq!(header(beside), (72.0, LINES_PER_PAGE, false));
+    let unmodelled = floating("wrapTopAndBottom", "page", 400.0, 300.0, 100.0);
+    assert_eq!(header(unmodelled), (72.0, LINES_PER_PAGE, true));
 }
 
 const MODE_15: &str = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
@@ -1117,9 +1116,11 @@ fn a_header_object_s_effect_extent_widens_its_band() {
         0.0,
         460.0,
     );
+    // Without it, 8 pt are left beside the picture, where no body word
+    // fits: the body's lines step past it.
     assert_eq!(
         mode_15_header(para(&(run("Header") + &short))),
-        (vec![36.0], 72.0, true)
+        (vec![36.0], 120.0, true)
     );
     let reaching = short.replace(
         r#"cy="914400"/>"#,
@@ -1455,14 +1456,45 @@ fn testing_lines_against_a_contour_is_charged_its_points() {
 }
 
 /// `hcp10` (mode 15): empty header lines stay beside a contour that leaves
-/// 20 pt of the column; the body's first line, which needs more, steps past
-/// it. Text that could run beside it is reported.
+/// 20 pt of the column; the body's first line steps past it unless its
+/// first word fits there (`bw09`, `bw24`).
 #[test]
 fn empty_header_lines_stay_beside_a_contour_and_the_body_steps_past_it() {
     let narrow_gap = tight(&[(0, 0), (0, 21_600), (18_045, 21_600), (18_045, 0)]);
+    let tops = |word: &str| {
+        let doc = Doc {
+            body: body(
+                para(&run(&format!("{word} words"))).repeat(20),
+                sect(&["header:default:h1"], ""),
+            ),
+            stories: vec![("h1", contour_header(280, &narrow_gap))],
+            even_and_odd: false,
+        };
+        let lines = doc.lines_with(MODE_15);
+        let on_page_1 = |story: &str| -> Vec<(f64, String)> {
+            lines
+                .iter()
+                .filter(|l| l.0 == 1 && l.1 == story)
+                .map(|l| (l.2, l.3.clone()))
+                .take(2)
+                .collect()
+        };
+        (on_page_1("header1"), on_page_1("body"))
+    };
+    let header = vec![(50.0, String::new()), (62.0, String::new())];
     assert_eq!(
-        mode_15_header(contour_header(280, &narrow_gap)),
-        (vec![50.0, 62.0], 158.0, true)
+        tops("Longword"),
+        (
+            header.clone(),
+            vec![
+                (158.0, "Longword words".into()),
+                (170.0, "Longword words".into())
+            ]
+        )
+    );
+    assert_eq!(
+        tops("Tw"),
+        (header, vec![(74.0, "Tw ".into()), (158.0, "words".into())])
     );
 }
 
@@ -2848,4 +2880,110 @@ fn a_table_naming_an_undefined_style_takes_the_default_one() {
     let missing = lines(r#"<w:tblStyle w:val="Missing"/>"#);
     assert_eq!(missing, lines(""));
     assert_eq!(missing[0].1, 77.4);
+}
+
+/// A picture placed from the page at `x`, `y`, `width` by `height` points,
+/// with `wrap` and 9 pt from text on its left and right.
+fn beside_picture(wrap: &str, x: f64, y: f64, width: f64, height: f64) -> String {
+    let emu = |points: f64| (points * 12_700.0) as i64;
+    format!(
+        r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="114300" distR="114300" simplePos="0" behindDoc="0" relativeHeight="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>{}</wp:posOffset></wp:positionV><wp:extent cx="{}" cy="{}"/>{wrap}<wp:docPr id="1" name="Logo"/></wp:anchor></w:drawing></w:r>"#,
+        emu(x),
+        emu(y),
+        emu(width),
+        emu(height),
+    )
+}
+
+const SQUARE: &str = r#"<wp:wrapSquare wrapText="bothSides"/>"#;
+
+/// A body line's x, top, right end and text.
+type BodyLine = (f64, f64, f64, String);
+
+/// Page 1's body lines and rows' tops, with a header holding `picture` and
+/// `content` in the body.
+fn beside(picture: &str, content: String) -> (Vec<BodyLine>, Vec<f64>) {
+    let doc = Doc {
+        body: body(content, sect(&["header:default:h1"], "")),
+        stories: vec![("h1", para(picture))],
+        even_and_odd: false,
+    };
+    let (mut lines, mut rows) = (Vec::new(), Vec::new());
+    doc.with(|txn, main| {
+        records_with(
+            txn,
+            main,
+            &FontSet::default(),
+            |_, _| Ok(()),
+            |record| {
+                match record {
+                    Record::Line(l) if l.page == 1 && l.story == "body" => {
+                        lines.push((l.x, l.y, l.x + l.width, l.text));
+                    }
+                    Record::Row(r) if r.page == 1 => rows.push(r.y),
+                    _ => {}
+                }
+                Ok(())
+            },
+        )
+    })
+    .unwrap();
+    (lines, rows)
+}
+
+fn words(paragraphs: usize) -> String {
+    let text = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo ".repeat(3);
+    para(&run(&text)).repeat(paragraphs)
+}
+
+/// `bw01`, `bw02`, `bw11`, `bw12` (Word for Mac 16.115, modes 12 to 15): a
+/// body line whose box crosses a header's square picture and its distance
+/// from text keeps the column beside it; the lines below it are whole.
+#[test]
+fn body_lines_crossing_a_header_picture_run_beside_it() {
+    let (right, _) = beside(&beside_picture(SQUARE, 380.0, 40.0, 150.0, 80.0), words(20));
+    let crossing = |lines: &[BodyLine]| {
+        lines
+            .iter()
+            .filter(|l| l.1 < 120.0)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert!(crossing(&right).len() > 1);
+    assert!(crossing(&right).iter().all(|l| l.0 == 72.0 && l.2 <= 371.0));
+    assert!(right.iter().any(|l| l.1 >= 120.0 && l.2 > 371.0));
+    let (left, _) = beside(&beside_picture(SQUARE, 20.0, 40.0, 150.0, 80.0), words(20));
+    assert!(crossing(&left).iter().all(|l| l.0 == 179.0));
+    assert!(left.iter().filter(|l| l.1 >= 120.0).all(|l| l.0 == 72.0));
+}
+
+/// `bw05`, `bw07`: with `bothSides` a line fills the room left of a
+/// picture and then the room right of it; with `right`, only the right.
+#[test]
+fn a_line_fills_both_sides_of_a_picture_in_turn() {
+    let middle = |side: &str| {
+        let wrap = format!(r#"<wp:wrapSquare wrapText="{side}"/>"#);
+        beside(&beside_picture(&wrap, 250.0, 40.0, 100.0, 80.0), words(20)).0
+    };
+    let both = middle("bothSides");
+    assert_eq!(both[0].0, 72.0);
+    assert!(both[0].2 <= 241.0);
+    assert_eq!((both[1].0, both[1].1), (359.0, both[0].1));
+    assert!(
+        middle("right")
+            .iter()
+            .filter(|l| l.1 < 120.0)
+            .all(|l| l.0 == 359.0)
+    );
+}
+
+/// `bw15`: a table row crossing the picture starts below it.
+#[test]
+fn a_table_row_crossing_a_header_picture_starts_below_it() {
+    let table = r#"<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let (_, rows) = beside(
+        &beside_picture(SQUARE, 380.0, 40.0, 150.0, 120.0),
+        words(1) + table,
+    );
+    assert_eq!(rows, vec![160.0]);
 }

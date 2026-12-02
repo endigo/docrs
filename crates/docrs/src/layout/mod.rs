@@ -17,6 +17,7 @@
 //! are not modelled.
 
 pub(crate) mod anchor;
+mod beside;
 mod fields;
 pub(crate) mod flow;
 pub mod fonts;

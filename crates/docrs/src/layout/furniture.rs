@@ -6,6 +6,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use super::anchor::{self, Contour, Framed, Keeps, Rect, Spot};
+use super::beside::Obstacle;
 use super::fields::{self, Context, LayoutWarning, Number, Values};
 use super::flow::{
     CellLayout, Drawn, EPSILON, Item, Line, MergeKey, Placement, Point, Sink, story_layout,
@@ -96,12 +97,12 @@ impl Body {
     }
 
     /// Word for Mac moves the body's first line down by its own height
-    /// and space above until it clears a contour across the body's top,
-    /// in any compatibility mode (`hcp01` to `hcp10`).
-    fn step_past(mut self, bands: &[Band]) -> Body {
+    /// and space above until it clears a contour across the body's top
+    /// and the column, in any compatibility mode (`hcp01` to `hcp09`).
+    fn step_past(mut self, bands: &[Band], column: (f64, f64)) -> Body {
         let across = bands
             .iter()
-            .filter(|band| band.contour.is_some() && self.steps_past(band));
+            .filter(|band| band.spans(column) && self.steps_past(band));
         self.contour = across.fold(None, |span: Option<Across>, band| {
             let span = span.unwrap_or(Across {
                 top: band.top,
@@ -144,13 +145,10 @@ impl Band {
 
     /// Whether a contour leaves no side of the column beside it, where the
     /// body's text could run.
-    fn spans(&self, (left, right): (f64, f64)) -> bool {
-        let Some(contour) = &self.contour else {
-            return false;
-        };
-        contour
-            .across(self.top, self.bottom)
-            .is_some_and(|(start, end)| start <= left + EPSILON && end >= right - EPSILON)
+    fn spans(&self, column: (f64, f64)) -> bool {
+        self.contour
+            .as_ref()
+            .is_some_and(|contour| spans(contour, column))
     }
 
     /// Whether the band keeps out a line `width` wide from `top`, `height`
@@ -167,6 +165,25 @@ impl Band {
             .across(top + EPSILON, top + height - EPSILON)
             .is_some_and(|(start, end)| (start - left).max(right - end) < width.max(EPSILON))
     }
+}
+
+fn spans(contour: &Contour, (left, right): (f64, f64)) -> bool {
+    contour
+        .across(contour.top(), contour.bottom())
+        .is_some_and(|(start, end)| start <= left + EPSILON && end >= right - EPSILON)
+}
+
+/// The objects of a story's `floating` the body wraps beside.
+fn obstacles<'a>(
+    floating: &'a [Floating],
+    column: (f64, f64),
+) -> impl Iterator<Item = Obstacle> + 'a {
+    floating.iter().filter_map(move |floating| {
+        let contour = (floating.keeps == Keeps::Contour)
+            .then(|| Contour::new(&floating.anchor, floating.rect))
+            .filter(|contour| !spans(contour, column));
+        Obstacle::of(floating, contour.as_ref())
+    })
 }
 
 /// A story's top and height on the page and the bands its objects keep
@@ -257,6 +274,8 @@ pub(super) struct Furniture<'m> {
     warnings: Vec<LayoutWarning>,
     /// The start of a continuous section on the open page.
     restarted: Option<i64>,
+    /// The open page's header and footer objects the body wraps beside.
+    obstacles: Vec<Obstacle>,
 }
 
 impl<'m> Furniture<'m> {
@@ -269,7 +288,12 @@ impl<'m> Furniture<'m> {
             blank: Vec::new(),
             warnings: model.warnings.clone(),
             restarted: None,
+            obstacles: Vec::new(),
         }
+    }
+
+    pub(super) fn obstacles(&self) -> &[Obstacle] {
+        &self.obstacles
     }
 
     pub(super) fn warn(&mut self, warning: LayoutWarning) {
@@ -337,12 +361,12 @@ impl<'m> Furniture<'m> {
             bottom: bottom.max(top + MIN_BODY),
             contour: None,
         };
-        let (body, mut moved) = open.clear(&bands);
-        let body = body.step_past(&bands);
-        moved.extend(
-            (0..bands.len()).filter(|&i| bands[i].contour.is_some() && body.steps_past(&bands[i])),
-        );
         let column = (page.left, page.left + page.text_width);
+        let (body, mut moved) = open.clear(&bands);
+        let body = body.step_past(&bands, column);
+        moved.extend(
+            (0..bands.len()).filter(|&i| bands[i].spans(column) && body.steps_past(&bands[i])),
+        );
         // How far Word moves text past a contour reaching the body's
         // bottom, or a header's lines past one, is unmeasured.
         let no_room = top + MIN_BODY > bottom;
@@ -350,10 +374,10 @@ impl<'m> Furniture<'m> {
             let unmodelled = match &band.contour {
                 Some(contour) => {
                     charge(contour.points())?;
-                    let spans = band.spans(column);
                     no_room
-                        || band.bottom >= bottom - EPSILON
-                        || body.crosses(band) && !(body.steps_past(band) && spans)
+                        || band.spans(column)
+                            && (band.bottom >= bottom - EPSILON
+                                || body.crosses(band) && !body.steps_past(band))
                 }
                 None => body.crosses(band),
             };
@@ -374,6 +398,10 @@ impl<'m> Furniture<'m> {
         };
         let (header_extent, footer_extent) =
             (extent(header_story, &header), extent(footer_story, &footer));
+        self.obstacles = [&header, &footer]
+            .into_iter()
+            .flat_map(|room| obstacles(&room.floating, column))
+            .collect();
         let stories = [
             (header_story, header.floating),
             (footer_story, footer.floating),
@@ -705,7 +733,9 @@ impl<'m> Furniture<'m> {
                 page: Some(at.page),
             });
         }
-        let unmodelled = unmeasured || beside(&floating) || wraps_over(&lines, &bands, &moves);
+        let unmodelled = unmeasured
+            || text_beside(&floating, &lines, &moves)
+            || wraps_over(&lines, &bands, &moves);
         let text_boxes: Vec<_> = anchored
             .iter()
             .filter_map(|(anchor, spot, _)| {
@@ -1044,11 +1074,25 @@ fn bands(story: StoryId, floating: &[Floating]) -> Vec<Band> {
         .collect()
 }
 
-/// Whether one of a story's objects keeps text beside it.
-fn beside(floating: &[Floating]) -> bool {
-    floating
-        .iter()
-        .any(|floating| floating.keeps == Keeps::Beside)
+/// Whether one of a story's lines holds text across an object of its own
+/// that keeps text beside it, which Word wraps otherwise than modelled.
+fn text_beside(floating: &[Floating], lines: &[StoryLine<'_>], moves: &Moves) -> bool {
+    let mut beside = floating.iter().filter(|f| f.keeps == Keeps::Beside);
+    beside.any(|floating| {
+        let (top, bottom) = floating.reach();
+        let [_, _, before, after] = floating.anchor.distance;
+        let bounds = floating.bounds;
+        let (left, right) = (bounds.x - before, bounds.x + bounds.width + after);
+        lines.iter().any(|StoryLine { at, line, .. }| {
+            let y = at.y + moves.at(at.y);
+            let x = at.x + line.start;
+            line.width > EPSILON
+                && y < bottom - EPSILON
+                && y + line.height > top + EPSILON
+                && x < right - EPSILON
+                && x + line.width > left + EPSILON
+        })
+    })
 }
 
 /// How far a header's or footer's lines move down: each from compatibility
