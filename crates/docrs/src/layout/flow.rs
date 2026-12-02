@@ -1537,6 +1537,22 @@ fn leading_headers(table: &Table) -> usize {
     table.rows.iter().take_while(|row| row.header).count()
 }
 
+/// Whether the keep-with-next chain starting `blocks` reaches a table whose
+/// first row is kept with the next.
+fn reaches_kept_rows(blocks: &[Block]) -> bool {
+    for block in blocks {
+        if let Block::Table(table) = block
+            && held_with_next(table, leading_headers(table), 0)
+        {
+            return true;
+        }
+        if !holds_next(block) {
+            return false;
+        }
+    }
+    false
+}
+
 /// Whether `block` keeps with the block after it: a paragraph kept with
 /// the next, or a table whose last row is.
 fn holds_next(block: &Block) -> bool {
@@ -2394,9 +2410,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// Opens the page row `row` of `table` goes on to, as
-    /// `continue_table`; without repeated headers the row's part starts
-    /// under the table's cut border. The edge drawn above it.
+    /// Opens a new page for row `row` of `table`, as `continue_table` does.
+    /// Without repeated headers the row's part starts under the table's cut
+    /// border. Returns the edge to draw above the part.
     fn break_before_row(
         &mut self,
         (table, row): (&'m Table, usize),
@@ -2831,7 +2847,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     /// rows kept with the next.
     fn keep_chain(&mut self, blocks: &'m [Block], start: usize) -> Result<()> {
         let chain = self.chain_need(blocks, start, (self.previous, self.at_top), self.y)?;
-        if !self.at_top && !chain.fits && (chain.need <= self.body_height() || chain.kept_rows) {
+        let movable = || chain.need <= self.body_height() || reaches_kept_rows(&blocks[start..]);
+        if !self.at_top && !chain.fits && movable() {
             self.new_page()?;
         }
         Ok(())
@@ -2852,14 +2869,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let mut index = start;
         let mut area = self.notes.area.clone();
         let mut admitted = true;
-        let mut kept_rows = false;
         loop {
             if need > self.body_height() + EPSILON {
-                return Ok(Chain {
-                    need,
-                    fits: false,
-                    kept_rows,
-                });
+                return Ok(Chain { need, fits: false });
             }
             match blocks.get(index) {
                 Some(Block::Para(para)) => {
@@ -2905,7 +2917,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     previous = Some(para);
                 }
                 Some(Block::Table(table)) if !table.rows.is_empty() => {
-                    kept_rows |= held_with_next(table, leading_headers(table), 0);
                     need += previous.map_or(0.0, |p| p.after_spacing());
                     let (height, starts) = self.leading_rows(table, y + need)?;
                     need += height;
@@ -2925,14 +2936,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(Chain {
             need,
             fits: admitted && y + need <= self.bottom + EPSILON,
-            kept_rows,
         })
     }
 
     /// The height of `table`'s first rows that a chain coming to it at `y`
-    /// takes: its first row, or the rows kept with the next and the row
-    /// after them, whole when it cannot split. Whether that row starts on
-    /// the page, or None when the kept rows go on past the table.
+    /// takes: its first row when that is not kept, else the rows kept with
+    /// the next. With it, whether the row after the kept rows starts on the
+    /// page, or None when the kept rows go on past the table.
     fn leading_rows(&mut self, table: &'m Table, y: f64) -> Result<(f64, Option<bool>)> {
         let mut merges = Merges::default();
         let next = chain_next(table, leading_headers(table), 0);
@@ -2947,7 +2957,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             return Ok((height, None));
         };
         let layout = self.row_layout(table, next, &mut merges)?;
-        if next == 0 || !splittable(&table.rows[next], &layout) {
+        if next == 0 {
             height += layout.height;
             return Ok((height, Some(true)));
         }
@@ -2993,8 +3003,6 @@ struct Chain {
     need: f64,
     /// It fits there, with its footnotes.
     fits: bool,
-    /// It reaches a table's rows kept with the next.
-    kept_rows: bool,
 }
 
 /// Paginate the model into `sink`, headers and footers showing `values`.
@@ -3987,44 +3995,69 @@ mod tests {
         assert!(need(repeated) - need(plain) >= 3 * (26 + 5 + 1));
     }
 
+    /// 2,000 one-line rows, kept with the next or not.
+    fn long_table(keep_next: bool) -> Table {
+        let row = || Row {
+            cells: vec![super::super::model::Cell {
+                width: 100.0,
+                blocks: vec![Block::Para(Para {
+                    keep_next,
+                    ..para(1, 10.0)
+                })],
+                ..Default::default()
+            }],
+            ..Row::default()
+        };
+        Table {
+            rows: (0..2000).map(|_| row()).collect(),
+            ..Table::default()
+        }
+    }
+
     #[test]
     fn kept_rows_are_charged_once() {
-        // 2,000 one-line rows below a paragraph: kept with the next, they
-        // move to page 2, and placing them reuses the layouts the chain's
-        // measure took.
-        let table = |keep_next: bool| Table {
-            rows: (0..2000)
-                .map(|_| Row {
-                    cells: vec![super::super::model::Cell {
-                        width: 100.0,
-                        blocks: vec![Block::Para(Para {
-                            keep_next,
-                            ..para(1, 10.0)
-                        })],
-                        ..Default::default()
-                    }],
-                    ..Row::default()
-                })
-                .collect(),
-            ..Table::default()
-        };
-        let need = |keep_next: bool| {
-            let model = model(
-                vec![Block::Para(para(1, 10.0)), Block::Table(table(keep_next))],
-                120.0,
-            );
-            let fits = |budget| {
-                paginate_within(&model, &Values::default(), &mut Vec::new(), budget).is_ok()
-            };
-            let (mut low, mut high) = (0, 1 << 24);
-            while low < high {
-                let mid = (low + high) / 2;
-                if fits(mid) { high = mid } else { low = mid + 1 }
-            }
-            low
+        // Below a paragraph, kept rows move to page 2, and placing them
+        // reuses the layouts the chain's measure took.
+        let need = |keep_next| {
+            let blocks = vec![
+                Block::Para(para(1, 10.0)),
+                Block::Table(long_table(keep_next)),
+            ];
+            least_budget(&model(blocks, 120.0))
         };
         let (kept, free) = (need(true), need(false));
         assert!(kept.abs_diff(free) <= 10, "{kept} {free}");
+    }
+
+    #[test]
+    fn a_kept_heading_measures_kept_rows_to_a_page_only() {
+        // After a kept heading, the heading's measure stops a page down
+        // instead of laying all the kept rows out again.
+        let heading = Para {
+            keep_next: true,
+            ..para(1, 10.0)
+        };
+        let need = |keep_next| {
+            let blocks = vec![
+                Block::Para(para(1, 10.0)),
+                Block::Para(heading.clone()),
+                Block::Table(long_table(keep_next)),
+            ];
+            least_budget(&model(blocks, 120.0))
+        };
+        let (kept, free) = (need(true), need(false));
+        assert!(kept.abs_diff(free) <= 200, "{kept} {free}");
+    }
+
+    fn least_budget(model: &Model) -> u64 {
+        let fits =
+            |budget| paginate_within(model, &Values::default(), &mut Vec::new(), budget).is_ok();
+        let (mut low, mut high) = (0, 1 << 24);
+        while low < high {
+            let mid = (low + high) / 2;
+            if fits(mid) { high = mid } else { low = mid + 1 }
+        }
+        low
     }
 
     #[test]

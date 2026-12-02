@@ -3759,7 +3759,7 @@ fn headed_tables(rows: &[usize]) -> String {
 #[test]
 fn a_chain_of_kept_tables_moves_once() {
     let rows = [11, 6, 6, 6, 6, 6, 6, 6, 6];
-    for (mode, r60) in [(12, 2), (15, 3)] {
+    for (mode, r60) in [(12, 2), (14, 2), (15, 3)] {
         let records = keep_records(10, &headed_tables(&rows), mode);
         let pages = text_lines(&records).map(|line| line.page).max();
         assert_eq!(pages, Some(3), "mode {mode}");
@@ -3795,18 +3795,62 @@ fn a_table_inside_a_chain_needs_its_kept_rows_only() {
 
 #[test]
 fn a_row_that_moves_with_its_chain_starts_under_the_table_s_border() {
-    let kept = keep_records(43, &kept_rows(20, |row, _| (6..=11).contains(&row)), 15);
-    let by_room = keep_records(43, &kept_rows(20, |_, _| false), 15);
-    let top = |records: &[Record], row: usize| {
-        let part = row_parts(records)
-            .find(|part| part.row == row && part.page == 2)
+    // A 3-point top border over 0.5-point inside borders: row 6 starts
+    // page 2 under the top border, as row 0 starts the table.
+    let table = kept_rows(20, |row, _| (6..=11).contains(&row)).replacen(
+        "<w:top w:val=\"single\" w:sz=\"4\"/>",
+        "<w:top w:val=\"single\" w:sz=\"24\"/>",
+        1,
+    );
+    let records = keep_records(43, &table, 15);
+    let inset = |row: usize, page: u32| {
+        let part = row_parts(&records)
+            .find(|part| part.row == row && part.page == page)
             .unwrap();
-        let line = text_lines(records)
+        let line = text_lines(&records)
             .find(|l| l.text == format!("R{row:02}C1"))
             .unwrap();
-        (part.y, line.y)
+        (part.y, line.y - part.y)
     };
-    assert_eq!(top(&kept, 6), top(&by_room, 7));
+    let (_, first) = inset(0, 1);
+    assert_eq!(inset(6, 2), (72.0, first));
+}
+
+// Word for Mac 16.115 (kn34): a chain of paragraphs taller than a page moves
+// when it reaches kept rows, in modes 12 and 15. Without them it stays, as
+// before.
+#[test]
+fn a_paragraph_chain_taller_than_a_page_moves_when_it_reaches_kept_rows() {
+    let chain: String = (1..=65).map(|i| para(&format!("Kept {i}"), KEEP)).collect();
+    for mode in [12, 15] {
+        let rows = format!("{chain}{}", kept_rows(5, |_, _| true));
+        let records = keep_records(10, &rows, mode);
+        assert_eq!(
+            pages_of(&records, &["Body 10", "Kept 1"]),
+            [1, 2],
+            "mode {mode}"
+        );
+    }
+    let plain = format!("{chain}{}", kept_rows(5, |_, _| false));
+    let records = keep_records(10, &plain, 15);
+    assert_eq!(pages_of(&records, &["Body 10", "Kept 1"]), [1, 1]);
+}
+
+#[test]
+fn a_table_keeps_with_what_follows_by_its_last_row() {
+    // The first table's first row is kept, its last is not: the heading after
+    // it starts its own chain, which moves with its table in mode 12.
+    let first = kept_rows(3, |row, _| row == 0).replace("R0", "F0");
+    let body = format!(
+        "{first}{}{}",
+        para("Heading", KEEP),
+        kept_rows(20, |_, _| true)
+    );
+    let records = keep_records(30, &body, 12);
+    assert_eq!(
+        pages_of(&records, &["F02C1", "Heading", "R00C1"]),
+        [1, 2, 2]
+    );
 }
 
 #[test]
