@@ -1480,6 +1480,7 @@ impl Model {
 
     /// Whether the first page shows `story`, as pagination picks its
     /// header and footer; the body and notes count as shown.
+    #[cfg(feature = "pdf")]
     pub(crate) fn shows_first(&self, story: StoryId) -> bool {
         let Some(index) = self.stories.iter().position(|s| s.id == story) else {
             return self.shows(story);

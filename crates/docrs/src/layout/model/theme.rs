@@ -131,6 +131,7 @@ impl FontTable {
 
     /// The family a run read as `family` is drawn under with no fonts
     /// supplied: a list Word picks by class takes the substitute.
+    #[cfg(feature = "pdf")]
     pub(crate) fn resolved(&self, family: &str) -> String {
         self.class_substitute(family).unwrap_or(family).to_string()
     }
