@@ -1220,7 +1220,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     let mut by_part: HashMap<&str, usize> = HashMap::new();
     let background = w_child(tree, tree.root(), "background").is_some();
     let (mut headers, mut footers) = (Slots::default(), Slots::default());
-    for (sect, notes) in sects.iter().zip(&section_notes) {
+    for (number, (sect, notes)) in sects.iter().zip(&section_notes).enumerate() {
         for StoryRef {
             kind,
             which,
@@ -1247,8 +1247,8 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 builder.loose.clear();
                 let mut blocks = Vec::new();
                 builder.blocks(story, story.root(), None, &mut blocks);
-                if background && kind == "header" {
-                    blocks.extend(builder.background_paragraphs(BACKGROUND_TRAIL));
+                if background && kind == "header" && number == 0 {
+                    blocks.extend(builder.background_paragraphs(None));
                 }
                 show_properties(&mut blocks);
                 let (beside, frames_flowed) = if kind == "footer" {
@@ -1320,7 +1320,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             chapter_numbers: false,
         });
     }
-    let mut background_story = |header: bool, xml: &str| {
+    let mut background_story = |header: bool| {
         let count = stories.iter().filter(|s| s.is_header() == header).count() as u32 + 1;
         builder.story = if header {
             StoryId::Header(count)
@@ -1328,18 +1328,24 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             StoryId::Footer(count)
         };
         builder.parts = HashMap::new();
+        let name = if header { "header" } else { "footer" };
+        let style = styles.and_then(|tree| paragraph_style_named(tree, name));
+        let mut blocks = builder.background_paragraphs(style);
+        if header {
+            blocks.extend(builder.background_paragraphs(None));
+        }
         stories.push(Story {
             id: builder.story,
             part: main.to_string(),
-            blocks: builder.background_paragraphs(xml),
+            blocks,
             beside: Vec::new(),
             frames_flowed: false,
             fields: false,
         });
         stories.len() - 1
     };
-    let background_header = background.then(|| background_story(true, BACKGROUND_HEADER));
-    let background_footer = background.then(|| background_story(false, BACKGROUND_FOOTER));
+    let background_header = background.then(|| background_story(true));
+    let background_footer = background.then(|| background_story(false));
     builder.story = StoryId::Body;
     builder.hyperlinks = hyperlinks(txn, main)?;
     builder.loose.clear();
@@ -1473,22 +1479,46 @@ impl Model {
     }
 }
 
-/// With a page background, Word for Mac 16.115 lays out every header with
-/// an empty paragraph after its own; a page with no header shows an empty
-/// `Header` paragraph and that one, and a page with no footer an empty
-/// `Footer` paragraph (`hm45` to `hm57`, modes 12 to 15).
-const BACKGROUND_TRAIL: &str = "<w:p/>";
-const BACKGROUND_HEADER: &str = r#"<w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr></w:p><w:p/>"#;
-const BACKGROUND_FOOTER: &str = r#"<w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr></w:p>"#;
-
+/// With a page background, Word for Mac 16.115 lays out each header the
+/// first section names with an empty paragraph after its own, but not a
+/// later section's (`bq02`); a page with no header shows an empty paragraph
+/// in the style named `header` and that one, and a page with no footer one
+/// in the style named `footer` (`hm45` to `hm57`, `bq01` to `bq09`, modes
+/// 12 to 15).
 impl Builder<'_> {
-    fn background_paragraphs(&mut self, xml: &str) -> Vec<Block> {
-        let tree = crate::xml::parse_str(&format!(r#"<w:hdr xmlns:w="{W}">{xml}</w:hdr>"#))
+    /// One empty paragraph, in the style `style` (its id) when given.
+    fn background_paragraphs(&mut self, style: Option<&str>) -> Vec<Block> {
+        let mut tree = crate::xml::parse_str(&format!(
+            r#"<w:hdr xmlns:w="{W}"><w:p><w:pPr><w:pStyle w:val=""/></w:pPr></w:p></w:hdr>"#
+        ))
+        .expect("fixed markup");
+        let p_style = tree
+            .descendants(tree.root())
+            .find(|&node| tree.is(node, W, "pStyle"))
             .expect("fixed markup");
+        match style {
+            Some(id) => tree
+                .set_attr(p_style, Some(W), "val", id)
+                .expect("an element"),
+            None => tree.detach(p_style).expect("an element"),
+        }
         let mut blocks = Vec::new();
         self.blocks(&tree, tree.root(), None, &mut blocks);
         blocks
     }
+}
+
+/// The id of the paragraph style Word names `name` (any case), which Word
+/// takes for its header and footer whatever the id (`bq07`, `bq08`).
+fn paragraph_style_named<'t>(tree: &'t XmlTree, name: &str) -> Option<&'t str> {
+    crate::wml::w_children(tree, tree.root(), "style")
+        .filter(|&style| w_attr(tree, style, "type").is_none_or(|kind| kind == "paragraph"))
+        .find(|&style| {
+            w_child(tree, style, "name")
+                .and_then(|n| w_attr(tree, n, "val"))
+                .is_some_and(|val| val.eq_ignore_ascii_case(name))
+        })
+        .and_then(|style| w_attr(tree, style, "styleId"))
 }
 
 impl Story {

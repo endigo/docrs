@@ -709,6 +709,35 @@ fn a_negative_margin_is_exact() {
     assert_eq!((pages[0][0], pages[0].len()), (108.0, 48));
 }
 
+/// `nq03` (Word for Mac 16.115): under an exact top margin an object placed
+/// from the margin is placed from it, not from below a header that runs
+/// past it; `layout --stories` reports the margins as `w:pgMar` gives them.
+#[test]
+fn an_exact_top_margin_places_objects_from_the_margin() {
+    let logo = floating("wrapNone", "margin", 0.0, 300.0, 100.0);
+    let record = |margins: &str| {
+        let page = PAGE.replace(
+            r#"w:top="1440" w:right="1440" w:bottom="1440""#,
+            &format!(r#"w:right="1440" {margins}"#),
+        );
+        let doc = Doc {
+            body: body(
+                lines(10),
+                sect(&["header:default:h1"], "").replace(PAGE, &page),
+            ),
+            stories: vec![("h1", lines(6) + &para(&logo))],
+            even_and_odd: false,
+        };
+        page_records_of(&doc).remove(0)
+    };
+    let exact = record(r#"w:top="-1440" w:bottom="-1440""#);
+    assert_eq!((exact.margins.top, exact.margins.bottom), (-72.0, -72.0));
+    assert_eq!(exact.objects[0].y, 72.0);
+    // A positive top margin: from below the header's seven lines, 36 + 84.
+    let pushed = record(r#"w:top="1440" w:bottom="1440""#);
+    assert_eq!((pushed.margins.top, pushed.objects[0].y), (72.0, 120.0));
+}
+
 /// `hm11` to `hm16` (Word for Mac 16.115, modes 12, 14 and 15): with no
 /// header (footer) the body starts (ends) at the top (bottom) margin,
 /// even where the header (footer) distance is past it. An empty header
@@ -728,54 +757,107 @@ fn with_no_header_or_footer_the_body_reaches_the_margins() {
     assert_eq!((pages[0][0], pages[1][0]), (28.35, 48.0));
 }
 
-/// `hm45` to `hm57` (Word for Mac 16.115, modes 12 to 15): with a page
-/// background, a header ends with an empty paragraph more, a page with no
-/// header shows an empty `Header` paragraph and that one, and a page with
-/// no footer an empty `Footer` paragraph.
+/// Styles whose header and footer styles Word finds by name, not id, and
+/// a style with the id `Header` (`Footer`) Word passes over (`bq07`,
+/// `bq08`).
+const NAMED_STYLES: &str = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Kopfzeile"><w:name w:val="header"/><w:rPr><w:sz w:val="48"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Fusszeile"><w:name w:val="footer"/><w:rPr><w:sz w:val="72"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Header"><w:name w:val="Custom header"/><w:rPr><w:sz w:val="8"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Footer"><w:name w:val="Custom footer"/><w:rPr><w:sz w:val="8"/></w:rPr></w:style>"#;
+
+/// Each body line's page and top, with `NAMED_STYLES` in the styles part.
+fn named_style_body(doc: &Doc<'_>) -> Vec<(u32, f64)> {
+    let document = doc.document();
+    let mut txn = Txn::new(&document);
+    let main = document.package().main_part_name().to_string();
+    let styles = txn.part_related_by(&main, rt::STYLES).unwrap().unwrap();
+    *txn.tree_mut(&styles).unwrap() = parse_str(&format!(
+        "<w:styles xmlns:w=\"{W_NS}\">{NAMED_STYLES}</w:styles>"
+    ))
+    .unwrap();
+    let mut out = Vec::new();
+    records_with(
+        &txn,
+        &main,
+        &FontSet::default(),
+        |_, _| Ok(()),
+        |record| {
+            if let Record::Line(line) = record
+                && line.story == "body"
+            {
+                out.push((line.page, line.y));
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    out
+}
+
+/// `hm45` to `hm57` and `bq01` to `bq09` (Word for Mac 16.115, modes 12 to
+/// 15): with a page background, a header the first section names ends
+/// with an empty paragraph more, a later section's does not; a page with no
+/// header shows an empty paragraph in the style named `header` and that
+/// one, and a page with no footer one in the style named `footer`. Each
+/// case lays out as the same document without a background but with those
+/// paragraphs written out. The footer distance is past the bottom margin
+/// (28.35 pt), so the footer's height moves the body.
 #[test]
 fn a_page_background_adds_empty_header_and_footer_paragraphs() {
-    let body_lines = |background: bool, refs: &[&str], stories: Vec<(&'static str, String)>| {
-        let content = body(lines(2 * LINES_PER_PAGE), sect(refs, ""));
-        let doc = Doc {
-            body: if background {
-                BACKGROUND.to_string() + &content
-            } else {
-                content
-            },
+    let page = PAGE.replace(r#"w:bottom="1440""#, r#"w:bottom="567""#);
+    let section = |refs: &[&str]| sect(refs, "").replace(PAGE, &page);
+    let laid_out = |background: bool, content: String, stories: Vec<(&'static str, String)>| {
+        let body = if background {
+            BACKGROUND.to_string() + &content
+        } else {
+            content
+        };
+        named_style_body(&Doc {
+            body,
             stories,
             even_and_odd: false,
-        };
-        let lines = doc.lines();
-        lines
-            .iter()
-            .filter(|l| l.1 == "body")
-            .map(|l| (l.0, l.2))
-            .collect::<Vec<_>>()
+        })
     };
-    let refs = ["header:default:h1", "footer:default:f1"];
+    let one = |background: bool, refs: &[&str], stories| {
+        laid_out(
+            background,
+            body(lines(2 * LINES_PER_PAGE), section(refs)),
+            stories,
+        )
+    };
     let empty = |style: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr></w:p>"#);
-    let written = vec![("h1", empty("Header") + "<w:p/>"), ("f1", empty("Footer"))];
+    let both = ["header:default:h1", "footer:default:f1"];
+    let blank_header = || ("h1", empty("Kopfzeile") + "<w:p/>");
+    let blank_footer = || ("f1", empty("Fusszeile"));
     assert_eq!(
-        body_lines(true, &[], Vec::new()),
-        body_lines(false, &refs, written)
+        one(true, &[], Vec::new()),
+        one(false, &both, vec![blank_header(), blank_footer()])
     );
+    assert_ne!(one(true, &[], Vec::new()), one(false, &[], Vec::new()));
     let header = para(&run("Header"));
-    let with_header = vec![("h1", header.clone())];
-    let trailing = vec![("h1", header + "<w:p/>"), ("f1", empty("Footer"))];
     assert_eq!(
-        body_lines(true, &refs[..1], with_header),
-        body_lines(false, &refs, trailing)
+        one(true, &both[..1], vec![("h1", header.clone())]),
+        one(
+            false,
+            &both,
+            vec![("h1", header.clone() + "<w:p/>"), blank_footer()]
+        )
     );
     // A footer of its own gains nothing.
-    let footer = vec![("f1", para(&run("Footer")))];
-    let written = vec![("h1", empty("Header") + "<w:p/>"), footer[0].clone()];
+    let footer = para(&run("Footer"));
     assert_eq!(
-        body_lines(true, &refs[1..], footer),
-        body_lines(false, &refs, written)
+        one(true, &both[1..], vec![("f1", footer.clone())]),
+        one(false, &both, vec![blank_header(), ("f1", footer)])
     );
-    assert_ne!(
-        body_lines(true, &[], Vec::new()),
-        body_lines(false, &[], Vec::new())
+    // A later section's own header gains nothing (`bq02`).
+    let two = |background: bool, first: &[&str], stories| {
+        let content = lines(LINES_PER_PAGE)
+            + &break_para(&section(first))
+            + &lines(LINES_PER_PAGE)
+            + &section(&["header:default:h2", "footer:default:f1"]);
+        laid_out(background, content, stories)
+    };
+    let later = ("h2", header);
+    assert_eq!(
+        two(true, &[], vec![later.clone(), blank_footer()]),
+        two(false, &both, vec![blank_header(), later, blank_footer()])
     );
 }
 
