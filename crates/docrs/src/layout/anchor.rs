@@ -195,9 +195,10 @@ pub(crate) enum Keeps {
     Nothing,
     /// The height it and its distance from text cover, across the column.
     Band,
-    /// Text outside its wrap polygon, which crosses the column.
+    /// Text outside its wrap polygon, which crosses the column: stepping
+    /// past it when it spans the column, else beside it.
     Contour,
-    /// Text that wraps beside it, which is not modelled.
+    /// Text that wraps beside it.
     Beside,
 }
 
@@ -305,6 +306,11 @@ impl Contour {
                 .collect(),
             beside: [left, right],
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_points(points: Vec<(f64, f64)>, beside: [f64; 2]) -> Contour {
+        Contour { points, beside }
     }
 
     pub(crate) fn points(&self) -> u64 {

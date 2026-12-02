@@ -168,7 +168,7 @@ pub struct ObjectRecord {
     pub distance: [f64; 4],
     pub behind: bool,
     /// A header's or footer's: `band` (it keeps the body out of its
-    /// height), `beside` (text would wrap beside it, not modelled) or
+    /// height), `beside` (the body's lines run beside it) or
     /// `nothing`. `None` for the body's and notes', which take no room.
     pub keeps: Option<&'static str>,
     /// A header's or footer's anchored in a table cell or a text box,
