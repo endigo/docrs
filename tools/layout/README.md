@@ -53,6 +53,7 @@ Each rule below was measured with synthetic documents (the measuring scripts are
 - **Lines mixing fonts:** the line is as tall as the largest ascent plus line gap, plus the largest descent. For example, Calibri with a Symbol bullet is 1.274 em, where each font alone is at most 1.225.
 - **Multiple line spacing** (for example 259/240): each font's extra height, (multiple − 1) × its single height, adds to its own ascent.
 - **List labels:** a label counts only its ascent, plus the extra height of the line's text font.
+- **Computed fields:** a page number or count takes the format of the run holding its code's first character other than a space, or under `\* MERGEFORMAT` its saved result's first run's.
 - **Bottom of the page:** a line fits when its single-spaced height fits; the extra from multiple spacing may overflow the bottom margin. The same holds for the last line a keep-with-next chain needs.
 - **Widow control:** applies unless a paragraph turns it off. When the setting is absent, Word acts as if it were on. Inside a table row that splits across pages too.
 - **Justified text:** each space may shrink by up to 0.2375 of its width for the line to fit (measured between 0.235 and 0.240). Left-aligned text gets no shrink.

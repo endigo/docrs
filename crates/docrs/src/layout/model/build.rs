@@ -15,7 +15,7 @@ use super::{
 use crate::fields::fieldcode;
 use crate::layout::fields::{
     Case, FIELD_CACHED, FieldKind, FieldSpan, LayoutWarning, UNMEASURED_PROPERTY, instruction,
-    lock_holds, locked, saved_in_body,
+    lock_holds, locked, merge_format, saved_in_body,
 };
 use crate::layout::fonts::{
     Face, FaceSource, FontKind, Resolved, SYNTHETIC_BOLD_SYMBOL_ADVANCE, blank_in_symbol_font,
@@ -53,6 +53,12 @@ struct Field {
     locked: bool,
     /// [`Unmeasured`](crate::layout::fields::Unmeasured).
     unmeasured: bool,
+    /// Word gives a value it computes the format of the run holding the
+    /// code's first character other than a space, or under `\* MERGEFORMAT`
+    /// the saved result's first run's (measured).
+    code_rpr: Option<RPr>,
+    result_rpr: Option<RPr>,
+    merge_format: bool,
 }
 
 /// A field layout computes, open: where its result starts in its
@@ -976,6 +982,9 @@ impl Builder<'_> {
                         live: None,
                         locked: locked(tree, child),
                         unmeasured: self.unmeasured_field(tree, child),
+                        code_rpr: None,
+                        result_rpr: None,
+                        merge_format: false,
                     }),
                     Some("separate") => {
                         let Some((last, outer)) = fields.split_last_mut() else {
@@ -990,8 +999,10 @@ impl Builder<'_> {
                             continue;
                         }
                         let code = std::mem::take(&mut last.code);
+                        last.merge_format = merge_format(&code);
                         if let Some(kind) = self.field_kind(&code) {
-                            let pen = self.field_pen(&kind, &rpr, link);
+                            let pen =
+                                self.field_pen(&kind, last.code_rpr.as_ref().unwrap_or(&rpr), link);
                             last.live = Some(LiveField::new(kind, para, pen));
                         }
                     }
@@ -1014,7 +1025,14 @@ impl Builder<'_> {
                                     LiveField::new(kind, para, pen)
                                 })
                             }
-                            _ => field.live,
+                            _ => match (field.live, field.result_rpr) {
+                                (Some(mut live), Some(result)) if field.merge_format => {
+                                    let kind = (live.kind.clone(), live.case);
+                                    live.pen = self.field_pen(&kind, &result, link);
+                                    Some(live)
+                                }
+                                (live, _) => live,
+                            },
                         };
                         if let Some(live) = live {
                             live.close(para);
@@ -1024,11 +1042,21 @@ impl Builder<'_> {
                 },
                 "instrText" => {
                     if let Some(field) = fields.last_mut().filter(|f| f.part == FieldPart::Code) {
-                        field.code.push_str(&tree.text_content(child));
+                        let text = tree.text_content(child);
+                        if field.code_rpr.is_none() && text.chars().any(|c| !c.is_whitespace()) {
+                            field.code_rpr = Some(rpr.clone());
+                        }
+                        field.code.push_str(&text);
                     }
                 }
                 _ if in_instruction => {}
                 "t" => {
+                    if let Some(field) = fields
+                        .last_mut()
+                        .filter(|f| f.part == FieldPart::Result && f.result_rpr.is_none())
+                    {
+                        field.result_rpr = Some(rpr.clone());
+                    }
                     let pen = self.pen(&mut pen, &rpr, link);
                     for node in tree.children(child) {
                         if let NodeData::Text(text) = tree.data(*node) {

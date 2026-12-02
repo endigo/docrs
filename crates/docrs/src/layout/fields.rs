@@ -350,6 +350,15 @@ fn words(code: &str) -> Option<Vec<(String, bool)>> {
     Some(out)
 }
 
+/// Whether `code` has a `\* MERGEFORMAT` switch.
+pub(crate) fn merge_format(code: &str) -> bool {
+    words(code).is_some_and(|words| {
+        words.windows(2).any(|pair| {
+            !pair[0].1 && pair[0].0 == "\\*" && pair[1].0.eq_ignore_ascii_case("MERGEFORMAT")
+        })
+    })
+}
+
 /// The command of `code`, upper-cased, when its first word is one.
 fn command(words: &[(String, bool)]) -> Option<String> {
     words

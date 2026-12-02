@@ -3220,3 +3220,46 @@ fn widow_control_keeps_a_row_beside_a_picture_whole() {
         }
     }
 }
+
+/// Word for Mac 16.115 (`line-heights` lh01, lh03, lh04): a page number
+/// takes the format of the run holding its code's first character other
+/// than a space, or under `\* MERGEFORMAT` the saved result's.
+#[test]
+fn a_page_number_takes_its_code_runs_size() {
+    let sized = |size: u32, inner: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="{}"/></w:rPr>{inner}</w:r>"#,
+            size * 2
+        )
+    };
+    let code = |text: &str, size| {
+        sized(
+            size,
+            &format!(r#"<w:instrText xml:space="preserve">{text}</w:instrText>"#),
+        )
+    };
+    let line = |codes: &str| {
+        let auto = r#"<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>"#;
+        format!(
+            "<w:p>{auto}{}{}{codes}{}{}{}</w:p><w:p>{auto}{}</w:p>",
+            sized(7, r#"<w:t xml:space="preserve">Page </w:t>"#),
+            sized(9, r#"<w:fldChar w:fldCharType="begin"/>"#),
+            sized(11, r#"<w:fldChar w:fldCharType="separate"/>"#),
+            sized(14, "<w:t>0</w:t>"),
+            sized(16, r#"<w:fldChar w:fldCharType="end"/>"#),
+            sized(7, "<w:t>Two</w:t>"),
+        )
+    };
+    let height = |codes: String| {
+        let (lines, _) = footer_lines(line(&codes));
+        (lines[1].0 - lines[0].0, lines[0].3.clone())
+    };
+    let arial = |size: f64| (size * 1.14913 * 100.0).round() / 100.0;
+    let near = |(got, text): (f64, String), size| {
+        assert_eq!(text, "Page 2");
+        assert!((got - arial(size)).abs() < 0.02, "{got} against {size} pt");
+    };
+    near(height(code(" PAGE ", 10)), 10.0);
+    near(height(code(" ", 10) + &code("PAGE ", 12)), 12.0);
+    near(height(code(r" PAGE \* MERGEFORMAT ", 10)), 14.0);
+}
