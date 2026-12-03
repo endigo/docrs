@@ -456,10 +456,10 @@ fn kerning_starts_at_the_size_w_kern_gives() {
 
 #[test]
 fn kerning_takes_gpos_pairs_in_mode_15_and_the_kern_table_below() {
-    // `rp-kern-both-m12`, `-m14`, `-m15`: Word for Mac 16.115's widths of
-    // 12 pt kerned lines. Below mode 15 they are the `kern` table's; in mode
-    // 15 the `GPOS` feature's, which Aptos has more pairs in and Palatino
-    // Linotype other ones.
+    // `rp-kern-both-m12`, `-m14`, `-m15`, `-none`: Word for Mac 16.115's
+    // widths of 12 pt kerned lines. Below mode 15, or with no mode, they are
+    // the `kern` table's; in mode 15 the `GPOS` feature's, which Aptos has
+    // more pairs in and Palatino Linotype other ones.
     const LINES: [&str; 10] = [
         "Wave To Yard AV Ta Te Vo Ya LT ry ve",
         "Toward Average Yearly Value Tax Avoidance",
@@ -498,10 +498,23 @@ fn kerning_takes_gpos_pairs_in_mode_15_and_the_kern_table_below() {
             })
         })
         .collect();
-    for (mode, word) in [("12", BELOW_15), ("14", BELOW_15), ("15", MODE_15)] {
-        let settings = format!(
-            r#"<w:settings xmlns:w="{W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat></w:settings>"#
-        );
+    let compat = |mode: &str| {
+        format!(
+            r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
+        )
+    };
+    for (mode, word) in [
+        ("none", BELOW_15),
+        ("12", BELOW_15),
+        ("14", BELOW_15),
+        ("15", MODE_15),
+    ] {
+        let compat = if mode == "none" {
+            String::new()
+        } else {
+            compat(mode)
+        };
+        let settings = format!(r#"<w:settings xmlns:w="{W}">{compat}</w:settings>"#);
         let model = model_with(&body, "", &settings, Vec::new());
         let measured: Vec<f64> = paras(&model.blocks)
             .iter()
