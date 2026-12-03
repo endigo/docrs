@@ -23,6 +23,7 @@ pub(crate) mod flow;
 pub mod fonts;
 mod frames;
 mod furniture;
+mod gpos;
 pub(crate) mod model;
 #[cfg(test)]
 mod note_tests;

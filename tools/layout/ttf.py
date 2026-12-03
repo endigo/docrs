@@ -118,7 +118,18 @@ class Face:
                     out[c] = glyph + c - start
         return out
 
-    def kerning(self):
+    def kerning(self, glyphs):
+        """Pair kerning between `glyphs`: {(left glyph, right glyph): value in
+        font units}, from the GPOS table's 'kern' feature when it has one,
+        else from the classic 'kern' table (Word for Mac takes GPOS alone
+        where it has the feature; as layout/fonts.rs)."""
+        if "GPOS" in self.tables:
+            pairs = gpos_kerning(self.table("GPOS"), sorted(set(glyphs)))
+            if pairs is not None:
+                return pairs
+        return self.kern_table()
+
+    def kern_table(self):
         """Pair kerning from the classic 'kern' table: {(left glyph, right
         glyph): value in font units}. Horizontal format 0 subtables of the
         Microsoft (version 0) and Apple (version 1) layouts."""
@@ -166,3 +177,117 @@ class Face:
 def load(path, index=0):
     with open(path, "rb") as handle:
         return Face(handle.read(), index)
+
+
+def _u16(data, at):
+    return struct.unpack(">H", data[at : at + 2])[0]
+
+
+def _search(count, entry, glyph):
+    """Binary search of `count` sorted ranges, entry(k) -> (first, last, value)."""
+    low, high = 0, count
+    while low < high:
+        middle = (low + high) // 2
+        first, last, value = entry(middle)
+        if glyph < first:
+            high = middle
+        elif glyph > last:
+            low = middle + 1
+        else:
+            return first, value
+    return None
+
+
+def _coverage(data, at, glyph):
+    fmt, count = _u16(data, at), _u16(data, at + 2)
+    if fmt == 1:
+        found = _search(count, lambda k: (_u16(data, at + 4 + 2 * k),) * 2 + (k,), glyph)
+        return None if found is None else found[1]
+    if fmt == 2:
+        r = lambda k: (_u16(data, at + 4 + 6 * k), _u16(data, at + 6 + 6 * k), _u16(data, at + 8 + 6 * k))
+        found = _search(count, r, glyph)
+        return None if found is None else found[1] + glyph - found[0]
+    return None
+
+
+def _class(data, at, glyph):
+    fmt = _u16(data, at)
+    if fmt == 1:
+        start, count = _u16(data, at + 2), _u16(data, at + 4)
+        return _u16(data, at + 6 + 2 * (glyph - start)) if start <= glyph < start + count else 0
+    if fmt == 2:
+        r = lambda k: (_u16(data, at + 4 + 6 * k), _u16(data, at + 6 + 6 * k), _u16(data, at + 8 + 6 * k))
+        found = _search(_u16(data, at + 2), r, glyph)
+        return 0 if found is None else found[1]
+    return 0
+
+
+def gpos_kerning(data, glyphs):
+    """The GPOS 'kern' feature's pair adjustments (lookup type 2, or type 9
+    extensions of it) for the default language system of the Latin script,
+    else of the default script, between `glyphs`: the first glyph's x
+    advance, lookups adding up, the first subtable of a lookup that has the
+    pair winning; non-zero ones only. None when there is no 'kern' feature
+    (as layout/gpos.rs)."""
+    scripts, features, lookups = _u16(data, 4), _u16(data, 6), _u16(data, 8)
+    records = {data[scripts + 2 + 6 * k : scripts + 6 + 6 * k]: scripts + _u16(data, scripts + 6 + 6 * k) for k in range(_u16(data, scripts))}
+    language = next((records[tag] + _u16(data, records[tag]) for tag in (b"latn", b"DFLT") if tag in records and _u16(data, records[tag])), None)
+    if language is None:
+        return None
+    offsets = None
+    for k in range(_u16(data, language + 4)):
+        record = features + 2 + 6 * _u16(data, language + 6 + 2 * k)
+        if data[record : record + 4] == b"kern":
+            offsets = offsets or set()
+            feature = features + _u16(data, record + 4)
+            for j in range(_u16(data, feature + 2)):
+                index = _u16(data, feature + 4 + 2 * j)
+                if index < _u16(data, lookups):
+                    offsets.add(lookups + _u16(data, lookups + 2 + 2 * index))
+    if offsets is None:
+        return None
+    sums = {}
+    for lookup in sorted(offsets):
+        kind = _u16(data, lookup)
+        found = {}
+        for j in range(_u16(data, lookup + 4)):
+            at = lookup + _u16(data, lookup + 6 + 2 * j)
+            if kind == 9 and _u16(data, at + 2) == 2:
+                at += struct.unpack(">I", data[at + 4 : at + 8])[0]
+            elif kind != 2:
+                continue
+            _pair_subtable(data, at, glyphs, found)
+        for pair, value in found.items():
+            sums[pair] = sums.get(pair, 0) + value
+    return {pair: max(-32768, min(32767, v)) for pair, v in sums.items() if v}
+
+
+def _pair_subtable(data, at, glyphs, found):
+    fmt, coverage, first, second = (_u16(data, at + 2 * k) for k in range(4))
+    advance = 2 * bin(first & 3).count("1") if first & 4 else None
+    size = 2 * (bin(first & 0xFF).count("1") + bin(second & 0xFF).count("1"))
+    for left in glyphs:
+        covered = _coverage(data, at + coverage, left)
+        if covered is None:
+            continue
+        for right in glyphs:
+            if (left, right) in found:
+                continue
+            if fmt == 1:
+                if covered >= _u16(data, at + 8):
+                    break
+                pair_set = at + _u16(data, at + 10 + 2 * covered)
+                hit = _search(_u16(data, pair_set), lambda k: (_u16(data, pair_set + 2 + k * (2 + size)),) * 2 + (k,), right)
+                if hit is None:
+                    continue
+                values = pair_set + 2 + hit[1] * (2 + size) + 2
+            elif fmt == 2:
+                c1, c2 = _class(data, at + _u16(data, at + 8), left), _class(data, at + _u16(data, at + 10), right)
+                count1, count2 = _u16(data, at + 12), _u16(data, at + 14)
+                if c1 >= count1 or c2 >= count2:
+                    continue
+                values = at + 16 + (c1 * count2 + c2) * size
+            else:
+                return
+            value = struct.unpack(">h", data[values + advance : values + advance + 2])[0] if advance is not None else 0
+            found[(left, right)] = value

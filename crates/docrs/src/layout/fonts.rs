@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::{Arc, OnceLock};
 
+use super::gpos;
 use super::model::MathScripts;
 use super::variation::{Fvar, Style, optical_label};
 use crate::error::{Error, Result};
@@ -658,10 +659,7 @@ impl Face {
             let index = usize::from(glyph).min(metrics - 1);
             be16(hmtx, index * 4).map_or(0, |width| width.min(u16::MAX - 1))
         };
-        let kerning = match ttf.table(b"kern") {
-            Some(table) => kern_pairs(table, &mapping, budget)?,
-            None => Vec::new(),
-        };
+        let kerning = kerning(ttf, &mapping, budget)?;
         Ok(Face {
             family: family.to_string(),
             bold,
@@ -702,15 +700,53 @@ impl Face {
     }
 }
 
-/// The classic `kern` table's horizontal format 0 pairs (Microsoft
-/// version 0 and Apple version 1 layouts) between `KERN_CODEPOINTS`.
-fn kern_pairs(table: &[u8], mapping: &[(u32, u16)], budget: &mut usize) -> Parsed<Vec<KernPair>> {
+/// Pair kerning between `KERN_CODEPOINTS`: the `GPOS` table's `kern`
+/// feature, else the classic `kern` table. Word for Mac 16.115 takes `GPOS`
+/// alone where it has the feature: Aptos's pairs its `kern` table lacks
+/// (`g3b-k1`), none of Palatino Linotype's `kern`-only ones
+/// (`rv179-k-palatino`).
+fn kerning(ttf: &Ttf<'_>, mapping: &[(u32, u16)], budget: &mut usize) -> Parsed<Vec<KernPair>> {
     let mut by_glyph: HashMap<u16, Vec<u32>> = HashMap::new();
     for (c, glyph) in mapping {
         if KERN_CODEPOINTS.contains(c) {
             by_glyph.entry(*glyph).or_default().push(*c);
         }
     }
+    let mut glyphs: Vec<u16> = by_glyph.keys().copied().collect();
+    glyphs.sort_unstable();
+    let gpos = match ttf.table(b"GPOS") {
+        Some(table) => gpos::kerning(table, &glyphs, budget)?,
+        None => None,
+    };
+    let by_pair = match (gpos, ttf.table(b"kern")) {
+        (Some(pairs), _) => pairs,
+        (None, Some(table)) => kern_table_pairs(table, &by_glyph, budget)?,
+        (None, None) => HashMap::new(),
+    };
+    let pairs: usize = by_pair
+        .keys()
+        .map(|(left, right)| by_glyph[left].len() * by_glyph[right].len())
+        .sum();
+    *budget = budget.checked_sub(pairs).ok_or(FontError::TooLarge)?;
+    let mut out = Vec::with_capacity(pairs);
+    for ((left, right), value) in by_pair {
+        for l in &by_glyph[&left] {
+            for r in &by_glyph[&right] {
+                out.push(((*l, *r), value));
+            }
+        }
+    }
+    out.sort_unstable_by_key(|(key, _)| *key);
+    Ok(out)
+}
+
+/// The classic `kern` table's horizontal format 0 pairs (Microsoft
+/// version 0 and Apple version 1 layouts) between glyphs of `by_glyph`.
+fn kern_table_pairs(
+    table: &[u8],
+    by_glyph: &HashMap<u16, Vec<u32>>,
+    budget: &mut usize,
+) -> Parsed<HashMap<(u16, u16), i16>> {
     let mut by_pair: HashMap<(u16, u16), i16> = HashMap::new();
     let mut records = table.len() / 6;
     let mut exhausted = false;
@@ -766,21 +802,7 @@ fn kern_pairs(table: &[u8], mapping: &[(u32, u16)], budget: &mut usize) -> Parse
     if exhausted {
         return Err(FontError::TooLarge);
     }
-    let pairs: usize = by_pair
-        .keys()
-        .map(|(left, right)| by_glyph[left].len() * by_glyph[right].len())
-        .sum();
-    *budget = budget.checked_sub(pairs).ok_or(FontError::TooLarge)?;
-    let mut out = Vec::with_capacity(pairs);
-    for ((left, right), value) in by_pair {
-        for l in &by_glyph[&left] {
-            for r in &by_glyph[&right] {
-                out.push(((*l, *r), value));
-            }
-        }
-    }
-    out.sort_unstable_by_key(|(key, _)| *key);
-    Ok(out)
+    Ok(by_pair)
 }
 
 impl Face {
@@ -2256,6 +2278,10 @@ mod tests {
         // Arial kerns "AV" by -152/2048 em; "ab" not at all.
         assert!((arial.kern('A', 'V') + 152.0 / 2048.0).abs() < 1e-9);
         assert_eq!(arial.kern('a', 'b'), 0.0);
+        // Aptos kerns "ll" and "sa" by GPOS pairs its kern table lacks.
+        let aptos = book.face("Aptos", false, false, FontKind::Sans);
+        assert!((aptos.kern('l', 'l') + 18.0 / 2048.0).abs() < 1e-9);
+        assert!((aptos.kern('s', 'a') + 20.0 / 2048.0).abs() < 1e-9);
     }
 
     #[test]
@@ -2960,6 +2986,42 @@ mod hostile {
         assert!(FILE_BUDGET - budget >= 0x10_0000);
         let ttc = collection(&[face, valid()], 64);
         assert!(quickly(|| Face::parse_file(&ttc)).len() < 32);
+    }
+
+    #[test]
+    fn a_gpos_kern_feature_replaces_the_kern_table() {
+        use super::super::gpos::tests::{pair_list, table};
+        let n = |v: i16| v as u16;
+        // The `kern` table: (A, B) -50 and (B, B) -40.
+        let mut kern = be(&[0, 1, 0, 6 + 8 + 12, 1, 2, 0, 0, 0]);
+        kern.extend(be(&[1, 2, n(-50), 2, 2, n(-40)]));
+        let face = |gpos: Option<Vec<u8>>| {
+            let mut tables = base_tables(3, ab_cmap(), 3);
+            tables.push((*b"name", name_table(&[(1, "Test"), (2, "Regular")])));
+            tables.push((*b"kern", kern.clone()));
+            tables.extend(gpos.map(|gpos| (*b"GPOS", gpos)));
+            let face = read(&sfnt(&tables), &mut FILE_BUDGET.clone()).unwrap();
+            [('A', 'B'), ('B', 'B'), ('B', 'A')].map(|(l, r)| (face.kern(l, r) * 1000.0).round())
+        };
+        let pairs = pair_list(
+            (4, 0),
+            &[(1, &[(2, &[-80], &[])]), (2, &[(1, &[-30], &[])])],
+        );
+        let kerned = table(
+            &[(b"latn", Some(&[0]))],
+            &[(b"kern", &[0])],
+            &[(2, std::slice::from_ref(&pairs))],
+        );
+        // `rv179-k-palatino`: Word for Mac applies none of the `kern` table's
+        // pairs when GPOS has the feature.
+        assert_eq!(face(Some(kerned)), [-80.0, 0.0, -30.0]);
+        let unkerned = table(
+            &[(b"latn", Some(&[0]))],
+            &[(b"liga", &[0])],
+            &[(2, &[pairs])],
+        );
+        assert_eq!(face(Some(unkerned)), [-50.0, -40.0, 0.0]);
+        assert_eq!(face(None), [-50.0, -40.0, 0.0]);
     }
 
     #[test]

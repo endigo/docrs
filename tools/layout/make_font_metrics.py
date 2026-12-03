@@ -30,8 +30,8 @@ styles as bold/italic flags.
 Symbol fonts (Symbol, Wingdings, Webdings) are measured over their
 private-use range U+F020-F0FF, where documents' bullet characters land.
 
-Pair kerning (the classic 'kern' table, which every font Word ships has)
-is kept for text faces between the code points of KERN_CODEPOINTS:
+Pair kerning (the GPOS table's 'kern' feature, else the classic 'kern'
+table) is kept for text faces between the code points of KERN_CODEPOINTS:
 documents written by recent Word turn kerning on (`w:kern`), and it moves
 line breaks.
 
@@ -180,8 +180,9 @@ def faces():
 def kerning_pairs(face, codepoints):
     """Kerning between code points of the set, as (left index, right
     index, value), sorted."""
+    glyphs = [face.cmap[c] for c in codepoints if face.cmap.get(c)]
     try:
-        kern = face.kerning()
+        kern = face.kerning(glyphs)
     except Exception:  # noqa: BLE001 - a malformed table kerns nothing
         kern = {}
     if not kern:
@@ -390,12 +391,13 @@ def read():
 
 
 def patch(families=()):
-    """Extends the committed table to this script's code points, cascade
-    faces and `families`, face by face. A face this machine has whose
-    committed numbers it reproduces gains its new advances; any other keeps
-    its own and records the new ones as UNKNOWN. A face with a measured
-    line height of its own (a row naming its style) takes it; no other
-    committed number changes."""
+    """Extends the committed table to this script's code points, kerning,
+    cascade faces and `families`, face by face. A face this machine has
+    whose committed metrics and advances it reproduces gains its new
+    advances and takes its kerning from this script; any other keeps its own
+    and records the new advances as UNKNOWN. A face with a measured line
+    height of its own (a row naming its style) takes it; no other committed
+    number changes."""
     rows = measured_rows()
     wanted = {family.lower() for family in families}
     local = {key(record): record for record in measured_entries()[0]}
@@ -409,7 +411,6 @@ def patch(families=()):
         reproduced = (
             mine is not None
             and mine["metrics"] == record["metrics"]
-            and [tuple(p) for p in mine["pairs"]] == [tuple(p) for p in record["pairs"]]
             and all(new.get(c) == a for c, a in record["advances"].items())
         )
         if not reproduced:
@@ -422,7 +423,10 @@ def patch(families=()):
         units_per_em, ascender, descender, gap = metrics[:4]
         if own and abs(target - (ascender + descender + gap) / units_per_em) > 0.004:
             metrics = (*metrics[:3], measured_gap(metrics, target), metrics[4])
-        out.append({**record, "flags": flags, "set": 1 if symbol else 0, "advances": advances, "metrics": metrics})
+        pairs = mine["pairs"] if reproduced else record["pairs"]
+        out.append(
+            {**record, "flags": flags, "set": 1 if symbol else 0, "advances": advances, "metrics": metrics, "pairs": pairs}
+        )
     known = {key(record) for record in out}
     added = [
         record

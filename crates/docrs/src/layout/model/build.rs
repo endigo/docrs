@@ -938,10 +938,13 @@ impl Builder<'_> {
                         let pen = self.field_pen(&kind, &rpr, self.link);
                         LiveField::new(kind, para, Some(pen))
                     });
+                    let outer_field = self.simple_field;
+                    self.simple_field = live.as_ref().map(|live| live.piece).or(outer_field);
                     self.inline(tree, child, para_rpr, para, fields);
                     if let Some(live) = live {
                         live.close(para);
                     }
+                    self.simple_field = outer_field;
                     self.link = outer;
                 }
                 "smartTag" | "customXml" | "ins" | "moveTo" | "dir" | "bdo" => {
@@ -976,14 +979,19 @@ impl Builder<'_> {
         }
         let mut pen: Option<Pen> = None;
         let mut previous: Option<char> = None;
+        let mut first_text = true;
         for child in first_choice_children(tree, r) {
             if tree.ns_uri(child) != Some(W) {
                 continue;
             }
             let in_instruction = fields.iter().any(|f| f.part == FieldPart::Code);
             let link = fields.iter().rev().find_map(|f| f.link).or(self.link);
-            if tree.local_name(child) != Some("t") {
-                previous = None;
+            match tree.local_name(child) {
+                Some("t" | "rPr" | "lastRenderedPageBreak") => {}
+                _ => {
+                    previous = None;
+                    first_text = false;
+                }
             }
             match tree.local_name(child).unwrap_or("") {
                 "fldChar" => match w_attr(tree, child, "fldCharType") {
@@ -1076,6 +1084,9 @@ impl Builder<'_> {
                         field.result_rpr = Some(rpr.clone());
                     }
                     let pen = self.pen(&mut pen, &rpr, link);
+                    if std::mem::take(&mut first_text) {
+                        previous = kerned_from(para, fields, self.simple_field, pen.look);
+                    }
                     for node in tree.children(child) {
                         if let NodeData::Text(text) = tree.data(*node) {
                             for ch in text.chars() {
@@ -1413,6 +1424,28 @@ impl Measurer {
         }
         let face = face(left);
         face.kern(face.shown_as(left), face.shown_as(right)) * self.size * self.scale
+    }
+}
+
+/// The character a run's first one kerns with: the paragraph's last piece,
+/// when it is a character of the same look and no field layout computes
+/// starts or ends between them (its value replaces the text). Word for Mac
+/// 16.115 kerns across runs of the same formatting (`g3b-k1`, runs of one
+/// character).
+fn kerned_from(para: &Para, fields: &[Field], simple: Option<u32>, look: u32) -> Option<char> {
+    let at = para.pieces.len() as u32;
+    let field_edge = simple == Some(at)
+        || para
+            .fields
+            .iter()
+            .any(|span| span.pieces.start == at || span.pieces.end == at)
+        || fields
+            .iter()
+            .filter_map(|field| field.live.as_ref())
+            .any(|live| live.piece == at);
+    match para.pieces.last() {
+        Some(Piece::Char { ch, look: last, .. }) if *last == look && !field_edge => Some(*ch),
+        _ => None,
     }
 }
 
