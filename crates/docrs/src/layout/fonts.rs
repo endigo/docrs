@@ -285,7 +285,10 @@ type KernPair = ((u32, u32), i16);
 /// below mode 15 the `kern` table alone (`rp-lato-m12`, `rp-kern-both`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kerning {
+    /// The `GPOS` `kern` feature's pairs where the font has one, else its
+    /// `kern` table's.
     Mode15 = 0,
+    /// The `kern` table's pairs alone.
     KernTable = 1,
 }
 
@@ -440,9 +443,15 @@ impl Face {
         self.codepoints.binary_search(&code).ok()
     }
 
+    /// Kerning between `left` and `right` in ems by compatibility mode 15's
+    /// pairs (0 when the face has no pair for them).
+    pub fn kern(&self, left: char, right: char) -> f64 {
+        self.kern_in(left, right, Kerning::Mode15)
+    }
+
     /// Kerning between `left` and `right` in ems by `source`'s pairs (0
     /// when the face has no pair for them).
-    pub fn kern(&self, left: char, right: char, source: Kerning) -> f64 {
+    pub fn kern_in(&self, left: char, right: char, source: Kerning) -> f64 {
         let pairs = &self.kerning[source as usize];
         match pairs.binary_search_by_key(&(left as u32, right as u32), |(key, _)| *key) {
             Ok(index) => f64::from(pairs[index].1) / self.units_per_em,
@@ -2326,16 +2335,20 @@ mod tests {
         assert_eq!(book.missing, ["No Such Font"]);
         // Arial kerns "AV" by -152/2048 em in either mode; "ab" not at all.
         for source in [Kerning::Mode15, Kerning::KernTable] {
-            assert!((arial.kern('A', 'V', source) + 152.0 / 2048.0).abs() < 1e-9);
-            assert_eq!(arial.kern('a', 'b', source), 0.0);
+            assert!((arial.kern_in('A', 'V', source) + 152.0 / 2048.0).abs() < 1e-9);
+            assert_eq!(arial.kern_in('a', 'b', source), 0.0);
         }
         // Aptos kerns "ll" and "sa" by GPOS pairs its kern table lacks, in
         // mode 15 only.
         let aptos = book.face("Aptos", false, false, FontKind::Sans);
-        assert!((aptos.kern('l', 'l', Kerning::Mode15) + 18.0 / 2048.0).abs() < 1e-9);
-        assert!((aptos.kern('s', 'a', Kerning::Mode15) + 20.0 / 2048.0).abs() < 1e-9);
-        assert_eq!(aptos.kern('l', 'l', Kerning::KernTable), 0.0);
-        assert_eq!(aptos.kern('s', 'a', Kerning::KernTable), 0.0);
+        assert!((aptos.kern_in('l', 'l', Kerning::Mode15) + 18.0 / 2048.0).abs() < 1e-9);
+        assert!((aptos.kern_in('s', 'a', Kerning::Mode15) + 20.0 / 2048.0).abs() < 1e-9);
+        assert_eq!(aptos.kern_in('l', 'l', Kerning::KernTable), 0.0);
+        assert_eq!(aptos.kern_in('s', 'a', Kerning::KernTable), 0.0);
+        assert_eq!(
+            aptos.kern('l', 'l'),
+            aptos.kern_in('l', 'l', Kerning::Mode15)
+        );
     }
 
     #[test]
@@ -2844,7 +2857,7 @@ mod hostile {
         let face = Face::try_parse(&valid(), "Test", false, false).unwrap();
         assert!((face.advance('A') - 0.6).abs() < 1e-9);
         assert!((face.advance('B') - 0.7).abs() < 1e-9);
-        assert!((face.kern('A', 'B', Kerning::KernTable) + 0.05).abs() < 1e-9);
+        assert!((face.kern_in('A', 'B', Kerning::KernTable) + 0.05).abs() < 1e-9);
         assert!((face.line_height() - 1.0).abs() < 1e-9);
         let faces = Face::parse_file(&valid());
         assert_eq!(faces.len(), 1);
@@ -3057,7 +3070,7 @@ mod hostile {
             let face = read(&sfnt(&tables), &mut FILE_BUDGET.clone()).unwrap();
             [Kerning::Mode15, Kerning::KernTable].map(|source| {
                 [('A', 'B'), ('B', 'B'), ('B', 'A')]
-                    .map(|(l, r)| (face.kern(l, r, source) * 1000.0).round())
+                    .map(|(l, r)| (face.kern_in(l, r, source) * 1000.0).round())
             })
         };
         let face = |gpos: Option<Vec<u8>>| face_of(gpos, Some(kern.clone()));
@@ -3096,7 +3109,7 @@ mod hostile {
         kern.extend(be(&[1, 2, (-50i16) as u16, 1, 2, (-30i16) as u16]));
         let mut budget = FILE_BUDGET;
         let face = read(&face_tables(3, ab_cmap(), Some(kern)), &mut budget).unwrap();
-        assert!((face.kern('A', 'B', Kerning::KernTable) + 0.05).abs() < 1e-9);
+        assert!((face.kern_in('A', 'B', Kerning::KernTable) + 0.05).abs() < 1e-9);
     }
 
     #[test]
@@ -3108,7 +3121,7 @@ mod hostile {
         let font = face_tables(3, ab_cmap(), Some(kern));
         let mut budget = FILE_BUDGET;
         let face = quickly(|| read(&font, &mut budget)).unwrap();
-        assert_eq!(face.kern('A', 'B', Kerning::Mode15), 0.0);
+        assert_eq!(face.kern_in('A', 'B', Kerning::Mode15), 0.0);
     }
 
     proptest! {

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::{FontResources, Style};
-use crate::layout::fonts::{Face, Kerning};
+use crate::layout::fonts::Face;
 use crate::pdf::meta::Info;
 use crate::pdf::nav::Navigation;
 use crate::pdf::writer::{Dict, Writer, write_hex, write_name, write_number};
@@ -61,7 +61,7 @@ pub(crate) fn text_document(
         let mut previous: Option<char> = None;
         for (glyph, text) in &line.glyphs {
             if let (Some(left), Some(right)) = (previous, text.chars().next()) {
-                let kern = metrics.kern(left, right, Kerning::Mode15);
+                let kern = metrics.kern(left, right);
                 if kern != 0.0 {
                     write_number(&mut content, -kern * 1000.0)?;
                 }

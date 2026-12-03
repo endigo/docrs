@@ -1433,7 +1433,7 @@ impl Measurer {
             return 0.0;
         }
         let face = face(left);
-        face.kern(face.shown_as(left), face.shown_as(right), source) * self.size * self.scale
+        face.kern_in(face.shown_as(left), face.shown_as(right), source) * self.size * self.scale
     }
 }
 

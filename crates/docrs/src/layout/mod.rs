@@ -51,7 +51,7 @@ pub fn set_test_layout_work(budget: Option<u64>) {
     flow::TEST_LAYOUT_WORK.set(budget);
 }
 pub use fonts::{
-    Face, FontBook, FontFile, FontInfo, FontKind, FontSet, FontSetBuilder, LayoutTarget,
+    Face, FontBook, FontFile, FontInfo, FontKind, FontSet, FontSetBuilder, Kerning, LayoutTarget,
 };
 #[doc(hidden)]
 pub use model::{
