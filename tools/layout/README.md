@@ -11,9 +11,9 @@
 - **average character width**;
 - **advance widths** for 390 code points: Basic Latin, Latin-1, Latin Extended-A, general punctuation, and the check marks, crosses, arrows, geometric shapes and ballot boxes of `FALLBACK_SYMBOLS`, which Word draws from another face when a run's font lacks them. Symbol fonts (Symbol, Wingdings 1–3, Webdings) get U+F020–F0FF instead, where bullet characters land. MS Gothic, the font converted ballot boxes are set in, is kept though it is otherwise skipped with the other East Asian fonts, and so are the faces of Word's cascade for those symbols (the macOS emoji font, Cambria Math, Segoe UI Symbol), which only that cascade measures;
 - **PANOSE serif style** (serif or sans, when the font gives one), which picks Times New Roman or Arial in that cascade;
-- **kerning pairs** from the font's `kern` table, between printable ASCII, the no-break space, the typographic quotes and dashes, and the ellipsis (text faces only).
+- **kerning pairs** from the `GPOS` table's `kern` feature (Latin script), else from the font's `kern` table, between printable ASCII, the no-break space, the typographic quotes and dashes, and the ellipsis (text faces only).
 
-It contains numbers only. No font file, outline or glyph data is shipped. This follows the maintainer's decision of 2026-10-20: tables measured from the fonts references actually name, Microsoft fonts included, may be shipped; the fonts themselves may not. The table holds 414 faces of 209 families: 355 KB compressed, 235 KB of it kerning.
+It contains numbers only. No font file, outline or glyph data is shipped. This follows the maintainer's decision of 2026-10-20: tables measured from the fonts references actually name, Microsoft fonts included, may be shipped; the fonts themselves may not. The table holds 418 faces of 210 families: 417 KB compressed.
 
 Faces are read in Word for Mac's order of precedence:
 
