@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-04)
 
 **npm packages are ES modules only.** From 1.2.0, `docrs-wasm` and
 `pdfrs-wasm` are ES modules (`"type": "module"`, an `exports` map with
