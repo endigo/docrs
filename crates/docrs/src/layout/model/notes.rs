@@ -300,10 +300,7 @@ impl<'t> NoteState<'t> {
         sections: Vec<NoteSettings>,
     ) -> crate::Result<Self> {
         let read = |rel: &str| -> crate::Result<Option<NotePart>> {
-            let Some(name) = super::readable(txn.part_related_by(main, rel))?.flatten() else {
-                return Ok(None);
-            };
-            let Some(tree) = super::readable(txn.tree(&name))? else {
+            let Some((name, tree)) = super::named_part(txn, main, rel)? else {
                 return Ok(None);
             };
             Ok(Some(NotePart::read(

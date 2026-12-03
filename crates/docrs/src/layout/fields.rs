@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::flow::Placed;
 use super::furniture::Pages;
-use super::model::{Block, Model, Para, Piece, StoryId};
+use super::model::{Block, Model, Para, Piece, StoryId, part};
 use crate::coreprops::{CoreProperty, read_core_properties};
 use crate::fields::fieldcode;
 use crate::package::rels::rt;
@@ -639,7 +639,7 @@ const MAX_PROPERTY_BYTES: usize = 4096;
 
 pub(crate) fn properties(txn: &Txn<'_>) -> crate::Result<Properties> {
     let mut out = Properties::new();
-    if let Some(tree) = related(txn, rt::CORE_PROPERTIES)? {
+    if let Some(tree) = part(txn, "/", rt::CORE_PROPERTIES)? {
         let core = read_core_properties(tree, None);
         for (name, property) in [
             ("title", CoreProperty::Title),
@@ -653,7 +653,7 @@ pub(crate) fn properties(txn: &Txn<'_>) -> crate::Result<Properties> {
             out.insert(name.to_string(), on_one_line(core.text(property)).into());
         }
     }
-    if let Some(tree) = related(txn, CUSTOM_PROPERTIES)? {
+    if let Some(tree) = part(txn, "/", CUSTOM_PROPERTIES)? {
         const PLAIN: &[&str] = &[
             "lpwstr", "lpstr", "bstr", "i1", "i2", "i4", "i8", "int", "ui1", "ui2", "ui4", "ui8",
             "uint", "r4", "r8", "decimal",
@@ -680,14 +680,6 @@ fn on_one_line(value: &str) -> String {
         .chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
         .collect()
-}
-
-fn related<'t>(txn: &'t Txn<'_>, rel: &str) -> crate::Result<Option<&'t crate::xml::XmlTree>> {
-    use super::model::readable;
-    let Some(part) = readable(txn.part_related_by("/", rel))?.flatten() else {
-        return Ok(None);
-    };
-    readable(txn.tree(&part))
 }
 
 #[derive(Debug, Clone)]

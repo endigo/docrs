@@ -941,11 +941,19 @@ pub(super) struct Builder<'a> {
     display: Option<equation::Display>,
 }
 
-fn part<'t>(txn: &'t Txn<'_>, main: &str, rel: &str) -> Result<Option<&'t XmlTree>> {
-    let Some(name) = readable(txn.part_related_by(main, rel))?.flatten() else {
+pub(crate) fn part<'t>(txn: &'t Txn<'_>, from: &str, rel: &str) -> Result<Option<&'t XmlTree>> {
+    Ok(named_part(txn, from, rel)?.map(|(_, tree)| tree))
+}
+
+fn named_part<'t>(
+    txn: &'t Txn<'_>,
+    from: &str,
+    rel: &str,
+) -> Result<Option<(String, &'t XmlTree)>> {
+    let Some(name) = readable(txn.part_related_by(from, rel))?.flatten() else {
         return Ok(None);
     };
-    readable(txn.tree(&name))
+    Ok(readable(txn.tree(&name))?.map(|tree| (name, tree)))
 }
 
 pub(crate) fn readable<T>(read: Result<T>) -> Result<Option<T>> {
