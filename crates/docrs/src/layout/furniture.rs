@@ -958,6 +958,7 @@ fn anchored<'a>(
             let spot = Spot {
                 page,
                 column: point.x,
+                column_width: page.text_width,
                 odd,
                 para_top,
                 line_top: point.y,

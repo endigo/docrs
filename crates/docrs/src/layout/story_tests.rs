@@ -3300,3 +3300,114 @@ fn a_page_number_takes_its_code_runs_size() {
     near(height(code(" SECTIONPAGES ", 10) + &result()), "2", 10.0);
     near(height(code(" PAGE ", 10)), "2", 10.0);
 }
+
+/// `rv178-col-objects-504` against `-control` (Word for Mac 16.115): in a
+/// section whose one unequal column is 504 pt, the body's objects placed
+/// from the column align in it, a header's keep the margins, and objects
+/// placed from the margins keep them everywhere; header lines keep them too.
+#[test]
+fn a_lone_unequal_column_moves_only_the_body_s_objects_from_the_column() {
+    let aligned = |id: u32, from: &str, align: &str| {
+        unwrapped(id, "paragraph", "0", true).replace(
+            r#"<wp:positionH relativeFrom="column"><wp:posOffset>3810000</wp:posOffset>"#,
+            &format!(r#"<wp:positionH relativeFrom="{from}"><wp:align>{align}</wp:align>"#),
+        )
+    };
+    let header = para(
+        &(run("Header")
+            + &aligned(1, "column", "right")
+            + &aligned(2, "column", "center")
+            + &aligned(3, "margin", "right")),
+    ) + &para_with(r#"<w:jc w:val="right"/>"#, &run("Right"));
+    let body_objects = aligned(4, "column", "right")
+        + &aligned(5, "column", "center")
+        + &aligned(6, "margin", "right");
+    let place = |cols: &str| {
+        let doc = Doc {
+            body: body(
+                para(&(run("Body") + &body_objects)),
+                sect(&["header:default:h1"], cols),
+            ),
+            stories: vec![("h1", header.clone())],
+            even_and_odd: false,
+        };
+        let mut lefts: Vec<(u32, f64)> = page_records_of(&doc)[0]
+            .objects
+            .iter()
+            .map(|o| (o.id.unwrap_or(0), (o.x * 100.0).round() / 100.0))
+            .collect();
+        lefts.sort_by_key(|l| l.0);
+        let mut right = 0.0;
+        doc.with_settings("", |txn, main| {
+            records_with(
+                txn,
+                main,
+                &FontSet::default(),
+                |_, _| Ok(()),
+                |record| {
+                    if let Record::Line(line) = record
+                        && line.text == "Right"
+                    {
+                        right = line.x + line.width;
+                    }
+                    Ok(())
+                },
+            )
+        })
+        .unwrap();
+        (lefts, right)
+    };
+    let (control, control_right) = place("");
+    let (column, column_right) = place(r#"<w:cols w:equalWidth="0"><w:col w:w="10080"/></w:cols>"#);
+    let margins = [(1, 440.0), (2, 256.0), (3, 440.0)];
+    assert_eq!(control[..3], margins);
+    assert_eq!(column[..3], margins);
+    assert_eq!(control[3..], [(4, 440.0), (5, 256.0), (6, 440.0)]);
+    assert_eq!(column[3..], [(4, 476.0), (5, 274.0), (6, 440.0)]);
+    assert!((control_right - 540.0).abs() < 0.01 && (column_right - 540.0).abs() < 0.01);
+}
+
+/// Body lines beside a header's square picture run to the edge of a lone
+/// unequal column, as lines below it do (`bw01`, `cw01`).
+#[test]
+fn lines_beside_a_header_picture_run_to_a_lone_unequal_column_s_edge() {
+    let picture = beside_picture(SQUARE, 20.0, 40.0, 150.0, 80.0);
+    let crossing = |cols: &str| {
+        let doc = Doc {
+            body: body(words(20), sect(&["header:default:h1"], cols)),
+            stories: vec![("h1", para(&picture))],
+            even_and_odd: false,
+        };
+        let mut lines = Vec::new();
+        doc.with(|txn, main| {
+            records_with(
+                txn,
+                main,
+                &FontSet::default(),
+                |_, _| Ok(()),
+                |record| {
+                    if let Record::Line(l) = record
+                        && l.story == "body"
+                        && l.page == 1
+                        && l.y < 120.0
+                    {
+                        lines.push((l.x, l.x + l.width));
+                    }
+                    Ok(())
+                },
+            )
+        })
+        .unwrap();
+        lines
+    };
+    let widest = |lines: &[(f64, f64)]| lines.iter().map(|l| l.1).fold(0.0, f64::max);
+    let control = crossing("");
+    let column = crossing(r#"<w:cols w:equalWidth="0"><w:col w:w="10080"/></w:cols>"#);
+    assert!(control.len() > 1 && control.iter().all(|l| l.0 == 179.0));
+    assert!(column.len() > 1 && column.iter().all(|l| l.0 == 179.0));
+    assert!(widest(&control) <= 540.0, "{control:?}");
+    assert!(
+        widest(&column) > 540.0 && widest(&column) <= 576.0,
+        "{column:?}"
+    );
+}

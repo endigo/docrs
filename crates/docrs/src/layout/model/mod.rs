@@ -1706,19 +1706,23 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
     }
 }
 
-/// The width of a section's only column when its `w:cols` turns
-/// `w:equalWidth` off; Word ignores `w:col` otherwise (Word for Mac 16.115,
-/// `cw01` to `cw05`).
+/// The width of a section's one column when its `w:cols` turns
+/// `w:equalWidth` off: the first `w:col` when `w:num` is 1, else the only one
+/// listed. Word ignores `w:col` otherwise (Word for Mac 16.115, `cw01` to
+/// `cw05`, `rv178-col-two-listed`).
 fn unequal_column(tree: &XmlTree, sect: NodeId) -> Option<f64> {
     let cols = w_child(tree, sect, "cols")?;
-    let unequal =
-        w_attr(tree, cols, "equalWidth").is_some_and(|v| matches!(v, "0" | "false" | "off"));
+    if !w_attr(tree, cols, "equalWidth").is_some_and(|v| matches!(v, "0" | "false" | "off")) {
+        return None;
+    }
     let mut listed = tree.child_elements(cols).filter(|&c| tree.is(c, W, "col"));
-    let only = listed
-        .next()
-        .filter(|_| unequal && listed.next().is_none())?;
-    twips(tree, only, "w")
-        .filter(|w| *w > 0.0)
+    let first = listed.next()?;
+    let one = match w_attr(tree, cols, "num") {
+        Some(num) => num.trim() == "1",
+        None => listed.next().is_none(),
+    };
+    twips(tree, first, "w")
+        .filter(|w| one && *w > 0.0)
         .map(|w| w.max(36.0))
 }
 

@@ -482,39 +482,169 @@ fn space_in_lines_is_hundredths_of_twelve_points() {
     assert!((after("w:after=\"60\" w:afterLines=\"60\"") - 7.2).abs() < 0.01);
 }
 
-/// `cw00`-`cw05` (Word for Mac 16.115): a section's only column, listed
-/// with `w:equalWidth` off, sets the body's width from the left margin,
-/// past the right margin or short of it; listed otherwise it is ignored.
+/// `rv178-lines-m12`, `-m15` (Word for Mac 16.115): space in lines cascades
+/// through styles and the paragraph apart from the points, and the lines,
+/// unless they resolve to zero, replace the points whichever level set
+/// each.
+#[test]
+fn space_in_lines_cascades_apart_from_the_points() {
+    let style = |id: &str, based: &str, spacing: &str| {
+        format!(
+            "<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{id}\"/><w:basedOn w:val=\"{based}\"/><w:pPr><w:spacing {spacing}/></w:pPr></w:style>"
+        )
+    };
+    let exact = "w:line=\"240\" w:lineRule=\"exact\"";
+    let gap = |parent: &str, child: &str, own: &str, above: bool| {
+        let styles = style("Parent", "Normal", parent) + &style("Child", "Parent", child);
+        let case = para(
+            "case",
+            &format!("<w:pStyle w:val=\"Child\"/><w:spacing {own} {exact}/>"),
+        );
+        let plain = para("plain", &format!("<w:spacing {exact}/>"));
+        let body = if above {
+            format!("{plain}{case}")
+        } else {
+            format!("{case}{plain}")
+        };
+        let placed = estimate(&body, &styles).placed;
+        placed[1].y - placed[0].y - 12.0
+    };
+    for (case, parent, child, own, above, expected) in [
+        (
+            "L1",
+            "w:beforeLines=\"100\"",
+            "",
+            "w:before=\"60\"",
+            true,
+            12.0,
+        ),
+        (
+            "L2",
+            "w:beforeLines=\"100\"",
+            "",
+            "w:before=\"0\"",
+            true,
+            12.0,
+        ),
+        (
+            "L3",
+            "w:beforeLines=\"100\"",
+            "",
+            "w:beforeLines=\"0\"",
+            true,
+            0.0,
+        ),
+        (
+            "L4",
+            "w:before=\"480\"",
+            "",
+            "w:beforeLines=\"50\"",
+            true,
+            6.0,
+        ),
+        (
+            "L5",
+            "w:beforeLines=\"100\"",
+            "w:before=\"480\"",
+            "",
+            true,
+            12.0,
+        ),
+        (
+            "L6",
+            "w:before=\"480\" w:beforeLines=\"100\"",
+            "w:beforeLines=\"0\"",
+            "",
+            true,
+            24.0,
+        ),
+        (
+            "L7",
+            "w:afterLines=\"100\"",
+            "",
+            "w:after=\"60\"",
+            false,
+            12.0,
+        ),
+        (
+            "L8",
+            "w:afterLines=\"100\"",
+            "",
+            "w:after=\"0\"",
+            false,
+            12.0,
+        ),
+    ] {
+        let found = gap(parent, child, own, above);
+        assert!((found - expected).abs() < 0.01, "{case}: {found}");
+    }
+}
+
+/// `cw00`-`cw05`, `rv178-col-two-listed` (Word for Mac 16.115): a
+/// section's one column, listed with `w:equalWidth` off, sets the body's
+/// width from the left margin, past the right margin or short of it, and a
+/// right-aligned table follows it; with `w:num` 1 the first listed counts.
+/// Listed otherwise, or without a width, it is ignored.
 #[test]
 fn a_lone_unequal_column_sets_the_body_width() {
-    let right_end = |cols: &str| {
+    let ends = |cols: &str, left: u32| {
+        let table = format!(
+            r#"<w:tbl><w:tblPr><w:jc w:val="right"/><w:tblW w:w="2000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>"#,
+            para("cell", "")
+        );
+        let sect = SECT_PR.replace("w:left=\"1440\"", &format!("w:left=\"{left}\""));
         let body = format!(
-            "{}<w:sectPr>{SECT_PR}{cols}</w:sectPr>",
+            "{}{table}<w:sectPr>{sect}{cols}</w:sectPr>",
             para("right", "<w:jc w:val=\"right\"/>")
         );
         let doc = Document::open_bytes(&package_with(&body, "", None), &Limits::default()).unwrap();
         let records = records_of(&doc);
         let line = text_lines(&records).find(|l| l.text == "right").unwrap();
-        line.x + line.width
+        let row = row_parts(&records).next().unwrap();
+        (line.x + line.width, row.x + row.width)
     };
-    for (cols, expected) in [
-        ("", 540.0),
+    let (_, control_row) = ends("", 1440);
+    for (cols, left, expected) in [
+        ("", 1440, 540.0),
         (
             r#"<w:cols w:equalWidth="0"><w:col w:w="10080"/></w:cols>"#,
+            1440,
             576.0,
         ),
         (
             r#"<w:cols w:equalWidth="0"><w:col w:w="7200"/></w:cols>"#,
+            1440,
             432.0,
         ),
-        (r#"<w:cols><w:col w:w="10080"/></w:cols>"#, 540.0),
+        (
+            r#"<w:cols w:equalWidth="0"><w:col w:w="10080"/></w:cols>"#,
+            2160,
+            612.0,
+        ),
+        (
+            r#"<w:cols w:num="1" w:equalWidth="0"><w:col w:w="10080"/><w:col w:w="2000"/></w:cols>"#,
+            1440,
+            576.0,
+        ),
+        (r#"<w:cols><w:col w:w="10080"/></w:cols>"#, 1440, 540.0),
         (
             r#"<w:cols w:equalWidth="1"><w:col w:w="10080"/></w:cols>"#,
+            1440,
+            540.0,
+        ),
+        (
+            r#"<w:cols w:equalWidth="0"><w:col w:w="0"/></w:cols>"#,
+            1440,
             540.0,
         ),
     ] {
-        let found = right_end(cols);
-        assert!((found - expected).abs() < 0.01, "{cols}: {found}");
+        let (line, row) = ends(cols, left);
+        assert!((line - expected).abs() < 0.01, "{cols} {left}: {line}");
+        let shift = expected - (612.0 - 72.0);
+        assert!(
+            (row - control_row - shift).abs() < 0.01,
+            "{cols} {left}: row {row}"
+        );
     }
 }
 
