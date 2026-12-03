@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
 
-use super::nav::{LINK_SCHEMES, bookmark_key, is_document_start, scheme};
+use super::nav::{bookmark_key, drawn_uri, is_document_start};
 use super::{
     FOOTNOTE_LAYOUT_UNSUPPORTED, NOT_YET_DRAWN, PdfLocation, PdfReport, SAMPLE_CHARS, Tally,
 };
@@ -222,7 +222,7 @@ struct Scan<'s, 'd> {
     kind: &'static str,
     rels: HashMap<String, Relationship>,
     links: HashMap<String, Target>,
-    images: HashMap<String, Option<Option<&'static str>>>,
+    images: HashMap<String, Image>,
     ordinal: usize,
     in_paragraph: Vec<(&'static str, &'static str)>,
     para_rpr: RPr,
@@ -288,8 +288,12 @@ impl<'s, 'd> Scan<'s, 'd> {
         Ok(())
     }
 
+    fn laid_out_furniture(&self) -> bool {
+        matches!(self.kind, "header" | "footer") && self.tables.is_empty()
+    }
+
     fn footer_top(&self) -> bool {
-        self.kind == "footer" && self.tables.is_empty() && self.text_boxes == 0
+        self.kind == "footer" && self.laid_out_furniture() && self.text_boxes == 0
     }
 
     fn note_footer_frames(&mut self) {
@@ -927,7 +931,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         for id in clicks {
             self.relationship_link(id, OBJECT_LINK);
         }
-        let laid_out = matches!(self.kind, "header" | "footer") && self.tables.is_empty();
         if self.balances_byte_widths && tree.is(node, WP, "inline") && beside_text(tree, node) {
             self.note(
                 LAYOUT,
@@ -938,7 +941,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             self.note(LAYOUT, "picture position in a table cell");
         }
         let wraps = ["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"];
-        if !laid_out
+        if !self.laid_out_furniture()
             && wraps
                 .iter()
                 .any(|wrap| tree.first_child_named(node, WP, wrap).is_some())
@@ -981,8 +984,7 @@ impl<'s, 'd> Scan<'s, 'd> {
     }
 
     fn drawn_text_box(&self, tree: &XmlTree, wsp: NodeId) -> Option<NodeId> {
-        let furniture = matches!(self.kind, "header" | "footer") && self.tables.is_empty();
-        furniture
+        self.laid_out_furniture()
             .then(|| self.formatting.drawn_text_box(tree, wsp))
             .flatten()
             .map(|(content, _)| content)
@@ -1013,41 +1015,18 @@ impl<'s, 'd> Scan<'s, 'd> {
     }
 
     fn image(&mut self, id: Option<&str>, drawn: bool) {
-        let image = match id {
-            Some(id) => match self.images.get(id) {
-                Some(&image) => image,
-                None => {
-                    let image = self.read_image(id);
-                    self.images.insert(id.to_string(), image);
-                    image
-                }
-            },
-            None => None,
-        };
-        let Some(unsupported) = image else {
-            return if drawn {
-                self.note(IMAGE, "missing image")
-            } else {
-                self.note(NOT_YET_DRAWN, "image")
-            };
-        };
-        match unsupported {
-            Some(format) => self.note(IMAGE, format),
-            None if !drawn => self.note(NOT_YET_DRAWN, "image"),
-            None => {}
+        let image = id.map_or(Image::Missing, |id| {
+            *self
+                .images
+                .entry(id.to_string())
+                .or_insert_with(|| read_image(self.txn, &self.part, &self.rels, id))
+        });
+        match (image, drawn) {
+            (Image::Unsupported(format), _) => self.note(IMAGE, format),
+            (Image::Missing, true) => self.note(IMAGE, "missing image"),
+            (Image::Readable, true) => {}
+            (_, false) => self.note(NOT_YET_DRAWN, "image"),
         }
-    }
-
-    fn read_image(&self, id: &str) -> Option<Option<&'static str>> {
-        let source = source_part_name(&self.part);
-        let base = base_uri(&source);
-        let part = self
-            .rels
-            .get(id)
-            .filter(|rel| !rel.external)
-            .and_then(|rel| self.txn.resolve(&rel.target_part_name(base)))?;
-        let content_type = self.txn.content_type(&part).unwrap_or_default();
-        Some(unsupported_image(&content_type, &part))
     }
 
     fn note(&mut self, code: &'static str, subject: &'static str) {
@@ -1097,14 +1076,12 @@ impl<'s, 'd> Scan<'s, 'd> {
                 None,
             );
         }
-        let mut found = HashMap::new();
+        let mut found: HashMap<Rc<str>, bool> = HashMap::new();
         for link in std::mem::take(&mut self.anchors) {
             let anchor = &link.anchor;
-            let bookmarked = *found
-                .entry(Rc::as_ptr(anchor).cast::<u8>())
-                .or_insert_with(|| {
-                    is_document_start(anchor) || self.bookmarks.contains(&bookmark_key(anchor))
-                });
+            let bookmarked = *found.entry(anchor.clone()).or_insert_with(|| {
+                is_document_start(anchor) || self.bookmarks.contains(&bookmark_key(anchor))
+            });
             if !bookmarked {
                 let location = PdfLocation {
                     story: link.part.to_string(),
@@ -1132,6 +1109,27 @@ struct AnchorLink {
     kind: &'static str,
 }
 
+#[derive(Clone, Copy)]
+enum Image {
+    Missing,
+    Readable,
+    Unsupported(&'static str),
+}
+
+fn read_image(txn: &Txn<'_>, part: &str, rels: &HashMap<String, Relationship>, id: &str) -> Image {
+    let source = source_part_name(part);
+    let base = base_uri(&source);
+    let part = rels
+        .get(id)
+        .filter(|rel| !rel.external)
+        .and_then(|rel| txn.resolve(&rel.target_part_name(base)));
+    let Some(part) = part else {
+        return Image::Missing;
+    };
+    let content_type = txn.content_type(&part).unwrap_or_default();
+    unsupported_image(&content_type, &part).map_or(Image::Readable, Image::Unsupported)
+}
+
 #[derive(Clone)]
 enum Target {
     Anchor(Rc<str>),
@@ -1141,15 +1139,9 @@ enum Target {
 
 impl Target {
     fn read(target: &str) -> Target {
-        let uri = match Link::to(target) {
-            Link::Anchor(anchor) => return Target::Anchor(anchor.into()),
-            Link::Uri(uri) => uri,
-        };
-        match scheme(uri.trim()) {
-            Some(scheme) if LINK_SCHEMES.contains(&scheme.as_str()) => Target::Drawn,
-            scheme => {
-                Target::Skipped(scheme.map_or_else(|| "relative".to_string(), |s| format!("{s}:")))
-            }
+        match Link::to(target) {
+            Link::Anchor(anchor) => Target::Anchor(anchor.into()),
+            Link::Uri(uri) => drawn_uri(&uri).map_or_else(Target::Skipped, |_| Target::Drawn),
         }
     }
 }

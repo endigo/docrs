@@ -6,7 +6,7 @@ use super::{PdfWarning, Tally};
 use crate::layout::Link;
 use crate::{Error, Result};
 
-pub(super) const LINK_SCHEMES: &[&str] = &["http", "https", "mailto", "tel"];
+const LINK_SCHEMES: &[&str] = &["http", "https", "mailto", "tel"];
 
 const SCHEME_SKIPPED: &str = "pdf_link_scheme_skipped";
 const TARGET_MISSING: &str = "pdf_link_target_missing";
@@ -355,7 +355,7 @@ pub(super) fn bookmark_key(name: &str) -> String {
     name.to_lowercase()
 }
 
-pub(super) fn scheme(target: &str) -> Option<String> {
+fn scheme(target: &str) -> Option<String> {
     let (scheme, _) = target.split_once(':')?;
     let mut chars = scheme.chars();
     let valid = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
@@ -366,15 +366,15 @@ pub(super) fn scheme(target: &str) -> Option<String> {
 fn resolve(link: &Link) -> std::result::Result<Target, String> {
     match link {
         Link::Anchor(anchor) => Ok(Target::Anchor(anchor.as_str().into())),
-        Link::Uri(uri) => {
-            let uri = uri.trim();
-            match scheme(uri) {
-                Some(scheme) if LINK_SCHEMES.contains(&scheme.as_str()) => {
-                    Ok(Target::Uri(ascii_uri(uri).into()))
-                }
-                scheme => Err(scheme.map_or_else(|| "relative".into(), |s| format!("{s}:"))),
-            }
-        }
+        Link::Uri(uri) => drawn_uri(uri).map(|uri| Target::Uri(ascii_uri(uri).into())),
+    }
+}
+
+pub(super) fn drawn_uri(uri: &str) -> std::result::Result<&str, String> {
+    let uri = uri.trim();
+    match scheme(uri) {
+        Some(scheme) if LINK_SCHEMES.contains(&scheme.as_str()) => Ok(uri),
+        scheme => Err(scheme.map_or_else(|| "relative".into(), |s| format!("{s}:"))),
     }
 }
 
