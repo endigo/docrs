@@ -9,6 +9,7 @@
     {"name": "then-refuse-edit", "steps": [{"op": "protection.set_protection", "kwargs": {"edit": "comments"}}, {"op": "protection.acknowledge_protection"}, {"op": "protection.protection_status"}]},
     {"name": "invalid-mode", "steps": [{"op": "protection.set_protection", "kwargs": {"edit": "none"}}],
      "expect": {"steps": [{"outcome": "error", "category": "invalid_argument"}], "changed_parts": []}},
-    {"name": "twice", "steps": [{"op": "protection.set_protection", "kwargs": {"edit": "forms"}}, {"op": "protection.set_protection", "kwargs": {"edit": "trackedChanges"}}]}
+    {"name": "twice", "steps": [{"op": "protection.set_protection", "kwargs": {"edit": "forms"}}, {"op": "protection.set_protection", "kwargs": {"edit": "trackedChanges"}}],
+     "expect": {"steps": [{"outcome": "ok"}, {"outcome": "ok"}], "changed_parts": ["word/settings.xml"]}, "deviation": "Rust's set_protection('trackedChanges') also writes w:trackRevisions, as Word does when it applies the protection (docs/adr/0001-document-protection-matrix.md); the oracle writes only w:documentProtection"}
   ]
 }

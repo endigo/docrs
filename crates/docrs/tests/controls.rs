@@ -269,7 +269,7 @@ fn protection_gates_form_fields_per_mode() {
     for (edit, allowed) in [
         ("readOnly", false),
         ("comments", false),
-        ("trackedChanges", false),
+        ("trackedChanges", true),
         ("forms", true),
     ] {
         let mut doc = Document::open_bytes(

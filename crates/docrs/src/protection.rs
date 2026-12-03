@@ -2,7 +2,7 @@
 //!
 //! Word's Restrict Editing writes `w:documentProtection` into the settings
 //! part. Mutating operations consult it per mode *and* per operation class
-//! (the matrix below, measured in Word upstream except where noted) and
+//! (the matrix below, see `docs/adr/0001-document-protection-matrix.md`) and
 //! refuse with `document_protected`. Protection is advisory: the single
 //! override is [`crate::Document::acknowledge_protection`], an in-memory flag
 //! that is never persisted. This crate never strips the setting.
@@ -96,16 +96,14 @@ pub fn status(document: &Document) -> Result<ProtectionStatus> {
     })
 }
 
-/// Upstream `_PROTECTION_MATRIX`; `None` mode is the formatting-only row.
-/// Two cells are unmeasured upstream and ship permissive: body content under
-/// `trackedChanges` and under formatting-only protection.
+/// The protection matrix, measured in Word (`docs/adr/0001-document-protection-matrix.md`);
+/// `None` mode is the formatting-only row.
 fn permits(mode: Option<&str>, class: OperationClass) -> bool {
     use OperationClass::*;
     match (mode, class) {
         (Some("readOnly"), _) => false,
         (Some("comments"), Comment) => true,
         (Some("comments"), _) => false,
-        (Some("trackedChanges"), FormFieldValue) => false,
         (Some("trackedChanges"), _) => true,
         (Some("forms"), FormFieldValue) => true,
         (Some("forms"), _) => false,
@@ -155,8 +153,9 @@ pub const EDIT_MODES: &[&str] = &["readOnly", "comments", "trackedChanges", "for
 
 /// Turn Restrict Editing on (upstream `set_protection`): writes
 /// `w:documentProtection` with `w:edit` and `w:enforcement="1"` (creating
-/// the settings part if needed) and clears any acknowledgment. Never strips
-/// a setting.
+/// the settings part if needed) and clears any acknowledgment. Like Word,
+/// `trackedChanges` also turns `w:trackRevisions` on, so edits made in Word
+/// are tracked. Never strips a setting.
 pub fn set_protection(document: &mut Document, edit: &str) -> Result<ProtectionStatus> {
     if !EDIT_MODES.contains(&edit) {
         return Err(Error::invalid_argument(
@@ -178,6 +177,19 @@ pub fn set_protection(document: &mut Document, edit: &str) -> Result<ProtectionS
     };
     tree.set_attr(element, Some(W), "edit", edit)?;
     tree.set_attr(element, Some(W), "enforcement", "1")?;
+    if edit == "trackedChanges" {
+        match w_child(tree, root, "trackRevisions") {
+            Some(existing) => {
+                if w_attr(tree, existing, "val").is_some_and(|value| !is_on(Some(value))) {
+                    tree.remove_attr(existing, Some(W), "val");
+                }
+            }
+            None => {
+                let track = tree.create_element(root, W, "trackRevisions")?;
+                insert_settings_child(tree, root, track, "trackRevisions")?;
+            }
+        }
+    }
     let staged = txn.finish()?;
     document.commit(staged)?;
     document.set_protection_acknowledged(false);
