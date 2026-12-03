@@ -1,7 +1,8 @@
+use super::super::extend;
 use super::{IDCT, ZIGZAG};
 use crate::{Error, Result};
 
-pub(super) const QUALITY: u32 = 90;
+const QUALITY: u32 = 90;
 
 const LUMA_QUANT: [u8; 64] = [
     16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56,
@@ -81,11 +82,11 @@ fn codes((counts, values): ([u8; 16], &[u8])) -> Vec<(u16, u8)> {
     table
 }
 
-fn scaled(base: &[u8; 64], quality: u32) -> [u8; 64] {
-    let scale = if quality < 50 {
-        5000 / quality
+fn scaled(base: &[u8; 64]) -> [u8; 64] {
+    let scale = if QUALITY < 50 {
+        5000 / QUALITY
     } else {
-        200 - quality * 2
+        200 - QUALITY * 2
     };
     let mut table = [0u8; 64];
     for (slot, &natural) in table.iter_mut().zip(&ZIGZAG) {
@@ -101,8 +102,8 @@ pub(super) fn encode(
     components: usize,
     samples: &[u8],
 ) -> Result<Vec<u8>> {
-    let luma = scaled(&LUMA_QUANT, QUALITY);
-    let chroma = scaled(&CHROMA_QUANT, QUALITY);
+    let luma = scaled(&LUMA_QUANT);
+    let chroma = scaled(&CHROMA_QUANT);
     let mut out = Vec::new();
     extend(&mut out, &[0xFF, 0xD8])?;
     segment(&mut out, 0xDB, &[&[0], &luma, &[1], &chroma])?;
@@ -162,13 +163,6 @@ pub(super) fn encode(
     let mut out = bits.finish()?;
     extend(&mut out, &[0xFF, 0xD9])?;
     Ok(out)
-}
-
-fn extend(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
-    out.try_reserve(bytes.len())
-        .map_err(|_| Error::out_of_memory("an encoded JPEG"))?;
-    out.extend_from_slice(bytes);
-    Ok(())
 }
 
 fn segment(out: &mut Vec<u8>, marker: u8, parts: &[&[u8]]) -> Result<()> {

@@ -53,18 +53,12 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
     let frame = &header.frame;
     let source = [frame.width, frame.height];
     let whole_scan = usize::from(byte(data, header.scan + 2)?) == frame.components.len();
-    let size = match (frame.sequential, whole_scan) {
-        (true, true) => budget.check(frame.width, frame.height)?,
-        (sequential, _) => {
-            let why = if sequential {
-                Unreduced::PartialScan
-            } else {
-                Unreduced::ProgressiveJpeg
-            };
-            budget.check_whole(frame.width, frame.height, why)?;
-            source
-        }
+    let whole = match (frame.sequential, whole_scan) {
+        (true, true) => None,
+        (true, false) => Some(Unreduced::PartialScan),
+        (false, _) => Some(Unreduced::ProgressiveJpeg),
     };
+    let size = budget.size(frame.width, frame.height, whole)?;
     let space = space(&header)?;
     let mut image = if size == source {
         Image {

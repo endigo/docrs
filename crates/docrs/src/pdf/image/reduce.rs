@@ -1,4 +1,4 @@
-use super::{Image, Space, grow, too_large};
+use super::{Image, Space, filled, grow, outside, sample, too_large, zeroed};
 use crate::{Error, Result};
 
 pub(super) struct Canvas {
@@ -52,6 +52,7 @@ impl Canvas {
             for (x, pixel) in pixels.chunks_exact(stride).enumerate() {
                 planes.put(x as u32, y, pixel)?;
             }
+            self.next = y + 1;
             return Ok(());
         };
         if y != self.next {
@@ -62,6 +63,17 @@ impl Canvas {
         }
         self.next += 1;
         reducer.add(y, pixels, &mut |row| planes.push(row))
+    }
+
+    pub(super) fn blank_to(&mut self, y: u32) -> Result<()> {
+        if self.next >= y {
+            return Ok(());
+        }
+        let blank = zeroed(self.source[0] as usize * (self.planes.components + 1))?;
+        while self.next < y {
+            self.row(self.next, &blank)?;
+        }
+        Ok(())
     }
 
     pub(super) fn put(&mut self, x: u32, y: u32, pixel: &[u8]) -> Result<()> {
@@ -130,13 +142,6 @@ impl Planes {
     }
 }
 
-fn outside() -> Error {
-    Error::internal(
-        "pdf_image_pixel_outside",
-        "a decoded pixel outside its image",
-    )
-}
-
 #[derive(Clone, Copy)]
 struct Share {
     at: usize,
@@ -153,14 +158,6 @@ fn share(i: u32, from: u32, to: u32) -> Share {
         1.0
     };
     Share { at, first }
-}
-
-fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
-    let mut out = Vec::new();
-    out.try_reserve_exact(len)
-        .map_err(|_| Error::out_of_memory("a reduced image row"))?;
-    out.resize(len, value);
-    Ok(out)
 }
 
 struct Reducer {
@@ -258,8 +255,8 @@ impl Reducer {
                 continue;
             };
             let opacity_of = |color: f32| if opacity > 0.0 { color / opacity } else { 0.0 };
-            let values = colors.iter().map(|&c| byte(opacity_of(c)));
-            for value in values.chain([byte(if area > 0.0 { opacity / area } else { 0.0 })]) {
+            let values = colors.iter().map(|&c| sample(opacity_of(c)));
+            for value in values.chain([sample(if area > 0.0 { opacity / area } else { 0.0 })]) {
                 if let Some(slot) = out.next() {
                     *slot = value;
                 }
@@ -271,10 +268,6 @@ impl Reducer {
         self.top += 1;
         Ok(())
     }
-}
-
-fn byte(value: f32) -> u8 {
-    (value + 0.5).clamp(0.0, 255.0) as u8
 }
 
 #[cfg(test)]
