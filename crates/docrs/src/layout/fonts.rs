@@ -882,6 +882,35 @@ pub(crate) fn licence(ttf: &Ttf<'_>) -> (bool, bool) {
     (!restricted && !defined(0x0200), !defined(0x0100))
 }
 
+/// The most bytes one face of a font collection reads: its table
+/// directory and the tables it lists, or the whole file for a face that
+/// cannot be measured.
+pub fn collection_face_bytes(data: &[u8]) -> u64 {
+    let whole = data.len() as u64;
+    let count = be32(data, 8).map_or(0, |count| count as usize);
+    (0..count.min(MAX_COLLECTION_FACES))
+        .map(|index| {
+            face_view(data, index)
+                .and_then(|offset| face_table_bytes(data, offset))
+                .unwrap_or(whole)
+        })
+        .max()
+        .unwrap_or(whole)
+}
+
+fn face_table_bytes(data: &[u8], offset: usize) -> Option<u64> {
+    let tables = usize::from(be16(data, offset.checked_add(4)?)?);
+    let directory = 12 + 16 * tables;
+    offset.checked_add(directory)?;
+    let mut total = directory as u64;
+    for record in (0..tables).map(|at| offset + 12 + 16 * at) {
+        let start = be32(data, record + 8)? as usize;
+        let length = be32(data, record + 12)? as usize;
+        total = total.saturating_add(length.min(data.len().saturating_sub(start)) as u64);
+    }
+    Some(total)
+}
+
 fn face_view(data: &[u8], index: usize) -> Option<usize> {
     if data.get(..4)? == b"ttcf" {
         Some(be32(data, 12 + 4 * index)? as usize)
