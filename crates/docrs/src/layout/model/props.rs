@@ -4,7 +4,7 @@ use super::colour::{Colour, Palette, Rgb, highlight};
 use super::look::{Border, ParaBorders, Underline, VertAlign, read_border, read_underline};
 use super::numbering::list_id;
 use super::{Align, FramePlace, Leader, LineRule, TabKind, TabStop};
-use crate::units::TWIPS_PER_PT;
+use crate::units::{EMU_PER_PT, TWIPS_PER_PT};
 use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
@@ -268,6 +268,12 @@ pub(super) fn twips(tree: &XmlTree, node: NodeId, name: &str) -> Option<f64> {
         .map(|v| length(v * TWIP))
 }
 
+pub(super) fn emu(tree: &XmlTree, node: NodeId, name: &str) -> Option<f64> {
+    tree.attr(node, None, name)
+        .and_then(number)
+        .map(|v| length(v / EMU_PER_PT as f64))
+}
+
 fn lines(tree: &XmlTree, node: NodeId, name: &str) -> Option<f64> {
     w_attr(tree, node, name)
         .and_then(number)
@@ -332,8 +338,8 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
             "ind" => {
                 let value = |name| w_attr(tree, child, name).and_then(number);
                 let side = |logical, physical| value(logical).or_else(|| value(physical));
-                out.left = side("start", "left").map(|v| length(v * TWIP));
-                out.right = side("end", "right").map(|v| length(v * TWIP));
+                out.left = twips(tree, child, "start").or_else(|| twips(tree, child, "left"));
+                out.right = twips(tree, child, "end").or_else(|| twips(tree, child, "right"));
                 out.left_chars = side("startChars", "leftChars");
                 out.right_chars = side("endChars", "rightChars");
                 if let Some(hanging) = twips(tree, child, "hanging") {

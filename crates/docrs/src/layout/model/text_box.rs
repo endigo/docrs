@@ -1,7 +1,6 @@
 use super::colour::{Palette, Rgb};
-use super::props::{length, number};
+use super::props::{emu, number};
 use super::{Block, Formatting};
-use crate::units::EMU_PER_PT;
 use crate::wml::{A, W, WP, WPS};
 use crate::xml::{NodeId, XmlTree};
 
@@ -210,10 +209,7 @@ fn outline(tree: &XmlTree, ln: NodeId, palette: &Palette) -> Option<Option<Outli
         Paint::Solid(rgb) => rgb,
         Paint::None | Paint::Unset => return Some(None),
     };
-    let width = tree
-        .attr(ln, None, "w")
-        .and_then(number)
-        .map_or(DEFAULT_LINE_WIDTH, |emu| length(emu / EMU_PER_PT as f64));
+    let width = emu(tree, ln, "w").unwrap_or(DEFAULT_LINE_WIDTH);
     Some(Some(Outline { colour, width }))
 }
 
@@ -238,10 +234,7 @@ fn body(tree: &XmlTree, body: NodeId) -> Option<([f64; 4], BoxAlign, bool)> {
         return None;
     }
     let names = ["lIns", "tIns", "rIns", "bIns"];
-    let insets = std::array::from_fn(|side| {
-        attr(names[side])
-            .and_then(number)
-            .map_or(DEFAULT_INSETS[side], |emu| length(emu / EMU_PER_PT as f64))
-    });
+    let insets =
+        std::array::from_fn(|side| emu(tree, body, names[side]).unwrap_or(DEFAULT_INSETS[side]));
     Some((insets, align, fit("spAutoFit")))
 }

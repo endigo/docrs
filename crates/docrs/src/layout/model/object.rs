@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::TextBox;
-use super::props::{length, number};
+use super::props::{emu, length, number};
 use crate::layout::beside::Side;
 use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH};
 use crate::wml::{A, PIC, R, W10, WP, WP14, first_choice_children};
@@ -146,13 +146,9 @@ pub(super) fn read(
         .find(|&n| tree.is(n, WP, "inline") || tree.is(n, WP, "anchor"))?;
     let child = |name: &str| tree.first_child_named(frame, WP, name);
     let extent = child("extent")?;
-    let emu = |node: NodeId, name: &str| {
-        tree.attr(node, None, name)
-            .and_then(number)
-            .map_or(0.0, |emu| length(emu / EMU_PER_PT as f64))
-    };
-    let effect =
-        child("effectExtent").map_or([0.0; 4], |e| ["l", "t", "r", "b"].map(|side| emu(e, side)));
+    let effect = child("effectExtent").map_or([0.0; 4], |e| {
+        ["l", "t", "r", "b"].map(|side| emu(tree, e, side).unwrap_or(0.0))
+    });
     let watermark = child("docPr")
         .and_then(|d| tree.attr(d, None, "name"))
         .is_some_and(is_watermark);
@@ -161,8 +157,8 @@ pub(super) fn read(
         _ => ObjectKind::Unsupported,
     };
     let object = Object {
-        width: emu(extent, "cx"),
-        height: emu(extent, "cy"),
+        width: emu(tree, extent, "cx").unwrap_or(0.0),
+        height: emu(tree, extent, "cy").unwrap_or(0.0),
         effect,
         kind,
     };
@@ -225,11 +221,7 @@ fn placement(tree: &XmlTree, anchor: NodeId) -> Anchor {
         Some(simple) if on("simplePos") => {
             let at = |name: &str| Position {
                 from: Relative::Page,
-                place: Place::Offset(
-                    tree.attr(simple, None, name)
-                        .and_then(number)
-                        .map_or(0.0, |emu| length(emu / EMU_PER_PT as f64)),
-                ),
+                place: Place::Offset(emu(tree, simple, name).unwrap_or(0.0)),
             };
             (at("x"), at("y"))
         }
@@ -258,11 +250,8 @@ fn placement(tree: &XmlTree, anchor: NodeId) -> Anchor {
             .and_then(|node| tree.attr(node, None, "wrapText"))
             .map(Side::read),
         polygon: wrapping.map_or_else(Vec::new, |node| wrap_polygon(tree, node)),
-        distance: ["distT", "distB", "distL", "distR"].map(|name| {
-            attr(name)
-                .and_then(number)
-                .map_or(0.0, |emu| length(emu / EMU_PER_PT as f64))
-        }),
+        distance: ["distT", "distB", "distL", "distR"]
+            .map(|name| emu(tree, anchor, name).unwrap_or(0.0)),
     }
 }
 
