@@ -1670,7 +1670,7 @@ fn a_paragraph_style_s_list_level_indents_beneath_the_style() {
         )
     };
     let numbering = format!(
-        r#"<w:abstractNum w:abstractNumId="11">{}{}{}</w:abstractNum><w:abstractNum w:abstractNumId="12">{}{}</w:abstractNum><w:num w:numId="11"><w:abstractNumId w:val="11"/></w:num><w:num w:numId="12"><w:abstractNumId w:val="12"/></w:num><w:num w:numId="37"><w:abstractNumId w:val="11"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num><w:num w:numId="38"><w:abstractNumId w:val="11"/><w:lvlOverride w:ilvl="0">{}</w:lvlOverride></w:num><w:abstractNum w:abstractNumId="13">{}{}</w:abstractNum><w:abstractNum w:abstractNumId="14">{}</w:abstractNum><w:num w:numId="13"><w:abstractNumId w:val="13"/></w:num><w:num w:numId="14"><w:abstractNumId w:val="14"/></w:num>"#,
+        r#"<w:abstractNum w:abstractNumId="11">{}{}{}</w:abstractNum><w:abstractNum w:abstractNumId="12">{}{}</w:abstractNum><w:num w:numId="11"><w:abstractNumId w:val="11"/></w:num><w:num w:numId="12"><w:abstractNumId w:val="12"/></w:num><w:num w:numId="37"><w:abstractNumId w:val="11"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num><w:num w:numId="38"><w:abstractNumId w:val="11"/><w:lvlOverride w:ilvl="0">{}</w:lvlOverride></w:num><w:abstractNum w:abstractNumId="13">{}{}</w:abstractNum><w:abstractNum w:abstractNumId="14">{}</w:abstractNum><w:num w:numId="13"><w:abstractNumId w:val="13"/></w:num><w:num w:numId="14"><w:abstractNumId w:val="14"/></w:num><w:num w:numId="0"><w:abstractNumId w:val="12"/></w:num>"#,
         lvl(0, &ind(360, 360)),
         lvl(1, ""),
         lvl(2, &ind(1080, 360)),

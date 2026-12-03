@@ -134,7 +134,7 @@ impl Formatting {
         {
             self.normal_gives_way(style, table_ppr, table_rpr, &mut ppr, &mut rpr);
         }
-        if direct.num.is_some() || direct.ilvl.is_some() {
+        if numbered && (direct.num.is_some() || direct.ilvl.is_some()) {
             let num = direct.num.clone().or_else(|| ppr.num.clone());
             if let Some((id, ilvl)) = num {
                 let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
