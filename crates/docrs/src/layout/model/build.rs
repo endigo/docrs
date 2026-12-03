@@ -15,7 +15,7 @@ use super::{
 use crate::fields::fieldcode;
 use crate::layout::fields::{
     Case, FIELD_CACHED, FieldKind, FieldSpan, LayoutWarning, UNMEASURED_PROPERTY, instruction,
-    lock_holds, locked, saved_in_body,
+    lock_holds, locked, merge_format, saved_in_body,
 };
 use crate::layout::fonts::{
     Face, FaceSource, FontKind, Resolved, SYNTHETIC_BOLD_SYMBOL_ADVANCE, blank_in_symbol_font,
@@ -53,6 +53,12 @@ struct Field {
     locked: bool,
     /// [`Unmeasured`](crate::layout::fields::Unmeasured).
     unmeasured: bool,
+    /// Word gives a value it computes the format of the run holding the
+    /// code's first character other than a space, or under `\* MERGEFORMAT`
+    /// the saved result's first run's (measured).
+    code_rpr: Option<RPr>,
+    result_rpr: Option<RPr>,
+    merge_format: bool,
 }
 
 /// A field layout computes, open: where its result starts in its
@@ -62,11 +68,13 @@ struct LiveField {
     case: Case,
     piece: u32,
     span: usize,
-    pen: FieldPen,
+    /// `None` under `\* MERGEFORMAT` until its end, which knows the saved
+    /// result's first run.
+    pen: Option<FieldPen>,
 }
 
 impl LiveField {
-    fn new((kind, case): (FieldKind, Case), para: &Para, pen: FieldPen) -> LiveField {
+    fn new((kind, case): (FieldKind, Case), para: &Para, pen: Option<FieldPen>) -> LiveField {
         LiveField {
             kind,
             case,
@@ -80,6 +88,9 @@ impl LiveField {
     /// nested in its result. One that ends inside an earlier field's result
     /// (fields closed out of order) keeps its stored result.
     fn close(self, para: &mut Para) {
+        let Some(pen) = self.pen else {
+            return;
+        };
         para.fields.truncate(self.span);
         if para
             .fields
@@ -92,7 +103,7 @@ impl LiveField {
             kind: self.kind,
             case: self.case,
             pieces: self.piece..para.pieces.len() as u32,
-            pen: self.pen,
+            pen,
         });
     }
 }
@@ -805,10 +816,13 @@ impl Builder<'_> {
                     measurer,
                     link: None,
                 };
+                // Only the level's own `w:vanish` hides it: a hidden mark
+                // (a style separator) keeps it (`review-pr175` r02).
+                let hidden = level_rpr.vanish == Some(true);
                 // A soft hyphen draws nothing in a label, which never breaks.
                 let pieces: Vec<Piece> = text
                     .chars()
-                    .filter(|ch| *ch != SOFT_HYPHEN)
+                    .filter(|ch| *ch != SOFT_HYPHEN && !hidden)
                     .map(|ch| self.char_piece(&label_rpr, &pen, ch))
                     .collect();
                 let measurer = pen.measurer;
@@ -824,10 +838,16 @@ impl Builder<'_> {
                 } else {
                     0.0
                 };
+                // Measured in the face drawing its first character, which
+                // may not be its own (`line-heights` lh15, lh37b).
+                let drawn = pieces.iter().find_map(|piece| match piece {
+                    Piece::Char { metric, .. } => Some(*metric),
+                    _ => None,
+                });
                 para.label = Some(Label {
                     pieces,
                     width,
-                    metric: measurer.metric,
+                    metric: (!hidden).then(|| drawn.unwrap_or(measurer.metric)),
                     tab: suffix == Suffix::Tab,
                     space,
                     align,
@@ -915,10 +935,8 @@ impl Builder<'_> {
                             Some(r) => self.fmt.run(tree, r, para_rpr),
                             None => para_rpr.clone(),
                         };
-                        {
-                            let pen = self.field_pen(&kind, &rpr, self.link);
-                            LiveField::new(kind, para, pen)
-                        }
+                        let pen = self.field_pen(&kind, &rpr, self.link);
+                        LiveField::new(kind, para, Some(pen))
                     });
                     self.inline(tree, child, para_rpr, para, fields);
                     if let Some(live) = live {
@@ -976,6 +994,9 @@ impl Builder<'_> {
                         live: None,
                         locked: locked(tree, child),
                         unmeasured: self.unmeasured_field(tree, child),
+                        code_rpr: None,
+                        result_rpr: None,
+                        merge_format: false,
                     }),
                     Some("separate") => {
                         let Some((last, outer)) = fields.split_last_mut() else {
@@ -990,8 +1011,11 @@ impl Builder<'_> {
                             continue;
                         }
                         let code = std::mem::take(&mut last.code);
+                        last.merge_format = merge_format(&code);
                         if let Some(kind) = self.field_kind(&code) {
-                            let pen = self.field_pen(&kind, &rpr, link);
+                            let pen = (!last.merge_format).then(|| {
+                                self.field_pen(&kind, last.code_rpr.as_ref().unwrap_or(&rpr), link)
+                            });
                             last.live = Some(LiveField::new(kind, para, pen));
                         }
                     }
@@ -1010,11 +1034,23 @@ impl Builder<'_> {
                                     && !field.unmeasured;
                                 let kind = (!nothing).then(|| self.field_kind(&field.code));
                                 kind.flatten().map(|kind| {
-                                    let pen = self.field_pen(&kind, &rpr, link);
-                                    LiveField::new(kind, para, pen)
+                                    let format = field.code_rpr.as_ref().unwrap_or(&rpr);
+                                    let pen = self.field_pen(&kind, format, link);
+                                    LiveField::new(kind, para, Some(pen))
                                 })
                             }
-                            _ => field.live,
+                            _ => field.live.map(|mut live| {
+                                if live.pen.is_none() {
+                                    let format = field
+                                        .result_rpr
+                                        .as_ref()
+                                        .or(field.code_rpr.as_ref())
+                                        .unwrap_or(&rpr);
+                                    let kind = (live.kind.clone(), live.case);
+                                    live.pen = Some(self.field_pen(&kind, format, link));
+                                }
+                                live
+                            }),
                         };
                         if let Some(live) = live {
                             live.close(para);
@@ -1024,11 +1060,21 @@ impl Builder<'_> {
                 },
                 "instrText" => {
                     if let Some(field) = fields.last_mut().filter(|f| f.part == FieldPart::Code) {
-                        field.code.push_str(&tree.text_content(child));
+                        let text = tree.text_content(child);
+                        if field.code_rpr.is_none() && text.chars().any(|c| !c.is_whitespace()) {
+                            field.code_rpr = Some(rpr.clone());
+                        }
+                        field.code.push_str(&text);
                     }
                 }
                 _ if in_instruction => {}
                 "t" => {
+                    if let Some(field) = fields
+                        .last_mut()
+                        .filter(|f| f.part == FieldPart::Result && f.result_rpr.is_none())
+                    {
+                        field.result_rpr = Some(rpr.clone());
+                    }
                     let pen = self.pen(&mut pen, &rpr, link);
                     for node in tree.children(child) {
                         if let NodeData::Text(text) = tree.data(*node) {
@@ -1059,7 +1105,7 @@ impl Builder<'_> {
                 "pgNum" => {
                     let kind = (FieldKind::Page(Default::default()), Case::AsIs);
                     let pen = self.field_pen(&kind, &rpr, link);
-                    LiveField::new(kind, para, pen).close(para);
+                    LiveField::new(kind, para, Some(pen)).close(para);
                 }
                 name @ ("tab" | "ptab") => {
                     let pen = self.pen(&mut pen, &rpr, link);

@@ -44,7 +44,11 @@ Word for Mac's single line height is the font's hhea `ascender + descender + lin
 
 Word for Windows uses the OS/2 win metrics instead. So for fonts where the two differ (Aptos, Times New Roman), Windows paginates differently.
 
-Some fonts don't follow the hhea rule. Helvetica measures 1.2007 em against an hhea total of 1.0, and several other Apple fonts deviate too. `line_heights.tsv` holds the line height Word was measured to use for every family in the table: one page (up to 14 lines) of 40 pt text per family, read back through AppleScript, about 0.001 em precise. Where that differs from the formula by more than 0.004 em, and no other copy of the font matches, the generator adjusts the face's line gap so the table gives the measured height.
+Some fonts don't follow the hhea rule. Helvetica measures 1.2007 em against an hhea total of 1.0, and several other Apple fonts deviate too. `line_heights.tsv` holds the line height Word was measured to use for every family in the table: one page (up to 14 lines) of 40 pt text per family, read back through AppleScript, about 0.001 em precise. Where that differs from the formula by more than 0.004 em, and no other copy of the font matches, the generator adjusts the face's line gap so the table gives the measured height. A family's measurement is its regular face's and applies to its other faces; a row with a style in its fourth column (`Ebrima` … `Bold`) is that face's own, measured from the baselines of Word's PDF of 40 pt lines. Faces of one family can differ: Ebrima Bold is 1.2758 em against the regular's 1.3577, and Abadi's regular and bold are 1.1591 em while its italics are 1.2813, all four with the same `hhea`.
+
+A font file supplied to lay out or draw a document takes the table's line for its family and style when its units per em, ascender and descender match the table's face: Word lays out with its own copy, so the file's `hhea` gap does not count.
+
+`make_font_metrics.py --patch --family NAME` adds the faces of a family this machine has (a cloud font once Word has downloaded it) to the committed table, and applies the per-style rows to the faces already there.
 
 ## Rules measured in Word for Mac
 
@@ -52,7 +56,9 @@ Each rule below was measured with synthetic documents (the measuring scripts are
 
 - **Lines mixing fonts:** the line is as tall as the largest ascent plus line gap, plus the largest descent. For example, Calibri with a Symbol bullet is 1.274 em, where each font alone is at most 1.225.
 - **Multiple line spacing** (for example 259/240): each font's extra height, (multiple − 1) × its single height, adds to its own ascent.
-- **List labels:** a label counts only its ascent, plus the extra height of the line's text font.
+- **List labels:** a label counts only its ascent, plus the extra height of the line's text font. The ascent is that of the face drawing the label's first character, which for a character the label's font lacks is the fallback's. A label hidden by its level's `w:vanish` counts nothing; a hidden paragraph mark (a style separator) keeps it.
+- **Spaces and tabs:** a space or a tab, one with a leader too, in a larger font does not raise a line holding other text.
+- **Computed fields:** a page number or count takes the format of the run holding its code's first character other than a space, or under `\* MERGEFORMAT` its saved result's first run's. A field without a `separate` mark takes its code's run too.
 - **Bottom of the page:** a line fits when its single-spaced height fits; the extra from multiple spacing may overflow the bottom margin. The same holds for the last line a keep-with-next chain needs.
 - **Widow control:** applies unless a paragraph turns it off. When the setting is absent, Word acts as if it were on. Inside a table row that splits across pages too.
 - **Justified text:** each space may shrink by up to 0.2375 of its width for the line to fit (measured between 0.235 and 0.240). Left-aligned text gets no shrink.

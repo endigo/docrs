@@ -355,6 +355,20 @@ impl Extent {
         self.label = Some(metrics.get(metric as usize).map_or(9.6, |m| m.ascent));
     }
 
+    /// This extent, or `blank`'s where it has no text: spaces and tabs,
+    /// leaders included, raise a line only when nothing else is on it
+    /// (Word for Mac 16.115, `line-heights` lh06 to lh08, `review-pr175` r08).
+    fn or_blank(self, blank: Extent) -> Extent {
+        if self.single > 0.0 {
+            self
+        } else {
+            Extent {
+                label: self.label,
+                ..blank
+            }
+        }
+    }
+
     fn height(self, mark: f64, extra: f64) -> f64 {
         let label = self.label.map_or(0.0, |ascent| {
             let text = if self.single > 0.0 { self.single } else { mark };
@@ -516,6 +530,8 @@ struct Open {
     /// Width of the spaces between words since the last tab.
     spaces: f64,
     object: f64,
+    /// The spaces' and tabs' fonts.
+    blank: Extent,
     /// Text other than spaces, tabs and a line break: a line with an
     /// object and only those has the object alone (`hl02`, `hv10`, `hv13`).
     ink: bool,
@@ -543,6 +559,7 @@ impl Open {
             text: Extent::default(),
             spaces: 0.0,
             object: 0.0,
+            blank: Extent::default(),
             ink: false,
             has_content: false,
             last_break: None,
@@ -641,7 +658,7 @@ struct Breaker<'a> {
 
 impl Breaker<'_> {
     fn heights(&self, paragraph_end: bool) -> Heights {
-        let text = &self.line.text;
+        let text = &self.line.text.or_blank(self.line.blank);
         let height = text.height(self.mark_single, self.extra);
         let below = if text.below > 0.0 {
             text.below
@@ -916,11 +933,12 @@ impl Breaker<'_> {
         }
         let line = &mut self.line;
         line.x += width;
-        line.text.add(self.metrics, metric, self.extra);
         if is_space {
+            line.blank.add(self.metrics, metric, self.extra);
             line.space(width);
             line.mark_break(index + 1);
         } else {
+            line.text.add(self.metrics, metric, self.extra);
             line.ink = true;
             line.word();
             if breaks_after(ch) {
@@ -1035,7 +1053,7 @@ impl Breaker<'_> {
             return self.tab(index, metric, positional);
         }
         let before = self.line.end();
-        self.line.text.add(self.metrics, metric, self.extra);
+        self.line.blank.add(self.metrics, metric, self.extra);
         if past && self.line.has_content {
             self.line.tabs.push(TabPlace {
                 piece: index as u32,
@@ -1115,7 +1133,9 @@ pub(super) fn lines_from<'a>(
     b.open(from, false);
     if let Some(label) = para.label.as_ref().filter(|_| from == 0) {
         let line = &mut b.line;
-        line.text.add_label(metrics, label.metric);
+        if let Some(metric) = label.metric {
+            line.text.add_label(metrics, metric);
+        }
         line.x += label.width - label.lead() + label.space;
         if label.tab {
             line.x = tab_stop(para, line.x, true, default_tab).pos;
@@ -3652,10 +3672,114 @@ mod tests {
             width: 5.0,
             space: 0.0,
             tab: false,
-            metric: 1,
+            metric: Some(1),
             align: Align::Left,
         });
         assert_eq!(lines(&p, &metrics, 100.0, 36.0)[0].height, 10.0);
+    }
+
+    /// Word for Mac 16.115 (`line-heights` lh06 to lh08, `review-pr175`
+    /// r08): a space or a tab, with a leader too, in a taller font does not
+    /// raise a 7 pt line, which stays 8.54.
+    #[test]
+    fn spaces_and_tabs_raise_only_a_line_of_nothing_else() {
+        let metrics = [
+            Metric {
+                height: 8.54,
+                ascent: 6.58,
+            },
+            Metric {
+                height: 21.97,
+                ascent: 16.9,
+            },
+        ];
+        let piece = |ch, metric| Piece::Char {
+            ch,
+            width: 1.0,
+            metric,
+            look: 0,
+        };
+        let tab = Piece::Tab {
+            metric: 1,
+            look: 0,
+            positional: None,
+        };
+        let height_with = |pieces, leader, label| {
+            let p = Para {
+                pieces,
+                mark: 0,
+                tabs: [TabStop {
+                    leader,
+                    ..stop(60.0, TabKind::Right)
+                }]
+                .into(),
+                label,
+                ..Para::default()
+            };
+            lines(&p, &metrics, 100.0, 36.0)[0].height
+        };
+        let height = |pieces| height_with(pieces, Leader::None, None);
+        assert_eq!(
+            height(vec![piece('x', 0), piece(' ', 1), piece('x', 0)]),
+            8.54
+        );
+        assert_eq!(height(vec![piece('x', 0), piece(' ', 1)]), 8.54);
+        assert_eq!(
+            height(vec![piece('x', 0), tab.clone(), piece('x', 0)]),
+            8.54
+        );
+        assert_eq!(height(vec![piece(' ', 1), piece(' ', 1)]), 21.97);
+        let dotted = vec![piece('x', 0), tab, piece('x', 0)];
+        assert_eq!(height_with(dotted, Leader::Dot, None), 8.54);
+        // A label still counts on a line of only spaces.
+        let label = Label {
+            pieces: Vec::new(),
+            width: 5.0,
+            space: 0.0,
+            tab: false,
+            metric: Some(1),
+            align: Align::Left,
+        };
+        let spaces = vec![piece(' ', 0)];
+        assert!(close(
+            height_with(spaces, Leader::None, Some(label)),
+            16.9 + 1.96
+        ));
+    }
+
+    /// Word for Mac 16.115 (`line-heights` lh14): a label hidden by
+    /// `w:vanish` takes no height; its tab still moves the text.
+    #[test]
+    fn a_hidden_label_takes_no_height() {
+        let metrics = [
+            Metric {
+                height: 8.54,
+                ascent: 6.58,
+            },
+            Metric {
+                height: 21.97,
+                ascent: 16.9,
+            },
+        ];
+        let mut p = Para {
+            pieces: text("x", 1.0),
+            left: 36.0,
+            first: -18.0,
+            label: Some(Label {
+                pieces: Vec::new(),
+                width: 0.0,
+                space: 0.0,
+                tab: true,
+                metric: Some(1),
+                align: Align::Left,
+            }),
+            ..Para::default()
+        };
+        let line = |p: &Para| lines(p, &metrics, 100.0, 36.0).remove(0);
+        assert!(close(line(&p).height, 16.9 + 1.96));
+        p.label.as_mut().unwrap().metric = None;
+        assert_eq!(line(&p).height, 8.54);
+        assert_eq!(line(&p).start, 36.0);
     }
 
     #[test]
@@ -3915,7 +4039,7 @@ mod tests {
             width: 5.0,
             space: 0.0,
             tab: true,
-            metric: 0,
+            metric: Some(0),
             align: Align::Left,
         });
         let ends: Vec<u32> = lines(&p, &METRICS, 30.0, 36.0)
@@ -4036,7 +4160,7 @@ mod tests {
             width: 5.0,
             space: 0.0,
             tab: false,
-            metric: 2,
+            metric: Some(2),
             align: Align::Left,
         });
         assert_eq!(line(&p), (19.0, 12.0, 2.0));
@@ -4162,7 +4286,7 @@ mod tests {
                 width: 10.0,
                 space: 0.0,
                 tab: true,
-                metric: 0,
+                metric: Some(0),
                 align: Align::Left,
             }),
             ..Para::default()
@@ -4193,7 +4317,7 @@ mod tests {
                     width: 10.0,
                     space: 0.0,
                     tab: false,
-                    metric: 0,
+                    metric: Some(0),
                     align,
                 }),
                 ..Para::default()
@@ -4532,7 +4656,7 @@ mod tests {
                 width: 5.0,
                 space: 0.0,
                 tab: false,
-                metric: 0,
+                metric: Some(0),
                 align: Align::Left,
             }),
             ..Para::default()
@@ -4572,7 +4696,7 @@ mod tests {
                 width: 10.0,
                 space: 4.0,
                 tab: false,
-                metric: 0,
+                metric: Some(0),
                 align: Align::Center,
             }),
             ..Para::default()

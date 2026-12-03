@@ -3220,3 +3220,68 @@ fn widow_control_keeps_a_row_beside_a_picture_whole() {
         }
     }
 }
+
+/// Word for Mac 16.115 (`line-heights` lh01, lh03-lh05, `review-pr175`
+/// r04, r05, r07): a computed value takes the format of the run holding its
+/// code's first character other than a space, or under `\* MERGEFORMAT` the
+/// saved result's first run's; a field without `separate` its code's too.
+#[test]
+fn a_page_number_takes_its_code_runs_size() {
+    let sized = |size: u32, inner: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="{}"/></w:rPr>{inner}</w:r>"#,
+            size * 2
+        )
+    };
+    let mark = |size, kind: &str| sized(size, &format!(r#"<w:fldChar w:fldCharType="{kind}"/>"#));
+    let code = |text: &str, size| {
+        sized(
+            size,
+            &format!(r#"<w:instrText xml:space="preserve">{text}</w:instrText>"#),
+        )
+    };
+    let result = || mark(11, "separate") + &sized(14, "<w:t>0</w:t>") + &sized(18, "<w:t>0</w:t>");
+    let line = |field: String| {
+        let auto = r#"<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>"#;
+        format!(
+            "<w:p>{auto}{}{}{field}{}</w:p><w:p>{auto}{}</w:p>",
+            sized(7, r#"<w:t xml:space="preserve">Page </w:t>"#),
+            mark(9, "begin"),
+            mark(16, "end"),
+            sized(7, "<w:t>Two</w:t>"),
+        )
+    };
+    let height = |field: String| {
+        let (lines, _) = footer_lines(line(field));
+        (lines[1].0 - lines[0].0, lines[0].3.clone())
+    };
+    let arial = |size: f64| (size * 1.14913 * 100.0).round() / 100.0;
+    let near = |(got, text): (f64, String), shown: &str, size| {
+        assert_eq!(text, format!("Page {shown}"));
+        assert!((got - arial(size)).abs() < 0.02, "{got} against {size} pt");
+    };
+    near(height(code(" PAGE ", 10) + &result()), "2", 10.0);
+    near(
+        height(code(" ", 10) + &code("PAGE ", 12) + &result()),
+        "2",
+        12.0,
+    );
+    near(
+        height(code(r" PAGE \* MERGEFORMAT ", 10) + &result()),
+        "2",
+        14.0,
+    );
+    near(
+        height(code(r" PAGE \* mergeformat ", 10) + &result()),
+        "2",
+        14.0,
+    );
+    near(
+        height(code(r" PAGE \* CHARFORMAT ", 10) + &result()),
+        "2",
+        10.0,
+    );
+    near(height(code(" NUMPAGES ", 10) + &result()), "2", 10.0);
+    near(height(code(" SECTIONPAGES ", 10) + &result()), "2", 10.0);
+    near(height(code(" PAGE ", 10)), "2", 10.0);
+}
