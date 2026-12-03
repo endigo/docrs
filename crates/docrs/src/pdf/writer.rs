@@ -382,6 +382,54 @@ fn emit(out: &mut Vec<u8>, args: std::fmt::Arguments) {
     let _ = out.write_fmt(args);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Matrix(pub(crate) [f64; 6]);
+
+impl Matrix {
+    pub(crate) fn translate(x: f64, y: f64) -> Matrix {
+        Matrix([1.0, 0.0, 0.0, 1.0, x, y])
+    }
+
+    pub(crate) fn scale(x: f64, y: f64) -> Matrix {
+        Matrix([x, 0.0, 0.0, y, 0.0, 0.0])
+    }
+
+    pub(crate) fn clockwise(degrees: f64) -> Matrix {
+        let (sin, cos) = (-degrees.to_radians()).sin_cos();
+        Matrix([cos, sin, -sin, cos, 0.0, 0.0])
+    }
+
+    pub(crate) fn then(self, next: Matrix) -> Matrix {
+        let [a, b, c, d, e, f] = self.0;
+        let [a2, b2, c2, d2, e2, f2] = next.0;
+        Matrix([
+            a * a2 + b * c2,
+            a * b2 + b * d2,
+            c * a2 + d * c2,
+            c * b2 + d * d2,
+            e * a2 + f * c2 + e2,
+            e * b2 + f * d2 + f2,
+        ])
+    }
+
+    pub(crate) fn write(self, out: &mut Vec<u8>) -> Result<()> {
+        write_numbers(out, self.0)?;
+        out.extend_from_slice(b"cm\n");
+        Ok(())
+    }
+}
+
+pub(crate) fn write_numbers(
+    out: &mut Vec<u8>,
+    values: impl IntoIterator<Item = f64>,
+) -> Result<()> {
+    for value in values {
+        write_number(out, value)?;
+        out.push(b' ');
+    }
+    Ok(())
+}
+
 pub(crate) fn write_number(out: &mut Vec<u8>, value: f64) -> Result<()> {
     if !value.is_finite() {
         return Err(Error::internal(

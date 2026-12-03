@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::table::Cap;
-use super::writer::write_number;
+use super::writer::{write_number, write_numbers};
 use crate::Result;
 use crate::layout::fonts::{Face, Stroke};
 use crate::layout::model::{Appearance, Colour, Rgb, Strike, UnderlineStyle};
@@ -45,7 +45,7 @@ pub(super) fn backgrounds(
     for (rgb, _, from, to) in rects {
         colour(out, [rgb.r, rgb.g, rgb.b])?;
         out.extend_from_slice(b"rg ");
-        numbers(out, [from, page - top - height, to - from, height])?;
+        write_numbers(out, [from, page - top - height, to - from, height])?;
         out.extend_from_slice(b"re f\n");
     }
     out.extend_from_slice(b"Q\n");
@@ -332,9 +332,9 @@ fn draw(out: &mut Vec<u8>, mark: &Mark, page: f64, cap: Cap) -> Result<()> {
     match mark.pattern {
         Pattern::Wave { height, clip } => wave(out, mark, (height, clip), page, cap),
         _ => {
-            numbers(out, [mark.from, mark.y])?;
+            write_numbers(out, [mark.from, mark.y])?;
             out.extend_from_slice(b"m ");
-            numbers(out, [mark.to, mark.y])?;
+            write_numbers(out, [mark.to, mark.y])?;
             out.extend_from_slice(b"l S\n");
             Ok(())
         }
@@ -351,20 +351,20 @@ fn wave(
     let half = WAVE_PERIOD / 2.0;
     let lift = height / 2.0 * 4.0 / 3.0;
     out.extend_from_slice(b"q ");
-    numbers(
+    write_numbers(
         out,
         [mark.from, mark.y - band / 2.0, mark.to - mark.from, band],
     )?;
     out.extend_from_slice(b"re W n ");
     let mut x = mark.from + (-mark.from / WAVE_PERIOD).floor().max(0.0) * WAVE_PERIOD;
     let end = mark.to.min(page);
-    numbers(out, [x, mark.y])?;
+    write_numbers(out, [x, mark.y])?;
     out.extend_from_slice(b"m ");
     let mut up = true;
     while x < end - 1e-6 {
         cap.check(out.len())?;
         let y = if up { mark.y + lift } else { mark.y - lift };
-        numbers(
+        write_numbers(
             out,
             [x + half / 3.0, y, x + 2.0 * half / 3.0, y, x + half, mark.y],
         )?;
@@ -376,16 +376,8 @@ fn wave(
     Ok(())
 }
 
-fn numbers<const N: usize>(out: &mut Vec<u8>, values: [f64; N]) -> Result<()> {
-    for value in values {
-        write_number(out, value)?;
-        out.push(b' ');
-    }
-    Ok(())
-}
-
 pub(super) fn colour(out: &mut Vec<u8>, rgb: [u8; 3]) -> Result<()> {
-    numbers(out, rgb.map(|value| f64::from(value) / 255.0))
+    write_numbers(out, rgb.map(|value| f64::from(value) / 255.0))
 }
 
 #[cfg(test)]

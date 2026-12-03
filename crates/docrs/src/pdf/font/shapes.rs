@@ -3,7 +3,7 @@ use std::f64::consts::PI;
 use super::to_unicode;
 use crate::Result;
 use crate::layout::fonts::{SYNTHETIC_BOLD_SYMBOL_ADVANCE, fallback_symbol, gothic_advance};
-use crate::pdf::writer::{Dict, Object, Ref, Writer, name, write_number};
+use crate::pdf::writer::{Dict, Matrix, Object, Ref, Writer, name, write_numbers};
 
 const SIDE_BEARING: f64 = 50.0;
 
@@ -180,30 +180,23 @@ impl Shape {
     fn procedure(self) -> Result<Vec<u8>> {
         let (_, paths) = self.outline();
         let mut out = Vec::new();
-        for value in [self.width(), 0.0].into_iter().chain(self.bbox()) {
-            write_number(&mut out, value)?;
-            out.push(b' ');
-        }
+        write_numbers(&mut out, [self.width(), 0.0].into_iter().chain(self.bbox()))?;
         out.extend_from_slice(b"d1\n");
         let (lines, closed): (Vec<&Path>, Vec<&Path>) = paths
             .iter()
             .partition(|path| matches!(path, Path::Line(..)));
         let fit = self
             .fit()
-            .map(|(scale, dx)| [scale, 0.0, 0.0, scale, dx, 0.0]);
+            .map(|(scale, dx)| Matrix([scale, 0.0, 0.0, scale, dx, 0.0]));
         let offsets = self.offsets();
         let moved = offsets.len() > 1;
         for (x, y) in offsets {
-            let place = moved.then_some([1.0, 0.0, 0.0, 1.0, x, y]);
+            let place = moved.then(|| Matrix::translate(x, y));
             if moved {
                 out.extend_from_slice(b"q\n");
             }
             for matrix in [place, fit].into_iter().flatten() {
-                for value in matrix {
-                    write_number(&mut out, value)?;
-                    out.push(b' ');
-                }
-                out.extend_from_slice(b"cm\n");
+                matrix.write(&mut out)?;
             }
             for (paths, fill) in [(&closed, "f*\n"), (&lines, "f\n")] {
                 if paths.is_empty() {
@@ -438,10 +431,7 @@ impl Path {
             Path::Line(width, points) => return outline_line(out, width / 2.0, points),
         }
         for (operands, operator) in ops {
-            for value in operands {
-                write_number(out, value)?;
-                out.push(b' ');
-            }
+            write_numbers(out, operands)?;
             out.extend_from_slice(operator.as_bytes());
             out.push(b'\n');
         }
@@ -463,10 +453,7 @@ fn outline_line(out: &mut Vec<u8>, half: f64, points: &[(f64, f64)]) -> Result<(
         .into_iter()
         .enumerate()
         {
-            for value in [x, y] {
-                write_number(out, value)?;
-                out.push(b' ');
-            }
+            write_numbers(out, [x, y])?;
             out.extend_from_slice(if at == 0 { b"m\n" } else { b"l\n" });
         }
         out.extend_from_slice(b"h\n");
