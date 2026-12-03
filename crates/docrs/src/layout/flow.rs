@@ -313,6 +313,10 @@ fn gap_pieces(pieces: &[Piece], from: usize) -> Vec<bool> {
 }
 
 pub(super) const EPSILON: f64 = 0.01;
+/// Word for Mac 16.115 keeps a line ending 0.0002 points above the body's
+/// bottom and moves one ending 0.0002 below it, in modes 12 and 15, with
+/// line heights not rounded to twips (`p29-page-bottom`).
+pub(super) const BOTTOM_EPSILON: f64 = 0.0001;
 /// Word for Mac 16.115 breaks a cell's word 0.003 points wider than the
 /// cell, so text gets only float error's slack.
 const TEXT_EPSILON: f64 = 0.001;
@@ -3069,7 +3073,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             && !self.at_top
             && total <= self.body_height()
             && !lines.iter().any(|l| l.page_break)
-            && (self.y + total > self.bottom + EPSILON
+            && (self.y + total > self.bottom + BOTTOM_EPSILON
                 || !self.notes.legacy && {
                     let mut area = self.notes.area.clone();
                     self.admitted(&mut area, para, &lines, self.y + lead)? < lines.len()
@@ -3473,7 +3477,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
         Ok(Chain {
             need,
-            fits: admitted && y + need <= self.bottom + EPSILON,
+            fits: admitted && y + need <= self.bottom + BOTTOM_EPSILON,
         })
     }
 
@@ -4406,6 +4410,40 @@ mod tests {
         let blocks = vec![Block::Para(first), Block::Para(second)];
         let (placed, pages) = run(&model(blocks, 120.0));
         assert_eq!((placed[1].page, pages), (2, 2));
+    }
+
+    fn exact(height: f64, words: usize) -> Para {
+        Para {
+            line: LineSpacing::Exact(height),
+            ..para(words, 80.0)
+        }
+    }
+
+    /// Word for Mac 16.115 (`p29-page-bottom` S and T, modes 12 and 15).
+    #[test]
+    fn a_line_ending_a_hair_past_the_body_bottom_moves() {
+        for (over, pages) in [(-0.0049, 1), (-0.0002, 1), (0.0002, 2), (0.0053, 2)] {
+            let mut blocks = vec![Block::Para(exact(12.0, 1)); 8];
+            blocks.push(Block::Para(exact(4.0 + over, 1)));
+            assert_eq!(run(&model(blocks, 120.0)).1, pages, "{over}");
+        }
+    }
+
+    /// A heading kept with a 3-line widow-controlled paragraph whose last
+    /// line ends `over` past the body bottom (`p29-page-bottom` K9 to K11).
+    #[test]
+    fn a_heading_moves_with_a_paragraph_ending_a_hair_past_the_body_bottom() {
+        for (over, page) in [(-0.0045, 1), (0.0051, 2), (0.01, 2)] {
+            let mut blocks = vec![Block::Para(exact(12.0, 1)); 4];
+            let mut heading = exact(24.0, 1);
+            heading.keep_next = true;
+            heading.after = 4.0;
+            let mut body = exact(8.0 + over / 3.0, 3);
+            body.widow_control = true;
+            blocks.extend([Block::Para(heading), Block::Para(body)]);
+            let (placed, _) = run(&model(blocks, 120.0));
+            assert_eq!(placed[4].page, page, "{over}");
+        }
     }
 
     #[test]

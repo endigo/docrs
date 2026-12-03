@@ -15,7 +15,10 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use super::boxes::BoxIndex;
-use super::{CellLayout, Column, EPSILON, Flow, Item, Line, Point, RowLayout, Sink, cell_layout};
+use super::{
+    BOTTOM_EPSILON, CellLayout, Column, EPSILON, Flow, Item, Line, Point, RowLayout, Sink,
+    cell_layout,
+};
 use crate::Result;
 use crate::layout::FEATURE_IGNORED;
 use crate::layout::fields::LayoutWarning;
@@ -321,7 +324,7 @@ impl Area {
         let whole: f64 = heights.iter().sum();
         let room = notes.page_bottom - line_bottom - self.height;
         let opening = self.opening(notes, refs, false);
-        if whole <= room - opening + EPSILON {
+        if whole <= room - opening + BOTTOM_EPSILON {
             self.open(opening);
             self.take_whole(notes, refs);
             return true;
