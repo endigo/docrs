@@ -1,10 +1,3 @@
-//! Synthetic documents for work package p7 (M7: the remaining inherited
-//! python-docx API). Most P7 cases use upstream's Behave test documents from
-//! the pinned checkout (`features/steps/test_files`, read at run time, not
-//! copied); these documents cover structures those files lack: shared
-//! header definitions, merges that fail half-way, unknown markup next to
-//! edited properties, and universal-measure / hanging-indent values.
-
 use crate::hostile::build::{DECLS, RawMember, build_zip};
 
 const CT_HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -74,9 +67,6 @@ fn package(
     build_zip(&members)
 }
 
-/// Two sections whose default headers share one relationship (`rId7`), a
-/// third section with its own header and a footer used by the first
-/// section only; universal measures and a `w:titlePg w:val="0"`.
 fn shared_header() -> Vec<u8> {
     let sect = |refs: &str, extra: &str| {
         format!(
@@ -134,10 +124,6 @@ fn cell(text: &str, props: &str) -> String {
     format!("<w:tc><w:tcPr><w:tcW w:w=\"1440\" w:type=\"dxa\"/>{props}</w:tcPr>{p}</w:tc>")
 }
 
-/// Tables for merge edge cases and property edits next to unknown markup:
-/// table 0 is ragged (row 1 lacks two cells), table 1 carries unknown
-/// elements in `w:tblPr`, `w:trPr` and `w:tcPr` plus a `w:tblPrEx` row,
-/// table 2 has an empty cell without any block content.
 fn tables() -> Vec<u8> {
     let grid = |n: usize| {
         format!(
@@ -172,10 +158,6 @@ fn tables() -> Vec<u8> {
     package(&document(&body), &[], None)
 }
 
-/// Paragraphs with direct formatting the Behave documents lack: a hanging
-/// indent, universal-measure spacing, `atLeast` line spacing, tab stops
-/// around a comment, and runs with theme / auto colors next to unknown
-/// run properties.
 fn text() -> Vec<u8> {
     let body = concat!(
         "<w:p><w:pPr><w:spacing w:before=\"12pt\" w:line=\"300\" w:lineRule=\"atLeast\"/><w:ind w:left=\"720.4\" w:hanging=\"360\"/><w:jc w:val=\"both\"/></w:pPr><w:r><w:t>hanging</w:t></w:r></w:p>",
@@ -187,9 +169,6 @@ fn text() -> Vec<u8> {
     package(&document(body), &[], None)
 }
 
-/// Hyperlink retargeting: an internal jump, two hyperlinks sharing one
-/// relationship, an external link with a fragment next to a plain one, and
-/// a hyperlink whose `r:id` names no relationship.
 fn hyperlinks() -> Vec<u8> {
     let link = |attrs: &str, text: &str| {
         format!("<w:hyperlink {attrs}><w:r><w:t>{text}</w:t></w:r></w:hyperlink>")
@@ -217,9 +196,6 @@ fn hyperlinks() -> Vec<u8> {
     package(&document(&body), &[], Some(doc_rels))
 }
 
-/// Every XML part of `package` re-serialized without blank text
-/// (python-docx `remove_blank_text` semantics, see `parts::template`), so a
-/// pretty-printed upstream document can be compared part by part.
 fn compact(package: &[u8]) -> Option<Vec<u8>> {
     let contents =
         docrs::package::zip_read::read_archive(package, &docrs::Limits::default()).ok()?;
@@ -235,11 +211,6 @@ fn compact(package: &[u8]) -> Option<Vec<u8>> {
     Some(build_zip(&members))
 }
 
-/// Every Behave test document (`features/steps/test_files/*.docx`, read
-/// from the pinned checkout at run time; none when the checkout is not
-/// linked) re-serialized without blank text, as `p7-compact-<stem>`.
-/// Upstream re-serializes every part it loads without inter-element
-/// whitespace, so only blank-text-free inputs compare part by part.
 fn compacted() -> &'static [(String, Vec<u8>)] {
     static CACHE: std::sync::OnceLock<Vec<(String, Vec<u8>)>> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -265,7 +236,6 @@ fn compacted() -> &'static [(String, Vec<u8>)] {
     })
 }
 
-/// `(name, bytes)` documents usable as `synthetic:<name>` fixtures.
 pub fn documents() -> Vec<(String, Vec<u8>)> {
     let mut out = vec![
         ("p7-shared-header".to_string(), shared_header()),

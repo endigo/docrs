@@ -1,7 +1,3 @@
-//! Footnotes and endnotes (upstream `notes.py`): part creation, ids, marks,
-//! stacking order, refusal atomicity and span reuse. Expected values are
-//! frozen from the pinned oracle (see `tests/ops/m4-notes-*.json`).
-
 mod support;
 
 use docrs::{Document, FindOptions, Limits, RefusalKind};

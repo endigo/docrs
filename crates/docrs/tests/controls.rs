@@ -1,7 +1,3 @@
-//! Content controls (upstream `controls.py`): enumeration, typed setters,
-//! data binding, refusal atomicity and handle ownership. Expected values are
-//! frozen from the pinned oracle (see `tests/ops/m4-controls-*.json`).
-
 mod support;
 
 use docrs::clock::Timestamp;

@@ -1,11 +1,3 @@
-//! Links, named destinations and the outline: gathered while pages are
-//! painted, written with the pages.
-//!
-//! Internal links go to named destinations, so a link may name a bookmark
-//! that a later page sets. `_top` is built in: the top of page 1's text
-//! area, as in Word's PDF. Only `http`, `https`, `mailto` and `tel` URIs
-//! are written; no Launch, JavaScript or file action ever is.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -19,12 +11,9 @@ pub(super) const LINK_SCHEMES: &[&str] = &["http", "https", "mailto", "tel"];
 const SCHEME_SKIPPED: &str = "pdf_link_scheme_skipped";
 const TARGET_MISSING: &str = "pdf_link_target_missing";
 
-/// Parts of one link on one line closer than this, in points, are one rect.
 const ADJACENT: f64 = 0.5;
-/// Entries per leaf of the `/Dests` name tree.
 const NAME_TREE_LEAF: usize = 64;
 
-/// A rectangle in PDF user space, in points from the bottom left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub left: f64,
@@ -33,8 +22,6 @@ pub struct Rect {
     pub top: f64,
 }
 
-/// One occurrence of a hyperlink, numbered by the painter: every part of it,
-/// on every line, has the same id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LinkId(pub usize);
 
@@ -53,19 +40,15 @@ impl Rect {
     }
 }
 
-/// Word's PDF destinations start this far left of the text, in points.
 const DEST_INDENT: f64 = 2.16;
-/// The anchor of Word's "Top of the Document" link, which needs no bookmark.
 const DOCUMENT_START: &str = "_top";
 
-/// A point to go to: a page (from 0) and a height on it.
 #[derive(Debug, Clone, Copy)]
 struct Place {
     page: usize,
     top: f64,
 }
 
-/// Where a bookmark or `_top` goes: `left` is where the text starts.
 #[derive(Debug, Clone, Copy)]
 struct Spot {
     page: usize,
@@ -73,10 +56,8 @@ struct Spot {
     top: f64,
 }
 
-/// Shared by every annotation of one link.
 #[derive(Debug, Clone, PartialEq)]
 enum Target {
-    /// Allowed and 7-bit ASCII.
     Uri(Rc<str>),
     Anchor(Rc<str>),
 }
@@ -92,7 +73,6 @@ struct Annotation {
 
 #[derive(Debug)]
 struct Destination {
-    /// [`dest_key`] of the first name.
     key: String,
     spot: Spot,
 }
@@ -104,41 +84,28 @@ struct Heading {
     place: Place,
 }
 
-/// What the painter reports for navigation.
 #[derive(Debug, Default)]
 pub struct Navigation {
     links: Vec<Annotation>,
-    /// By [`bookmark_key`].
     destinations: BTreeMap<String, Destination>,
     headings: Vec<Heading>,
-    /// Page 1's text area, for `_top`.
     start: Option<Spot>,
-    /// Each model link's target, or the scheme sample it was skipped for.
     targets: HashMap<u32, std::result::Result<Target, String>>,
-    /// Links already counted in a warning.
     warned: BTreeSet<LinkId>,
     tally: Tally,
 }
 
-/// The objects [`Navigation::write`] made, for the pages and the catalog.
 pub(super) struct Written {
-    /// Each page's `/Annots`, empty when it has none.
     pub(super) annots: Vec<Vec<Object>>,
-    /// `/Names`, `/Outlines` and `/PageMode`, as far as they apply.
     pub(super) catalog: Vec<(&'static str, Object)>,
     pub(super) warnings: Vec<PdfWarning>,
 }
 
 impl Navigation {
-    /// Part `rect` of link `id` on `line` (the painter's line index) of
-    /// `page`. A part touching the previous part of the same link on the
-    /// same line extends its rectangle.
     pub fn link(&mut self, id: LinkId, page: usize, line: usize, rect: Rect, target: &Link) {
         self.place(id, page, line, rect, resolve(target));
     }
 
-    /// [`Self::link`] to the model's link `index`, whose target every
-    /// part shares.
     pub(super) fn model_link(
         &mut self,
         id: LinkId,
@@ -180,8 +147,6 @@ impl Navigation {
         }
     }
 
-    /// A bookmark on the line of `page` whose text starts at `left` and
-    /// whose top is `top`; the first of a name, in any case, wins.
     pub fn destination(&mut self, name: &str, page: usize, left: f64, top: f64) {
         self.destinations
             .entry(bookmark_key(name))
@@ -191,14 +156,10 @@ impl Navigation {
             });
     }
 
-    /// The left and top of page 1's text area, where `_top` goes. Without
-    /// it, `_top` goes to the top of page 1.
     pub fn text_area(&mut self, left: f64, top: f64) {
         self.start = Some(Spot { page: 0, left, top });
     }
 
-    /// A heading of outline `level` (1 is the top). A blank title has no
-    /// outline item.
     pub fn heading(&mut self, level: u8, title: &str, page: usize, top: f64) {
         let title = outline_title(title);
         if !title.is_empty() {
@@ -210,15 +171,12 @@ impl Navigation {
         }
     }
 
-    /// Counts each link once.
     fn warn(&mut self, id: LinkId, code: &'static str, sample: String) {
         if self.warned.insert(id) {
             self.tally.note(code, "link", None, Some(sample));
         }
     }
 
-    /// Writes the annotations, the `/Dests` name tree and the outline for
-    /// `pages`, each `(page, height)`.
     pub(super) fn write(mut self, writer: &mut Writer, pages: &[(Ref, f64)]) -> Result<Written> {
         let page_ref = |page: usize| {
             pages.get(page).map(|&(at, _)| at).ok_or_else(|| {
@@ -278,7 +236,6 @@ impl Navigation {
         })
     }
 
-    /// A root holding the names, or leaves under it when there are many.
     fn write_dests(
         &self,
         writer: &mut Writer,
@@ -318,8 +275,6 @@ impl Navigation {
         Ok(root)
     }
 
-    /// Every item open; a heading deeper than the one before it is its
-    /// child whatever levels it skips.
     fn write_outline(
         &self,
         writer: &mut Writer,
@@ -377,7 +332,6 @@ impl Navigation {
     }
 }
 
-/// Each heading's parent: the nearest earlier heading of a lower level.
 fn outline_parents(headings: &[Heading]) -> Vec<Option<usize>> {
     let mut open: Vec<usize> = Vec::new();
     headings
@@ -397,12 +351,10 @@ fn outline_parents(headings: &[Heading]) -> Vec<Option<usize>> {
         .collect()
 }
 
-/// Word matches bookmark names without regard to case.
 pub(super) fn bookmark_key(name: &str) -> String {
     name.to_lowercase()
 }
 
-/// The lower-cased scheme of an absolute URI; `None` for a relative one.
 pub(super) fn scheme(target: &str) -> Option<String> {
     let (scheme, _) = target.split_once(':')?;
     let mut chars = scheme.chars();
@@ -411,7 +363,6 @@ pub(super) fn scheme(target: &str) -> Option<String> {
     valid.then(|| scheme.to_ascii_lowercase())
 }
 
-/// `link`'s target, or the sample of the scheme it is not written for.
 fn resolve(link: &Link) -> std::result::Result<Target, String> {
     match link {
         Link::Anchor(anchor) => Ok(Target::Anchor(anchor.as_str().into())),
@@ -427,8 +378,6 @@ fn resolve(link: &Link) -> std::result::Result<Target, String> {
     }
 }
 
-/// `/URI` is 7-bit ASCII (ISO 32000-1 12.6.4.7): other bytes, controls and
-/// spaces are percent-encoded.
 fn ascii_uri(uri: &str) -> String {
     let mut out = String::with_capacity(uri.len());
     for byte in uri.bytes() {
@@ -441,7 +390,6 @@ fn ascii_uri(uri: &str) -> String {
     out
 }
 
-/// Line breaks, tabs and other controls become spaces, runs of spaces one.
 fn outline_title(title: &str) -> String {
     title
         .split(|c: char| c.is_control() || c.is_whitespace())
@@ -450,9 +398,6 @@ fn outline_title(title: &str) -> String {
         .join(" ")
 }
 
-/// A destination's name in the PDF: the bookmark name with `%`, controls
-/// and non-ASCII bytes percent-encoded. Readers order name tree keys
-/// differently once they are not ASCII (qpdf decodes them as text).
 fn dest_key(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for byte in name.bytes() {
@@ -465,12 +410,10 @@ fn dest_key(name: &str) -> String {
     out
 }
 
-/// Whether `anchor` is Word's built-in "Top of the Document".
 pub(super) fn is_document_start(anchor: &str) -> bool {
     bookmark_key(anchor) == DOCUMENT_START
 }
 
-/// `[page /XYZ x top 0]`, as Word writes a bookmark's destination.
 fn spot_destination(page: Ref, spot: Spot) -> Object {
     vec![
         page.into(),

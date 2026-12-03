@@ -1,6 +1,3 @@
-//! JSON objects printed as they are serialized, so that one large array
-//! is never held whole.
-
 use std::cell::Cell;
 use std::io::Write;
 
@@ -8,8 +5,6 @@ use docrs::{Error, Result};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde_json::{Map, Value};
 
-/// `head`'s fields with `key` added, whose array is built one item at a
-/// time, in the key order and format a whole `Value` prints in.
 struct Streamed<I> {
     head: Map<String, Value>,
     key: &'static str,
@@ -43,8 +38,6 @@ impl<I: Iterator<Item: Serialize>> Serialize for Array<I> {
     }
 }
 
-/// `head`'s fields with `key` holding `items`, serialized as a whole
-/// `Value` of them would be, building one item at a time.
 pub fn object<I: Iterator<Item: Serialize>>(
     head: Map<String, Value>,
     key: &'static str,
@@ -57,15 +50,11 @@ pub fn object<I: Iterator<Item: Serialize>>(
     }
 }
 
-/// Prints `text` and a newline on stdout; a closed stdout ends it quietly.
 pub fn print_text(text: &str) -> Result<()> {
     let mut out = std::io::stdout().lock();
     quiet_on_closed(writeln!(out, "{text}").and_then(|()| out.flush()))
 }
 
-/// Prints `head` with `key` holding `items` on stdout, compact with
-/// `schema_version` under `--json`, else pretty. A closed stdout ends the
-/// output quietly, as `layout --lines` does.
 pub fn print(
     json_mode: bool,
     head: Map<String, Value>,

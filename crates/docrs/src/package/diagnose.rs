@@ -1,10 +1,4 @@
-//! Typed triage of a file before opening it (upstream `diagnose`).
-//!
-//! Returns a [`PackageDiagnosis`] instead of failing, so untrusted input can
-//! be classified first. `kind` names what the file is (`docx`, `dotx`,
-//! `docm`, `dotm`, `xlsx`, `pptx`, `opc-unknown`, `not-a-zip`,
-//! `encrypted-or-legacy-binary`, `unsafe-archive`, `corrupt-zip`, `missing`,
-//! and the port-specific `resource-limit`).
+//! Triage of a file before it is opened.
 
 use std::path::Path;
 

@@ -1,9 +1,3 @@
-//! Markdown → DOCX, one feature per test. Every conversion is exported
-//! (patch-saved), reopened through the guarded reader and inspected from
-//! the reopened package. With `DOCRS_MARKDOWN_EXPORT=<dir>` each
-//! exported file is also written there (`<test>.docx`) for inspection in
-//! Word, another office suite or a Markdown converter (`tools/markdown_check.sh`).
-
 mod support;
 
 use std::collections::BTreeMap;
@@ -16,8 +10,6 @@ use docrs::markdown::{
 use docrs::{Document, ErrorKind, Limits, RefusalKind};
 use support::{part_xml, png_150dpi, repo_root};
 
-/// The attached example reference document (restyled starter, A4, header
-/// and footer).
 fn reference() -> Document {
     Document::open_path(
         repo_root().join("examples/markdown/reference.docx"),
@@ -359,24 +351,18 @@ fn footnotes_become_word_footnotes() {
     assert!(notes.contains("Second paragraph."));
     let rels = out.part("word/_rels/footnotes.xml.rels");
     assert!(rels.contains("https://example.com"));
-    // An undefined label is not a footnote reference in GFM: it stays text.
     assert!(out.report.warnings.is_empty(), "{:?}", out.report.warnings);
     assert!(out.paragraphs()[0].1.contains("[^zzz]"));
-    // The reference document's sample footnote went with its body.
     assert_eq!(count(&notes, "<w:footnote w:id="), 2);
 }
 
 #[test]
 fn bullet_lists_nest_through_levels() {
     let out = export("08-bullets", "- a\n- b\n  - c\n    - d\n- e\n");
-    // The reference already defines the list styles; they are reused.
     let numbering = out.part("word/numbering.xml");
     assert_eq!(count(&numbering, "w:val=\"PaperMarkdownBullet\""), 1);
     assert_eq!(count(&numbering, "w:val=\"PaperMarkdownDecimal\""), 1);
     assert_eq!(out.report.counts.list_items, 5);
-    // The reference defines List Bullet, List Bullet 2 and List Bullet 3
-    // (separate lists, as Word's built-ins are), so each level takes its
-    // own style and numbering.
     let styles: Vec<String> = out.paragraphs().into_iter().map(|(s, _)| s).collect();
     assert_eq!(
         styles,
@@ -492,7 +478,6 @@ fn nested_bullets_are_a_disc_a_white_bullet_and_a_square_then_alternate() {
 
 #[test]
 fn a_reference_s_own_bullets_are_kept() {
-    // examples/markdown/reference.docx's List Bullet styles bind Symbol discs.
     let out = export("08d-reference-bullets", NESTED_MARKDOWN);
     let disc = ("\u{F0B7}".to_string(), "Symbol".to_string());
     assert_eq!(paragraph_bullets(&out.doc), vec![disc; 6]);
@@ -599,15 +584,12 @@ fn tables_have_header_rows_alignment_widths_and_captions() {
     let body = out.body();
     assert_eq!(count(&body, "<w:tblHeader/>"), 2);
     assert!(body.contains("<w:jc w:val=\"right\"/>"));
-    // The full A4 text width, 11906 - 2 * 1247 twips, in twips and not a
-    // percentage: Word for the web mis-lays percentages.
     assert_eq!(count(&body, "<w:tblW w:type=\"dxa\" w:w=\"9412\"/>"), 2);
     assert_eq!(count(&body, "<w:tblLayout w:type=\"fixed\"/>"), 2);
     assert!(body.contains("<w:pStyle w:val=\"TableContents\"/>"));
     let styles = out.part("word/styles.xml");
     assert!(styles.contains("<w:name w:val=\"Table Contents\"/>"));
     assert!(body.contains("<w:jc w:val=\"center\"/>"));
-    // Word joins tables that touch; a paragraph keeps the two apart.
     let paragraphs = out.paragraphs();
     assert_eq!(paragraphs[0], ("Table Caption".into(), "Results.".into()));
     assert_eq!(paragraphs.len(), 2);
@@ -665,16 +647,12 @@ fn images_embed_scale_caption_and_fall_back() {
     ids.sort();
     ids.dedup();
     assert_eq!(ids.len(), all);
-    // The 2400 px banner shrinks to the A4 text width: 11906 - 2 * 1247
-    // twips = 5,976,620 EMU.
     let widths: Vec<i64> = body
         .split("<wp:extent cx=\"")
         .skip(1)
         .map(|s| s[..s.find('"').unwrap()].parse().unwrap())
         .collect();
     assert!(widths.contains(&5_976_620), "{widths:?}");
-    // Identical bytes share one media part; the reference document's sample
-    // image went with its body.
     assert_eq!(
         out.doc
             .package()
@@ -705,14 +683,11 @@ fn local_images_stay_inside_the_resource_directory() {
          ![unc](//server/share/x.png)\n\n![unc2](\\\\\\\\server\\\\share\\\\x.png)\n",
         abs = secret.display()
     );
-    // Symbolic links are a Unix-only case; the source is immutable elsewhere.
     #[cfg(unix)]
     let markdown = {
         let mut markdown = markdown;
         std::os::unix::fs::symlink(&secret, dir.join("img/link.png")).unwrap();
         markdown.push_str("\n![link](img/link.png)\n");
-        // A linked directory leading out: an existing and a missing file
-        // behind it read alike, so the link is no probe for files outside.
         std::os::unix::fs::symlink(outer.path(), dir.join("img/out")).unwrap();
         markdown.push_str(
             "\n![via link](img/out/secret.png)\n\n![via link missing](img/out/nope.png)\n",
@@ -730,8 +705,6 @@ fn local_images_stay_inside_the_resource_directory() {
         .iter()
         .filter(|code| **code == "image_outside_resource_dir")
         .count();
-    // `../nope.png` is refused before the file system is asked, so a
-    // missing file outside reads the same as an existing one.
     assert_eq!(
         outside,
         if cfg!(unix) { 11 } else { 8 },
@@ -739,8 +712,6 @@ fn local_images_stay_inside_the_resource_directory() {
         out.report.warnings
     );
     assert_eq!(out.warning_codes().len(), outside);
-    // Warnings quote the reference as written: no resolved path, no
-    // operating system error.
     let outer_path = std::fs::canonicalize(outer.path()).unwrap();
     for warning in &out.report.warnings {
         assert!(
@@ -821,7 +792,6 @@ fn supplied_image_keys_match_with_or_without_dot_slash_and_escapes() {
     assert!(out.report.warnings.is_empty());
 }
 
-/// A PNG of `size` bytes or more (a padding chunk after the header).
 fn padded_png(size: usize) -> Vec<u8> {
     let png = png_150dpi();
     let mut out = png[..33].to_vec();
@@ -844,7 +814,6 @@ fn images_larger_than_the_part_limit_are_left_out() {
         Document::open_bytes(&bytes, &limits).unwrap()
     };
     let big = padded_png(700 << 10);
-    // Still a picture within the default limits.
     docrs::image::Image::from_blob(&big).unwrap();
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("big.png"), &big).unwrap();
@@ -862,7 +831,6 @@ fn images_larger_than_the_part_limit_are_left_out() {
     assert_eq!(report.counts.images, 1);
     let codes: Vec<&str> = report.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, ["image_too_large"; 3]);
-    // The data: URI is not quoted.
     assert!(report.warnings[0].message.len() < 200);
     let strict = MarkdownOptions {
         strict: true,
@@ -875,14 +843,11 @@ fn images_larger_than_the_part_limit_are_left_out() {
     assert_eq!(doc.patch_bytes().unwrap().0, before);
 }
 
-/// A JFIF JPEG header, 3 × 2 pixels, whose density is zero dots per inch.
 fn zero_dpi_jpeg() -> Vec<u8> {
     let mut out = vec![0xFF, 0xD8];
-    // APP0: JFIF 1.1, units 1 (dpi), density 0 × 0, no thumbnail.
     out.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x10]);
     out.extend_from_slice(b"JFIF\0");
     out.extend_from_slice(&[1, 1, 1, 0, 0, 0, 0, 0, 0]);
-    // SOF0: 8 bits, height 2, width 3, one component.
     out.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x0B, 8, 0, 2, 0, 3, 1, 1, 0x11, 0]);
     out.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 0x3F, 0, 0xFF, 0xD9]);
     out
@@ -892,7 +857,6 @@ fn zero_dpi_jpeg() -> Vec<u8> {
 fn malformed_images_become_warnings_and_zero_dpi_counts_as_96() {
     let jpeg = zero_dpi_jpeg();
     let image = docrs::image::Image::from_blob(&jpeg).unwrap();
-    // Upstream's own sizing divides by the zero resolution.
     assert_eq!(image.width().unwrap_err().reason(), "zero_division");
     let mut zero_width = png_150dpi();
     zero_width[16..20].copy_from_slice(&[0; 4]);
@@ -914,7 +878,6 @@ fn malformed_images_become_warnings_and_zero_dpi_counts_as_96() {
     );
     assert_eq!(out.report.counts.images, 2);
     assert_eq!(out.warning_codes(), ["image_unreadable"]);
-    // 3 × 2 pixels at 96 dpi.
     assert!(
         out.body()
             .contains("<wp:extent cx=\"28575\" cy=\"19050\"/>"),
@@ -922,7 +885,6 @@ fn malformed_images_become_warnings_and_zero_dpi_counts_as_96() {
         out.body()
     );
     assert!(out.paragraphs().iter().any(|(_, t)| t == "[t]"));
-    // A width asked of a picture with no pixel width cannot be scaled.
     let html = export_html(
         "15-images-malformed-html",
         "<p><img src=\"zero-width.png\" width=\"50\" alt=\"w\"></p>",
@@ -967,7 +929,6 @@ fn links_keep_only_web_mail_phone_and_relative_targets() {
     let err = convert("[a](javascript:alert(1))\n", None, &strict).unwrap_err();
     assert_eq!(err.reason(), "markdown_not_faithful");
 
-    // Control characters in the address are stripped.
     let html = export_html(
         "05-links-schemes-html",
         "<p><a href=\"javascript:alert(1)\">a</a> <a href=\"java&#9;script:alert(2)\">b</a> \
@@ -1012,11 +973,8 @@ fn definition_lists_use_term_and_definition_styles() {
     );
 }
 
-/// The opening of Word's table-of-contents block, up to the heading's text.
 const TOC_BLOCK: &str = "<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val=\"Table of Contents\"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"TOCHeading\"/></w:pPr><w:r><w:t>";
 
-/// The block's opening with the title the example reference document's own
-/// contents carries, then the first entry.
 fn reference_toc_block() -> String {
     format!("{TOC_BLOCK}Contents</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"TOC1\"/>")
 }
@@ -1042,13 +1000,8 @@ fn rules_page_breaks_and_toc() {
     );
     assert_eq!(count(&blank.body(), RULE), 1, "{}", blank.body());
     assert_eq!(count(&body, "<w:br w:type=\"page\"/>"), 2);
-    // Written out with estimated page numbers, the contents needs no field
-    // update, so Word opens it without asking; the field stays for Word's own.
     assert!(body.contains(" TOC \\o \"1-3\" \\h \\z \\u </w:instrText>"));
-    // A [TOC] marker in the text adds no page break of its own.
     assert!(!body.contains("pageBreakBefore"));
-    // Word's table-of-contents block: heading, entries and the field inside
-    // one content control; the body paragraphs python-docx lists follow it.
     assert_eq!(count(&body, "<w:sdt>"), 1, "{body}");
     assert!(body.contains(&reference_toc_block()), "{body}");
     assert_eq!(out.report.toc_title_source.as_deref(), Some("reference"));
@@ -1071,7 +1024,6 @@ fn rules_page_breaks_and_toc() {
         body.contains("<w:hyperlink w:anchor=\"a1\" w:history=\"1\">"),
         "{body}"
     );
-    // The TOC field, and a PAGEREF in each of the three entries.
     assert_eq!(count(&body, "w:fldCharType=\"begin\""), 4);
     assert_eq!(count(&body, "w:fldCharType=\"end\""), 4);
     assert!(!out.part("word/settings.xml").contains("updateFields"));
@@ -1144,8 +1096,6 @@ fn toc_entries_show_computed_page_numbers() {
         &options,
     );
     let body = out.body();
-    // Estimated pages: the contents on 1, A on 2 (the page break after the
-    // contents), B on 3, C on 5.
     assert!(
         body.contains("<w:tab w:val=\"right\" w:leader=\"dot\""),
         "{body}"
@@ -1235,7 +1185,6 @@ fn a_contents_marker_follows_the_front_matter_depth() {
 
 #[test]
 fn headings_without_text_get_no_contents_entry() {
-    // The editor allows empty headings; Word's update leaves them out.
     let options = MarkdownOptions {
         toc: Some(true),
         ..MarkdownOptions::default()
@@ -1364,7 +1313,6 @@ fn front_matter_can_be_left_out() {
         out.paragraphs(),
         [("First Paragraph".into(), "Text.".into())]
     );
-    // The template's own title is cleared all the same, not replaced.
     assert!(!before.title.is_empty());
     assert_eq!(out.doc.core_properties().unwrap().title, "");
 }
@@ -1505,7 +1453,6 @@ fn editor_html_maps_every_construct() {
     assert_eq!(count(&body, "<w:vMerge w:val=\"restart\"/>"), 1);
     assert_eq!(count(&body, "<w:vMerge/>"), 1);
     assert_eq!(count(&body, "<w:tblHeader/>"), 1);
-    // Pictures at the editor's size (96 dpi), capped at the text width.
     assert!(body.contains("<wp:extent cx=\"1905000\" cy=\"762000\"/>"));
     let capped = width * 635;
     assert!(
@@ -1516,7 +1463,6 @@ fn editor_html_maps_every_construct() {
     assert!(body.contains("<w:br w:type=\"page\"/>"));
     assert_eq!(count(&body, RULE), 1, "{body}");
     assert!(!body.contains("CaptionedFigure\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:t"));
-    // Unknown CSS is reported by property.
     let out = export_html(
         "21-editor-html-dropped",
         "<p style=\"line-height: 2\"><span style=\"letter-spacing: 1px\">x</span></p>",
@@ -1557,7 +1503,6 @@ fn inspection_reports_what_a_conversion_takes() {
         "{section}"
     );
     assert_eq!(inspection["page_numbers"], "template_footer_kept");
-    // The reference's own contents, a TOC field under a TOC Heading paragraph.
     assert_eq!(inspection["toc_title"], "Contents");
     assert_eq!(inspection["roles"]["heading1"]["name"], "Heading 1");
     let before = doc.patch_bytes().unwrap().0;
@@ -1569,7 +1514,6 @@ fn inspection_reports_what_a_conversion_takes() {
         problems.iter().any(|p| p["code"] == "style_added"),
         "{problems:?}"
     );
-    // A settings part naming no compatibility mode is Word 2007's.
     let settings =
         r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#;
     let bytes = support::package_with_settings(support::DOCUMENT_XML, settings);
@@ -1584,9 +1528,6 @@ fn inspection_reports_what_a_conversion_takes() {
         "{problems:?}"
     );
 }
-
-// `html-converted-template.docx` (tools/markdown/make_html_converted_template.py):
-// a finished advice document converted from HTML, its look in direct formatting.
 
 fn html_converted() -> Document {
     Document::open_path(
@@ -1671,7 +1612,6 @@ fn list_items_never_take_the_sample_body_style() {
     for (style, _) in items {
         assert_eq!(style, "List Paragraph");
     }
-    // The sample's Normal (Web) is for its table cells (below), not the body.
     assert!(
         out.paragraphs()
             .iter()
@@ -1683,8 +1623,6 @@ fn list_items_never_take_the_sample_body_style() {
 fn table_look_comes_from_typical_body_cells_with_row_lines() {
     let out = advice_export("32-table-look");
     let table = style_of(&out, "Table");
-    // The table style carries the cells' borders, fill and margins; their
-    // text look goes to the cell paragraph styles.
     assert!(!table.contains("<w:rPr>"), "{table}");
     assert!(
         table.contains("<w:insideH w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"D0D0D0\"/>"),
@@ -1698,10 +1636,6 @@ fn table_look_comes_from_typical_body_cells_with_row_lines() {
     assert!(!whole_tcpr.contains("tcBorders"), "{table}");
     assert!(table.contains("<w:tblCellMar><w:top w:w=\"100\""));
     assert!(table.contains("w:fill=\"40C7F2\""));
-    // The cells' own style, Normal (Web), also carries sample body text, so
-    // it is left as it is: a Table Contents on it takes the look most of
-    // the body cells' text sets by hand (Arial, black, 10 pt, not the first
-    // column's bold orange), and a Table Heading on it their white bold.
     assert_eq!(out.report.styles["table_contents"].name, "Table Contents");
     let contents = style_of(&out, "TableContents");
     assert!(
@@ -1781,7 +1715,6 @@ fn a_paragraph_after_a_table_gets_space_above() {
 
 #[test]
 fn the_space_above_a_paragraph_after_a_table_is_normal_s_without_w_default() {
-    // Word for Mac takes the style named Normal as the default without w:default (def01).
     let template = synthetic(Synthetic {
         normal: Some(
             "<w:style w:type=\"paragraph\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/>\
@@ -1893,7 +1826,6 @@ fn template_document_properties_do_not_ship() {
         assert!(!core.contains(gone), "{gone} in {core}");
     }
     assert!(core.contains("<dc:language>en-AU</dc:language>"));
-    // The document is new, made now.
     let now = docrs::clock::Timestamp::from_unix(ADVICE_NOW).to_xml();
     assert!(
         core.contains(&format!("W3CDTF\">{now}</dcterms:created>")),
@@ -1925,7 +1857,6 @@ fn template_document_properties_do_not_ship() {
     ] {
         assert!(app.contains(kept), "{kept}");
     }
-    // Only the property the footer's DOCPROPERTY field reads stays.
     let custom = out.part("docProps/custom.xml");
     assert!(custom.contains("name=\"PracticeName\""));
     assert!(!custom.contains("ContentTypeId") && !custom.contains("ClientRef"));
@@ -1970,7 +1901,6 @@ fn custom_properties_nothing_reads_leave_with_their_part() {
     );
     assert!(!out.part("_rels/.rels").contains("custom-properties"));
     assert!(!out.part("[Content_Types].xml").contains("custom.xml"));
-    // The footer's AUTHOR field now shows a cleared property.
     let codes: Vec<&str> = out.report.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, ["template_property_cleared"]);
 }
@@ -1986,9 +1916,7 @@ fn a_paragraph_after_a_list_gets_space_above() {
     };
     let lead_in = paragraph("Lead-in after the list");
     assert!(lead_in.contains("<w:spacing w:before="), "{lead_in}");
-    // Also after a numbered list, whose items leave a little space below.
     assert!(paragraph("After the steps.").contains("<w:spacing w:before="));
-    // Only after the outermost list: an item after a nested list gets none.
     assert!(!paragraph(">Two<").contains("w:before="));
 }
 
@@ -2046,7 +1974,6 @@ fn reference_styles_and_layout_are_used_unchanged() {
     assert!(body.contains("<w:pgSz w:w=\"11906\" w:h=\"16838\"/>"));
     assert!(body.contains("<w:headerReference "));
     assert!(body.contains("<w:footerReference "));
-    // The sample body of the reference document is gone.
     assert!(!body.contains("Document Title"));
     let changed: Vec<&str> = out
         .report
@@ -2054,9 +1981,6 @@ fn reference_styles_and_layout_are_used_unchanged() {
         .iter()
         .map(String::as_str)
         .collect();
-    // The footnotes part loses the sample footnote, the content types the
-    // removed parts, the package relationships the thumbnail, and the
-    // document properties are cleared.
     assert_eq!(
         changed,
         [
@@ -2069,8 +1993,6 @@ fn reference_styles_and_layout_are_used_unchanged() {
             "word/footnotes.xml"
         ]
     );
-    // The sample body's picture, the custom XML no content control is bound
-    // to and the first page's thumbnail leave; the header and footer stay.
     assert_eq!(
         out.report.removed_parts,
         [
@@ -2110,7 +2032,6 @@ fn a_plain_word_template_gets_missing_styles_added() {
     ] {
         assert!(created.iter().any(|c| c == name), "{name} in {created:?}");
     }
-    // Existing Word built-ins are used rather than duplicated.
     assert_eq!(out.report.styles["block_quote"].name, "Quote");
     assert!(!out.report.styles["block_quote"].created);
     let styles = out.part("word/styles.xml");
@@ -2161,7 +2082,6 @@ fn style_map_sends_roles_to_named_styles() {
     assert_eq!(err.kind(), ErrorKind::InvalidArgument);
 }
 
-/// Levels the starter's three-level sample does not reach.
 fn deep_level(role: Role) -> bool {
     matches!(
         role,
@@ -2295,7 +2215,6 @@ fn protected_references_need_acknowledgment() {
 fn conversions_are_deterministic() {
     let markdown =
         std::fs::read_to_string(repo_root().join("examples/markdown/showcase.md")).unwrap();
-    // Conversions stamp the document as created now.
     let options = MarkdownOptions {
         resource_dir: Some(repo_root().join("examples/markdown")),
         now: Some(docrs::clock::Timestamp::from_unix(1_700_000_000)),
@@ -2342,8 +2261,6 @@ fn branded_list_templates_keep_their_numbering() {
     assert_eq!(out.report.styles["list_bullet"].name, "List Bullet");
     assert_eq!(out.report.styles["list_number"].name, "List Number");
     let body = out.body();
-    // Bullets use the template's instance (numId 6, with its lvlOverride);
-    // the level the template lacks continues its indent step.
     assert!(body.contains("<w:numId w:val=\"6\"/>"));
     assert!(
         body.contains("<w:ind w:left=\"1136\" w:hanging=\"284\"/>"),
@@ -2380,7 +2297,6 @@ fn messy_editor_markdown_converts_without_loss() {
             out.report.warnings
         );
         assert!(out.report.counts.tables >= 4, "{template}");
-        // Intentional blank lines (`<p></p>`) survive.
         assert!(
             out.paragraphs().iter().any(|(_, text)| text.is_empty()),
             "{template}"
@@ -2509,9 +2425,6 @@ fn every_v2_template_converts_cleanly() {
     }
 }
 
-// Synthetic templates in the shapes practices upload: observed in real export
-// templates, built here from scratch, no customer content.
-
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
@@ -2523,13 +2436,9 @@ struct Synthetic<'a> {
     styles: &'a str,
     body: &'a str,
     numbering: &'a str,
-    /// A distinct first page whose header holds a picture this tall (EMU).
     cover_height: Option<i64>,
-    /// A default footer holding these paragraphs.
     footer: Option<&'a str>,
-    /// The Normal style in place of an empty one with `w:default`.
     normal: Option<&'a str>,
-    /// Before the body: a page background (`w:background`).
     background: &'a str,
 }
 
@@ -2668,8 +2577,6 @@ fn synthetic(template: Synthetic<'_>) -> Document {
     Document::open_bytes(&bytes, &Limits::default()).expect("synthetic template opens")
 }
 
-/// A paragraph holding a picture `cx` by `cy` EMU, inline or anchored to
-/// the page.
 fn picture(cx: i64, cy: i64, anchored: bool) -> String {
     let extent = format!("<wp:extent cx=\"{cx}\" cy=\"{cy}\"/>");
     let graphic = format!(
@@ -2728,8 +2635,6 @@ fn sample_table(style: Option<&str>, rows: &[String]) -> String {
     )
 }
 
-/// A Markdown converter's own `Table` style as an upload normaliser leaves it: no borders,
-/// no fill (advisers cannot create a style named "Table" in Word).
 const EMPTY_TABLE_STYLE: &str = "<w:style w:type=\"table\" w:customStyle=\"1\" w:styleId=\"Table\"><w:name w:val=\"Table\"/>\
     <w:tblPr><w:tblInd w:w=\"0\" w:type=\"dxa\"/></w:tblPr>\
     <w:tblStylePr w:type=\"firstRow\"><w:tblPr/><w:tcPr><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"0\" w:space=\"0\" w:color=\"auto\"/></w:tcBorders></w:tcPr></w:tblStylePr></w:style>";
@@ -2834,9 +2739,6 @@ fn a_hand_formatted_sample_table_beats_an_empty_table_style() {
     );
     assert!(lifted.contains("w:fill=\"22524F\""), "{lifted}");
     assert!(!lifted.contains("<w:rPr>"), "{lifted}");
-    // The header text's white bold goes to a Table Heading on the cells'
-    // style (Body Text, grey), where every reader applies it; a table
-    // style's colour would lose to the paragraph style's in Word.
     let heading = style_of(&out, "TableHeading");
     assert!(
         heading.contains("<w:basedOn w:val=\"BodyText\"/>")
@@ -2857,12 +2759,9 @@ fn a_hand_formatted_sample_table_beats_an_empty_table_style() {
 
 #[test]
 fn the_style_most_sample_tables_use_wins_over_the_converter_default_name() {
-    // "Table1": what a practice makes when Word will not let it name a
-    // style "Table".
     let table1 = "<w:style w:type=\"table\" w:customStyle=\"1\" w:styleId=\"Table1\"><w:name w:val=\"Table1\"/><w:basedOn w:val=\"TableGrid\"/>\
         <w:tblStylePr w:type=\"firstRow\"><w:rPr><w:b/></w:rPr><w:tblPr/><w:tcPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"A6A6A6\"/></w:tcPr></w:tblStylePr></w:style>";
     let plain = [row(&["A", "B"], "", ""), row(&["1", "2"], "", "")];
-    // These samples switch first-column emphasis off (Word 2007's hex form).
     let table1_sample = sample_table(Some("Table1"), &plain).replace(
         "<w:tblW w:w=\"0\" w:type=\"auto\"/>",
         "<w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblLook w:val=\"0420\"/>",
@@ -2929,7 +2828,6 @@ fn alternating_row_fills_become_banding() {
         Some(template),
         &MarkdownOptions::default(),
     );
-    // No "Table" style to keep apart from: the lift is named Table.
     assert_eq!(out.report.styles["table"].name, "Table");
     let styles = out.part("word/styles.xml");
     let table = style_xml(&styles, "Table");
@@ -3030,7 +2928,6 @@ fn tables_are_sized_in_twips_and_justified_breaks_do_not_stretch() {
         Some(template),
         &MarkdownOptions::default(),
     );
-    // Letter, 1 inch margins: 12240 - 2 * 1440.
     assert!(out.body().contains("<w:tblW w:type=\"dxa\" w:w=\"9360\"/>"));
     assert!(!out.body().contains("w:type=\"pct\""));
     assert!(
@@ -3067,7 +2964,6 @@ fn a_cover_drawn_in_the_first_page_header_keeps_page_one() {
     );
     assert!(starts_with_page_break(&out));
     assert!(out.body().contains("<w:titlePg/>"));
-    // Turned off: content on page 1, which takes the regular header.
     let options = MarkdownOptions {
         cover_page: Some(false),
         ..MarkdownOptions::default()
@@ -3081,8 +2977,6 @@ fn a_cover_drawn_in_the_first_page_header_keeps_page_one() {
     assert_eq!(out.report.cover_page.as_deref(), Some("cover_removed"));
     assert!(!starts_with_page_break(&out));
     assert!(!out.body().contains("titlePg"));
-    // A letterhead logo, or a sample that does not leave page 1 blank, is
-    // not a cover.
     for (height, body) in [
         (600_000, padding.as_str()),
         (9_000_000, "<w:p><w:r><w:t>Sample</w:t></w:r></w:p>"),
@@ -3134,7 +3028,6 @@ fn tolerated_reference_packages_convert() {
         docrs::Tolerance::word(),
     )
     .unwrap();
-    // Its `word/` and `word/_rels/` entries each hold an empty stream.
     assert_eq!(set_aside.len(), 2, "{set_aside:?}");
     let out = export_with(
         "49-tolerated-directory-data",
@@ -3145,20 +3038,16 @@ fn tolerated_reference_packages_convert() {
     assert_eq!(out.report.counts.tables, 1);
 }
 
-/// A TOC field as Word writes one, with a stale result.
 const TOC_FIELD: &str = "<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> TOC \\o \"1-3\" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>Old entry</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>";
 
 const TOC_HEADING_STYLE: &str = "<w:style w:type=\"paragraph\" w:styleId=\"TOCHeading\"><w:name w:val=\"TOC Heading\"/></w:style>";
 
-/// Word's table-of-contents block with `title` above the field.
 fn word_toc(title: &str) -> String {
     format!(
         "<w:sdt><w:sdtPr><w:id w:val=\"7\"/><w:docPartObj><w:docPartGallery w:val=\"Table of Contents\"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"TOCHeading\"/></w:pPr><w:r><w:t>{title}</w:t></w:r></w:p>{TOC_FIELD}</w:sdtContent></w:sdt>"
     )
 }
 
-/// The title the conversion wrote above its contents (the last heading in
-/// `style`, after any the template kept).
 fn written_title(out: &Export, style: &str) -> String {
     let body = out.body();
     let marker = format!("<w:pStyle w:val=\"{style}\"/></w:pPr><w:r><w:t>");
@@ -3279,8 +3168,6 @@ fn the_contents_title_comes_from_the_option_the_template_or_the_default() {
     let none = export("51-toc-title-no-toc", "# A\n");
     assert_eq!(none.report.toc_title_source, None);
 }
-
-// ------------------------------------------------- looks shown by hand
 
 fn styled_paragraph(style: &str, text: &str, rpr: &str) -> String {
     format!(
@@ -3418,7 +3305,6 @@ fn the_body_look_is_weighed_by_characters_outside_tables() {
         !rpr.contains("Verdana") && !rpr.contains("Calibri"),
         "{rpr}"
     );
-    // Half and half: no look is dominant, the style stays.
     let out = export(
         "63-body-look-split",
         &format!(
@@ -3428,7 +3314,6 @@ fn the_body_look_is_weighed_by_characters_outside_tables() {
         ),
     );
     assert!(style_rpr(&out, "BodyText").contains("Bookman"));
-    // Mostly plain: the style already shows what the template shows.
     let out = export(
         "64-body-look-mostly-plain",
         &format!(
@@ -3441,11 +3326,9 @@ fn the_body_look_is_weighed_by_characters_outside_tables() {
     assert!(rpr.contains("Bookman") && !rpr.contains("Calibri"), "{rpr}");
 }
 
-/// A first paragraph, a body paragraph, then another first paragraph.
 const SECTIONS: &str = "# Heading one\n\nFirst paragraph after a heading.\n\nSecond paragraph.\n\n\
 ## Heading two\n\nAnother first paragraph.\n";
 
-/// Exports `SECTIONS` with a synthetic template of these styles and body.
 fn export_synthetic(name: &str, styles: &str, body: &str) -> Export {
     let template = synthetic(Synthetic {
         styles,
@@ -3455,8 +3338,6 @@ fn export_synthetic(name: &str, styles: &str, body: &str) -> Export {
     export_with(name, SECTIONS, Some(template), &MarkdownOptions::default())
 }
 
-/// The reference's page background (`w:background`) is kept as it is,
-/// which moves Word's headers, and none is added.
 #[test]
 fn the_reference_page_background_is_kept_as_it_is() {
     let background = r#"<w:background w:color="FFF2CC" w:themeColor="accent4" w:themeTint="33"/>"#;
@@ -3501,8 +3382,6 @@ fn first_paragraph_style(rpr: &str) -> String {
 
 #[test]
 fn the_body_look_is_the_plurality_by_characters() {
-    // Prose in Arial 10 pt grey carries 52% of the text, an address block in
-    // 8 pt and a bold sub-heading the rest, all in Normal.
     let out = export_with(
         "65-normal-direct-formatting",
         SECTIONS,
@@ -3562,8 +3441,6 @@ fn a_first_paragraph_style_takes_the_body_look() {
     assert!(!body.contains("Calibri"), "{body}");
     assert!(!style_of(&out, "Normal").contains("Calibri"));
 
-    // A First Paragraph the template uses, wearing only Normal's look,
-    // follows the body; one with a font of its own keeps it.
     let long = "A body paragraph in Calibri, long enough to carry the look.";
     let prose = format!(
         "{}{}{}",
@@ -3597,8 +3474,6 @@ fn a_first_paragraph_style_takes_the_body_look() {
 
 #[test]
 fn a_body_text_style_the_template_writes_no_text_in_is_not_the_body() {
-    // A 6 pt Body Text used on empty spacer paragraphs only; the prose is
-    // Normal, Arial 11 pt by style.
     let out = export_with(
         "69-unused-body-text-style",
         SECTIONS,
@@ -3629,8 +3504,6 @@ fn a_body_text_style_the_template_writes_no_text_in_is_not_the_body() {
     assert_eq!(inspection["roles"]["body"]["name"], "Normal");
     assert!(inspection["lifted"]["body"].is_null());
 
-    // The same spacer style beside Normal prose formatted by hand: the look
-    // goes into a style added beside the template's, named apart from it.
     let spacer = "<w:style w:type=\"paragraph\" w:styleId=\"BodyText\"><w:name w:val=\"Body Text\"/>\
         <w:basedOn w:val=\"Normal\"/><w:rPr><w:sz w:val=\"12\"/></w:rPr></w:style>";
     let long = "A Normal paragraph in Calibri, long enough to carry the look.";
@@ -3668,8 +3541,6 @@ fn a_body_text_style_the_template_writes_no_text_in_is_not_the_body() {
     );
 }
 
-// ------------------------------------------------- spacing shown by hand
-
 fn style_ppr(out: &Export, id: &str) -> String {
     let style = style_of(out, id);
     match (style.find("<w:pPr>"), style.find("</w:pPr>")) {
@@ -3692,8 +3563,6 @@ const LOOSE: &str =
 
 #[test]
 fn the_body_style_takes_the_spacing_the_prose_shows() {
-    // Body Text says 6 pt after at 1.5 lines; every body paragraph is set
-    // by hand to none at single lines.
     let template = || fixture_template("body-spacing-by-hand.docx");
     let out = export_with(
         "71-body-spacing-by-hand",
@@ -3714,8 +3583,6 @@ fn the_body_style_takes_the_spacing_the_prose_shows() {
     assert_eq!(inspection["lifted"]["spacing"]["after_pt"], 0.0);
     assert_eq!(inspection["lifted"]["spacing"]["line"], 1.0);
     assert_eq!(inspection["lifted"]["spacing"]["line_rule"], "auto");
-    // The gap above a paragraph after a table stays: the style now leaves
-    // none, so the conversion's 6 pt fallback goes on the paragraph.
     let out = export_with(
         "72-body-spacing-by-hand-after-a-table",
         "| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter the table.\n",
@@ -3729,8 +3596,6 @@ fn the_body_style_takes_the_spacing_the_prose_shows() {
 
 #[test]
 fn the_body_spacing_follows_the_prose_in_normal() {
-    // The prose is Normal (10 pt after, 1.15 lines by style); Body Text
-    // (6 pt after, single) holds one short sample line.
     let template = || fixture_template("body-spacing-in-normal.docx");
     let out = export_with(
         "73-body-spacing-in-normal",
@@ -3757,8 +3622,6 @@ fn the_body_spacing_follows_the_prose_in_normal() {
 #[test]
 fn body_spacing_is_added_followed_and_left_alone() {
     let long = "A body paragraph spaced by hand, long enough to carry the spacing.";
-    // Unstyled prose spaced by hand, no run look: the Body Text added for
-    // it carries the spacing and nothing else.
     let out = export_synthetic(
         "74-unstyled-prose-spaced-by-hand",
         "",
@@ -3775,8 +3638,6 @@ fn body_spacing_is_added_followed_and_left_alone() {
         style.contains(LOOSE) && !style.contains("<w:rPr>"),
         "{style}"
     );
-    // A First Paragraph the template uses, with no spacing of its own,
-    // follows the body; one with its own keeps it.
     let prose = format!(
         "{}{}{}",
         spaced_paragraph(Some("FirstParagraph"), long, ""),
@@ -3803,7 +3664,6 @@ fn body_spacing_is_added_followed_and_left_alone() {
         &prose,
     );
     assert_eq!(style_ppr(&out, "FirstParagraph"), own);
-    // Half and half: no spacing leads, the style stays as it is.
     let out = export_synthetic(
         "77-body-spacing-split",
         BOOKMAN_BODY_TEXT,
@@ -3818,9 +3678,6 @@ fn body_spacing_is_added_followed_and_left_alone() {
 
 #[test]
 fn spacing_nobody_set_leaves_the_body_styles_own() {
-    // Body Text sets 3 pt before and 12 pt after. Most prose is unstyled,
-    // and nothing above it sets before or after: Normal has no pPr and the
-    // defaults set only the line. Its 0 pt is no choice to lift.
     let body_text = "<w:style w:type=\"paragraph\" w:styleId=\"BodyText\"><w:name w:val=\"Body Text\"/>\
         <w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:before=\"60\" w:after=\"240\"/></w:pPr></w:style>";
     let template = || {
@@ -3876,9 +3733,6 @@ fn spacing_nobody_set_leaves_the_body_styles_own() {
 
 #[test]
 fn autospaced_body_spacing_is_no_choice_the_prose_keeps() {
-    // Pasted web content brings a body style Word spaces automatically.
-    // The unstyled prose sets nothing and reads tight, so the body takes
-    // its 0 pt rather than the automatic gaps.
     let paragraph = "<w:style w:type=\"paragraph\" w:styleId=\"BodyText\"><w:name w:val=\"Body Text\"/>\
         <w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:before=\"100\" w:beforeAutospacing=\"1\" \
         w:after=\"100\" w:afterAutospacing=\"1\"/></w:pPr></w:style>";
@@ -3909,8 +3763,6 @@ fn autospaced_body_spacing_is_no_choice_the_prose_keeps() {
         "{ppr}"
     );
 }
-
-// ------------------------------ pictures a header or footer cannot show
 
 fn pictures_reported(doc: &Document) -> Vec<String> {
     let inspection = docrs::markdown::inspect(doc, &MarkdownOptions::default()).unwrap();
@@ -3948,7 +3800,6 @@ fn an_oversized_footer_picture_is_reported_and_kept() {
     assert_eq!(warnings.len(), 1, "{:?}", out.report.warnings);
     assert_eq!(warnings[0].message, message);
     assert_eq!(warnings[0].line, None);
-    // The footer is kept as it is, picture included.
     let footer = out.part("word/footer1.xml");
     assert_eq!(count(&footer, "<w:drawing>"), 2);
     assert!(
@@ -3959,7 +3810,6 @@ fn an_oversized_footer_picture_is_reported_and_kept() {
 
 #[test]
 fn pictures_wider_than_the_page_or_taller_than_half_of_it_are_reported() {
-    // Letter: 21.6 by 27.9 cm.
     let page_width = 12240 * 635;
     let half_height = 15840 * 635 / 2;
     let template = |footer: &str, cover_height: Option<i64>| {
@@ -3991,8 +3841,6 @@ fn pictures_wider_than_the_page_or_taller_than_half_of_it_are_reported() {
         ),
         "{reported:?}"
     );
-    // An anchored picture is placed by position and may cover the page, as
-    // a letterhead background does: reported only when it does not fit.
     let background = picture(page_width, 2 * half_height, true);
     assert_eq!(
         pictures_reported(&template(&background, None)),
@@ -4007,7 +3855,6 @@ fn pictures_wider_than_the_page_or_taller_than_half_of_it_are_reported() {
         ),
         "{reported:?}"
     );
-    // Word's watermarks are VML shapes; they are not measured.
     let watermark = "<w:p><w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" \
         id=\"PowerPlusWaterMarkObject1\" style=\"position:absolute;width:527.85pt;height:131.95pt;rotation:315\"/>\
         </w:pict></w:r></w:p>";
@@ -4015,8 +3862,6 @@ fn pictures_wider_than_the_page_or_taller_than_half_of_it_are_reported() {
         pictures_reported(&template(watermark, None)),
         Vec::<String>::new()
     );
-    // A first-page header holds the cover of templates that have one: its
-    // picture is reported only when it does not fit on the page.
     let logo = picture(900_000, 432_000, false);
     assert_eq!(
         pictures_reported(&template(&logo, Some(9_000_000))),
@@ -4032,9 +3877,6 @@ fn pictures_wider_than_the_page_or_taller_than_half_of_it_are_reported() {
     );
 }
 
-// ------------------------------ validator errors and the unused First Paragraph
-
-/// The repro content of the 2026-10-27 re-scoring, its `input.html`.
 const SECTIONS_HTML: &str = "<h1>Heading one</h1>\
     <p>First paragraph after a heading, long enough to read as body text.</p>\
     <p>Second paragraph, an ordinary body paragraph long enough to read as body text.</p>\
@@ -4047,10 +3889,6 @@ fn export_html_from(name: &str, doc: Document, html: &str) -> Export {
     export_html_with(name, doc, html, &MarkdownOptions::default())
 }
 
-/// Exports the repro content with `fixture`, whose First Paragraph the
-/// template defines but writes no prose in: the paragraph after each
-/// heading takes Body Text, the template's First Paragraph is left as it
-/// is, and `inspect` agrees. Returns the inspection.
 fn assert_first_paragraph_passed_over(name: &str, fixture: &str) -> serde_json::Value {
     let template = || fixture_template(fixture);
     let out = export_html_from(name, template(), SECTIONS_HTML);
@@ -4070,7 +3908,6 @@ fn assert_first_paragraph_passed_over(name: &str, fixture: &str) -> serde_json::
     inspection
 }
 
-/// Each tag's first occurrence, in the order given.
 fn assert_in_order(xml: &str, tags: &[&str]) {
     let positions: Vec<usize> = tags
         .iter()
@@ -4087,8 +3924,6 @@ fn assert_in_order(xml: &str, tags: &[&str]) {
 
 #[test]
 fn a_lifted_colour_keeps_its_value_beside_the_theme_colour() {
-    // Every heading is coloured by hand with a value and a theme colour;
-    // the style takes both (w:val is required).
     let out = export_html_from(
         "79-heading-theme-colour",
         fixture_template("heading-theme-colour.docx"),
@@ -4106,7 +3941,6 @@ fn a_lifted_colour_keeps_its_value_beside_the_theme_colour() {
         );
         assert!(!rpr.contains("2F5496"), "{id}: {rpr}");
     }
-    // A colour set by value alone still drops the style's theme colour.
     let heading = "<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/>\
         <w:basedOn w:val=\"Normal\"/><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr>\
         <w:rPr><w:b/><w:color w:val=\"000000\" w:themeColor=\"text1\"/></w:rPr></w:style>";
@@ -4125,8 +3959,6 @@ fn a_lifted_colour_keeps_its_value_beside_the_theme_colour() {
 
 #[test]
 fn lifted_properties_are_written_in_schema_order() {
-    // The sample table's header cells put w:shd before w:tcBorders, as some
-    // editors save it; the table style is written in schema order.
     let out = export_html_from(
         "81-table-cell-shading-order",
         fixture_template("table-cell-shading-order.docx"),
@@ -4137,9 +3969,6 @@ fn lifted_properties_are_written_in_schema_order() {
     assert_in_order(first_row, &["<w:tcPr>", "<w:tcBorders>", "<w:shd "]);
     assert!(first_row.contains("w:fill=\"1F3A5F\""), "{first_row}");
 
-    // Everything copied from a template part is ordered the same: a heading
-    // made by hand with its paragraph and run properties shuffled, a table
-    // whose cells list margins, shading and borders backwards.
     let heading = "<w:p><w:pPr><w:outlineLvl w:val=\"0\"/><w:jc w:val=\"center\"/><w:keepNext/>\
         <w:spacing w:before=\"240\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"32\"/><w:b/>\
         <w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\"/></w:rPr><w:t>Hand-made heading</w:t></w:r></w:p>";
@@ -4183,8 +4012,6 @@ fn lifted_properties_are_written_in_schema_order() {
             "<w:sz ",
         ],
     );
-    // The table-level order comes from how the lifted table is assembled;
-    // the margin sides inside it from the sort.
     let table = style_of(&out, "Table");
     assert_in_order(
         &table,
@@ -4214,16 +4041,12 @@ fn lifted_properties_are_written_in_schema_order() {
 
 #[test]
 fn an_unused_first_paragraph_style_is_passed_over_for_the_body() {
-    // First Paragraph is defined (based on Normal, no look of its own) but
-    // no paragraph uses it; the prose is Body Text.
     let inspection = assert_first_paragraph_passed_over(
         "83-first-paragraph-unused",
         "first-paragraph-unused.docx",
     );
     assert_eq!(inspection["roles"]["body"]["name"], "Body Text");
 
-    // The control: a First Paragraph the template uses, with a look of its
-    // own (italic, 12 pt before), is kept as the template defines it.
     let template = || fixture_template("first-paragraph-used.docx");
     let out = export_html_from("84-first-paragraph-used", template(), SECTIONS_HTML);
     assert_eq!(out.report.styles["first_paragraph"].name, "First Paragraph");
@@ -4241,7 +4064,6 @@ fn an_unused_first_paragraph_style_is_passed_over_for_the_body() {
         "First Paragraph"
     );
 
-    // When the prose is the default style, so is the first paragraph.
     let long = "A Normal paragraph, long enough to read as prose.";
     let export = |name: &str, body: &str| export_synthetic(name, &first_paragraph_style(""), body);
     let out = export(
@@ -4255,7 +4077,6 @@ fn an_unused_first_paragraph_style_is_passed_over_for_the_body() {
     assert_eq!(out.report.styles["first_paragraph"].name, "Normal");
     assert_eq!(out.report.styles["first_paragraph"].style_id, None);
     assert!(!out.body().contains("<w:pStyle w:val=\"FirstParagraph\"/>"));
-    // A template with no prose at all says nothing: First Paragraph is used.
     let out = export("86-first-paragraph-no-prose", "");
     assert_eq!(out.report.styles["first_paragraph"].name, "First Paragraph");
     assert_eq!(
@@ -4266,8 +4087,6 @@ fn an_unused_first_paragraph_style_is_passed_over_for_the_body() {
 
 #[test]
 fn a_body_look_needs_prose_to_go_by() {
-    // Body Text is defined (15 pt) and the template's only text is two
-    // short Normal lines in Times: nothing is lifted, Body Text is the body.
     let template = || {
         Document::open_path_with(
             fixture("body-text-no-prose.docx"),
@@ -4302,8 +4121,6 @@ fn a_body_look_needs_prose_to_go_by() {
         inspection["lifted"]
     );
 
-    // Letterhead lines (under 40 characters) in a look of their own do not
-    // lift it over the template's Body Text; the same look on prose does.
     let brown = "<w:rPr><w:rFonts w:ascii=\"Trebuchet MS\" w:hAnsi=\"Trebuchet MS\"/>\
         <w:color w:val=\"6B4F2A\"/><w:sz w:val=\"18\"/></w:rPr>";
     let arial_body_text = "<w:style w:type=\"paragraph\" w:styleId=\"BodyText\"><w:name w:val=\"Body Text\"/>\
@@ -4331,8 +4148,6 @@ fn a_body_look_needs_prose_to_go_by() {
     );
     assert_eq!(out.report.styles["body"].name, "Template Body Text");
     assert!(style_rpr(&out, "TemplateBodyText").contains("Trebuchet"));
-    // A spacer Body Text is passed over for Normal only when Normal
-    // carries prose.
     let spacer = "<w:style w:type=\"paragraph\" w:styleId=\"BodyText\"><w:name w:val=\"Body Text\"/>\
         <w:basedOn w:val=\"Normal\"/><w:rPr><w:sz w:val=\"12\"/></w:rPr></w:style>";
     let out = export(
@@ -4353,16 +4168,11 @@ fn a_body_look_needs_prose_to_go_by() {
 
 #[test]
 fn a_first_paragraph_holding_only_a_sample_label_is_not_used() {
-    // The template's only First Paragraph text is the line "First
-    // Paragraph.", one line per style as a Markdown converter's sample reference has;
-    // the prose is Body Text.
     assert_first_paragraph_passed_over(
         "92-first-paragraph-sample-label",
         "first-paragraph-sample-label.docx",
     );
 
-    // The same label beside no prose at all says nothing: First Paragraph
-    // stays in use.
     let out = export_synthetic(
         "93-sample-labels-only",
         &format!("{BOOKMAN_BODY_TEXT}{}", first_paragraph_style("")),
@@ -4379,8 +4189,6 @@ fn a_first_paragraph_holding_only_a_sample_label_is_not_used() {
     );
 }
 
-/// The repro content for lists and deeper headings: a heading, a paragraph,
-/// two bullets, then headings two to four with a paragraph each.
 const LISTS_HTML: &str = "<h1>Heading one</h1>\
     <p>First paragraph after a heading, long enough to read as body text.</p>\
     <ul><li><p>A bullet point in the export.</p></li><li><p>Another bullet point in the export.</p></li></ul>\
@@ -4390,8 +4198,6 @@ const LISTS_HTML: &str = "<h1>Heading one</h1>\
 
 #[test]
 fn a_body_text_holding_only_steps_is_not_the_body() {
-    // Body Text holds two short lines and four numbered steps of a closing
-    // section; the prose, sixteen paragraphs, is Normal (Arial 11 pt).
     let template = || fixture_template("body-text-steps-only.docx");
     let out = export_html_from("94-body-text-steps-only", template(), LISTS_HTML);
     for role in ["body", "first_paragraph", "compact"] {
@@ -4406,7 +4212,6 @@ fn a_body_text_holding_only_steps_is_not_the_body() {
     let inspection = docrs::markdown::inspect(&template(), &MarkdownOptions::default()).unwrap();
     assert_eq!(inspection["roles"]["body"]["name"], "Normal");
 
-    // A Body Text holding prose beside its steps is the body.
     let prose = "A Body Text paragraph, long enough to read as the prose of the advice.";
     let out = export_synthetic(
         "95-body-text-prose-and-steps",
@@ -4428,8 +4233,6 @@ const BULLET_AND_DECIMAL_NUMBERING: &str = "<w:abstractNum w:abstractNumId=\"0\"
     <w:lvlText w:val=\"%1.\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>\
     <w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>";
 
-/// A `List Bullet` (`num_id` 1) or `List Number` (2) style bound to its
-/// numbering, in the theme's minor font.
 fn list_style(id: &str, name: &str, num_id: u8) -> String {
     format!(
         "<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:basedOn w:val=\"Normal\"/>\
@@ -4447,9 +4250,6 @@ fn list_item(style: &str, num_id: u8, text: &str) -> String {
 
 #[test]
 fn an_unused_list_style_takes_the_sample_lists_font_and_size() {
-    // List Bullet binds the bullet numbering but no paragraph uses it; the
-    // template's bullets are List Paragraph (Arial from Normal, 11 pt from
-    // the defaults) in the theme's minor font by the style.
     let template = || fixture_template("theme-default-list-bullet-and-heading-4.docx");
     let out = export_html_from("96-theme-default-list-bullet", template(), LISTS_HTML);
     assert_eq!(out.report.styles["list_bullet"].name, "List Bullet");
@@ -4459,8 +4259,6 @@ fn an_unused_list_style_takes_the_sample_lists_font_and_size() {
     );
     assert_eq!(count(&out.body(), "<w:pStyle w:val=\"ListBullet\"/>"), 2);
 
-    // List Number the same way, from numbered paragraphs (Georgia 12 pt by
-    // List Paragraph); a List Bullet the template writes in keeps its font.
     let list_paragraph = "<w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\"><w:name w:val=\"List Paragraph\"/>\
         <w:basedOn w:val=\"Normal\"/><w:pPr><w:ind w:left=\"720\"/></w:pPr>\
         <w:rPr><w:rFonts w:ascii=\"Georgia\" w:hAnsi=\"Georgia\"/><w:sz w:val=\"24\"/></w:rPr></w:style>";
@@ -4509,9 +4307,6 @@ fn an_unused_list_style_takes_the_sample_lists_font_and_size() {
 
 #[test]
 fn an_unused_heading_on_the_theme_font_follows_the_levels_in_use() {
-    // Headings 1 to 3 are used and set Arial by name; Heading 4 is unused
-    // and still on the theme's major font. It follows Heading 3's font and
-    // keeps the rest of its look.
     let template = || fixture_template("theme-default-list-bullet-and-heading-4.docx");
     let out = export_html_from("98-theme-default-heading-4", template(), LISTS_HTML);
     let rpr = style_rpr(&out, "Heading4");
@@ -4528,10 +4323,6 @@ fn an_unused_heading_on_the_theme_font_follows_the_levels_in_use() {
         assert_eq!(style_of(&out, id), style_xml(&template_styles, id), "{id}");
     }
 
-    // The nearest level in use decides: Heading 2 (theme font, unused)
-    // follows Heading 1's Arial; Heading 3 names Georgia and is left alone;
-    // Heading 4 (theme font, used) is left alone, and so is Heading 5 behind
-    // it, since the nearest level in use has no named font.
     let heading = |level: u8, rfonts: &str| {
         format!(
             "<w:style w:type=\"paragraph\" w:styleId=\"Heading{level}\"><w:name w:val=\"heading {level}\"/>\
@@ -4576,8 +4367,6 @@ fn an_unused_heading_on_the_theme_font_follows_the_levels_in_use() {
     }
 }
 
-/// The headers and footers the export's section shows: whether it has a
-/// distinct first page, and each story's text by (`header`/`footer`, type).
 fn section_stories(out: &Export) -> (bool, BTreeMap<(String, String), String>) {
     let body = out.part("word/document.xml");
     let sect_pr = &body[body.rfind("<w:sectPr").unwrap()..];
@@ -4624,10 +4413,6 @@ fn stories_of(entries: &[(&str, &str, &str)]) -> BTreeMap<(String, String), Stri
 
 #[test]
 fn page_one_shows_what_the_templates_page_one_shows() {
-    // Two-section templates: a cover or letter section whose page 1 carries
-    // the logo, then a section for the body pages. The export's single
-    // section shows page 1's header and footer on page 1 and the body
-    // pages' after, with a distinct first page when they differ.
     let export = |name: &str, fixture: &str| {
         section_stories(&export_html_from(
             name,
@@ -4635,8 +4420,6 @@ fn page_one_shows_what_the_templates_page_one_shows() {
             SECTIONS_HTML,
         ))
     };
-    // Section 1 has a distinct first page with the logo and a page 1
-    // footer; the last section turns the first page off and inherits.
     let (title_page, stories) = export(
         "100-first-page-header-in-first-section",
         "first-page-header-in-first-section.docx",
@@ -4650,8 +4433,6 @@ fn page_one_shows_what_the_templates_page_one_shows() {
             ("footer", "default", "Body footer"),
         ])
     );
-    // No distinct first page anywhere; each section has its own default
-    // header and footer.
     let (title_page, stories) = export(
         "101-default-header-differs-by-section",
         "default-header-differs-by-section.docx",
@@ -4666,9 +4447,6 @@ fn page_one_shows_what_the_templates_page_one_shows() {
             ("footer", "default", "Body footer"),
         ])
     );
-    // Section 1 shows a banner in its default header; the last section
-    // turns a distinct first page on with only a first-page footer, and
-    // inherits the rest: page 1 and the body pages are the same.
     let (title_page, stories) = export(
         "102-title-page-only-in-last-section",
         "title-page-only-in-last-section.docx",
@@ -4698,8 +4476,6 @@ fn page_one_shows_what_the_templates_page_one_shows() {
     );
 }
 
-/// The table-text repro of 2026-10-27: a heading, a paragraph, a two-column
-/// table with a header row, a paragraph.
 const TABLE_TEXT_HTML: &str = "<h1>Heading one</h1>\
     <p>Body text, long enough to read as the prose of a real advice document.</p>\
     <table><tbody><tr><th><p>Asset</p></th><th><p>Balance</p></th></tr>\
@@ -4707,23 +4483,18 @@ const TABLE_TEXT_HTML: &str = "<h1>Heading one</h1>\
     <tr><td><p>Cash</p></td><td><p>$40,000</p></td></tr></tbody></table>\
     <p>More body text after the table, long enough to read as prose.</p>";
 
-/// The first table's header row and the whole body.
 fn header_row(out: &Export) -> (String, String) {
     let body = out.body();
     let header = body[body.find("<w:tr>").unwrap()..body.find("</w:tr>").unwrap()].to_string();
     (header, body)
 }
 
-/// What a conversion with default options takes from `document`.
 fn inspect_default(document: &Document) -> serde_json::Value {
     docrs::markdown::inspect(document, &MarkdownOptions::default()).unwrap()
 }
 
 #[test]
 fn table_cells_take_the_templates_own_table_text_styles() {
-    // The sample tables put header cells in "Table Header" (bold 10 pt) and
-    // body cells in "Table Normal Body" (8 pt); 0.3.10 put every cell in a
-    // Table Contents built on the body.
     let out = export_html_from(
         "103-table-cell-styles",
         fixture_template("table-cell-styles.docx"),
@@ -4748,7 +4519,6 @@ fn table_cells_take_the_templates_own_table_text_styles() {
     );
     assert_eq!(count(&body, "<w:pStyle w:val=\"TableNormalBody\"/>"), 4);
     assert!(!body.contains("TableContents"));
-    // The style map sends the role elsewhere like any other.
     let mut options = MarkdownOptions::default();
     options
         .style_map
@@ -4883,9 +4653,6 @@ fn header_cells_look_is_read_one_property_at_a_time() {
 
 #[test]
 fn hand_formatted_table_text_goes_to_the_cell_styles() {
-    // The same look applied by hand in Normal: header runs bold, body runs
-    // 8 pt. 0.3.10 lifted the looks into a table style, which only Word
-    // applies, and which gave the header the body's size as well.
     let out = export_html_from(
         "104-table-cell-hand-formatting",
         fixture_template("table-cell-hand-formatting.docx"),
@@ -4916,7 +4683,6 @@ fn hand_formatted_table_text_goes_to_the_cell_styles() {
         "{header}"
     );
     assert_eq!(count(&body, "<w:pStyle w:val=\"TableContents\"/>"), 4);
-    // The look sits in the styles, not on the runs.
     assert!(!body.contains("<w:sz w:val=\"16\"/>") && !header.contains("<w:b/>"));
     let inspection = inspect_default(&fixture_template("table-cell-hand-formatting.docx"));
     let table = &inspection["lifted"]["table"];
@@ -4925,8 +4691,6 @@ fn hand_formatted_table_text_goes_to_the_cell_styles() {
     assert_eq!(table["direct_formatting_lifted"], false);
     assert_eq!(inspection["roles"]["table_header"]["created"], true);
 
-    // Tables whose text carries no look of its own keep today's Table
-    // Contents built on the body, and the header cells share it.
     let plain = [row(&["A", "B"], "", ""), row(&["1", "2"], "", "")];
     let template = synthetic(Synthetic {
         styles: TABLE_GRID,
@@ -4947,8 +4711,6 @@ fn hand_formatted_table_text_goes_to_the_cell_styles() {
     );
     assert_eq!(count(&out.body(), "<w:pStyle w:val=\"TableContents\"/>"), 6);
 }
-
-// ------------------------------ ballot boxes
 
 fn run_props_and_text(xml: &str) -> Vec<(String, String)> {
     xml.split("<w:r>")
@@ -4971,8 +4733,6 @@ fn run_props_and_text(xml: &str) -> Vec<(String, String)> {
 
 #[test]
 fn ballot_boxes_carry_their_own_font() {
-    // Arial theme fonts with no East Asian or complex script font, and
-    // Arabic as the complex script language: Arial has no box to fall back on.
     let template = || {
         synthetic(Synthetic {
             font_scheme: Some(
@@ -5072,8 +4832,6 @@ fn ballot_boxes_carry_their_own_font() {
     assert!(!from_html.part("word/styles.xml").contains("MS Gothic"));
 }
 
-/// A contents, a merge field at the top and heading "Late" at the foot of
-/// page 3, which a long value pushes to page 4.
 fn converted_with_a_field() -> Document {
     let filler = "Filler text that takes a full line of the page body here.\n\n".repeat(58);
     let source = format!("# Intro\n\nDear {{{{Client}}}},\n\n{filler}# Late\n\nEnd.\n");
@@ -5113,8 +4871,6 @@ fn refreshing_right_page_numbers_leaves_the_package_as_it_was() {
     assert!(before == after);
 }
 
-/// `source` converted into the reference under the serverless budgets, which
-/// allow 37,500 unwritten table cells.
 fn insert_serverless(source: &str, format: InputFormat) -> docrs::Result<Document> {
     let bytes = reference().patch_bytes().unwrap().0;
     let mut document = Document::open_bytes(&bytes, &Limits::serverless()).unwrap();
@@ -5131,7 +4887,6 @@ fn pipe_table(columns: usize, rows: &str) -> String {
 #[test]
 fn table_cells_the_source_did_not_write_are_bounded_by_max_xml_nodes() {
     use InputFormat::{Html, Markdown};
-    // 62 unwritten cells a row in each, and one more row in the spanned.
     let short = |rows: usize| pipe_table(63, &"x\n".repeat(rows));
     let wide = |rows: usize| {
         let row = "<tr><td colspan=\"63\">a</td></tr>";

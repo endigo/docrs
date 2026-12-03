@@ -1,10 +1,5 @@
-//! The filled rectangles and stroked lines a PDF's pages draw, read back
-//! by the test reader.
-
 use crate::reader::{Pdf, Value, tokenize_content};
 
-/// A filled rectangle or a stroked line as drawn, in points from the
-/// page's top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shape {
     pub colour: [u8; 3],
@@ -13,9 +8,7 @@ pub struct Shape {
     pub right: f64,
     pub bottom: f64,
     pub stroked: bool,
-    /// Drawn after the page's first text.
     pub over_text: bool,
-    /// A stroke's dash: its first length and its period.
     pub dash: Option<(f64, f64)>,
 }
 
@@ -29,7 +22,6 @@ impl Shape {
     }
 }
 
-/// `rect` within `clip`; `None` when nothing of it shows.
 fn clipped(rect: Rect, clip: Option<Rect>) -> Option<Rect> {
     let Some(clip) = clip else {
         return Some(rect);
@@ -45,7 +37,6 @@ fn clipped(rect: Rect, clip: Option<Rect>) -> Option<Rect> {
 
 type Rect = (f64, f64, f64, f64);
 
-/// Each page's shapes, in drawing order, as far as their clip shows them.
 pub fn shapes(bytes: &[u8]) -> Vec<Vec<Shape>> {
     let pdf = Pdf::parse(bytes).unwrap();
     let heights: Vec<f64> = pdf.media_boxes().unwrap().iter().map(|b| b[3]).collect();

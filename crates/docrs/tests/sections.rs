@@ -1,9 +1,3 @@
-//! Sections, headers/footers and the even/odd setting (upstream
-//! `section.py`, `parts/hdrftr.py`, `settings.py`): page setup, definition
-//! creation from the bundled templates, reference removal, refusal
-//! atomicity and handle freshness. XML expectations were checked against the
-//! pinned oracle through the `m7-inherited-*` ops cases.
-
 mod support;
 
 use docrs::authoring::SectionStart;
@@ -17,7 +11,6 @@ const HEADER_RT: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
 const W_DECL: &str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
 
-/// Two sections sharing header `rId7`; the third has its own header twice.
 fn shared_header_doc() -> Document {
     let sect =
         |refs: &str| format!("<w:sectPr>{refs}<w:pgSz w:w=\"12240\" w:h=\"15840\"/></w:sectPr>");
@@ -95,8 +88,6 @@ fn page_setup_reads_and_writes_like_upstream() {
     assert!(document.contains("w:w=\"15840\" w:h=\"12240\" w:orient=\"landscape\""));
     assert!(document.contains("w:top=\"-1440\""));
     assert!(document.contains("<w:titlePg/>"));
-    // Portrait is the default orientation and is written as no attribute;
-    // NEW_PAGE removes w:type.
     section
         .set(
             &mut doc,
@@ -200,7 +191,6 @@ fn removing_a_shared_reference_keeps_the_relationship() {
         .header()
         .set_linked_to_previous(&mut doc, true)
         .unwrap();
-    // rId7 is still referenced by section one (upstream would drop it).
     assert!(part_xml(&doc, "word/_rels/document.xml.rels").contains("Id=\"rId7\""));
     let first = sections[0]
         .header()
@@ -271,7 +261,6 @@ fn even_and_odd_setting() {
     assert!(!bare.package().is_modified());
     bare.set_odd_and_even_pages_header_footer(true).unwrap();
     let (_, report) = bare.patch_bytes().unwrap();
-    // The minimal package has no document relationships part yet.
     assert_eq!(
         report.added_parts,
         vec![

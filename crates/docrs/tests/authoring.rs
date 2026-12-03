@@ -1,6 +1,3 @@
-//! Inherited python-docx authoring API: XML effects frozen from the pinned
-//! oracle, refusal atomicity and live-handle freshness.
-
 mod support;
 
 use docrs::authoring::{
@@ -22,7 +19,6 @@ fn add_paragraph_with_text_and_style() {
     assert!(document_xml(&doc).contains(
         "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Hello</w:t><w:tab/><w:t>world</w:t></w:r></w:p>"
     ));
-    // The default paragraph style resolves to None but still adds w:pPr.
     doc.add_paragraph("plain", Some("Normal")).unwrap();
     assert!(document_xml(&doc).contains("<w:p><w:pPr/><w:r><w:t>plain</w:t></w:r></w:p>"));
     let (_, report) = doc.patch_bytes().unwrap();
@@ -136,7 +132,6 @@ fn pictures_dedupe_by_sha1_and_allocate_ids() {
             "word/media/image2.gif".to_string()
         ]
     );
-    // Unlike upstream, a bad image leaves no empty paragraph behind.
     let before = snapshot(&doc);
     let count = doc.paragraphs().unwrap().len();
     assert_eq!(
@@ -289,8 +284,6 @@ fn handles_are_local_and_fresh() {
 
 #[test]
 fn styles_part_is_created_on_demand() {
-    // Like upstream, a style lookup creates the default styles part; a failed
-    // lookup leaves the package alone.
     let xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>"#;
     let mut doc = Document::open_bytes(&build(xml), &docrs::Limits::default()).unwrap();

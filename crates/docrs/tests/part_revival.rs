@@ -1,7 +1,3 @@
-//! A member removed and added again under the same name is a new member:
-//! handles captured into the old one are stale, even when the new content
-//! lines up with the old node for node.
-
 mod support;
 
 use docrs::anchor::BlockTarget;
@@ -17,7 +13,6 @@ const HEADER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes
 const DOC_WITH_HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:t>Body text</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/></w:sectPr></w:body></w:document>"#;
 
-/// A package whose main part relates to one header.
 fn package_with_header() -> Vec<u8> {
     let ct = CT_XML.replace(
         "</Types>",
@@ -36,8 +31,6 @@ fn package_with_header() -> Vec<u8> {
     ])
 }
 
-/// Remove the header and add it again, in one commit, with a copy of its
-/// own tree: the same nodes, ids and text under the same name.
 fn readd_header_unchanged(doc: &mut Document) {
     let tree = doc.package().xml(HEADER).unwrap().clone();
     let staged = {

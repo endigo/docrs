@@ -1,6 +1,3 @@
-//! A header's or footer's text box that layout draws: its frame read from
-//! `wps:wsp`, shared by the model and the PDF preflight.
-
 use super::colour::{Palette, Rgb};
 use super::props::{length, number};
 use super::{Block, Formatting};
@@ -10,14 +7,10 @@ use crate::xml::{NodeId, XmlTree};
 
 const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 
-/// `bodyPr`'s inset defaults: 0.1 inch beside the text, 0.05 inch above
-/// and below.
 const DEFAULT_INSETS: [f64; 4] = [7.2, 3.6, 7.2, 3.6];
 
-/// A DrawingML line without `w` is 0.75 pt wide.
 const DEFAULT_LINE_WIDTH: f64 = 0.75;
 
-/// A text box's text and the frame it is drawn in.
 #[derive(Debug, Clone)]
 pub struct TextBox {
     pub frame: BoxFrame,
@@ -26,16 +19,13 @@ pub struct TextBox {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoxFrame {
-    /// `lIns`, `tIns`, `rIns` and `bIns`.
     pub insets: [f64; 4],
     pub align: BoxAlign,
-    /// `a:spAutoFit`: the height fits the text.
     pub fits: bool,
     pub fill: Option<Rgb>,
     pub outline: Option<Outline>,
 }
 
-/// `bodyPr anchor`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoxAlign {
     Top,
@@ -50,8 +40,6 @@ pub struct Outline {
 }
 
 impl BoxFrame {
-    /// The edges of the text area inside a box: Word for Mac keeps the text
-    /// half the outline's width further in than the insets (`tb1-frame`).
     pub fn text_insets(&self) -> [f64; 4] {
         let half = self.outline.map_or(0.0, |o| o.width / 2.0);
         self.insets.map(|inset| inset + half)
@@ -59,18 +47,11 @@ impl BoxFrame {
 }
 
 impl Formatting {
-    /// The text box `wsp` holds, when layout draws it: its `w:txbxContent`
-    /// and frame.
     pub(crate) fn drawn_text_box(&self, tree: &XmlTree, wsp: NodeId) -> Option<(NodeId, BoxFrame)> {
         drawn_text_box(tree, wsp, &self.theme.palette)
     }
 }
 
-/// An anchored text box with no wrapping: an unrotated, unflipped
-/// rectangle with a plain fill and outline and no effects, one column of
-/// horizontal text, not linked to another box, holding no table nor
-/// floating object, and no style text colour but the one automatic text
-/// takes on its fill.
 pub(super) fn drawn_text_box(
     tree: &XmlTree,
     wsp: NodeId,
@@ -154,9 +135,6 @@ fn plain_shape(tree: &XmlTree, shape: NodeId) -> bool {
     rectangle && unrotated && unflipped && !effects
 }
 
-/// Whether the style's `fontRef` colour, if any, is the one Word for Mac
-/// gives automatic text on `fill`: white on a dark fill, else black
-/// (`tb3-overfull-colour`). Which wins where they differ is unprobed.
 fn auto_text(tree: &XmlTree, style: NodeId, fill: Option<Rgb>, palette: &Palette) -> bool {
     let Some(font) = tree.first_child_named(style, A, "fontRef") else {
         return true;
@@ -172,7 +150,6 @@ fn auto_text(tree: &XmlTree, style: NodeId, fill: Option<Rgb>, palette: &Palette
     solid(tree, font, palette) == Some(auto)
 }
 
-/// A `wps:style` reference that gives the shape a theme fill, line or effect.
 fn styled(tree: &XmlTree, style: NodeId, name: &str) -> bool {
     tree.first_child_named(style, A, name)
         .and_then(|r| tree.attr(r, None, "idx"))
@@ -185,7 +162,6 @@ enum Paint {
     Solid(Rgb),
 }
 
-/// `None` when the fill is not one colour.
 fn fill_of(tree: &XmlTree, node: NodeId, palette: &Palette) -> Option<Paint> {
     for child in tree.child_elements(node) {
         if tree.ns_uri(child) != Some(A) {
@@ -201,7 +177,6 @@ fn fill_of(tree: &XmlTree, node: NodeId, palette: &Palette) -> Option<Paint> {
     Some(Paint::Unset)
 }
 
-/// A colour without transforms: RGB, a scheme slot, black or white.
 fn solid(tree: &XmlTree, fill: NodeId, palette: &Palette) -> Option<Rgb> {
     let colour = tree.child_elements(fill).next()?;
     if tree.child_elements(colour).next().is_some() || tree.ns_uri(colour) != Some(A) {
@@ -222,7 +197,6 @@ fn solid(tree: &XmlTree, fill: NodeId, palette: &Palette) -> Option<Rgb> {
     }
 }
 
-/// `a:ln` as a solid single line, `Some(None)` for none.
 fn outline(tree: &XmlTree, ln: NodeId, palette: &Palette) -> Option<Option<Outline>> {
     let single = tree.attr(ln, None, "cmpd").is_none_or(|c| c == "sng");
     let plain = tree

@@ -1,12 +1,4 @@
-//! Font metrics for layout: advance widths and Word for Mac's single line
-//! height (hhea ascender + descender + line gap) per face.
-//!
-//! Three sources, best first: fonts embedded in the document
-//! (`word/fonts/*.odttf`, read with [`Face::parse`]), the caller's
-//! [`FontSet`], and the bundled table `font_metrics.bin` measured from the
-//! fonts Word for Mac uses (`tools/layout/make_font_metrics.py`; numbers
-//! only, no glyph data). A family found in none of them falls back to a
-//! face of the same kind (serif, sans, monospace) and is reported.
+//! Fonts for layout: faces, metrics and font sets.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -26,45 +18,27 @@ pub struct Face {
     pub family: String,
     pub bold: bool,
     pub italic: bool,
-    /// A symbol font: characters U+0020-00FF are read from U+F020-F0FF.
     symbol: bool,
-    /// Its PANOSE serif style is a serif one (`false`: a sans one), which
-    /// picks Word's face for a [`fallback_symbol`] it lacks.
     serif: Option<bool>,
     east_asian: EastAsian,
-    /// Its `fsType` allows embedding its outlines.
     embeddable: bool,
-    /// Its glyphs are colour bitmaps (`sbix`, `CBDT`), which a PDF font
-    /// program does not draw.
     bitmaps: bool,
     units_per_em: f64,
     ascender: f64,
     descender: f64,
     line_gap: f64,
-    /// The ascender plus the gap `hhea` itself gives; `line_gap` may be
-    /// Word's instead.
     hhea_ascent: f64,
     average_width: f64,
-    /// OS/2 `ySuperscriptYSize` and `ySubscriptYSize`, in ems.
     script_sizes: [f64; 2],
-    /// OS/2 `ySuperscriptYOffset` and `ySubscriptYOffset`, in ems.
     script_offsets: [f64; 2],
     codepoints: Arc<[u32]>,
     widths: Arc<[u16]>,
-    /// Each code point's glyph; empty for the bundled table.
     glyphs: Arc<[u16]>,
-    /// Pair kerning between `KERN_CODEPOINTS`, in font units, sorted:
-    /// compatibility mode 15's, then the `kern` table's alone (the same
-    /// list when the face has no `GPOS` `kern` feature).
     kerning: [Arc<[KernPair]>; 2],
-    /// `post`'s underline and `OS/2`'s strikeout; `None` when the face
-    /// gives none.
     underline: Option<Stroke>,
     strikeout: Option<Stroke>,
-    /// Its MATH table's script geometry, for a math font read from a file.
     math: Option<MathScripts>,
     file: Option<Arc<FontFile>>,
-    /// The style a variable face was instanced at; `None`: its default.
     #[cfg_attr(
         not(feature = "pdf"),
         allow(dead_code, reason = "the PDF painter reads it")
@@ -72,22 +46,15 @@ pub struct Face {
     instance: Option<Style>,
 }
 
-/// A decoration line in ems: its centre above the baseline (negative:
-/// below) and its thickness.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Stroke {
     pub offset: f64,
     pub thickness: f64,
 }
 
-/// The thickest decoration line a face may ask for, in ems.
 const MAX_STROKE: f64 = 0.2;
 
 impl Stroke {
-    /// `top` of a line `thickness` thick, in font units, as `post` and
-    /// `OS/2` give them; `None` for a missing or empty line, one thicker
-    /// than [`MAX_STROKE`], or one whose top is outside `tops` (ems). The
-    /// default instance's values: `MVAR` deltas are not applied.
     fn read(
         top: Option<u16>,
         thickness: Option<u16>,
@@ -103,29 +70,19 @@ impl Stroke {
     }
 }
 
-/// The line Word for Mac gives a face, as an East Asian one or not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EastAsian {
-    /// The ordinary line.
     No,
-    /// A taller one: its `OS/2` claims a Japanese, Chinese or Korean code
-    /// page, or it has no `OS/2` and maps Han, kana or Hangul (measured).
     Tall,
-    /// The same, for PingFang and for a font with CFF outlines and such
-    /// characters, which Word was not measured on.
     TallUnmeasured,
-    /// Its `OS/2` claims none of them but it maps such characters, which
-    /// Word was not measured on: the ordinary line.
     Unmeasured,
 }
 
 impl EastAsian {
     fn read(os2: Option<&[u8]>, mapping: &[(u32, u16)], family: &str, cff: bool) -> EastAsian {
-        // Bits 17-21 of `ulCodePageRange1`.
         let claims = os2
             .and_then(|os2| be16(os2, 78))
             .is_some_and(|high| high & 0x003E != 0);
-        // U+4E00, U+3042 and U+AC00 stand for the three scripts.
         let maps = [0x4E00, 0x3042, 0xAC00]
             .iter()
             .any(|code| mapping.binary_search_by_key(code, |(c, _)| *c).is_ok());
@@ -148,11 +105,8 @@ impl EastAsian {
     }
 }
 
-/// The bundled table's families whose fonts claim an East Asian code page,
-/// which the table does not record.
 const EAST_ASIAN_BUILTINS: [&str; 2] = ["Brush Script MT", "MS Gothic"];
 
-/// Arial's lines, for faces that give none (Word check pending).
 const UNDERLINE: Stroke = Stroke {
     offset: -0.142_578,
     thickness: 0.073_242,
@@ -172,18 +126,10 @@ pub struct FontFile {
 
 enum FileSource {
     Bytes(Arc<[u8]>),
-    /// A font the document embeds, read again from its part when needed.
-    Part {
-        name: String,
-        key: Option<[u8; 16]>,
-    },
+    Part { name: String, key: Option<[u8; 16]> },
 }
 
 impl FontFile {
-    /// The font file. An embedded font is read from its part through `txn`,
-    /// which must be over the document the face was laid out from. A keyed
-    /// font is deobfuscated into a copy of the part on every call, so a
-    /// writer reads each (part, key) once.
     #[cfg_attr(not(feature = "pdf"), allow(dead_code))]
     pub(crate) fn read<'a>(&'a self, txn: &'a Txn<'_>) -> Option<Cow<'a, [u8]>> {
         match &self.source {
@@ -210,7 +156,6 @@ impl FontFile {
         self.index
     }
 
-    /// The file's bytes, unless it is a part of the document.
     pub(crate) fn bytes(&self) -> Option<&Arc<[u8]>> {
         match &self.source {
             FileSource::Bytes(bytes) => Some(bytes),
@@ -280,9 +225,9 @@ pub(crate) type Parsed<T> = std::result::Result<T, FontError>;
 
 type KernPair = ((u32, u32), i16);
 
-/// The pairs Word for Mac 16.115 kerns by: in compatibility mode 15, the
-/// `GPOS` `kern` feature where the font has one, else its `kern` table;
-/// below mode 15 the `kern` table alone (`rp-lato-m12`, `rp-kern-both`).
+/// The pairs Word for Mac kerns by: in compatibility mode 15, the `GPOS`
+/// `kern` feature where the font has one, else its `kern` table; below
+/// mode 15 the `kern` table alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kerning {
     /// The `GPOS` `kern` feature's pairs where the font has one, else its
@@ -292,15 +237,10 @@ pub enum Kerning {
     KernTable = 1,
 }
 
-/// At most one mapping per Unicode code point.
 const MAX_MAPPINGS: usize = 0x11_0000;
 
-/// Cmap entries and kern records one font file, or one document's embedded
-/// fonts, may examine.
 pub(crate) const FILE_BUDGET: usize = 4 * MAX_MAPPINGS;
 
-/// Code points kerning is kept between (printable ASCII and the
-/// typographic quotes and dashes; as `tools/layout/make_font_metrics.py`).
 const KERN_CODEPOINTS: [u32; 103] = {
     let mut out = [0u32; 103];
     let mut index = 0;
@@ -333,10 +273,6 @@ impl Face {
         self.glyphs.get(self.mapped(ch)?).copied()
     }
 
-    /// The character whose glyph shows `ch`: a hyphen-minus for a literal
-    /// U+00AD, which Word for Mac draws as one (measured), but in a symbol
-    /// font, and for a no-break hyphen the face lacks. Word's own symbol
-    /// font files map Unicode too, so they are known by their names.
     pub(crate) fn shown_as(&self, ch: char) -> char {
         let soft = ch == '\u{AD}' && !self.symbol && !symbol_encoded(&self.family);
         if soft || ch == '\u{2011}' && self.glyph(ch).is_none() {
@@ -346,7 +282,6 @@ impl Face {
         }
     }
 
-    /// Its MATH table's script geometry, if it has one.
     pub(crate) fn math_scripts(&self) -> Option<MathScripts> {
         self.math
     }
@@ -356,13 +291,10 @@ impl Face {
         self.file.as_deref()
     }
 
-    /// Read from a font file whose licence allows embedding its outlines.
     pub(crate) fn embeddable(&self) -> bool {
         self.file.is_some() && self.embeddable
     }
 
-    /// Has no glyph for `ch`: none in its font file, or none the bundled
-    /// table records for a [`fallback_symbol`].
     pub(crate) fn lacks(&self, ch: char) -> bool {
         match self.file {
             Some(_) => self.glyph(ch).is_none(),
@@ -370,7 +302,6 @@ impl Face {
         }
     }
 
-    /// Has a glyph for `ch`, in its font file or the bundled table.
     fn has(&self, ch: char) -> bool {
         match self.file {
             Some(_) => self.glyph(ch).is_some(),
@@ -382,13 +313,10 @@ impl Face {
         self.mapped(ch).map(|at| self.widths[at])
     }
 
-    /// Draws `ch` from a program a PDF may embed.
     pub(crate) fn draws(&self, ch: char) -> bool {
         self.embeddable() && !self.bitmaps && self.glyph(ch).is_some()
     }
 
-    /// The style a variable face's advances were measured at, which the
-    /// PDF embeds; `None`: the font's default instance.
     #[cfg_attr(
         not(feature = "pdf"),
         allow(dead_code, reason = "the PDF painter reads it")
@@ -397,9 +325,6 @@ impl Face {
         self.instance
     }
 
-    /// This face at the instance `style` selects ([`Fvar::variation`]),
-    /// with the advances `subsetter` writes for it; `None` for a static
-    /// face, a document's own font, or the default instance.
     fn instanced(&self, style: Style) -> Option<Face> {
         use skrifa::{GlyphId, MetadataProvider, instance::Size};
         let file = self.file.as_deref()?;
@@ -459,7 +384,6 @@ impl Face {
         }
     }
 
-    /// The underline of this face.
     #[cfg_attr(
         not(feature = "pdf"),
         allow(dead_code, reason = "the PDF painter reads it")
@@ -468,7 +392,6 @@ impl Face {
         self.underline.unwrap_or(UNDERLINE)
     }
 
-    /// The strikethrough line of this face.
     #[cfg_attr(
         not(feature = "pdf"),
         allow(dead_code, reason = "the PDF painter reads it")
@@ -483,7 +406,6 @@ impl Face {
         (self.ascender + self.descender + self.line_gap) / self.units_per_em
     }
 
-    /// Whether Word may give this face a taller line than it takes here.
     #[cfg(feature = "pdf")]
     pub(crate) fn line_box_unmeasured(&self) -> bool {
         matches!(
@@ -492,9 +414,6 @@ impl Face {
         )
     }
 
-    /// The height and ascent a run's line takes, in ems. For an East Asian
-    /// font, Word for Mac drops the line gap and adds 0.3 of the remaining
-    /// height, half above and half below.
     pub(crate) fn line_box(&self) -> (f64, f64) {
         if !matches!(self.east_asian, EastAsian::Tall | EastAsian::TallUnmeasured) {
             return (self.line_height(), self.ascent());
@@ -503,8 +422,6 @@ impl Face {
         (1.3 * height, self.ascender() + 0.15 * height)
     }
 
-    /// A `family` face with these metrics in 2048 units: hhea ascender, descender and
-    /// line gap; OS/2 script size, superscript and subscript offsets.
     #[cfg(test)]
     pub(crate) fn with_script_metrics(family: &str, metrics: [u16; 6]) -> Face {
         let [ascender, descender, line_gap, size, sup, sub] = metrics.map(f64::from);
@@ -521,34 +438,27 @@ impl Face {
         }
     }
 
-    /// Superscript (`true`) or subscript size in ems.
     pub(crate) fn script_size(&self, superscript: bool) -> f64 {
         self.script_sizes[usize::from(!superscript)]
     }
 
-    /// How far OS/2 raises a superscript (`true`) or lowers a subscript,
-    /// in ems.
     pub(crate) fn script_offset(&self, superscript: bool) -> f64 {
         self.script_offsets[usize::from(!superscript)]
     }
 
-    /// The hhea ascender in ems, without the line gap.
     pub(crate) fn ascender(&self) -> f64 {
         self.ascender / self.units_per_em
     }
 
-    /// The ascender plus the line gap `hhea` gives, in ems.
     pub(crate) fn hhea_ascent(&self) -> f64 {
         self.hhea_ascent / self.units_per_em
     }
 
-    /// Ascent plus line gap in ems: Word for Mac sets the gap above the
-    /// text, so on a line mixing fonts it adds to the ascent.
+    /// Ascent plus line gap in ems.
     pub fn ascent(&self) -> f64 {
         (self.ascender + self.line_gap) / self.units_per_em
     }
 
-    /// The hhea descender in ems, positive below the baseline.
     pub(crate) fn descent(&self) -> f64 {
         self.descender / self.units_per_em
     }
@@ -570,8 +480,6 @@ impl Face {
             .map_err(FontError::into_error)
     }
 
-    /// The first face of an embedded font, read from `plain` (part `part`
-    /// deobfuscated with `key`).
     pub(crate) fn parse_embedded(
         plain: &[u8],
         part: &str,
@@ -589,8 +497,6 @@ impl Face {
         }))
     }
 
-    /// Face `index` of a font file, read as a font set reads it, within
-    /// one file's parse budget.
     #[cfg(feature = "pdf")]
     pub(crate) fn read_at(data: &Arc<[u8]>, index: usize) -> Result<Face> {
         let mut budget = FILE_BUDGET;
@@ -718,10 +624,6 @@ impl Face {
     }
 }
 
-/// Pair kerning between `KERN_CODEPOINTS`, as [`Kerning`] orders it. In
-/// mode 15 Word for Mac 16.115 takes `GPOS` alone where it has the feature:
-/// Aptos's pairs its `kern` table lacks (`g3b-k1`), none of Palatino
-/// Linotype's `kern`-only ones (`rv179-k-palatino`).
 fn kerning(
     ttf: &Ttf<'_>,
     mapping: &[(u32, u16)],
@@ -776,8 +678,6 @@ fn by_code_point(
     Ok(out)
 }
 
-/// The classic `kern` table's horizontal format 0 pairs (Microsoft
-/// version 0 and Apple version 1 layouts) between glyphs of `by_glyph`.
 fn kern_table_pairs(
     table: &[u8],
     by_glyph: &HashMap<u16, Vec<u32>>,
@@ -855,25 +755,16 @@ impl Face {
     }
 }
 
-/// The script size of Arial, Times New Roman, Georgia and Courier New
-/// (1331/2048 em), for a face whose OS/2 table gives none.
 const SCRIPT_SIZE: f64 = 1331.0 / 2048.0;
 
-/// Arial's superscript and subscript offsets, for a face without its own and
-/// the bundled metrics.
 const SCRIPT_OFFSETS: [f64; 2] = [977.0 / 2048.0, 283.0 / 2048.0];
 
-/// Faces read from one collection; the rest are left unread.
 const MAX_COLLECTION_FACES: usize = 64;
 
-/// A face read from a font file, with the other names it answers to.
 struct Named {
     face: Face,
     info: FontInfo,
-    /// Full name (name id 4), PostScript name (id 6), and the name Word
-    /// for Mac gives a variable font.
     names: [Option<String>; 3],
-    /// Why a font set refuses the face, though its metrics read.
     unsupported: Option<&'static str>,
 }
 
@@ -953,8 +844,6 @@ fn read_face(data: &Arc<[u8]>, index: usize, budget: &mut usize) -> Parsed<Named
     })
 }
 
-/// The family Word for Mac lists a variable font under, when it is not the
-/// family: the family and the default optical size's label.
 fn word_family(ttf: &Ttf<'_>, family: &str) -> Option<String> {
     let fvar = Fvar::read(ttf.table(b"fvar")?);
     let label = optical_label(&fvar, ttf.table(b"STAT")?)?;
@@ -962,8 +851,6 @@ fn word_family(ttf: &Ttf<'_>, family: &str) -> Option<String> {
     Some(format!("{family} {}", label?))
 }
 
-/// The family and style a document names a face by, from its name table's
-/// family and subfamily.
 fn document_style(family: String, subfamily: &str) -> (String, bool, bool) {
     let words: Vec<&str> = subfamily
         .split_whitespace()
@@ -985,10 +872,6 @@ fn document_style(family: String, subfamily: &str) -> (String, bool, bool) {
     (family, bold, italic)
 }
 
-/// OS/2 `fsType` as (embeddable, subsettable). Restricted licence (bit 1)
-/// yields to editable or preview and print (bits 2, 3), as versions before
-/// 3 allow; bitmap only (bit 9) and no subsetting (bit 8) exist from
-/// version 2.
 pub(crate) fn licence(ttf: &Ttf<'_>) -> (bool, bool) {
     let Some(os2) = ttf.table(b"OS/2") else {
         return (true, true);
@@ -999,7 +882,6 @@ pub(crate) fn licence(ttf: &Ttf<'_>) -> (bool, bool) {
     (!restricted && !defined(0x0200), !defined(0x0100))
 }
 
-/// Offset of face `index`'s table directory.
 fn face_view(data: &[u8], index: usize) -> Option<usize> {
     if data.get(..4)? == b"ttcf" {
         Some(be32(data, 12 + 4 * index)? as usize)
@@ -1008,8 +890,6 @@ fn face_view(data: &[u8], index: usize) -> Option<usize> {
     }
 }
 
-/// Names `ids` from a name table: Windows English, else Unicode, else
-/// Macintosh Roman.
 pub(crate) fn names<const N: usize>(table: &[u8], ids: [u16; N]) -> [Option<String>; N] {
     let mut best: [Option<(u8, String)>; N] = std::array::from_fn(|_| None);
     let (Some(count), Some(strings)) = (be16(table, 2), be16(table, 4)) else {
@@ -1070,14 +950,12 @@ pub(crate) fn be32(data: &[u8], at: usize) -> Option<u32> {
     ))
 }
 
-/// The table directory of one face of a font file.
 pub(crate) struct Ttf<'a> {
     data: &'a [u8],
     tables: Vec<([u8; 4], usize, usize)>,
 }
 
 impl<'a> Ttf<'a> {
-    /// Face `index` of a font file or collection.
     pub(crate) fn face(data: &'a [u8], index: u32) -> Parsed<Ttf<'a>> {
         let view = face_view(data, index as usize).ok_or(FontError::Malformed("ttcf"))?;
         Ttf::new_at(data, view)
@@ -1110,7 +988,6 @@ impl<'a> Ttf<'a> {
         self.data.get(*start..start + length)
     }
 
-    /// The tables in directory order, as `(tag, data)`.
     #[cfg(feature = "pdf")]
     pub(crate) fn tables(&self) -> impl Iterator<Item = ([u8; 4], &'a [u8])> + '_ {
         self.tables
@@ -1119,7 +996,6 @@ impl<'a> Ttf<'a> {
     }
 }
 
-/// The Unicode cmap (format 4 or 12): `(code point, glyph)`.
 fn cmap(table: &[u8], glyphs: u32, budget: &mut usize) -> Parsed<Vec<(u32, u16)>> {
     let malformed = FontError::Malformed("cmap");
     let field16 = |at| be16(table, at).ok_or(malformed);
@@ -1244,14 +1120,9 @@ fn push(out: &mut Vec<(u32, u16)>, c: u32, glyph: u16) -> Parsed<()> {
     Ok(())
 }
 
-/// The bundled table's advance of a code point its face lacks.
 const MISSING: u16 = u16::MAX;
-/// The bundled table's advance of a code point its face's font was not at
-/// hand to measure.
 const UNKNOWN: u16 = u16::MAX - 1;
 
-/// The bundled table: the faces documents name, and those only Word's
-/// cascade for a [`fallback_symbol`] takes.
 #[derive(Default)]
 struct Table {
     faces: Vec<Arc<Face>>,
@@ -1267,8 +1138,6 @@ fn builtin() -> &'static [Arc<Face>] {
     &table().faces
 }
 
-/// A bundled face's `kern`-table pair count saying its pairs are its mode
-/// 15 ones.
 const SAME_PAIRS: u16 = 0xFFFF;
 
 fn kern_pairs_at(
@@ -1334,9 +1203,6 @@ fn read_table(packed: &[u8]) -> Option<Table> {
         let line_gap = f64::from(le16(at + 6)? as i16);
         let average_width = f64::from(le16(at + 8)?).max(1.0);
         at += 10;
-        // The table's gap for the one-em Helvetica is Word's measured one,
-        // which `hhea` does not give. Other one-em faces' (Consolas, say)
-        // are `hhea`'s own.
         let hhea_gap = if family == "Helvetica" && ascender + descender == units_per_em {
             0.0
         } else {
@@ -1376,8 +1242,6 @@ fn read_table(packed: &[u8]) -> Option<Table> {
             line_gap,
             hhea_ascent: ascender + hhea_gap,
             average_width,
-            // The table has no OS/2 script metrics; every measured Microsoft font's
-            // size is this.
             script_sizes: [SCRIPT_SIZE; 2],
             script_offsets: SCRIPT_OFFSETS,
             codepoints,
@@ -1399,8 +1263,6 @@ fn read_table(packed: &[u8]) -> Option<Table> {
     Some(out)
 }
 
-/// Whether PANOSE serif style `style` is a serif one (2-10) or a sans one
-/// (11-15); `None` for any other.
 fn panose_serif(style: u8) -> Option<bool> {
     match style {
         2..=10 => Some(true),
@@ -1409,7 +1271,7 @@ fn panose_serif(style: u8) -> Option<bool> {
     }
 }
 
-/// How Word for Mac substitutes a font it does not have (measured): a font
+/// How Word for Mac substitutes a font it does not have: a font
 /// the font table declares roman, or does not declare at all, is laid out
 /// in Cambria; any other declared font in Calibri.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1453,19 +1315,15 @@ struct FontSetInner {
     infos: Vec<FontInfo>,
     index: HashMap<String, [Option<usize>; 4]>,
     aliases: HashMap<String, Alias>,
-    /// Lower-cased family per [`FontKind`].
     fallbacks: [Option<String>; 3],
 }
 
 #[derive(Debug, Clone)]
 struct Alias {
     to: String,
-    /// One of [`METRIC_ALIASES`].
     tested: bool,
 }
 
-/// Families whose advances equal those of Word's font over every code point
-/// both map but U+2010 (`metric_aliases_match_words_fonts`).
 const METRIC_ALIASES: &[(&str, &str)] = &[
     ("arial", "liberation sans"),
     ("times new roman", "liberation serif"),
@@ -1473,9 +1331,6 @@ const METRIC_ALIASES: &[(&str, &str)] = &[
     ("courier new", "liberation mono"),
 ];
 
-/// The code points where a metric alias's advance differs from Word's
-/// font: Word's Arial and Times New Roman draw U+2010 HYPHEN wider than
-/// their hyphen-minus; the Liberation fonts do not.
 #[cfg_attr(
     not(feature = "pdf"),
     allow(dead_code, reason = "the PDF painter calls it")
@@ -1486,8 +1341,6 @@ const METRIC_ALIAS_DIFFERENCES: &[(&str, char)] = &[
     ("times", '\u{2010}'),
 ];
 
-/// Whether a metric alias of `family` draws `ch` at another advance than
-/// Word's font does, so a PDF drawn through it reports that character.
 #[cfg_attr(
     not(feature = "pdf"),
     allow(dead_code, reason = "the PDF painter calls it")
@@ -1520,7 +1373,6 @@ impl FontSet {
         self.0.index.contains_key(&name.trim().to_lowercase())
     }
 
-    /// A set of already measured faces, found by family only.
     pub(crate) fn from_faces(faces: Vec<Face>) -> FontSet {
         let infos = faces
             .iter()
@@ -1550,7 +1402,6 @@ impl FontSet {
 pub struct FontSetBuilder {
     faces: Vec<Arc<Face>>,
     infos: Vec<FontInfo>,
-    /// Each face's other names ([`Named::names`]).
     names: Vec<[Option<String>; 3]>,
     aliases: HashMap<String, Alias>,
     fallbacks: [Option<String>; 3],
@@ -1680,12 +1531,10 @@ pub struct FontBook {
     own_index: HashMap<String, [Option<usize>; 4]>,
     fonts: FontSet,
     target: LayoutTarget,
-    /// Lower-cased family and kind → how its faces were found.
     cache: HashMap<(String, FontKind), Option<(Found, Slots)>>,
     /// Families that had to be substituted, as the document names them.
     pub missing: Vec<String>,
     missing_seen: HashSet<String>,
-    /// Variable faces by address, at each style asked of them.
     instances: HashMap<(usize, Style), Arc<Face>>,
 }
 
@@ -1693,7 +1542,6 @@ fn slot(face: &Face) -> usize {
     usize::from(face.bold) | (usize::from(face.italic) << 1)
 }
 
-/// Lower-cased family → the first face of each (bold, italic) slot.
 fn index(faces: &[Arc<Face>]) -> HashMap<String, [Option<usize>; 4]> {
     let mut out: HashMap<String, [Option<usize>; 4]> = HashMap::new();
     for (at, face) in faces.iter().enumerate() {
@@ -1702,11 +1550,6 @@ fn index(faces: &[Arc<Face>]) -> HashMap<String, [Option<usize>; 4]> {
     out
 }
 
-/// The bundled face whose line Word for Mac takes for a font file of its
-/// family, style, units per em, ascender and descender: Word lays out with
-/// its own copy, whose line it was measured at (Helvetica's one-em file
-/// measures 1.2007 em; Word's own Times New Roman lacks the system copy's
-/// gap; Abadi's 0.148 em gap is not taken). See tools/layout/README.md.
 fn word_measured_copy(
     family: &str,
     (bold, italic): (bool, bool),
@@ -1731,14 +1574,11 @@ fn builtin_index() -> &'static HashMap<String, [Option<usize>; 4]> {
     INDEX.get_or_init(|| index(builtin()))
 }
 
-/// Whether the bundled table measures `family` (its names are public).
 #[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "PDF reports redact"))]
 pub(crate) fn bundled(family: &str) -> bool {
     builtin_index().contains_key(canonical(&family.trim().to_lowercase()))
 }
 
-/// Fonts whose characters stand for others, so no other font draws them
-/// as they are.
 pub(crate) fn symbol_font(family: &str) -> bool {
     matches!(
         family.trim().to_lowercase().as_str(),
@@ -1746,32 +1586,22 @@ pub(crate) fn symbol_font(family: &str) -> bool {
     )
 }
 
-/// A [`symbol_font`] whose codes are its own glyphs: all but MS Gothic.
 pub(crate) fn symbol_encoded(family: &str) -> bool {
     symbol_font(family) && !unicode_symbol_font(family)
 }
 
-/// MS Gothic: a [`symbol_font`] for the ballot boxes the converter sets in
-/// it, but a Unicode font, so its other text is drawn as any family's is.
 pub(crate) fn unicode_symbol_font(family: &str) -> bool {
     family.trim().eq_ignore_ascii_case("ms gothic")
 }
 
-/// The symbols a run's font may lack that Word draws from another face of
-/// its cascade, which every face of the bundled table records.
 const FALLBACK_SYMBOLS: &str = "\u{2713}\u{2714}\u{2715}\u{2716}\u{2717}\u{2718}\u{2190}\u{2191}\u{2192}\u{2193}\u{2194}\u{21D2}\u{25A0}\u{25A1}\u{25AA}\u{25AB}\u{25B2}\u{25B3}\u{25B6}\u{25BA}\u{25BC}\u{25BD}\u{25C0}\u{25C6}\u{25C7}\u{25CB}\u{25CF}\u{25E6}\u{2605}\u{2606}\u{2610}\u{2611}\u{2612}";
 
-/// One of the check marks, crosses, arrows, geometric shapes and ballot
-/// boxes a run's font may lack that the built-in symbol font draws.
 pub(crate) fn fallback_symbol(ch: char) -> bool {
     matches!(ch, '\u{2190}'..='\u{2718}') && FALLBACK_SYMBOLS.contains(ch)
 }
 
-/// The advance, in ems, Word for Mac adds to a fallback symbol of a bold
-/// run drawn from another face (measured, 12 pt, its cascade's faces).
 pub(crate) const SYNTHETIC_BOLD_SYMBOL_ADVANCE: f64 = 0.02;
 
-/// The bundled MS Gothic's advance of `ch`, in ems.
 #[cfg(feature = "pdf")]
 pub(crate) fn gothic_advance(ch: char) -> f64 {
     let (_, at) = builtin_slots("ms gothic")
@@ -1780,16 +1610,11 @@ pub(crate) fn gothic_advance(ch: char) -> f64 {
     builtin()[at].advance(ch)
 }
 
-/// Word for Mac's cascade for a [`fallback_symbol`] the run's font lacks
-/// (measured, Word 16.115): the emoji font, Times New Roman under a serif
-/// font or Arial under a sans one, Cambria Math, then Segoe UI Symbol. The
-/// first that has the symbol draws it.
 fn cascade(serif: bool) -> [&'static str; 4] {
     let text = if serif { "times new roman" } else { "arial" };
     ["apple color emoji", text, "cambria math", "segoe ui symbol"]
 }
 
-/// Whether `ch` has no ink. U+1680, white space to Unicode, has.
 pub(crate) fn blank_in_symbol_font(ch: char) -> bool {
     ch.is_whitespace() && ch != '\u{1680}'
 }
@@ -1801,14 +1626,12 @@ enum Source {
     Builtin,
 }
 
-/// A family's face per (bold, italic) slot, and where each comes from.
 type Slots = [Option<(Source, usize)>; 4];
 
 fn tagged(source: Source, faces: Option<&[Option<usize>; 4]>) -> Option<Slots> {
     faces.map(|faces| faces.map(|face| face.map(|at| (source, at))))
 }
 
-/// How a family's faces were found.
 #[derive(Clone, Copy)]
 enum Found {
     Direct,
@@ -1818,46 +1641,30 @@ enum Found {
     Substitute,
 }
 
-/// Where the face that measures a run comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     not(feature = "pdf"),
     allow(dead_code, reason = "the PDF painter reads it")
 )]
 pub(crate) enum FaceSource {
-    /// A font the document embeds.
     Document,
-    /// The caller's face of the family.
     Supplied,
-    /// An alias's face; `tested`: one of the metric aliases.
     Alias { tested: bool },
-    /// The declared fallback for the family's kind.
     Fallback,
-    /// A face of another family, for a character the run's face lacks.
     Glyph,
-    /// A face of Word's cascade, for a [`fallback_symbol`] the run's face
-    /// lacks: its program draws it, else the built-in symbol font.
     Symbols,
-    /// The bundled table: metrics without a font program.
     Measured,
-    /// Word's substitute for a family found nowhere.
     Substitute,
 }
 
-/// A run's face and where it comes from.
 #[derive(Clone)]
 pub(crate) struct Resolved {
     pub face: Arc<Face>,
     pub source: FaceSource,
-    /// Drawn in another style of the family, though Word's fonts have this
-    /// one (the bundled table).
     pub style_missing: bool,
-    /// The family's own face was passed over: its licence forbids
-    /// embedding it in a PDF.
     pub restricted: bool,
 }
 
-/// Names Word resolves to another font.
 fn canonical(key: &str) -> &str {
     match key {
         "times" => "times new roman",
@@ -1865,7 +1672,6 @@ fn canonical(key: &str) -> &str {
     }
 }
 
-/// The family Word substitutes for a font of `kind` it does not have.
 pub(crate) fn substitute_family(kind: FontKind) -> &'static str {
     match kind {
         FontKind::Serif => "Cambria",
@@ -1873,10 +1679,6 @@ pub(crate) fn substitute_family(kind: FontKind) -> &'static str {
     }
 }
 
-/// The family Word draws a name no font is called as, when not the name
-/// itself (Word for Mac 16): Arial, Courier New or Times New Roman before
-/// `;`, `,` or `-` (a list, a PDF or PostScript name) is that family, and a
-/// PDF converter's `*` name takes `kind`'s substitute.
 pub(crate) fn word_reads_as(name: &str, kind: FontKind) -> Option<&'static str> {
     let named = |family: &'static str| {
         let rest = name.get(family.len()..)?;
@@ -1889,19 +1691,10 @@ pub(crate) fn word_reads_as(name: &str, kind: FontKind) -> Option<&'static str> 
         .or_else(|| name.starts_with('*').then(|| substitute_family(kind)))
 }
 
-/// Any other list: Word draws a font it picks by the font's class, which
-/// differs between machines, so it is missing and drawn in `kind`'s
-/// substitute.
 pub(crate) fn word_picks_by_class(name: &str) -> bool {
     name.contains(';') && word_reads_as(name, FontKind::Serif).is_none()
 }
 
-/// The families that draw text set in `name`, in the order Word for Mac
-/// tries them (measured, 16.115): `name` itself (supplied or aliased), the
-/// font table's `alt` name (`w:altName`), then the family Word reads
-/// `name` as, or for a list Word picks by class `kind`'s substitute.
-/// Later members of a list are never tried. The first family Word has
-/// ends the list: it is drawn in that family, supplied or not.
 pub(crate) fn candidates(name: &str, alt: Option<&str>, kind: FontKind) -> Vec<String> {
     let last = word_reads_as(name, kind)
         .or_else(|| word_picks_by_class(name).then(|| substitute_family(kind)));
@@ -1922,8 +1715,6 @@ fn builtin_slots(key: &str) -> Option<Slots> {
     tagged(Source::Builtin, builtin_index().get(canonical(key)))
 }
 
-/// The document's faces, with the styles they lack filled from the
-/// supplied ones.
 fn merged(own: Option<Slots>, supplied: Option<Slots>) -> Option<Slots> {
     match (own, supplied) {
         (Some(own), Some(supplied)) => Some(std::array::from_fn(|at| own[at].or(supplied[at]))),
@@ -1931,8 +1722,6 @@ fn merged(own: Option<Slots>, supplied: Option<Slots>) -> Option<Slots> {
     }
 }
 
-/// The slot to draw `wanted` from: it, else the nearest style the family
-/// has (Word synthesizes the rest).
 fn pick(set: &Slots, wanted: usize) -> (Source, usize) {
     [wanted, wanted & 1, wanted & 2, 0, 1, 2, 3]
         .iter()
@@ -1950,7 +1739,6 @@ impl FontBook {
         FontBook::with_fonts(own, &FontSet::default())
     }
 
-    /// A font book with `own` faces first, then `fonts`, then the table.
     pub(crate) fn with_fonts(own: Vec<Face>, fonts: &FontSet) -> FontBook {
         let own: Vec<Arc<Face>> = own.into_iter().map(Arc::new).collect();
         FontBook {
@@ -1965,13 +1753,10 @@ impl FontBook {
         self.target != LayoutTarget::Word
     }
 
-    /// This book laying out for `target`.
     pub(crate) fn with_target(self, target: LayoutTarget) -> FontBook {
         FontBook { target, ..self }
     }
 
-    /// The faces of `key` itself: the document's, with the styles it lacks
-    /// filled from the supplied ones.
     fn direct(&self, key: &str) -> Option<Slots> {
         merged(self.drawable(self.own_slots(key)), self.supplied(key))
     }
@@ -1988,8 +1773,6 @@ impl FontBook {
         self.drawable(self.supplied_slots(key))
     }
 
-    /// For a PDF that embeds every font, `slots` without the faces whose
-    /// licence forbids it; `None` when none is left.
     fn drawable(&self, slots: Option<Slots>) -> Option<Slots> {
         let mut slots = slots?;
         if self.target
@@ -2011,8 +1794,6 @@ impl FontBook {
         face.file().is_some() && !face.embeddable()
     }
 
-    /// The face of `key` Word's layout takes for `wanted` is one
-    /// [`FontBook::drawable`] passes over.
     fn restricted(&self, key: &str, wanted: usize) -> bool {
         let own = merged(self.own_slots(key), self.supplied_slots(key));
         self.target
@@ -2025,8 +1806,6 @@ impl FontBook {
             })
     }
 
-    /// An alias's faces: supplied ones, else (an alias the caller set) the
-    /// table's.
     fn alias(&self, key: &str) -> Option<(Found, Slots)> {
         let alias = self.fonts.0.aliases.get(key)?;
         let measured = || builtin_slots(&alias.to).filter(|_| !alias.tested);
@@ -2039,8 +1818,6 @@ impl FontBook {
         ))
     }
 
-    /// For a PDF, the declared fallbacks, `kind`'s first; none for a
-    /// symbol font.
     fn fallbacks(&self, key: &str, kind: FontKind) -> Vec<Slots> {
         if self.target == LayoutTarget::Word || symbol_font(key) {
             return Vec::new();
@@ -2089,7 +1866,6 @@ impl FontBook {
         self.direct(&key).is_some() || self.alias(&key).is_some() || builtin_slots(&key).is_some()
     }
 
-    /// Whether the document embeds `family` or the caller supplied it.
     pub(crate) fn supplies(&mut self, family: &str) -> bool {
         let key = family.trim().to_lowercase();
         let slots = self
@@ -2110,8 +1886,6 @@ impl FontBook {
         self.resolve(family, Style::of(bold, italic), kind).face
     }
 
-    /// [`FontBook::face`] for a run drawn at `style.size`, which picks a
-    /// variable face's optical size, with where the face comes from.
     pub(crate) fn resolve(&mut self, family: &str, style: Style, kind: FontKind) -> Resolved {
         let wanted = wanted(style);
         let (found, set) = match self.found(family, kind) {
@@ -2142,7 +1916,6 @@ impl FontBook {
         }
     }
 
-    /// `kind`'s substitute for `family`, which is recorded as missing.
     fn substitute(&mut self, family: &str, kind: FontKind) -> Slots {
         self.note_missing(family);
         let substitute = substitute_family(kind).to_lowercase();
@@ -2165,8 +1938,6 @@ impl FontBook {
         }
     }
 
-    /// Another face of `family`, supplied or its alias's, that draws `ch`
-    /// from a program a PDF may embed.
     pub(crate) fn family_drawing(
         &mut self,
         family: &str,
@@ -2184,8 +1955,6 @@ impl FontBook {
         self.first_drawing(&sets, style, ch)
     }
 
-    /// The first declared fallback for `family`, `kind`'s first, that draws
-    /// `ch`.
     pub(crate) fn fallback_drawing(
         &mut self,
         family: &str,
@@ -2197,9 +1966,6 @@ impl FontBook {
         self.first_drawing(&sets, style, ch)
     }
 
-    /// The face of Word's [`cascade`] that has fallback symbol `ch`, which
-    /// `run`'s face lacks: its program when supplied, else the bundled
-    /// table's metrics. `kind` stands in for a run face's unknown serifs.
     pub(crate) fn symbol_fallback(
         &mut self,
         run: &Face,
@@ -2233,7 +1999,6 @@ impl FontBook {
         None
     }
 
-    /// The first declared fallback, `kind`'s first, that draws `ch`.
     pub(crate) fn declared_drawing(
         &mut self,
         style: Style,
@@ -2255,8 +2020,6 @@ impl FontBook {
         None
     }
 
-    /// A variable face at the instance `style` selects, so a run is
-    /// measured with the advances the PDF embeds for it.
     fn styled(&mut self, face: Arc<Face>, style: Style) -> Arc<Face> {
         let key = (Arc::as_ptr(&face) as usize, style);
         if let Some(instance) = self.instances.get(&key) {
@@ -2277,7 +2040,6 @@ pub fn deobfuscate(data: &[u8], key: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The font key GUID's bytes, reversed, as they are XORed.
 pub(crate) fn font_key(key: &str) -> Option<[u8; 16]> {
     let hex: String = key.chars().filter(char::is_ascii_hexdigit).collect();
     if hex.len() != 32 {
@@ -2291,7 +2053,6 @@ pub(crate) fn font_key(key: &str) -> Option<[u8; 16]> {
     Some(guid)
 }
 
-/// XORs the first 32 bytes with `key`; applying it twice restores `data`.
 pub(crate) fn xor_font_key(data: &mut [u8], key: &[u8; 16]) {
     for (index, byte) in data.iter_mut().take(32).enumerate() {
         *byte ^= key[index % 16];
@@ -2326,20 +2087,16 @@ mod tests {
         assert!(faces.len() > 100);
         let mut book = FontBook::default();
         let arial = book.face("Arial", false, false, FontKind::Sans);
-        // Arial: 'a' is 1139/2048 em; single line 1.1499 em.
         assert!((arial.advance('a') - 1139.0 / 2048.0).abs() < 1e-9);
         assert!((arial.line_height() - 2355.0 / 2048.0).abs() < 1e-9);
         assert!(book.knows("calibri") && book.knows("Aptos"));
         assert!(book.missing.is_empty());
         book.face("No Such Font", true, false, FontKind::Serif);
         assert_eq!(book.missing, ["No Such Font"]);
-        // Arial kerns "AV" by -152/2048 em in either mode; "ab" not at all.
         for source in [Kerning::Mode15, Kerning::KernTable] {
             assert!((arial.kern_in('A', 'V', source) + 152.0 / 2048.0).abs() < 1e-9);
             assert_eq!(arial.kern_in('a', 'b', source), 0.0);
         }
-        // Aptos kerns "ll" and "sa" by GPOS pairs its kern table lacks, in
-        // mode 15 only.
         let aptos = book.face("Aptos", false, false, FontKind::Sans);
         assert!((aptos.kern_in('l', 'l', Kerning::Mode15) + 18.0 / 2048.0).abs() < 1e-9);
         assert!((aptos.kern_in('s', 'a', Kerning::Mode15) + 20.0 / 2048.0).abs() < 1e-9);
@@ -2381,7 +2138,6 @@ mod tests {
             assert_eq!(source, FaceSource::Symbols);
             (face.family.clone(), face.advance(ch))
         };
-        // Word for Mac 16.115, 12 pt, one symbol a line.
         for (family, ch, face, advance) in [
             ("Georgia", '\u{2713}', "Segoe UI Symbol", 0.749),
             ("Georgia", '\u{2714}', "Apple Color Emoji", 1.0),
@@ -2464,7 +2220,6 @@ mod coverage {
         }
         assert!((gothic.advance('A') - 0.5).abs() < 1e-9);
         assert!((gothic.line_height() - 1.0).abs() < 1e-9);
-        // Symbol's bullet (U+F0B7, written as U+00B7 too) has a width.
         let symbol = book.face("Symbol", false, false, FontKind::Serif);
         assert!(symbol.advance('\u{F0B7}') > 0.2);
         assert!((symbol.advance('\u{B7}') - symbol.advance('\u{F0B7}')).abs() < 1e-9);
@@ -2472,8 +2227,6 @@ mod coverage {
         assert!((courier.advance('\u{25E6}') - courier.advance('o')).abs() < 1e-9);
     }
 
-    /// `hhea` ascender, descender and line gap of fonts Word ships, and the
-    /// line Word for Mac 16.115 gives each at 11 pt.
     #[test]
     fn an_east_asian_line_is_words() {
         for (family, [upm, ascender, descender, line_gap], word) in [
@@ -2521,7 +2274,6 @@ mod coverage {
         };
         let (claims, silent) = (os2(0x02), os2(0x01));
         let latin = [(0x41, 1)];
-        // AppleGothic and AppleMyungjo have Han and Hangul and no `OS/2`.
         for (table, code, east_asian) in [
             (None, 0x4E00, EastAsian::Tall),
             (None, 0x3042, EastAsian::Tall),
@@ -2565,8 +2317,6 @@ mod coverage {
         }
     }
 
-    /// Word's own symbol font files map Unicode too, so they are not marked
-    /// as symbol fonts by their tables.
     #[test]
     fn a_literal_u00ad_stays_its_own_code_in_a_symbol_font() {
         let mut book = FontBook::new(Vec::new());
@@ -2616,7 +2366,6 @@ mod hostile {
         values.iter().flat_map(|v| v.to_be_bytes()).collect()
     }
 
-    /// A Windows English name table holding `records` (name id, text).
     pub(super) fn name_table(records: &[(u16, &str)]) -> Vec<u8> {
         let texts: Vec<Vec<u8>> = records
             .iter()
@@ -2650,7 +2399,6 @@ mod hostile {
         sfnt(&tables)
     }
 
-    /// Every table but `name`: glyph g advances 500 + 100 g of 1000 units.
     pub(super) fn base_tables(glyphs: u16, cmap: Vec<u8>, metrics: u16) -> Tables {
         let mut head = vec![0; 54];
         head[18..20].copy_from_slice(&1000u16.to_be_bytes());
@@ -2712,8 +2460,6 @@ mod hostile {
         assert_eq!(face("Test", 0).line_height(), 2268.0 / 2048.0);
     }
 
-    /// Word for Mac 16.115 (`line-heights` lh32 to lh35): a supplied Abadi
-    /// takes Word's measured line, not its `hhea` gap of 303 units.
     #[test]
     fn a_supplied_abadi_takes_words_measured_line() {
         let face = |italic| {
@@ -2733,8 +2479,6 @@ mod hostile {
         assert_eq!(face(false).hhea_ascent(), 2120.0 / 2048.0);
     }
 
-    /// Word for Mac 16.115 (`line-heights` lh30, lh31): Ebrima Bold's line
-    /// is its own, not the regular face's.
     #[test]
     fn ebrima_bold_has_its_own_measured_line() {
         let line = |bold| {
@@ -2753,7 +2497,6 @@ mod hostile {
         format4_with(&segments, &[])
     }
 
-    /// Segments are (start, end, delta, idRangeOffset).
     pub(super) fn format4_with(segments: &[(u16, u16, u16, u16)], glyph_ids: &[u16]) -> Vec<u8> {
         let n = segments.len();
         let length = (16 + 8 * n + 2 * glyph_ids.len()) as u16;
@@ -2798,8 +2541,6 @@ mod hostile {
         font
     }
 
-    /// A collection of `count` directory entries, entry `i` pointing at
-    /// `faces[i % faces.len()]`.
     pub(super) fn collection(faces: &[Vec<u8>], count: usize) -> Vec<u8> {
         let mut out = b"ttcf".to_vec();
         out.extend(be(&[1, 0]));
@@ -3059,7 +2800,6 @@ mod hostile {
     fn a_gpos_kern_feature_replaces_the_kern_table() {
         use super::super::gpos::tests::{pair_list, table};
         let n = |v: i16| v as u16;
-        // The `kern` table: (A, B) -50 and (B, B) -40.
         let mut kern = be(&[0, 1, 0, 6 + 8 + 12, 1, 2, 0, 0, 0]);
         kern.extend(be(&[1, 2, n(-50), 2, 2, n(-40)]));
         let face_of = |gpos: Option<Vec<u8>>, kern: Option<Vec<u8>>| {
@@ -3084,15 +2824,10 @@ mod hostile {
             &[(b"kern", &[0])],
             &[(2, std::slice::from_ref(&pairs))],
         );
-        // `rv179-k-palatino`: in mode 15 Word for Mac applies none of the
-        // `kern` table's pairs when GPOS has the feature; below it, only them
-        // (`rp-kern-both-m12`).
         assert_eq!(
             face(Some(kerned.clone())),
             [[-80.0, 0.0, -30.0], table_only]
         );
-        // `rp-lato-m12`: a font with `GPOS` pairs and no `kern` table is not
-        // kerned below mode 15.
         assert_eq!(face_of(Some(kerned), None), [[-80.0, 0.0, -30.0], [0.0; 3]]);
         let unkerned = table(
             &[(b"latn", Some(&[0]))],
@@ -3796,8 +3531,6 @@ mod font_set {
         std::fs::read(path).unwrap()
     }
 
-    /// `font` with the elidable flag of its default `opsz` label (format
-    /// 1, on axis 0, at 14) cleared.
     fn default_opsz_not_elidable(font: &[u8]) -> Vec<u8> {
         let stat = Ttf::face(font, 0).unwrap().table(b"STAT").unwrap();
         let start = stat.as_ptr() as usize - font.as_ptr() as usize;

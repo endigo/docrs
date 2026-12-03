@@ -1,11 +1,4 @@
-//! Schema-aware WordprocessingML construction helpers (the behavior of
-//! python-docx's `oxml` layer that authoring operations rely on).
-//!
-//! Children are inserted in schema order using the same successor lists as
-//! upstream `xmlchemy` (`insert_element_before`): a new child goes before the
-//! first existing child named in its successor list, else at the end. Every
-//! new element takes a prefix already in scope for its namespace (or declares
-//! one on itself), so construction never disturbs existing namespace scopes.
+//! Schema-ordered construction of WordprocessingML elements.
 
 use crate::Result;
 use crate::unicode::py_strip;
@@ -240,7 +233,6 @@ pub fn add_t(tree: &mut XmlTree, run: NodeId, text: &str) -> Result<NodeId> {
     if py_strip(text).chars().count() < text.chars().count() {
         tree.set_attr(t, Some(XML_NS), "space", "preserve")?;
     }
-    // `_add_t` inserts before nothing in particular: append after rPr.
     append(tree, run, t)?;
     Ok(t)
 }
@@ -347,8 +339,8 @@ mod tests {
     #[test]
     fn twips_rounding_matches_python() {
         assert_eq!(emu_to_twips(914400), 1440);
-        assert_eq!(emu_to_twips(952), 1); // 1.499
-        assert_eq!(emu_to_twips(953), 2); // 1.5008
+        assert_eq!(emu_to_twips(952), 1);
+        assert_eq!(emu_to_twips(953), 2);
         assert_eq!(emu_to_twips(1_828_800), 2880);
     }
 

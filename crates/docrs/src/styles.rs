@@ -1,16 +1,4 @@
-//! Read side of the style collection (python-docx `styles` package as
-//! shipped by upstream: `styles/__init__.py` (`BabelFish`), `styles.py`,
-//! `style.py`, `latent.py` and `oxml/styles.py`; MIT, see `NOTICE.md`).
-//!
-//! [`Styles`] is an owned snapshot of the styles part: lookup by UI name
-//! (with the special-case `BabelFish` aliases) and by style id, the default
-//! style per type, base and next styles, the on/off display properties and
-//! the latent-style defaults and exceptions. Reading never creates or edits
-//! a part: a document without a styles part reads the bundled default
-//! template (upstream would add that part to the package as a side effect).
-//!
-//! Writing styles belongs to the authoring packages; they reuse the
-//! `pub(crate)` element readers at the bottom of this module.
+//! Reading the style collection.
 
 use serde::Serialize;
 
@@ -20,7 +8,6 @@ use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Document, Error, Result};
 
-/// The default styles part (upstream `templates/default-styles.xml`).
 const DEFAULT_STYLES: &[u8] = include_bytes!("../assets/default-styles.xml");
 
 /// Special-case UI ↔ internal style names (upstream `BabelFish`).
@@ -59,7 +46,7 @@ pub fn internal_to_ui(internal_name: &str) -> &str {
         .unwrap_or(internal_name)
 }
 
-/// Style id python-docx derives from an internal name (upstream
+/// Style id upstream derives from an internal name (upstream
 /// `oxml.styles.styleId_from_name`).
 pub fn style_id_from_name(name: &str) -> String {
     match name {
@@ -120,14 +107,10 @@ impl StyleType {
     }
 }
 
-/// `ST_OnOff` as python-docx reads it: `1`/`true`/`on` are true. Tokens
-/// outside the schema read as false (python-docx raises `InvalidXmlError`).
 pub(crate) fn on_off(value: &str) -> bool {
     matches!(value, "1" | "true" | "on")
 }
 
-/// Python `int(text)` for `ST_DecimalNumber` (surrounding whitespace, sign
-/// and digit-group underscores allowed).
 pub(crate) fn py_int(value: &str) -> Option<i64> {
     let trimmed = py_strip(value);
     let (negative, digits) = match trimmed.strip_prefix('-') {
@@ -155,12 +138,11 @@ fn decimal(value: &str, what: &str) -> Result<i64> {
     })
 }
 
-/// `CT_OnOff` child value: absent → `None`; present without `w:val` → true.
 fn on_off_child(tree: &XmlTree, parent: NodeId, local: &str) -> Option<bool> {
     w_child(tree, parent, local).map(|child| w_attr(tree, child, "val").is_none_or(on_off))
 }
 
-/// One `w:style` definition (python-docx `BaseStyle` and subclasses).
+/// One `w:style` definition (upstream `BaseStyle` and subclasses).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Style {
     /// `w:styleId`.
@@ -195,7 +177,7 @@ pub struct Style {
     pub index: usize,
 }
 
-/// `w:lsdException` (python-docx `_LatentStyle`).
+/// `w:lsdException` (upstream `_LatentStyle`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LatentStyle {
     /// UI name.
@@ -214,7 +196,7 @@ pub struct LatentStyle {
     pub unhide_when_used: Option<bool>,
 }
 
-/// `w:latentStyles` (python-docx `LatentStyles`).
+/// `w:latentStyles` (upstream `LatentStyles`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LatentStyles {
     /// `w:defUIPriority`.
@@ -254,7 +236,7 @@ impl LatentStyles {
     }
 }
 
-/// The document's style collection (python-docx `Styles`).
+/// The document's style collection (upstream `Styles`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Styles {
     /// Package member read, or `None` when the bundled default was used
@@ -454,7 +436,6 @@ fn read_latent(tree: &XmlTree, element: NodeId) -> Result<LatentStyles> {
     })
 }
 
-/// Snapshot of `tree` (a `w:styles` root).
 pub(crate) fn read_styles(tree: &XmlTree, part: Option<String>) -> Result<Styles> {
     let root = tree.root();
     let styles = style_elements(tree)
@@ -487,26 +468,19 @@ impl Document {
     }
 }
 
-/// Member of the styles part related to the main document, if any.
 pub(crate) fn styles_part(document: &Document) -> Result<Option<String>> {
     let package = document.package();
     package.part_related_by(package.main_part_name(), rt::STYLES)
 }
 
-/// The bundled default styles part, parsed like python-docx templates.
 pub(crate) fn default_styles_tree() -> Result<XmlTree> {
     crate::parts::template(DEFAULT_STYLES)
 }
 
-/// Direct `w:style` children of the `w:styles` root.
 pub(crate) fn style_elements(tree: &XmlTree) -> impl Iterator<Item = NodeId> + '_ {
     w_children(tree, tree.root(), "style")
 }
 
-/// The paragraph style Word for Mac gives a paragraph that names none: the
-/// last one with `w:default` on, else the one whose `w:name` is `Normal` in
-/// any case, not its `w:styleId` (measured). Of several named Normal, the
-/// first (unmeasured).
 pub(crate) fn word_default_paragraph_style(tree: &XmlTree) -> Option<NodeId> {
     let paragraph =
         |style: &NodeId| w_attr(tree, *style, "type").unwrap_or("paragraph") == "paragraph";
@@ -523,13 +497,10 @@ pub(crate) fn word_default_paragraph_style(tree: &XmlTree) -> Option<NodeId> {
         })
 }
 
-/// First `w:style` with `w:styleId == style_id` (`CT_Styles.get_by_id`).
 pub(crate) fn style_element_by_id(tree: &XmlTree, style_id: &str) -> Option<NodeId> {
     style_elements(tree).find(|style| w_attr(tree, *style, "styleId") == Some(style_id))
 }
 
-/// A style and the styles it is based on, nearest first; a cycle or the
-/// sixteenth style ends the walk.
 #[cfg(feature = "markdown")]
 pub(crate) fn based_on_chain(tree: &XmlTree, start: Option<NodeId>) -> Vec<NodeId> {
     const MAX_DEPTH: usize = 16;
@@ -544,8 +515,6 @@ pub(crate) fn based_on_chain(tree: &XmlTree, start: Option<NodeId>) -> Vec<NodeI
     chain
 }
 
-/// First `w:style` whose `w:name/@w:val` is `internal_name`
-/// (`CT_Styles.get_by_name`).
 pub(crate) fn style_element_by_name(tree: &XmlTree, internal_name: &str) -> Option<NodeId> {
     style_elements(tree).find(|style| {
         w_child(tree, *style, "name").and_then(|name| w_attr(tree, name, "val"))
@@ -553,8 +522,6 @@ pub(crate) fn style_element_by_name(tree: &XmlTree, internal_name: &str) -> Opti
     })
 }
 
-/// `w:styleId` → element, later duplicates winning (upstream
-/// `formatting._styles_index`).
 pub(crate) fn styles_index(tree: &XmlTree) -> std::collections::HashMap<String, NodeId> {
     let mut index = std::collections::HashMap::new();
     for style in style_elements(tree) {

@@ -1,12 +1,4 @@
-//! Serialization of an [`XmlTree`] back to UTF-8 bytes.
-//!
-//! Namespace declarations are written exactly where the arena holds them, in
-//! their original order, and every name keeps its lexical prefix; the output
-//! therefore reproduces the source's namespace scopes. Character data and
-//! attribute values are escaped so that a re-parse yields identical decoded
-//! values (tabs, newlines and carriage returns in attributes are written as
-//! character references). The XML declaration is kept when the source had
-//! one, with its encoding rewritten to UTF-8.
+//! Serializing an XML tree to UTF-8.
 
 use super::tree::{NodeData, NodeId, XmlTree};
 
@@ -40,7 +32,6 @@ pub fn serialize_node(tree: &XmlTree, id: NodeId) -> String {
 }
 
 fn write_node(tree: &XmlTree, id: NodeId, out: &mut String) {
-    // Iterative to keep deep trees off the call stack.
     enum Step {
         Open(NodeId),
         Close(NodeId),

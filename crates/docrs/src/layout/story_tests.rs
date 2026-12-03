@@ -1,5 +1,3 @@
-//! Headers, footers and their fields per page, and the settled layout.
-
 use super::*;
 use crate::layout::fonts::FontKind;
 use crate::package::ct;
@@ -10,7 +8,6 @@ use crate::{Document, Limits};
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-/// Arial 10 pt, single exact 12 pt lines and no spacing.
 const PPR: &str = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>"#;
 const RPR: &str = r#"<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="20"/></w:rPr>"#;
 
@@ -43,13 +40,9 @@ pub(super) fn lines(count: usize) -> String {
         .collect()
 }
 
-/// Letter paper, 1-inch margins, headers and footers half an inch from
-/// the edge: 54 body lines a page.
 pub(super) const PAGE: &str = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
 pub(super) const LINES_PER_PAGE: usize = 54;
 
-/// A section's properties: `PAGE`, `refs` (`header:default:h1`…) and
-/// `extra` (`w:titlePg`, `w:pgNumType`).
 pub(super) fn sect(refs: &[&str], extra: &str) -> String {
     let refs: String = refs
         .iter()
@@ -63,19 +56,14 @@ pub(super) fn sect(refs: &[&str], extra: &str) -> String {
     format!("<w:sectPr>{refs}{PAGE}{extra}</w:sectPr>")
 }
 
-/// A section break paragraph ending a section with `sect_pr`.
 pub(super) fn break_para(sect_pr: &str) -> String {
     format!("<w:p><w:pPr>{PPR}{sect_pr}</w:pPr></w:p>")
 }
 
-/// A white page background (`w:background`).
 const BACKGROUND: &str = r#"<w:background w:color="FFFFFF"/>"#;
 
 pub(super) struct Doc<'a> {
-    /// The body's content; a leading `BACKGROUND` goes before the body.
     pub body: String,
-    /// Part stem (`h1`, `f1`…), its paragraphs. Stems starting with `h`
-    /// are headers.
     pub stories: Vec<(&'a str, String)>,
     pub even_and_odd: bool,
 }
@@ -85,7 +73,6 @@ impl Doc<'_> {
         self.with_settings("", f)
     }
 
-    /// With `extra` in the settings part.
     fn with_settings<T>(&self, extra: &str, f: impl FnOnce(&Txn<'_>, &str) -> T) -> T {
         let doc = self.document_with(extra);
         let main = doc.package().main_part_name().to_string();
@@ -96,7 +83,6 @@ impl Doc<'_> {
         self.document_with("")
     }
 
-    /// With `extra` in the settings part too.
     pub(super) fn document_with(&self, extra: &str) -> Document {
         let mut doc = Document::new();
         let mut txn = Txn::new(&doc);
@@ -149,7 +135,6 @@ impl Doc<'_> {
         })
     }
 
-    /// Each line: page, story, top, text.
     pub(super) fn lines(&self) -> Vec<(u32, String, f64, String)> {
         self.lines_with("")
     }
@@ -174,7 +159,6 @@ impl Doc<'_> {
         out
     }
 
-    /// Each page's lines of `story` (`header`, `footer`), joined.
     pub(super) fn story_text(&self, story: &str) -> Vec<String> {
         let lines = self.lines();
         let pages = lines.iter().map(|l| l.0).max().unwrap_or(0);
@@ -222,9 +206,6 @@ fn a_footer_shows_page_3_of_12() {
     assert!(settled.layout.placed.iter().all(|p| p.page <= 12));
 }
 
-/// Page 2's footer lines, by top then left (rounded to 0.01 pt), with the
-/// right edge of each, for a footer holding `paras`; and whether layout
-/// reports a frame laid out in the flow.
 fn footer_lines(paras: String) -> (Vec<(f64, f64, f64, String)>, bool) {
     let doc = Doc {
         body: body(lines(LINES_PER_PAGE + 1), sect(&["footer:default:f1"], "")),
@@ -262,8 +243,6 @@ fn footer_lines(paras: String) -> (Vec<(f64, f64, f64, String)>, bool) {
     (lines, reported)
 }
 
-/// A footer frame's paragraph: `attrs` on its `w:framePr`, from the text
-/// with no wrap, and `text` then the page number.
 fn frame(attrs: &str, text: &str) -> String {
     para_with(
         &format!(r#"<w:framePr w:wrap="none" w:vAnchor="text" {attrs}/>"#),
@@ -271,17 +250,10 @@ fn frame(attrs: &str, text: &str) -> String {
     )
 }
 
-/// The tops and texts of `lines`.
 fn tops(lines: &[(f64, f64, f64, String)]) -> Vec<(f64, &str)> {
     lines.iter().map(|(y, _, _, t)| (*y, t.as_str())).collect()
 }
 
-/// `ff01` to `ff03`, `fp04`, `fr01` to `fr03`, `fr05` and `fr06` (Word for
-/// Mac 16.115): a footer's frame from the text with no wrap takes no room.
-/// It is placed its `w:y` below where the paragraph before it ends with its
-/// space after, or where the block after it starts; frames in a row with
-/// the same `w:framePr` are one. Across the page: `w:x` from the page
-/// (ff01), or right-aligned in the margins (fp02).
 #[test]
 fn a_footer_frame_sits_beside_its_lines() {
     let at_x = |y: u32| {
@@ -291,7 +263,6 @@ fn a_footer_frame_sits_beside_its_lines() {
         )
     };
     let text = para(&run("One")) + &para(&run("Two"));
-    // The footer's two lines end at 756 pt.
     let (lines, reported) = footer_lines(at_x(137) + &text);
     assert_eq!(
         tops(&lines),
@@ -318,7 +289,6 @@ fn a_footer_frame_sits_beside_its_lines() {
     let (lines, _) = footer_lines(right + &text);
     let page = lines.iter().find(|l| l.3 == "Page 2").unwrap();
     assert_eq!((page.0, page.2), (732.0, 540.0));
-    // Two frames in a row with the same place stack.
     let sheet = frame(r#"w:hAnchor="page" w:x="10241" w:y="137""#, "Sheet ");
     let (lines, _) = footer_lines(at_x(137) + &sheet + &text);
     assert_eq!(
@@ -330,8 +300,6 @@ fn a_footer_frame_sits_beside_its_lines() {
             (750.85, "Sheet 2")
         ]
     );
-    // From a paragraph's last line, and as wide as its text whatever its
-    // alignment.
     let two_lines = para(&(run("One") + "<w:r><w:br/></w:r>" + &run("More")));
     let right = para_with(
         r#"<w:framePr w:wrap="none" w:vAnchor="text" w:hAnchor="page" w:x="10241" w:y="0"/><w:jc w:val="right"/>"#,
@@ -350,9 +318,6 @@ fn a_footer_frame_sits_beside_its_lines() {
     assert_eq!(lines[3].1, 512.05);
 }
 
-/// `fr05`, `fr07`: a frame after a paragraph with space after is placed
-/// below that space, not from the next paragraph's space before; one
-/// before a table from the table's top.
 #[test]
 fn a_footer_frame_is_placed_from_the_paragraph_before_or_the_table_after() {
     let spaced = |before: u32, after: u32, text: &str| {
@@ -363,7 +328,6 @@ fn a_footer_frame_is_placed_from_the_paragraph_before_or_the_table_after() {
     };
     let at_x = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
     let (lines, _) = footer_lines(spaced(0, 200, "One") + &at_x + &spaced(240, 0, "Two"));
-    // One at 720, 12 pt between them (the larger space), Two at 744.
     assert_eq!(
         tops(&lines),
         [(720.0, "One"), (742.0, "Page 2"), (744.0, "Two")]
@@ -378,16 +342,11 @@ fn a_footer_frame_is_placed_from_the_paragraph_before_or_the_table_after() {
     assert_eq!((page, reported), (cell_top, false));
 }
 
-/// `fr04`, `fr08`: where Word places a frame first in a footer whose next
-/// paragraph has space before, or one with a written width, is not settled:
-/// both stay in the flow, the first reported by layout, the second by
-/// preflight.
 #[test]
 fn an_unsettled_footer_frame_stays_in_the_flow() {
     let at_x = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
     let spaced = para_with(r#"<w:spacing w:before="240"/>"#, &run("Two"));
     let (lines, reported) = footer_lines(at_x + &spaced);
-    // Two keeps the document's 10 pt space after too.
     assert_eq!(
         (tops(&lines), reported),
         (vec![(710.0, "Page 2"), (734.0, "Two")], true)
@@ -411,8 +370,6 @@ fn an_unsettled_footer_frame_stays_in_the_flow() {
     }
 }
 
-/// A frame after a table, or beside a frame with another place, stays in
-/// the flow and is reported: where Word places it is unmeasured.
 #[test]
 fn a_footer_frame_after_a_table_or_beside_another_frame_stays_in_the_flow() {
     let a = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
@@ -501,8 +458,6 @@ fn a_section_inherits_the_headers_it_does_not_name() {
         ],
         even_and_odd: false,
     };
-    // The second section shows the first's first-page header on its first
-    // page; the third, without a title page, its own default.
     assert_eq!(
         doc.story_text("header"),
         ["One first", "One", "One first", "One", "Three"]
@@ -526,7 +481,6 @@ fn a_header_taller_than_the_top_margin_pushes_the_body_down() {
             .collect();
         (header, body.2)
     };
-    // Header from 36 pt: three lines end at 72, the top margin.
     assert_eq!(top(3), (vec![36.0, 48.0, 60.0], 72.0));
     assert_eq!(top(5).1, 96.0);
 }
@@ -544,8 +498,6 @@ fn a_footer_taller_than_the_bottom_margin_pushes_the_body_up() {
         .filter(|l| l.1 == "footer1")
         .map(|l| l.2)
         .collect();
-    // Five lines end 36 pt above the paper's edge, so the body ends at 696
-    // and loses two of its 54 lines.
     assert_eq!(footer[..2], [696.0, 708.0]);
     assert_eq!(
         lines.iter().filter(|l| l.0 == 1 && l.1 == "body").count(),
@@ -553,8 +505,6 @@ fn a_footer_taller_than_the_bottom_margin_pushes_the_body_up() {
     );
 }
 
-/// A 60-line story on paper `height` twips tall: its lines drawn, the
-/// body's first and last line tops, and the warnings.
 fn oversized(kind: &str, height: &str) -> (Vec<f64>, (f64, f64), Vec<LayoutWarning>) {
     let page = PAGE.replace(r#"w:h="15840""#, &format!(r#"w:h="{height}""#));
     let sect_pr = format!(
@@ -586,10 +536,6 @@ fn oversized(kind: &str, height: &str) -> (Vec<f64>, (f64, f64), Vec<LayoutWarni
 
 #[test]
 fn a_story_past_half_the_page_is_clipped_and_warned() {
-    // Word for Mac draws a header's lines while their top is less than half
-    // the page less 10 pt below the header distance (36 pt here): on Letter
-    // (792 pt) tops up to 384 of 386, 33 lines; on A4 (841.9 pt) up to 408
-    // of 410.95, 35 lines. The body starts below the last.
     let (header, body, warnings) = oversized("header", "15840");
     assert_eq!(
         (header.len(), header[32], body.0),
@@ -606,8 +552,6 @@ fn a_story_past_half_the_page_is_clipped_and_warned() {
     );
     let (header, body, _) = oversized("header", "16838");
     assert_eq!((header.len(), body.0), (35, 456.0));
-    // A footer keeps its first lines the same way, measured from its top,
-    // and ends 36 pt above the paper's edge.
     let (footer, body, warnings) = oversized("footer", "15840");
     assert_eq!(
         (footer.len(), footer[0], body.1),
@@ -618,9 +562,6 @@ fn a_story_past_half_the_page_is_clipped_and_warned() {
     assert_eq!(footer.len(), 35);
 }
 
-/// `leftovers-f1` to `f3` and `pr124` (Word for Mac 16.115): below
-/// compatibility mode 15, a story ends before a picture line reaching past
-/// half the page (396 points here), and the picture takes no room.
 #[test]
 fn a_story_ends_before_a_picture_past_half_the_page() {
     let picture = |points: u32| {
@@ -644,22 +585,16 @@ fn a_story_ends_before_a_picture_past_half_the_page() {
         let body = lines.iter().filter(|l| l.0 == 1 && l.1 == "body").count();
         (drawn, body, doc.settle().unwrap().warnings.len())
     };
-    // S1 ends 36 points above the paper's edge and the body keeps its page,
-    // as Word lays it out: no warning.
     let (drawn, body_lines, warnings) = footer(picture(400) + &para(&run("S3")));
     assert_eq!(drawn, [("S1".to_string(), 744.0)]);
     assert_eq!((body_lines, warnings), (LINES_PER_PAGE, 0));
-    // The line ends 392 points down: kept, though past the text's 386.
     let (_, body_lines, warnings) = footer(picture(380));
     assert!(body_lines < LINES_PER_PAGE);
     assert_eq!(warnings, 0);
-    // In a table it is unmeasured.
     let cell = format!("<w:tbl><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>", picture(400));
     assert_ne!(footer(cell).2, 0);
 }
 
-/// Each page's body lines' tops, with `margins` in place of `PAGE`'s
-/// `w:pgMar` attributes and `extra` in the section's properties.
 fn body_tops(
     margins: &str,
     refs: &[&str],
@@ -689,9 +624,6 @@ fn body_tops(
         .collect()
 }
 
-/// `hm01` to `hm10` (Word for Mac 16.115, compatibility modes 12, 14 and
-/// 15): a negative top or bottom margin is exact. The body keeps its
-/// absolute value however tall the header or footer, and without one.
 #[test]
 fn a_negative_margin_is_exact() {
     let six = || lines(6);
@@ -702,16 +634,11 @@ fn a_negative_margin_is_exact() {
     assert_eq!((pages[0][0], pages[0].len()), (72.0, LINES_PER_PAGE));
     let pages = body_tops(exact, &[], "", Vec::new());
     assert_eq!((pages[0][0], pages[0].len()), (72.0, LINES_PER_PAGE));
-    // A positive margin gives way to the six lines: 36 + 72 down to 108,
-    // and up from 792 - 36 - 72 = 684.
     let pushed = r#"w:top="1440" w:bottom="1440" w:header="720" w:footer="720""#;
     let pages = body_tops(pushed, &refs, "", stories());
     assert_eq!((pages[0][0], pages[0].len()), (108.0, 48));
 }
 
-/// `nq03` (Word for Mac 16.115): under an exact top margin an object placed
-/// from the margin is placed from it, not from below a header that runs
-/// past it; `layout --stories` reports the margins as `w:pgMar` gives them.
 #[test]
 fn an_exact_top_margin_places_objects_from_the_margin() {
     let logo = floating("wrapNone", "margin", 0.0, 300.0, 100.0);
@@ -733,41 +660,29 @@ fn an_exact_top_margin_places_objects_from_the_margin() {
     let exact = record(r#"w:top="-1440" w:bottom="-1440""#);
     assert_eq!((exact.margins.top, exact.margins.bottom), (-72.0, -72.0));
     assert_eq!(exact.objects[0].y, 72.0);
-    // A positive top margin: from below the header's seven lines, 36 + 84.
     let pushed = record(r#"w:top="1440" w:bottom="1440""#);
     assert_eq!((pushed.margins.top, pushed.objects[0].y), (72.0, 120.0));
 }
 
-/// `hm11` to `hm16` (Word for Mac 16.115, modes 12, 14 and 15): with no
-/// header (footer) the body starts (ends) at the top (bottom) margin,
-/// even where the header (footer) distance is past it. An empty header
-/// still pushes it.
 #[test]
 fn with_no_header_or_footer_the_body_reaches_the_margins() {
     let near = r#"w:top="567" w:bottom="567" w:header="720" w:footer="720""#;
-    // 28.35 down to 763.65: 61 lines, where the distances would leave 60.
     let pages = body_tops(near, &[], "", Vec::new());
     assert_eq!((pages[0][0], pages[0].len()), (28.35, 61));
     let empty = vec![("h1", para(""))];
     let pages = body_tops(near, &["header:default:h1"], "", empty);
     assert_eq!((pages[0][0], pages[0].len()), (48.0, 59));
-    // A first page with no header of its own shows none.
     let header = vec![("h1", para(&run("Header")))];
     let pages = body_tops(near, &["header:default:h1"], "<w:titlePg/>", header);
     assert_eq!((pages[0][0], pages[1][0]), (28.35, 48.0));
 }
 
-/// Styles whose header and footer styles Word finds by name, not id, and
-/// a style with the id `Header` (`Footer`) Word passes over (`bq07`,
-/// `bq08`).
 const NAMED_STYLES: &str = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Kopfzeile"><w:name w:val="header"/><w:rPr><w:sz w:val="48"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Fusszeile"><w:name w:val="footer"/><w:rPr><w:sz w:val="72"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Header"><w:name w:val="Custom header"/><w:rPr><w:sz w:val="8"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Footer"><w:name w:val="Custom footer"/><w:rPr><w:sz w:val="8"/></w:rPr></w:style>"#;
 
-/// Each body line's page and top, with `NAMED_STYLES` in the styles part.
 fn named_style_body(doc: &Doc<'_>) -> Vec<(u32, f64)> {
     styled_body(doc, NAMED_STYLES)
 }
 
-/// Each body line's page and top, with `styles` in the styles part.
 fn styled_body(doc: &Doc<'_>, styles: &str) -> Vec<(u32, f64)> {
     styled_lines(doc, styles, "")
         .into_iter()
@@ -775,8 +690,6 @@ fn styled_body(doc: &Doc<'_>, styles: &str) -> Vec<(u32, f64)> {
         .collect()
 }
 
-/// Each body line's page, left and top, with `styles` in the styles part
-/// and `settings` in the settings part.
 fn styled_lines(doc: &Doc<'_>, styles: &str, settings: &str) -> Vec<(u32, f64, f64)> {
     let document = doc.document_with(settings);
     let mut txn = Txn::new(&document);
@@ -803,14 +716,6 @@ fn styled_lines(doc: &Doc<'_>, styles: &str, settings: &str) -> Vec<(u32, f64, f
     out
 }
 
-/// `hm45` to `hm57` and `bq01` to `bq09` (Word for Mac 16.115, modes 12 to
-/// 15): with a page background, a header the first section names ends
-/// with an empty paragraph more, a later section's does not; a page with no
-/// header shows an empty paragraph in the style named `header` and that
-/// one, and a page with no footer one in the style named `footer`. Each
-/// case lays out as the same document without a background but with those
-/// paragraphs written out. The footer distance is past the bottom margin
-/// (28.35 pt), so the footer's height moves the body.
 #[test]
 fn a_page_background_adds_empty_header_and_footer_paragraphs() {
     let page = PAGE.replace(r#"w:bottom="1440""#, r#"w:bottom="567""#);
@@ -852,13 +757,11 @@ fn a_page_background_adds_empty_header_and_footer_paragraphs() {
             vec![("h1", header.clone() + "<w:p/>"), blank_footer()]
         )
     );
-    // A footer of its own gains nothing.
     let footer = para(&run("Footer"));
     assert_eq!(
         one(true, &both[1..], vec![("f1", footer.clone())]),
         one(false, &both, vec![blank_header(), ("f1", footer)])
     );
-    // A later section's own header gains nothing (`bq02`).
     let two = |background: bool, first: &[&str], stories| {
         let content = lines(LINES_PER_PAGE)
             + &break_para(&section(first))
@@ -891,8 +794,6 @@ fn an_oversized_header_and_footer_leave_the_body_its_least_height() {
             .map(|l| l.2)
             .collect()
     };
-    // The header takes its 33 lines down to 432 pt. The footer, ending
-    // 36 pt above the edge, keeps 36 pt of body above it: 288 pt, 24 lines.
     let (header, footer, body) = (on("header1"), on("footer1"), on("body"));
     assert_eq!(header.len(), 33);
     assert_eq!((footer.len(), footer[0]), (24, 468.0));
@@ -905,9 +806,6 @@ fn an_oversized_header_and_footer_leave_the_body_its_least_height() {
     );
 }
 
-/// A 100 × 72 pt object anchored `v` (`wp:positionV`'s content and frame)
-/// 6 pt from text, wrapped by `wrap`, `x` pt from the column's left, `width`
-/// wide.
 fn floating(wrap: &str, from: &str, v: f64, x: f64, width: f64) -> String {
     let emu = |points: f64| (points * 12_700.0) as i64;
     format!(
@@ -918,8 +816,6 @@ fn floating(wrap: &str, from: &str, v: f64, x: f64, width: f64) -> String {
     )
 }
 
-/// Page 1's body: its first line's top and its line count, and whether
-/// text wrap is reported.
 fn wrapped_body(refs: &[&str], stories: Vec<(&'static str, String)>) -> (f64, usize, bool) {
     let doc = Doc {
         body: body(lines(2 * LINES_PER_PAGE), sect(refs, "")),
@@ -941,11 +837,6 @@ fn wrapped_body(refs: &[&str], stories: Vec<(&'static str, String)>) -> (f64, us
     (body[0], body.len(), warned)
 }
 
-/// `hw01` to `hw17` (Word for Mac 16.115, compatibility mode 14): a
-/// header's top-and-bottom object keeps the body below it and its distance
-/// from text, from wherever it is anchored; a square one too when it spans
-/// the column, and lines run beside one that does not (`bw01`). One across
-/// the body's middle is reported.
 #[test]
 fn a_header_s_wrapping_object_starts_the_body_below_it() {
     let header = |object: String| {
@@ -953,7 +844,6 @@ fn a_header_s_wrapping_object_starts_the_body_below_it() {
         wrapped_body(&["header:default:h1"], stories)
     };
     let lines = |top: f64| ((720.0 - top) / 12.0).floor() as usize;
-    // The logo's paragraph starts below the header's first line, 48 pt down.
     for (object, top) in [
         (
             floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0),
@@ -996,14 +886,10 @@ fn a_header_s_wrapping_object_starts_the_body_below_it() {
 
 const MODE_15: &str = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
 
-/// Page 1's header line tops and body top, and whether text wrap is
-/// reported, in compatibility mode 15.
 fn mode_15_header(header: String) -> (Vec<f64>, f64, bool) {
     header_page(header, MODE_15)
 }
 
-/// Page 1's header line tops and body top, and whether text wrap is
-/// reported, with `settings`.
 fn header_page(header: String, settings: &str) -> (Vec<f64>, f64, bool) {
     let doc = Doc {
         body: body(lines(2 * LINES_PER_PAGE), sect(&["header:default:h1"], "")),
@@ -1027,16 +913,11 @@ fn header_page(header: String, settings: &str) -> (Vec<f64>, f64, bool) {
     (on_page_1("header1"), on_page_1("body")[0], warned)
 }
 
-/// `ha01` to `ha21` (Word for Mac 16.115): from compatibility mode 15 a
-/// header's line that a band crosses starts at its bottom, the lines after
-/// it follow and the body starts below them. Below mode 15 the line stays
-/// under the band (`a_header_s_wrapping_object_starts_the_body_below_it`).
 #[test]
 fn a_mode_15_header_s_lines_start_below_its_band() {
     let anchored = |v: f64| {
         para(&(run("Header") + &floating("wrapTopAndBottom", "paragraph", v, 300.0, 100.0)))
     };
-    // The band runs from 6 pt above the logo to 6 pt below it.
     assert_eq!(mode_15_header(anchored(0.0)), (vec![114.0], 126.0, false));
     assert_eq!(mode_15_header(anchored(6.0)), (vec![120.0], 132.0, false));
     let from_page = floating("wrapTopAndBottom", "page", 30.0, 300.0, 100.0);
@@ -1055,11 +936,6 @@ fn a_mode_15_header_s_lines_start_below_its_band() {
     );
 }
 
-/// `hm02`, `hm04`, `ee05` and `xe04` (Word for Mac 16.115): an object's
-/// effect extent keeps header text out too. A 5 pt one below a top-and-bottom
-/// or a spanning square picture moves the header line and the body 5 pt
-/// down, one above it reaches the line before, and one on the right makes a
-/// square picture span the column.
 #[test]
 fn a_header_object_s_effect_extent_widens_its_band() {
     let effect = |object: String| {
@@ -1084,18 +960,12 @@ fn a_header_object_s_effect_extent_widens_its_band() {
         mode_15_header(para(&(run("Header") + &effect(spanning)))),
         (vec![119.0], 131.0, false)
     );
-    // The band, from 6 pt above the picture at 55 pt, clears line One
-    // (36 to 48 pt) but for the 5 pt effect extent above the picture.
     let from_page = floating("wrapTopAndBottom", "page", 55.0, 300.0, 100.0).replace(
         r#"cy="914400"/>"#,
         r#"cy="914400"/><wp:effectExtent l="0" t="63500" r="0" b="0"/>"#,
     );
     let two = para(&run("One")) + &para(&(run("Two") + &from_page));
     assert_eq!(mode_15_header(two), (vec![133.0, 145.0], 157.0, false));
-    // `tq04`, `yq02`: from mode 15 a picture 10 pt above the page stays
-    // there, from its paragraph or the page, so its band ends at 68 pt.
-    // `yq01`: below mode 15 it is moved onto the page and its band ends at
-    // 78 pt, where the body starts under the header line it leaves.
     let spanning_at = |from: &str, v: f64| {
         para(
             &(run("Header")
@@ -1116,8 +986,6 @@ fn a_header_object_s_effect_extent_widens_its_band() {
         0.0,
         460.0,
     );
-    // Without it, 8 pt are left beside the picture, where no body word
-    // fits: the body starts below it (`rv06`).
     assert_eq!(
         mode_15_header(para(&(run("Header") + &short))),
         (vec![36.0], 114.0, true)
@@ -1132,12 +1000,8 @@ fn a_header_object_s_effect_extent_widens_its_band() {
     );
 }
 
-/// `ee10` (Word for Mac 16.115): a footer object's effect extent above it
-/// ends the body that much higher.
 #[test]
 fn a_footer_object_s_effect_extent_ends_the_body_higher() {
-    // The logo moved up to 720 pt as in `hw12`, its effect extent 12 pt
-    // above it and its distance from text 6 pt above that.
     let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0).replace(
         r#"cy="914400"/>"#,
         r#"cy="914400"/><wp:effectExtent l="0" t="152400" r="0" b="0"/>"#,
@@ -1149,17 +1013,12 @@ fn a_footer_object_s_effect_extent_ends_the_body_higher() {
     );
 }
 
-/// A 612 × 153 pt picture across the page from 36 pt above its paragraph,
-/// 9 pt from text beside it, behind the text and wrapped by `wrap`
-/// (`hc01`).
 fn header_picture(wrap: &str) -> String {
     format!(
         r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="114300" distR="114300" simplePos="0" behindDoc="1" relativeHeight="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>-914400</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>-457200</wp:posOffset></wp:positionV><wp:extent cx="7772400" cy="1943100"/>{wrap}<wp:docPr id="1" name="Logo"/></wp:anchor></w:drawing></w:r>"#
     )
 }
 
-/// A tight wrap around the polygon through `points`, in 21,600ths of the
-/// extent.
 fn tight(points: &[(u32, u32)]) -> String {
     let point = |name: &str, (x, y): (u32, u32)| format!(r#"<wp:{name} x="{x}" y="{y}"/>"#);
     let path: String = points[1..]
@@ -1173,13 +1032,10 @@ fn tight(points: &[(u32, u32)]) -> String {
     )
 }
 
-/// A band of the polygon from `top` to `bottom` across the picture.
 fn rows(top: u32, bottom: u32) -> Vec<(u32, u32)> {
     vec![(0, top), (0, bottom), (21_600, bottom), (21_600, top)]
 }
 
-/// The picture's paragraph, `before` twips below the header distance, and
-/// an empty one.
 fn contour_header(before: u32, wrap: &str) -> String {
     let spacing =
         format!(r#"<w:spacing w:before="{before}" w:after="0" w:line="240" w:lineRule="exact"/>"#);
@@ -1189,30 +1045,22 @@ fn contour_header(before: u32, wrap: &str) -> String {
     ) + &para("")
 }
 
-/// `hc01`, `hc04`, `hcp07`, `hcp08` (Word for Mac 16.115, mode 15): a
-/// header's line inside a contour moves down by its own height and space
-/// before until it clears it, wherever that leaves it. The picture is
-/// placed from above the paragraph's space before.
 #[test]
 fn a_mode_15_header_s_line_steps_past_a_contour() {
     let full = tight(&rows(0, 21_600));
-    // The picture is 0-153 pt down; the 26 pt step from 36 clears it at 166.
     assert_eq!(
         mode_15_header(contour_header(280, &full)),
         (vec![180.0, 192.0], 204.0, false)
     );
-    // The top 40% ends at 61.2: one step.
     let top_band = tight(&rows(0, 8_640));
     assert_eq!(
         mode_15_header(contour_header(280, &top_band)),
         (vec![76.0, 88.0], 100.0, false)
     );
-    // Without space before the line steps 12 pt at a time, to 156.
     assert_eq!(
         mode_15_header(contour_header(0, &full)),
         (vec![156.0, 168.0], 180.0, false)
     );
-    // Without a polygon the extent is the contour.
     let no_polygon = r#"<wp:wrapTight wrapText="bothSides"/>"#;
     assert_eq!(
         mode_15_header(contour_header(280, no_polygon)),
@@ -1220,8 +1068,6 @@ fn a_mode_15_header_s_line_steps_past_a_contour() {
     );
 }
 
-/// `hcp11`: a later line the contour crosses (52-58 pt down) steps by its
-/// own height to 60, not to the contour's bottom.
 #[test]
 fn a_mode_15_header_s_later_line_steps_past_a_contour() {
     let band = tight(&rows(7_341, 8_188));
@@ -1231,14 +1077,9 @@ fn a_mode_15_header_s_later_line_steps_past_a_contour() {
     );
 }
 
-/// `hcp01`, `hcp06` (mode 12): the header's lines stay inside the contour
-/// and the body's first line steps down by its own height until it clears
-/// it. `hcp04`: a square picture's band starts above its paragraph's space
-/// before.
 #[test]
 fn below_mode_15_the_body_s_first_line_steps_past_a_header_s_contour() {
     let full = tight(&rows(0, 21_600));
-    // The header ends at 62; 62 + 8 × 12 clears 153.
     assert_eq!(
         header_page(contour_header(280, &full), ""),
         (vec![50.0, 62.0], 158.0, false)
@@ -1250,8 +1091,6 @@ fn below_mode_15_the_body_s_first_line_steps_past_a_header_s_contour() {
     );
 }
 
-/// `tt01`, `tt07`: the body's first line steps by its single height, not
-/// the extra multiple spacing adds.
 #[test]
 fn the_body_s_first_line_steps_by_its_single_height() {
     let doc = Doc {
@@ -1271,13 +1110,9 @@ fn the_body_s_first_line_steps_by_its_single_height() {
         .filter(|l| l.0 == 1 && l.1 == "body")
         .map(|l| l.2)
         .collect();
-    // From 62, eight steps of Arial 10's 11.56 clear 153; steps of 1.5
-    // lines would end at 166.05.
     assert_eq!((body[0] * 100.0).round() / 100.0, 154.49);
 }
 
-/// `tr03`, `tr07`: a header's first paragraph takes no automatic (HTML)
-/// space before, as at the top of the document; the next one does.
 #[test]
 fn a_header_opens_without_automatic_space_before() {
     let auto = |content: &str| {
@@ -1289,7 +1124,6 @@ fn a_header_opens_without_automatic_space_before() {
     assert_eq!(header_page(header, ""), (vec![36.0, 62.0], 74.0, false));
 }
 
-/// A header picture from the page's top, `height` pt tall, tight.
 fn from_page_top(height: f64) -> String {
     contour_header(0, &tight(&rows(0, 21_600)))
         .replace(
@@ -1302,8 +1136,6 @@ fn from_page_top(height: f64) -> String {
         )
 }
 
-/// Page 1's first body line top, the last body line's page, and the pages
-/// `pdf_wrap_ignored` is reported on, with `settings`.
 fn contour_pages(body_xml: String, header: String, settings: &str) -> (f64, u32, Vec<u32>) {
     let doc = Doc {
         body: body(body_xml, sect(&["header:default:h1"], "")),
@@ -1324,8 +1156,6 @@ fn contour_pages(body_xml: String, header: String, settings: &str) -> (f64, u32,
     (body[0].2, body.last().unwrap().0, pages)
 }
 
-/// `an06`, `an12`: with `w:doNotUseHTMLParagraphAutoSpacing` Word takes
-/// the written space before (5 pt).
 #[test]
 fn without_html_spacing_a_header_takes_its_written_space_before() {
     let header = format!(
@@ -1336,8 +1166,6 @@ fn without_html_spacing_a_header_takes_its_written_space_before() {
     assert_eq!(header_page(header, settings), (vec![41.0], 72.0, false));
 }
 
-/// `an19`, `an23`: with `w:doNotUseHTMLParagraphAutoSpacing` one
-/// paragraph's written space after and the next one's space before add up.
 #[test]
 fn without_html_spacing_space_after_and_before_add_up() {
     let para = |text: &str| {
@@ -1351,9 +1179,6 @@ fn without_html_spacing_space_after_and_before_add_up() {
     assert_eq!(tops, [41.0, 63.0]);
 }
 
-/// `an23` pair L: below mode 15 a paragraph that `w:pageBreakBefore` moves
-/// keeps the space before its previous one's space after covered, unless
-/// the two add up.
 #[test]
 fn without_html_spacing_a_page_break_before_keeps_its_whole_space_before() {
     let paras = format!(
@@ -1376,9 +1201,6 @@ fn without_html_spacing_a_page_break_before_keeps_its_whole_space_before() {
     assert_eq!(top(settings), (2, 92.0));
 }
 
-/// A contour reaching the body's bottom (unmeasured) stops the first line
-/// there, as a band does, and is reported; so is one ending within a step
-/// of it, and in mode 15 one whose header lines leave the body no room.
 #[test]
 fn a_contour_past_the_body_s_bottom_stops_its_first_line_there() {
     assert_eq!(
@@ -1389,7 +1211,6 @@ fn a_contour_past_the_body_s_bottom_stops_its_first_line_there() {
         contour_pages(lines(3), from_page_top(715.0), ""),
         (720.0, 3, vec![1, 2, 3])
     );
-    // 14 pt lines step from 72 to 716, whose bottom is past the body's.
     let tall = r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="280" w:lineRule="exact"/></w:pPr><w:r><w:t>Line</w:t></w:r></w:p>"#;
     assert_eq!(
         contour_pages(tall.repeat(3), from_page_top(705.0), ""),
@@ -1401,8 +1222,6 @@ fn a_contour_past_the_body_s_bottom_stops_its_first_line_there() {
     assert!(pages.contains(&1), "{pages:?}");
 }
 
-/// Table rows are not stepped past a contour: reported on every page a
-/// row starts inside it.
 #[test]
 fn table_rows_under_a_contour_are_reported() {
     let row = format!("<w:tr><w:tc>{}</w:tc></w:tr>", para(&run("Cell")));
@@ -1415,8 +1234,6 @@ fn table_rows_under_a_contour_are_reported() {
     assert_eq!(pages, (1..=last).collect::<Vec<_>>());
 }
 
-/// Each test of a header line against a contour is charged its points,
-/// whether the line steps past it or stays beside it.
 #[test]
 fn testing_lines_against_a_contour_is_charged_its_points() {
     let polygon = |points: u32, right: u32| {
@@ -1443,8 +1260,6 @@ fn testing_lines_against_a_contour_is_charged_its_points() {
     let header = |right: u32, extra: usize, points: u32| {
         one_point_lines(contour_header(0, &polygon(points, right)), extra)
     };
-    // Lines stepping past it, 60 lines staying beside a 20 pt gap, and 60
-    // beside one wholly in the left margin.
     for (right, extra) in [(21_600, 0), (18_045, 60), (1_000, 60)] {
         let header = |points| header(right, extra, points);
         assert!(settled(header(4)).is_ok());
@@ -1455,9 +1270,6 @@ fn testing_lines_against_a_contour_is_charged_its_points() {
     }
 }
 
-/// `hcp10` (mode 15): empty header lines stay beside a contour that leaves
-/// 20 pt of the column; the body's first line steps past it unless its
-/// first word fits there (`bw09`, `bw24`).
 #[test]
 fn empty_header_lines_stay_beside_a_contour_and_the_body_steps_past_it() {
     let narrow_gap = tight(&[(0, 0), (0, 21_600), (18_045, 21_600), (18_045, 0)]);
@@ -1498,9 +1310,6 @@ fn empty_header_lines_stay_beside_a_contour_and_the_body_steps_past_it() {
     );
 }
 
-/// `ha09`, `ha19`, `ha20`: Word for Mac leaves a mode 15 header's line
-/// under an object placed from the margin, and puts the object elsewhere
-/// than its position: reported.
 #[test]
 fn a_mode_15_header_s_line_under_an_object_from_the_margin_is_reported() {
     let logo = floating("wrapTopAndBottom", "margin", -36.0, 300.0, 100.0);
@@ -1510,10 +1319,6 @@ fn a_mode_15_header_s_line_under_an_object_from_the_margin_is_reported() {
     );
 }
 
-/// `e06`, `ee06` and `xe02` (Word for Mac 16.115): a top-and-bottom object
-/// wholly in a side margin takes no room; one that its distance from text
-/// (`ee06`) or its effect extent (`xe02`) brings into the column keeps a
-/// band.
 #[test]
 fn a_top_and_bottom_object_in_a_side_margin_takes_no_room() {
     let header = |object: String| {
@@ -1532,8 +1337,6 @@ fn a_top_and_bottom_object_in_a_side_margin_takes_no_room() {
     assert_eq!(header(effect), band);
 }
 
-/// `e01` and `e07`: a band reaching to or past the body's bottom leaves
-/// one line on each page, at the band's bottom but at most the body's.
 #[test]
 fn a_band_over_the_body_leaves_one_line_a_page() {
     let header = |height: f64| {
@@ -1547,11 +1350,8 @@ fn a_band_over_the_body_leaves_one_line_a_page() {
     assert_eq!(header(792.0), (720.0, 1, false));
 }
 
-/// `hw12`: Word moves a footer's object up onto the page, and the body
-/// ends above it and its distance from text.
 #[test]
 fn a_footer_s_wrapping_object_ends_the_body_above_it() {
-    // The footer's line starts at 744; the 72 pt logo is moved up to 720.
     let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
     let stories = vec![("f1", para(&(run("Footer") + &logo)))];
     assert_eq!(
@@ -1560,10 +1360,6 @@ fn a_footer_s_wrapping_object_ends_the_body_above_it() {
     );
 }
 
-/// `t2p01` to `t2p05` (Word for Mac 16.115): an object is placed from the
-/// margin from where the header leaves the body, so a 24 pt footer picture
-/// 630 pt below the margin falls below the body when the header runs 60 pt
-/// past the top margin, and takes no room.
 #[test]
 fn an_object_from_the_margin_is_placed_below_a_long_header() {
     let picture = floating(
@@ -1576,10 +1372,7 @@ fn an_object_from_the_margin_is_placed_below_a_long_header() {
     .replace(r#"cy="914400""#, r#"cy="304800""#);
     let footer = ("f1", para(&(run("Footer") + &picture)));
     let short = wrapped_body(&["footer:default:f1"], vec![footer.clone()]);
-    // From the 72 pt margin the picture's band starts at 696 pt.
     assert_eq!(short, (72.0, ((696.0 - 72.0) / 12.0) as usize, false));
-    // Eight header lines from 36 pt leave the body at 132 pt; the picture
-    // then starts at 762 pt, below the body's 720 pt bottom.
     let header = ("h1", lines(8));
     let long = wrapped_body(
         &["header:default:h1", "footer:default:f1"],
@@ -1588,13 +1381,10 @@ fn an_object_from_the_margin_is_placed_below_a_long_header() {
     assert_eq!(long, (132.0, ((720.0 - 132.0) / 12.0) as usize, false));
 }
 
-/// Page 1's footer line tops and body line count, and whether text wrap
-/// is reported, with `settings`.
 fn footer_page(footer: String, settings: &str) -> (Vec<f64>, usize, bool) {
     footer_page_under(None, footer, settings)
 }
 
-/// [`footer_page`], with `header` as the default header.
 fn footer_page_under(
     header: Option<String>,
     footer: String,
@@ -1630,13 +1420,8 @@ fn footer_page_under(
     (on_page_1("footer1"), on_page_1("body").len(), warned)
 }
 
-/// `yq04`, `fb03` (Word for Mac 16.115): from compatibility mode 15 a
-/// footer's line starts below the band of its paragraph's object, and the
-/// footer grows up from the footer distance by the band.
 #[test]
 fn a_mode_15_footer_grows_up_by_its_line_s_band() {
-    // The band runs 6 pt round the 72 pt logo: the footer is 90 pt tall
-    // and starts at 666, the band at 660.
     let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
     let footer = para(&(run("Footer") + &logo));
     let body = ((660.0 - 72.0) / 12.0) as usize;
@@ -1644,12 +1429,10 @@ fn a_mode_15_footer_grows_up_by_its_line_s_band() {
         footer_page(footer.clone(), MODE_15),
         (vec![744.0], body, false)
     );
-    // `yq05`: below mode 15 the logo is moved up onto the page (`hw12`).
     let body = ((714.0 - 72.0) / 12.0) as usize;
     assert_eq!(footer_page(footer, ""), (vec![744.0], body, false));
 }
 
-/// A footer frame after a line the band moves sits below that line.
 #[test]
 fn a_mode_15_footer_frame_follows_its_moved_line() {
     let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
@@ -1662,29 +1445,20 @@ fn a_mode_15_footer_frame_follows_its_moved_line() {
     );
 }
 
-/// `fp02`, `fp03`: a footer frame before a line the band moves sits where
-/// that line starts before it moves.
 #[test]
 fn a_mode_15_footer_frame_before_a_moved_line_keeps_its_place() {
     let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
     let placed = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
     let footer = placed + &para(&(run("Footer") + &logo));
     let body = ((660.0 - 72.0) / 12.0) as usize;
-    // The line, then the frame.
     assert_eq!(
         footer_page(footer, MODE_15),
         (vec![744.0, 666.0], body, false)
     );
 }
 
-/// `fb01`, `fb02`, `fb05` (Word for Mac 16.115, mode 15): Word lays the
-/// footer out from the bottom margin, where its height ends the body, then
-/// again from where that height puts it, and that height places it.
 #[test]
 fn a_mode_15_footer_is_placed_by_its_second_layout() {
-    // The 36 pt logo's band is 724-772. From 720 the first line moves
-    // below it: 76 pt end the body at 680. From 680 nothing moves: 24 pt
-    // start the footer at 732, where its first line moves below it again.
     let logo = floating("wrapTopAndBottom", "page", 730.0, 300.0, 100.0)
         .replace(r#"cy="914400""#, r#"cy="457200""#);
     let footer = para(&(run("One") + &logo)) + &para(&run("Two"));
@@ -1693,12 +1467,9 @@ fn a_mode_15_footer_is_placed_by_its_second_layout() {
         footer_page(footer.clone(), MODE_15),
         (vec![772.0, 784.0], body, false)
     );
-    // `fb06`: below mode 15 the lines stay under the band.
     assert_eq!(footer_page(footer, ""), (vec![732.0, 744.0], 54, false));
 }
 
-/// A `height` pt logo placed from the page `v` pt down, wrapped top and
-/// bottom 6 pt from text.
 fn page_logo(v: f64, height: f64) -> String {
     floating("wrapTopAndBottom", "page", v, 300.0, 100.0).replace(
         r#"cy="914400""#,
@@ -1706,12 +1477,8 @@ fn page_logo(v: f64, height: f64) -> String {
     )
 }
 
-/// `rq01` (Word for Mac 16.115, mode 15): when the layout that places the
-/// footer moves no line but the one before it did, Word keeps that one.
 #[test]
 fn a_mode_15_footer_keeps_its_last_layout_that_moved_a_line() {
-    // The band is 713-727. From 720 and from 725 the first line moves to
-    // 727; from 730 nothing moves, so the lines stay where 725 put them.
     let footer = para(&(run("One") + &page_logo(719.0, 2.0))) + &para(&run("Two"));
     assert_eq!(
         footer_page(footer, MODE_15),
@@ -1719,11 +1486,8 @@ fn a_mode_15_footer_keeps_its_last_layout_that_moved_a_line() {
     );
 }
 
-/// `rq06`: a band reaching the page's foot moves the footer's second line
-/// off the page, as in Word.
 #[test]
 fn a_mode_15_footer_s_band_can_move_a_line_off_the_page() {
-    // The band is 724-792: 96 pt from 720 end the body at 660.
     let footer = para(&(run("One") + &page_logo(730.0, 56.0))) + &para(&run("Two"));
     let body = ((660.0 - 72.0) / 12.0) as usize;
     assert_eq!(
@@ -1732,12 +1496,8 @@ fn a_mode_15_footer_s_band_can_move_a_line_off_the_page() {
     );
 }
 
-/// `rq04`: the paragraph's space before moves down with its line, below a
-/// logo placed from above that space.
 #[test]
 fn a_mode_15_footer_line_keeps_its_space_before_below_the_band() {
-    // The band is 6 pt round the logo at the paragraph's top: the line,
-    // 12 pt below the band, ends the 102 pt footer at the footer distance.
     let logo = floating("wrapTopAndBottom", "paragraph", 0.0, 300.0, 100.0);
     let spacing = r#"<w:spacing w:before="240" w:after="0" w:line="240" w:lineRule="exact"/>"#;
     let footer = format!(
@@ -1749,32 +1509,23 @@ fn a_mode_15_footer_line_keeps_its_space_before_below_the_band() {
     assert_eq!(footer_page(footer, MODE_15), (vec![744.0], body, false));
 }
 
-/// A `height` pt logo placed from the margin `v` pt down, wrapped top and
-/// bottom 6 pt from text.
 fn margin_logo(v: f64, height: f64) -> String {
     page_logo(v, height).replace(r#"relativeFrom="page""#, r#"relativeFrom="margin""#)
 }
 
-/// `mq01` to `mq03` (Word for Mac 16.115, mode 15): under a header within
-/// the top margin, a footer object placed from the margin moves the lines
-/// as one placed from the page there does.
 #[test]
 fn a_mode_15_footer_under_an_object_from_the_margin_is_placed_as_from_the_page() {
     let two = |logo: &str| para(&(run("One") + logo)) + &para(&run("Two"));
-    // `mq01`: `a_mode_15_footer_is_placed_by_its_second_layout` from the
-    // margin.
     let body = ((680.0 - 72.0) / 12.0) as usize;
     assert_eq!(
         footer_page(two(&margin_logo(658.0, 36.0)), MODE_15),
         (vec![772.0, 784.0], body, false)
     );
-    // `mq02`: eight lines, the band across the fourth.
     let eight = |logo: &str| para(&(run("One") + logo)) + &lines(7);
     assert_eq!(
         footer_page(eight(&margin_logo(632.0, 10.0)), MODE_15),
         footer_page(eight(&page_logo(704.0, 10.0)), MODE_15)
     );
-    // `mq03`: tight, the polygon the picture's box.
     let tight_logo = |logo: String| {
         logo.replace("wrapTopAndBottom", "wrapTight")
             .replace("<wp:wrapTight/>", &tight(&rows(0, 21_600)))
@@ -1785,14 +1536,9 @@ fn a_mode_15_footer_under_an_object_from_the_margin_is_placed_as_from_the_page()
     );
 }
 
-/// `fp05` (Word for Mac 16.115, mode 15): a frame, then an empty paragraph
-/// holding a picture placed from the margin. Laid out from s1 nothing moves,
-/// nor from s2; Word keeps the layout from s1, and the frame sits there.
 #[test]
 fn a_mode_15_footer_frame_over_an_object_from_the_margin_keeps_its_first_layout() {
     let placed = frame(r#"w:hAnchor="page" w:x="10241" w:y="0""#, "Page ");
-    // The band is 712-730. From 720 the line moves to 730: 22 pt put the
-    // footer at 734, below the band; the page rule would draw it at 744.
     let footer = placed + &para(&margin_logo(646.0, 6.0));
     let body = ((712.0 - 72.0) / 12.0) as usize;
     assert_eq!(
@@ -1801,9 +1547,6 @@ fn a_mode_15_footer_frame_over_an_object_from_the_margin_keeps_its_first_layout(
     );
 }
 
-/// `mq04` (Word for Mac 16.115, mode 15): under a header past the top
-/// margin, Word draws the footer's last layout even where it moves nothing
-/// and the one before did; that is reported.
 #[test]
 fn a_mode_15_footer_kept_under_a_long_header_is_reported() {
     let footer = para(&(run("One") + &page_logo(719.0, 2.0))) + &para(&run("Two"));
@@ -1811,15 +1554,8 @@ fn a_mode_15_footer_kept_under_a_long_header_is_reported() {
     assert!(footer_page_under(Some(lines(8)), footer, MODE_15).2);
 }
 
-/// `mp01`, `mp07` (Word for Mac 16.115, mode 15): under a header past the
-/// top margin, Word draws a footer under an object placed from the margin
-/// from where its layout from the bottom margin puts it, and the body
-/// keeps the footer's own height.
 #[test]
 fn a_mode_15_footer_under_an_object_from_the_margin_and_a_long_header() {
-    // Eight header lines leave the body at 132, so the band is 724-772.
-    // From 720 the first line moves to 772: 76 pt put the footer at 680,
-    // where nothing crosses it. The page rule would draw it at 772 / 784.
     let logo = margin_logo(598.0, 36.0);
     let footer = para(&(run("One") + &logo)) + &para(&run("Two"));
     let body = ((720.0 - 132.0) / 12.0) as usize;
@@ -1829,7 +1565,6 @@ fn a_mode_15_footer_under_an_object_from_the_margin_and_a_long_header() {
     );
 }
 
-/// `hw11`: only the pages showing the header with the object lose room.
 #[test]
 fn only_pages_whose_header_holds_the_object_lose_room() {
     let logo = floating("wrapTopAndBottom", "page", 40.0, 300.0, 100.0);
@@ -1904,8 +1639,6 @@ fn a_date_keeps_its_stored_value_and_warns() {
     );
 }
 
-/// Right indent (twips) leaving the footer room for `fits` on one line
-/// but not `wraps`, in Arial 10 pt.
 fn room_between(fits: &str, wraps: &str) -> String {
     let face = FontBook::new(Vec::new()).face("Arial", false, false, FontKind::Sans);
     let width = |text: &str| text.chars().map(|c| face.advance(c) * 10.0).sum::<f64>();
@@ -1915,15 +1648,11 @@ fn room_between(fits: &str, wraps: &str) -> String {
     format!(r#"<w:ind w:right="{}"/>"#, ((468.0 - room) * 20.0).round())
 }
 
-/// A body that fills 9 pages under a one-line footer and runs onto a 10th
-/// under a two-line one, the footer's distance from the edge taking the
-/// bottom margin's place.
 fn wrapping_footer(footer: String) -> Doc<'static> {
     let page = PAGE.replace(r#"w:bottom="1440""#, r#"w:bottom="720""#);
     let sect_pr = format!(
         r#"<w:sectPr><w:footerReference w:type="default" r:id="{{f1}}"/>{page}</w:sectPr>"#
     );
-    // One footer line leaves 792 - 72 - 36 - 12 = 672 pt: 56 lines.
     Doc {
         body: body(lines(9 * 56), sect_pr),
         stories: vec![("f1", footer)],
@@ -1945,12 +1674,10 @@ fn a_footer_that_wraps_at_ten_pages_settles_where_its_numbers_hold() {
             .concat(),
         )
     };
-    // From a stored 1: nine pages, each footer on one line.
     let nine = wrapping_footer(footer("1"));
     let settled = nine.settle().unwrap();
     assert_eq!(settled.layout.pages, 9);
     assert_eq!(nine.story_text("footer")[8], "Page 9 of 9");
-    // From a stored 10: "of 10" wraps, and the taller footers hold ten.
     let ten = wrapping_footer(footer("10"));
     let settled = ten.settle().unwrap();
     assert_eq!(settled.layout.pages, 10);
@@ -1959,7 +1686,6 @@ fn a_footer_that_wraps_at_ten_pages_settles_where_its_numbers_hold() {
     assert_eq!(last.replace('|', ""), "Page 10 of 10");
 }
 
-/// IX wraps and gives ten pages; X does not and gives nine.
 fn roman_page_count_footer() -> Doc<'static> {
     let footer = para_with(
         &room_between("Total X", "Total IX"),
@@ -2026,7 +1752,6 @@ fn a_contents_refresh_with_supplied_fonts_also_keeps_numbers_that_do_not_settle(
 
 #[test]
 fn a_contents_refresh_past_a_layout_bound_asks_word_to_update() {
-    // 2,344 empty rows of 63 columns: one row past the serverless slots.
     let table = format!(
         "<w:tbl><w:tblGrid>{}</w:tblGrid>{}</w:tbl>",
         r#"<w:gridCol w:w="100"/>"#.repeat(63),
@@ -2066,7 +1791,6 @@ fn footer_doc(footer: String, extra: &str) -> Doc<'static> {
 
 #[test]
 fn a_field_ending_inside_an_earlier_field_keeps_its_stored_result() {
-    // A complex PAGE begins inside a simple PAGE's result and ends after it.
     let char = |kind: &str| format!(r#"<w:r>{RPR}<w:fldChar w:fldCharType="{kind}"/></w:r>"#);
     let footer = para(&format!(
         r#"<w:fldSimple w:instr=" PAGE "><w:r>{RPR}<w:pgNum/></w:r>{}{}<w:r>{RPR}<w:instrText> PAGE </w:instrText></w:r>{}{}</w:fldSimple>{}{}"#,
@@ -2157,7 +1881,6 @@ fn a_page_number_past_its_letters_or_numerals_warns_wherever_it_shows() {
         let warnings = doc.settle().unwrap().warnings;
         warnings
             .iter()
-            // A start past 780 is warned of itself, whatever the format.
             .filter(|w| w.subject != "page number start")
             .map(|w| (w.subject, w.story))
             .collect::<Vec<_>>()
@@ -2233,8 +1956,6 @@ fn placed_paragraphs_stay_the_body_s_with_stories_laid_out() {
 
 #[test]
 fn a_split_row_waits_for_a_page_with_room_for_its_line() {
-    // Even pages lose 144 points to a 15-line header: 504 points of body
-    // against 648 on odd pages. A 560-point line fits only an odd page.
     let cell = |paras: String| {
         format!(r#"<w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/></w:tcPr>{paras}</w:tc>"#)
     };
@@ -2268,8 +1989,6 @@ fn a_split_row_waits_for_a_page_with_room_for_its_line() {
     assert_eq!(at("Tall"), (3, 72.0));
 }
 
-/// `w10-continuous` (Word for Mac 16.115): the page the section starts on
-/// keeps its number, and the next one counts from the start as if it had.
 #[test]
 fn a_continuous_section_restarts_numbering_from_the_next_page() {
     let first = break_para(&sect(&["footer:default:f1"], ""));
@@ -2292,7 +2011,6 @@ fn page_records_of(doc: &Doc<'_>) -> Vec<PageRecord> {
     page_records_with(doc, "")
 }
 
-/// With `settings` in the settings part.
 fn page_records_with(doc: &Doc<'_>, settings: &str) -> Vec<PageRecord> {
     let mut out = Vec::new();
     doc.with_settings(settings, |txn, main| {
@@ -2312,9 +2030,6 @@ fn page_records_with(doc: &Doc<'_>, settings: &str) -> Vec<PageRecord> {
     out
 }
 
-/// An object without wrap, 100 × 72 pt (24 pt tall when `short`), with
-/// `id`, placed down the page from `from` by `place`: points below it, or
-/// an `align` value.
 fn unwrapped(id: u32, from: &str, place: &str, short: bool) -> String {
     let at = match place.parse::<f64>() {
         Ok(points) => format!(
@@ -2336,7 +2051,6 @@ fn unwrapped(id: u32, from: &str, place: &str, short: bool) -> String {
     }
 }
 
-/// The tops of a page's objects by id.
 fn object_tops(record: &PageRecord) -> Vec<(u64, f64)> {
     let mut tops: Vec<_> = record
         .objects
@@ -2347,11 +2061,6 @@ fn object_tops(record: &PageRecord) -> Vec<(u64, f64)> {
     tops
 }
 
-/// `t2p01` to `t2p05`, `mp01` to `mp06` (Word for Mac 16.115): as layout
-/// and the painter place them, a header's, the body's and a footer's
-/// objects placed from the margin start where eight header lines leave
-/// the body (132 pt), aligned in it too (the margin then runs to 720 pt),
-/// and the top margin ends there.
 #[test]
 fn objects_from_the_margin_are_placed_below_a_long_header() {
     let header = para(&(run("Header") + &unwrapped(1, "margin", "-60", false))) + &lines(7);
@@ -2389,11 +2098,8 @@ fn objects_from_the_margin_are_placed_below_a_long_header() {
     );
 }
 
-/// `mp07` (Word for Mac 16.115): in compatibility mode 15 a header line a
-/// band moves down moves the margin with it, with or without a footer.
 #[test]
 fn a_moved_header_line_moves_the_margin_without_a_footer() {
-    // The band runs from 24 to 108 pt; line One moves to 108 and ends at 120.
     let band =
         floating("wrapTopAndBottom", "page", 30.0, 300.0, 100.0).replace(r#"id="1""#, r#"id="9""#);
     let doc = Doc {
@@ -2408,9 +2114,6 @@ fn a_moved_header_line_moves_the_margin_without_a_footer() {
     assert_eq!(object_tops(&records[0]), [(2, 320.0), (9, 30.0)]);
 }
 
-/// `hw01`'s geometry: the header's lines end at 60 pt, its logo with its
-/// distance from text reaches 34 to 118 pt, and its band starts the body
-/// at 118 pt; a body object is placed and takes no room.
 #[test]
 fn page_records_give_the_header_s_extent_and_its_object_s_band() {
     let logo = floating("wrapTopAndBottom", "page", 40.0, 300.0, 100.0);
@@ -2480,8 +2183,6 @@ fn page_records_give_the_header_s_extent_and_its_object_s_band() {
     assert_eq!(records[1].page, 2);
 }
 
-/// A paragraph continued from the page before is placed against its first
-/// line on this page, as the painter places it.
 #[test]
 fn a_continued_paragraph_s_object_is_placed_from_its_top_on_the_page() {
     let breaks: String = (0..60)
@@ -2515,8 +2216,6 @@ fn a_continued_paragraph_s_object_is_placed_from_its_top_on_the_page() {
     assert_eq!(second.cause, Some("overflow"));
 }
 
-/// An object in a header's table cell is reported where it is drawn,
-/// although the layout gives it no band.
 #[test]
 fn a_header_table_cell_s_object_is_reported_without_a_band() {
     let logo = floating("wrapTopAndBottom", "page", 40.0, 300.0, 100.0);
@@ -2546,7 +2245,6 @@ fn a_header_table_cell_s_object_is_reported_without_a_band() {
     assert_eq!(first.body.0, 72.0);
 }
 
-/// Two bands that chain both move the body's top.
 #[test]
 fn chained_bands_both_take_room() {
     let first = floating("wrapTopAndBottom", "page", 40.0, 300.0, 100.0);
@@ -2563,8 +2261,6 @@ fn chained_bands_both_take_room() {
     assert_eq!(took, [(Some(1), true), (Some(2), true)]);
 }
 
-/// What ended each page before: a page break, `w:pageBreakBefore`, a
-/// section break, a full page and a paragraph kept on one page.
 #[test]
 fn each_page_gives_what_ended_the_page_before() {
     let page_break = run("Break") + r#"<w:r><w:br w:type="page"/></w:r>"#;
@@ -2598,8 +2294,6 @@ fn each_page_gives_what_ended_the_page_before() {
     );
 }
 
-/// A page's first item: a frame or a floating table with its placement
-/// as written, whose lines are in a table.
 #[test]
 fn a_page_s_first_item_is_a_frame_or_a_floating_table() {
     let framed = para_with(
@@ -2645,7 +2339,6 @@ fn a_page_s_first_item_is_a_frame_or_a_floating_table() {
     assert!(!records[1].last_paragraph.unwrap().in_table);
 }
 
-/// A header's and a footer's first item on each page, as the body's.
 #[test]
 fn a_header_s_and_footer_s_first_items_are_reported() {
     let framed = para_with(
@@ -2690,7 +2383,6 @@ fn a_header_s_and_footer_s_first_items_are_reported() {
     assert_eq!(records.len(), 2);
 }
 
-/// A line's left, the width to its text's end and the edge it may reach.
 #[test]
 fn a_line_reports_its_left_width_and_right_edge() {
     let doc = Doc {
@@ -2715,7 +2407,6 @@ fn a_line_reports_its_left_width_and_right_edge() {
     assert!((centred.x - (72.0 + (396.0 - centred.width) / 2.0)).abs() < 1e-9);
 }
 
-/// A contour-wrapped object's wrap polygon, on the page.
 #[test]
 fn an_object_s_wrap_polygon_is_reported_on_the_page() {
     let polygon = r#"<wp:wrapTight wrapText="largest"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="10800" y="21600"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"#;
@@ -2740,7 +2431,6 @@ fn an_object_s_wrap_polygon_is_reported_on_the_page() {
     );
 }
 
-/// An inline picture `height` pt tall, with no picture part.
 fn inline_picture(height: f64) -> String {
     format!(
         r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="1285875" cy="{}"/><wp:docPr id="1" name="Logo"/></wp:inline></w:drawing></w:r>"#,
@@ -2748,10 +2438,6 @@ fn inline_picture(height: f64) -> String {
     )
 }
 
-/// `hl01` to `hl03`, `hv10`, `hv13` and the production header `rb2-P01`
-/// (Word for Mac 16.115, mode 15): a picture whose line holds only tabs,
-/// spaces or a line break besides it has the picture alone, without the
-/// text's descent; text beside it adds the descent.
 #[test]
 fn a_picture_beside_only_tabs_spaces_or_a_line_break_is_alone_on_its_line() {
     let header = |content: &str| {
@@ -2776,9 +2462,6 @@ fn a_picture_beside_only_tabs_spaces_or_a_line_break_is_alone_on_its_line() {
     assert!(text > alone + 2.0, "{text} {alone}");
 }
 
-/// The production header `rb2-P20` (Word for Mac 16.115): a paragraph
-/// whose `w:pStyle` names no style takes the default paragraph style, not
-/// the document defaults.
 #[test]
 fn a_paragraph_naming_an_undefined_style_takes_the_default_one() {
     let styles = r#"<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:after="200"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:spacing w:after="120" w:line="259" w:lineRule="auto"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Plain"><w:name w:val="Plain"/></w:style>"#;
@@ -2797,21 +2480,15 @@ fn a_paragraph_naming_an_undefined_style_takes_the_default_one() {
     };
     let (missing, normal, plain) = (body_top("Missing"), body_top("Normal"), body_top("Plain"));
     assert_eq!(missing, normal);
-    // The document defaults' 10 pt after, not Normal's 6 pt.
     assert!(plain > normal + 3.0, "{plain} {normal}");
 }
 
-/// A VML picture with `style`, wrapped by `wrap` (a `w10:wrap` type).
 fn vml_picture(style: &str, wrap: &str) -> String {
     format!(
         r#"<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word"><v:shape style="{style}"><w10:wrap{wrap}/></v:shape></w:pict></w:r>"#
     )
 }
 
-/// `hl20` to `hl22`, `hl25`, `hl26` and the production headers `rb2-P23`
-/// (Word for Mac 16.115): an absolutely placed VML picture with no wrap
-/// type takes no room, behind or in front of text, in a header or in the
-/// body; one with no position stays in its line.
 #[test]
 fn an_absolutely_placed_vml_picture_with_no_wrap_takes_no_room() {
     let first_page = "position:absolute;margin-left:-72.35pt;margin-top:-108.5pt;width:602.35pt;height:844.7pt;z-index:-251658240;mso-position-horizontal-relative:margin;mso-position-vertical-relative:margin";
@@ -2842,9 +2519,6 @@ fn an_absolutely_placed_vml_picture_with_no_wrap_takes_no_room() {
     assert_eq!(tops(&vml_picture(behind, "")), tops(""));
 }
 
-/// `hv01` and `hv04` (Word for Mac 16.115): a header's VML picture wrapped
-/// top and bottom keeps the body below it, here 50 pt below the margin; a
-/// tight one 200 pt wide leaves the body at the margin, as a square one does.
 #[test]
 fn a_header_s_wrapping_vml_picture_takes_room_as_word_wraps_it() {
     let header = |wrap: &str| {
@@ -2860,8 +2534,6 @@ fn a_header_s_wrapping_vml_picture_takes_room_as_word_wraps_it() {
     assert_eq!(header("tight"), header("square"));
 }
 
-/// `hv23` (Word for Mac 16.115): a table whose `w:tblStyle` names no style
-/// takes the default table style, as a table that names none does.
 #[test]
 fn a_table_naming_an_undefined_style_takes_the_default_one() {
     let styles = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>"#;
@@ -2882,8 +2554,6 @@ fn a_table_naming_an_undefined_style_takes_the_default_one() {
     assert_eq!(missing[0].1, 77.4);
 }
 
-/// A picture placed from the page at `x`, `y`, `width` by `height` points,
-/// with `wrap` and 9 pt from text on its left and right.
 fn beside_picture(wrap: &str, x: f64, y: f64, width: f64, height: f64) -> String {
     let emu = |points: f64| (points * 12_700.0) as i64;
     format!(
@@ -2897,7 +2567,6 @@ fn beside_picture(wrap: &str, x: f64, y: f64, width: f64, height: f64) -> String
 
 const SQUARE: &str = r#"<wp:wrapSquare wrapText="bothSides"/>"#;
 
-/// A body line's page, x, top, right end, height, baseline and text.
 #[derive(Debug, Clone, PartialEq)]
 struct BodyLine {
     page: u32,
@@ -2909,9 +2578,6 @@ struct BodyLine {
     text: String,
 }
 
-/// The body's lines, its rows' pages and tops, and whether text wrap is
-/// reported, with `picture` in the header (or the footer) and `content` in
-/// the body.
 struct Laid {
     lines: Vec<BodyLine>,
     rows: Vec<(u32, f64)>,
@@ -2987,7 +2653,6 @@ fn words(paragraphs: usize) -> String {
     para(&run(&text)).repeat(paragraphs)
 }
 
-/// A table `width` points wide of `rows` one-line rows.
 fn table(width: u32, rows: usize) -> String {
     let twips = width * 20;
     let row = format!(
@@ -2999,9 +2664,6 @@ fn table(width: u32, rows: usize) -> String {
     )
 }
 
-/// `bw01`, `bw02`, `bw11`, `bw12` (Word for Mac 16.115, modes 12 to 15): a
-/// body line whose box crosses a header's square picture and its distance
-/// from text keeps the column beside it; the lines below it are whole.
 #[test]
 fn body_lines_crossing_a_header_picture_run_beside_it() {
     let right = beside(&beside_picture(SQUARE, 380.0, 40.0, 150.0, 80.0), words(20)).page(1);
@@ -3024,9 +2686,6 @@ fn body_lines_crossing_a_header_picture_run_beside_it() {
     assert!(left.iter().filter(|l| l.y >= 120.0).all(|l| l.x == 72.0));
 }
 
-/// `bw22`: the body's last lines run beside a footer's picture; a
-/// paragraph carried to the next page is broken again across the column
-/// there.
 #[test]
 fn body_lines_run_beside_a_footer_picture_and_whole_on_the_next_page() {
     let text = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo ".repeat(200);
@@ -3046,8 +2705,6 @@ fn body_lines_run_beside_a_footer_picture_and_whole_on_the_next_page() {
     assert!(top_of_2.iter().any(|l| l.right > 371.0), "{top_of_2:?}");
 }
 
-/// Lines narrowed for a picture on the first page only are broken again
-/// across the column on the page they go to.
 #[test]
 fn lines_narrowed_on_one_page_are_whole_on_the_next() {
     let text = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo ".repeat(6);
@@ -3066,13 +2723,10 @@ fn lines_narrowed_on_one_page_are_whole_on_the_next() {
         .filter(|l| l.0 == 2 && l.1 == "body")
         .collect();
     assert!(page_2.len() > 1, "{page_2:?}");
-    // Beside the picture it would hold 69 letters.
     let first = &page_2[0].3;
     assert!(first.len() > 100, "{first:?}");
 }
 
-/// A line with no room beside a picture near the body's bottom goes to
-/// the next page rather than below the bottom.
 #[test]
 fn a_line_moved_below_a_picture_still_fits_the_page() {
     let long = para(&run("Longwordlongword tail")).repeat(60);
@@ -3080,9 +2734,6 @@ fn a_line_moved_below_a_picture_still_fits_the_page() {
     assert!(laid.page(1).iter().all(|l| l.y + l.height <= 720.0 + 0.01));
 }
 
-/// `bw05`, `bw07`, `rv07`: with `bothSides` a line fills the room left of
-/// a picture and then the room right of it, on one top, height and
-/// baseline, the largest of the two; with `right`, only the right.
 #[test]
 fn a_line_fills_both_sides_of_a_picture_in_turn() {
     let middle = |side: &str, content: String| {
@@ -3110,9 +2761,6 @@ fn a_line_fills_both_sides_of_a_picture_in_turn() {
     assert_eq!(row[2].y, row[0].y + row[0].height);
 }
 
-/// A word wider than the room right of a picture goes below it, though
-/// that room, left from a hanging indent's first line, is wider than the
-/// later lines' own room.
 #[test]
 fn a_word_wider_than_the_room_beside_a_picture_goes_below_it() {
     let hanging = format!(
@@ -3125,8 +2773,6 @@ fn a_word_wider_than_the_room_beside_a_picture_goes_below_it() {
     assert!(word.y >= 120.0 && word.x == 372.0, "{lines:?}");
 }
 
-/// `bw15`, `rv01`, `rv02`: a table row whose extent crosses the picture
-/// starts below it, on every page; a table beside it stays.
 #[test]
 fn a_table_row_crossing_a_header_picture_starts_below_it() {
     let picture = beside_picture(SQUARE, 380.0, 40.0, 150.0, 120.0);
@@ -3142,8 +2788,6 @@ fn a_table_row_crossing_a_header_picture_starts_below_it() {
     assert!(!long.warned);
 }
 
-/// `rv03`: a table across a picture that leaves no room below it on the
-/// page stays where it is, reported (Word moves the table beside it).
 #[test]
 fn a_table_across_a_picture_as_tall_as_the_page_stays_and_is_reported() {
     let laid = beside(
@@ -3154,9 +2798,6 @@ fn a_table_across_a_picture_as_tall_as_the_page_stays_and_is_reported() {
     assert!(laid.warned);
 }
 
-/// `rv05`, `rv06`: a paragraph whose first word fits no room beside a
-/// picture goes below a square one with its space before, and steps past a
-/// tight one by its height and space before.
 #[test]
 fn a_paragraph_with_no_room_beside_a_picture_keeps_its_space_before() {
     let spaced = format!(
@@ -3164,7 +2805,6 @@ fn a_paragraph_with_no_room_beside_a_picture_keeps_its_space_before() {
         run("Longwordlongword tail")
     )
     .repeat(5);
-    // The picture from 40 to 110; the first line at 84 (12 pt before).
     let square = beside(
         &beside_picture(SQUARE, 121.0, 40.0, 410.0, 70.0),
         spaced.clone(),
@@ -3175,9 +2815,6 @@ fn a_paragraph_with_no_room_beside_a_picture_keeps_its_space_before() {
     assert_eq!(tight.page(1)[0].y, 132.0);
 }
 
-/// On a table's later pages its repeated header and the row after it go
-/// below a picture that starts below the body's top and crosses them; a
-/// split row's part goes on below it too.
 #[test]
 fn a_table_s_later_pages_start_below_the_picture() {
     let header_row = r#"<w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Head</w:t></w:r></w:p></w:tc></w:tr>"#;
@@ -3198,8 +2835,6 @@ fn a_table_s_later_pages_start_below_the_picture() {
     assert_eq!(part_2.1, 160.0);
 }
 
-/// A paragraph going on to the next page takes no space before there: its
-/// line with no room beside the picture goes just below it.
 #[test]
 fn a_paragraph_going_on_below_a_picture_takes_no_space_before_again() {
     let spaced = format!(
@@ -3211,12 +2846,9 @@ fn a_paragraph_going_on_below_a_picture_takes_no_space_before_again() {
     assert_eq!(laid.page(2)[0].y, 120.0);
 }
 
-/// Widow control never leaves one piece of a row beside a picture on a
-/// page without the other.
 #[test]
 fn widow_control_keeps_a_row_beside_a_picture_whole() {
     let picture = beside_picture(SQUARE, 250.0, 600.0, 100.0, 200.0);
-    // The paragraph starts at 552 and ends somewhere across the bottom.
     for words in 320..440 {
         let content = lines(40)
             + &format!(
@@ -3229,17 +2861,12 @@ fn widow_control_keeps_a_row_beside_a_picture_whole() {
             .iter()
             .filter(|l| l.y + l.height > 600.0)
             .find(|line| page_1.iter().filter(|l| l.y == line.y).count() == 1);
-        // A row of one piece ends the paragraph.
         if let Some(line) = lone {
             assert!(page_2.is_empty(), "{words} words: {line:?}");
         }
     }
 }
 
-/// Word for Mac 16.115 (`line-heights` lh01, lh03-lh05, `review-pr175`
-/// r04, r05, r07): a computed value takes the format of the run holding its
-/// code's first character other than a space, or under `\* MERGEFORMAT` the
-/// saved result's first run's; a field without `separate` its code's too.
 #[test]
 fn a_page_number_takes_its_code_runs_size() {
     let sized = |size: u32, inner: &str| {
@@ -3301,10 +2928,6 @@ fn a_page_number_takes_its_code_runs_size() {
     near(height(code(" PAGE ", 10)), "2", 10.0);
 }
 
-/// `rv178-col-objects-504` against `-control` (Word for Mac 16.115): in a
-/// section whose one unequal column is 504 pt, the body's objects placed
-/// from the column align in it, a header's keep the margins, and objects
-/// placed from the margins keep them everywhere; header lines keep them too.
 #[test]
 fn a_lone_unequal_column_moves_only_the_body_s_objects_from_the_column() {
     let aligned = |id: u32, from: &str, align: &str| {
@@ -3367,8 +2990,6 @@ fn a_lone_unequal_column_moves_only_the_body_s_objects_from_the_column() {
     assert!((control_right - 540.0).abs() < 0.01 && (column_right - 540.0).abs() < 0.01);
 }
 
-/// Body lines beside a header's square picture run to the edge of a lone
-/// unequal column, as lines below it do (`bw01`, `cw01`).
 #[test]
 fn lines_beside_a_header_picture_run_to_a_lone_unequal_column_s_edge() {
     let picture = beside_picture(SQUARE, 20.0, 40.0, 150.0, 80.0);

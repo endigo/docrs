@@ -1,5 +1,3 @@
-// What the package tests share. The package under test is the built one in
-// DOCRS_WASM_PKG, or the default each test file passes to `load`.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -21,14 +19,12 @@ export function load(built) {
 
 export const wasmOf = (lib) => lib.version[Symbol.for("docrs.wasm")];
 
-// require() of an ES module with a default export adds `__esModule`, as Node does for interop.
 export const namedExports = (lib) => Object.keys(lib).filter((key) => key !== "default" && key !== "__esModule").sort();
 
 export const templates = join(root, "tests", "fixtures", "markdown", "templates");
 export const readBytes = (path) => new Uint8Array(readFileSync(path));
 export const isZip = (bytes) => bytes[0] === 0x50 && bytes[1] === 0x4b;
 
-// A 3×2 PNG at 150 dpi.
 export const PNG = Uint8Array.from(
   Buffer.from(
     "89504e470d0a1a0a0000000d49484452000000030000000208020000001216f14d0000000970485973000017120000171201679fd2520000000b49444154789c6360800100000a00017f80745e0000000049454e44ae426082",
@@ -37,10 +33,8 @@ export const PNG = Uint8Array.from(
 );
 
 export const LOGO = { "https://store.example/logo.png?token=t": PNG };
-// A source one byte over the serverless budget (384 KiB).
 export const OVER_BUDGET = "x".repeat((384 << 10) + 1);
 
-// The editor HTML contract (the shapes a rich-text editor emits), synthetic.
 export const EDITOR_HTML =
   '<h2 style="text-align: center;">Advice</h2>' +
   '<p><span style="color: #dc2626;">red</span> <span style="font-family: &quot;Courier New&quot;, monospace;">mono</span> ' +
@@ -76,8 +70,6 @@ export const documentXml = (docx) => {
   throw new Error("no word/document.xml");
 };
 
-// A trap the way a panic ends (the allocator asked for more than the address
-// space holds), raised inside a call while the conversion reads the options.
 export const trappingFor = (lib) => ({
   images: {
     get "a.png"() {
@@ -90,7 +82,6 @@ export const trappingFor = (lib) => ({
 v8.setFlagsFromString("--expose-gc");
 export const collect = vm.runInNewContext("gc");
 
-// A consumer project around the installed package: `lib` its TypeScript libs.
 export async function compile({ pkg, name: packageName }, name, lib, source, { packageType, compilerOptions } = {}) {
   const dir = mkdtempSync(join(tmpdir(), `docrs-${name}-`));
   mkdirSync(join(dir, "node_modules"));

@@ -1,6 +1,3 @@
-//! Removed part names are free again: inside the removing transaction,
-//! after its commit, and through save and reopen.
-
 mod support;
 
 use docrs::Document;
@@ -12,7 +9,6 @@ const IMAGE: &str = "word/media/image1.png";
 const PNG_A: &[u8] = b"\x89PNG\r\n\x1a\nfirst image";
 const PNG_B: &[u8] = b"\x89PNG\r\n\x1a\nsecond image";
 
-/// A package whose main part relates to `word/media/image1.png`.
 fn package_with_image() -> Vec<u8> {
     let ct = CT_XML.replace(
         "</Types>",
@@ -194,7 +190,6 @@ fn case_variant_of_a_removed_name_is_a_new_member() {
     let (saved, report) = doc.patch_bytes().unwrap();
     assert_eq!(report.removed_parts, vec![IMAGE.to_string()]);
     assert_eq!(report.added_parts, vec![variant.to_string()]);
-    // The relationship resolves case-insensitively to the new member.
     let reopened = open_bytes(&saved);
     assert_eq!(image_bytes(&reopened, variant), PNG_B);
     assert!(reopened.package().part(variant).unwrap().is_reachable());

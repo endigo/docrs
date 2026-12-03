@@ -1,8 +1,3 @@
-//! Hostile-archive regressions for the package guard (upstream
-//! `test_audit_zip_preflight.py`, `test_practical_opc_hardening.py`,
-//! `test_word_part_name_legality.py`, `test_word_prefix_collisions.py`
-//! behaviors, re-expressed as byte-level cases).
-
 mod support;
 
 use docrs::package::zip_read::read_archive;
@@ -45,8 +40,6 @@ fn envelope_defects() {
             ..Default::default()
         },
     );
-    // Offsets are relative to the archive start, so the central directory no
-    // longer forms one region at the declared offset.
     assert!(
         reason_of(&prefixed).starts_with("zip_"),
         "{}",
@@ -86,13 +79,10 @@ fn envelope_defects() {
 
 #[test]
 fn prefixed_but_self_consistent_archive_refuses_last() {
-    // Shift every offset so the archive is internally consistent but starts
-    // after junk: only the leading-bytes rule catches it.
     let members = minimal_members();
     let inner = build_zip(&members);
     let mut shifted = b"JUNK".to_vec();
     shifted.extend_from_slice(&inner);
-    // Patch central offsets and the end record by +4.
     let end = shifted.len() - 22;
     let central_offset = u32::from_le_bytes(shifted[end + 16..end + 20].try_into().unwrap()) + 4;
     shifted[end + 16..end + 20].copy_from_slice(&central_offset.to_le_bytes());
@@ -155,9 +145,6 @@ fn directory_records_are_inert() {
 #[test]
 fn word_tolerated_irregularities_open_only_on_request() {
     use docrs::Tolerance;
-    // Office's `[trash]` scratch member and a directory entry holding an
-    // empty compressed stream: Word opens both, the guarded reader (like
-    // upstream) refuses both by default.
     let mut members = minimal_members();
     members.insert(0, RawMember::new("word/", b""));
     members.push(RawMember::new(
@@ -183,13 +170,10 @@ fn word_tolerated_irregularities_open_only_on_request() {
             .resolve_member("[trash]/0000.dat")
             .is_none()
     );
-    // Even an unchanged save writes a clean archive the strict reader opens.
     let (saved, report) = document.patch_bytes().unwrap();
     assert!(!report.verbatim_copy);
     assert_eq!(reason_of(&saved), "OPENED");
 
-    // Real data in a directory entry stays refused, and a scratch member's
-    // ZIP record is still validated before it is dropped.
     let mut members = minimal_members();
     members.insert(0, RawMember::new("word/", b"payload"));
     let err =
@@ -368,7 +352,6 @@ fn relationship_graph_defects() {
         )),
         "relationship_content_type_mismatch"
     );
-    // Case-insensitive member resolution, as Word accepts.
     assert_eq!(
         with_rels(&format!(
             "<Relationships xmlns='{ns}'><Relationship Id='rId1' Type='{office}' Target='WORD/Document.XML'/></Relationships>"
@@ -441,8 +424,6 @@ fn budgets_are_resource_limits_not_malformed() {
     .unwrap_err();
     assert_eq!(err.limit_exceeded().unwrap().limit, "max_archive_bytes");
 
-    // A member that *lies* about its size is malformed, but one that honestly
-    // exceeds the total budget is a policy outcome.
     let err = read_archive(
         &bytes,
         &Limits {

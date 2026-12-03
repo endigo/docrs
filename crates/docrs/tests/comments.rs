@@ -1,7 +1,3 @@
-//! M5 comment contracts (oracle-independent; expected values frozen from
-//! the pinned upstream oracle): authoring, threads, resolution, deletion,
-//! refusal atomicity and comment-handle freshness.
-
 mod support;
 
 use docrs::clock::Timestamp;
@@ -255,13 +251,9 @@ fn span_comment_isolates_edge_runs() {
     assert_eq!(anchored_text(&doc, &comment).unwrap(), "beta gam");
     let body = part_xml(&doc, "word/document.xml");
     assert!(body.contains(r#"<w:commentRangeStart w:id="0"/><w:r><w:t>beta gam</w:t></w:r><w:commentRangeEnd w:id="0"/>"#), "{body}");
-    // Only a tail was split: the span still denotes its text (as upstream).
     let again = span.comment(&mut doc, "Again", "R", None, date()).unwrap();
     assert_eq!(anchored_text(&doc, &again).unwrap(), "beta gam");
 
-    // Splitting off a leading prefix shortens the matched text node; Rust
-    // spans are immutable values (upstream rewrites the span's offsets in
-    // place), so the old span no longer proves its text and refuses.
     let mut doc = target_doc();
     let span = find(&doc, "pha be");
     let comment = span.comment(&mut doc, "Note", "R", None, date()).unwrap();
@@ -340,8 +332,6 @@ fn historical_view_spans_cannot_anchor_comments() {
     add_comment(&mut doc, &span, "note", "Reviewer", None, date()).unwrap();
 }
 
-/// One comment (anchored or not), then every `from` in the comment parts
-/// rewritten to `to` (ids at the edge of their range), reopened.
 fn comment_parts_rewritten(anchored: bool, from: &str, to: &str) -> Vec<u8> {
     let mut doc = target_doc();
     if anchored {

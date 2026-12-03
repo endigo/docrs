@@ -1,7 +1,3 @@
-//! Image characterization regressions (expected values frozen from the
-//! pinned oracle, `docx.image.image.Image.from_blob`). Inputs are tiny
-//! images generated from code (see `tests/ops/m4-image-characterize.json`).
-
 mod support;
 
 use docrs::image::{Image, ImageFormat, upstream_exception};
@@ -135,14 +131,11 @@ fn malformed_streams_map_to_upstream_exception_classes() {
 
 #[test]
 fn signature_order_and_offsets_match_upstream() {
-    // "BM" alone is recognized as BMP and then runs out of bytes.
     let err = Image::from_blob(b"BM").unwrap_err();
     assert_eq!(err.reason(), "unexpected_end_of_file");
-    // JFIF is detected at offset 6 regardless of what precedes it.
     let mut odd = hex(JFIF_72);
     odd[0] = 0;
     assert_eq!(Image::from_blob(&odd).unwrap().format(), ImageFormat::Jfif);
-    // A big-endian TIFF signature.
     let be = hex("4d4d002a000000080001010000030000000100400000");
     assert_eq!(Image::from_blob(&be).unwrap().px_width(), Some(64));
 }

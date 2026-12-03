@@ -1,5 +1,4 @@
 #!/bin/sh
-# Lay out tools/pdf/corpus.tsv and write OUT_DIR/baseline.tsv (tools/pdf/README.md).
 set -e
 out=${1:?usage: tools/pdf/corpus.sh OUT_DIR}
 root=$(cd "$(dirname "$0")/../.." && pwd)

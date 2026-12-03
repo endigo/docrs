@@ -1,13 +1,8 @@
-//! A table style's conditional formats and which of them reach a cell.
-
 use super::props::{PPr, RPr};
 use super::table::CellProps;
 use crate::wml::w_attr;
 use crate::xml::{NodeId, XmlTree};
 
-/// Conditional formats in the order Word applies them: horizontal then
-/// vertical bands (Word for Mac 16.115 shows column bands over row bands),
-/// first and last column, first and last row, then the corners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Part {
     Band1Horz,
@@ -63,7 +58,6 @@ impl Part {
     }
 }
 
-/// The conditional formats that reach one cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Parts(u16);
 
@@ -76,7 +70,6 @@ impl Parts {
         if on { Parts(self.0 | part.bit()) } else { self }
     }
 
-    /// In the order they apply.
     pub(super) fn iter(self) -> impl Iterator<Item = Part> {
         Part::ALL
             .into_iter()
@@ -84,7 +77,6 @@ impl Parts {
     }
 }
 
-/// What a conditional format sets.
 #[derive(Debug, Clone, Default)]
 pub(super) struct PartLook {
     pub(super) ppr: PPr,
@@ -100,7 +92,6 @@ impl PartLook {
     }
 }
 
-/// `w:tblLook`: which conditional formats the table shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TableLook {
     first_row: bool,
@@ -111,12 +102,9 @@ pub(crate) struct TableLook {
     column_bands: bool,
 }
 
-/// A table without `w:tblLook` shows what Word's new tables do (`04A0`).
 const DEFAULT_LOOK: u32 = 0x04A0;
 
 impl TableLook {
-    /// The attributes, else the `w:val` bitmask. Word for Mac 16.115 reads
-    /// no bitmask once any attribute is there, and takes a missing one as on.
     pub(super) fn read(tree: &XmlTree, look: Option<NodeId>) -> TableLook {
         const NAMES: [&str; 6] = [
             "firstRow",
@@ -151,23 +139,16 @@ impl TableLook {
     }
 }
 
-/// A cell's place in its table, counted in cells.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Position {
     pub(super) row: usize,
     pub(super) rows: usize,
     pub(super) column: usize,
     pub(super) columns: usize,
-    /// The table's leading `w:tblHeader` rows: Word gives each of them the
-    /// first row's look, so with two or more the first row spans them...
     pub(super) heads: usize,
-    /// ...when they are grouped (`differentiateMultirowTableHeaders`);
-    /// otherwise each is its own first row, edges included (Word for Mac
-    /// 16.115, `compat-word2007` corpus).
     pub(super) grouped_heads: bool,
 }
 
-/// The cells a conditional format covers, inclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Region {
     pub(super) top: usize,
@@ -176,14 +157,9 @@ pub(super) struct Region {
     pub(super) right: usize,
 }
 
-/// Band sizes in rows and columns (`w:tblStyleRowBandSize`,
-/// `w:tblStyleColBandSize`), at least 1.
 pub(super) type Bands = (usize, usize);
 
 impl TableLook {
-    /// The formats that reach the cell at `at`, each with the cells it
-    /// covers; bands skip a shown first and last row or column. The first
-    /// row is every leading header row, and at least row 0.
     pub(super) fn parts(self, at: Position, bands: Bands) -> Vec<(Part, Region)> {
         let last_row = at.rows.saturating_sub(1);
         let last_column = at.columns.saturating_sub(1);
@@ -305,7 +281,6 @@ impl TableLook {
     }
 }
 
-/// The parts of `regions`.
 pub(super) fn parts_of(regions: &[(Part, Region)]) -> Parts {
     regions
         .iter()
@@ -313,7 +288,6 @@ pub(super) fn parts_of(regions: &[(Part, Region)]) -> Parts {
 }
 
 impl Parts {
-    /// The first row's formats, for a scan that does not place cells.
     #[cfg(feature = "pdf")]
     pub(crate) fn first_row(on: bool) -> Parts {
         Parts::default().with(Part::FirstRow, on)
@@ -354,8 +328,6 @@ mod tests {
         let mask = look(r#"w:val="04A0""#);
         assert!(mask.first_row && mask.first_column && mask.row_bands);
         assert!(!mask.last_row && !mask.last_column && !mask.column_bands);
-        // Word's cascade.docx table 3: the bitmask is ignored, and every
-        // attribute left out reads as 1, noHBand and noVBand included.
         let table_3 = look(r#"w:val="04A0" w:firstColumn="0""#);
         assert_eq!(
             table_3,

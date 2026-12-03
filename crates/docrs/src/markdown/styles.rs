@@ -1,13 +1,3 @@
-//! Which reference-document style each Markdown element takes.
-//!
-//! Every element has a *role*. A role looks its style up by name in the
-//! reference document, trying the name Markdown converters use first (so
-//! their reference documents work unchanged) and then the nearest Word built-in. When none
-//! exists the converter either adds a definition (the default) or refuses
-//! ([`StylePolicy::Strict`]); body-text roles always end at the document's
-//! default paragraph style, so they never need either. Roles resolve on
-//! first use, so a conversion only touches the styles it needs.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -303,7 +293,6 @@ impl Role {
             Role::Author => &["Author"],
             Role::Date => &["Date"],
             Role::Abstract => &["Abstract"],
-            // Some firms keep body formatting on a custom "Paragraph" style.
             Role::Body => &["Body Text", "Paragraph"],
             Role::FirstParagraph => &["First Paragraph", "Body Text", "Paragraph"],
             Role::Compact => &["Compact", "Body Text", "Paragraph"],
@@ -376,8 +365,6 @@ fn display_name(tree: &XmlTree, style: NodeId) -> String {
     ui_name(internal)
 }
 
-/// The name Word shows for an internal style name (built-ins such as
-/// `footnote text` are stored in lower case).
 fn ui_name(internal: &str) -> String {
     if let Some(level) = internal.strip_prefix("toc ") {
         return format!("TOC {level}");
@@ -406,24 +393,18 @@ fn ui_name(internal: &str) -> String {
     internal_to_ui(internal).to_string()
 }
 
-/// Role → style resolution for one conversion.
 pub(crate) struct Resolver {
     part: Option<String>,
     overrides: BTreeMap<Role, String>,
     policy: StylePolicy,
-    /// Add each role's own (first-candidate) style even when a fallback
-    /// exists, so a starter reference document has every style separately.
     pub(crate) prefer_own: bool,
     sample: Option<Sample>,
-    /// The spacing lifted onto the body style, for the variants that follow it.
     body_spacing: Option<Spacing>,
     pub(crate) resolved: BTreeMap<Role, RoleStyle>,
     pub(crate) missing: Vec<Role>,
 }
 
 impl Resolver {
-    /// `w:tblLook` flags of the reference document's representative sample
-    /// table (empty before the sample is read or when it has none).
     pub(crate) fn sample_table_look(&self) -> &[(String, bool)] {
         self.sample
             .as_ref()
@@ -461,7 +442,6 @@ impl Resolver {
         self.sample.take()
     }
 
-    /// Reads the sample once and names the styles part.
     fn prepare(&mut self, txn: &mut Txn<'_>) -> Result<String> {
         if self.sample.is_none() {
             self.sample = Some(Sample::read(txn)?);
@@ -474,10 +454,6 @@ impl Resolver {
         Ok(part)
     }
 
-    /// Gives a `List Bullet` or `List Number` style (`id`) the template
-    /// never writes text in the font and size of the template's own
-    /// bulleted (`bullets`) or numbered sample paragraphs, which sit in
-    /// another style, so the exported list looks like the template's.
     pub(crate) fn restyle_list(
         &mut self,
         txn: &mut Txn<'_>,
@@ -502,8 +478,6 @@ impl Resolver {
         restyle(txn, &part, id, look)
     }
 
-    /// Style id for `role` (`None`: the default style, or a role left
-    /// missing under the strict policy — the conversion then refuses).
     pub(crate) fn id(&mut self, txn: &mut Txn<'_>, role: Role) -> Result<Option<String>> {
         if let Some(style) = self.resolved.get(&role) {
             return Ok(style.style_id.clone());
@@ -511,8 +485,6 @@ impl Resolver {
         if self.missing.contains(&role) {
             return Ok(None);
         }
-        // Body-text variants follow the body role (which may be lifted
-        // from the template's sample text).
         if matches!(role, Role::FirstParagraph | Role::Compact) {
             self.id(txn, Role::Body)?;
         }
@@ -552,10 +524,6 @@ impl Resolver {
                 let by_name = |names: &[String]| {
                     names.iter().find_map(|name| {
                         let style = find_style(tree, name, role.kind())?;
-                        // A body-text style the template writes no text in
-                        // is not the template's body: a converter's spacer
-                        // Body Text while the default style carries the
-                        // prose, or a First Paragraph the prose never uses.
                         let unused = !prefer_own
                             && Some(style) != default
                             && w_attr(tree, style, "styleId").is_some_and(|id| {
@@ -573,9 +541,6 @@ impl Resolver {
                     })
                 };
                 let found_style = if role == Role::Table && !self.prefer_own {
-                    // The sample tables beat the style names: Word lets nobody
-                    // create a style called "Table", so a template's is often
-                    // an empty leftover while its sample tables carry the look.
                     let sample_style = sample
                         .table_style
                         .as_deref()
@@ -587,10 +552,6 @@ impl Resolver {
                         (None, None) => by_name(candidates),
                     }
                 } else if matches!(role, Role::TableContents | Role::TableHeader) && !prefer_own {
-                    // The sample tables' own cell styles beat the names. The
-                    // header cells' counts when it is not the body cells';
-                    // one the template also writes other text in is left as
-                    // it is, a shared hand look going to a style created on it.
                     let look = sample.cell_look(role).is_some();
                     sample
                         .cell_style(role)
@@ -605,8 +566,6 @@ impl Resolver {
                 } else {
                     by_name(candidates)
                 };
-                // A custom paragraph style carrying the heading's outline
-                // level ("Section Heading") is the template's heading.
                 let found_style = found_style.or_else(|| {
                     let level = role.heading_level()?;
                     (!self.prefer_own).then_some(())?;
@@ -638,8 +597,6 @@ impl Resolver {
                                 created: false,
                             }),
                     ),
-                    // Header cells showing the body cells' text look need no
-                    // style of their own.
                     None if role == Role::TableHeader
                         && !self.prefer_own
                         && !sample.header_text_differs() =>
@@ -707,10 +664,6 @@ impl Resolver {
                             }
                             lifted
                         }),
-                        // On the cells' own style when they have one, else on
-                        // Compact with the table style's spacing; never on
-                        // Table Contents, which may carry the body cells'
-                        // hand formatting.
                         Role::TableContents | Role::TableHeader => {
                             let tree = txn.tree(&part)?;
                             let rpr = sample.cell_look(role).unwrap_or_default().to_string();
@@ -749,8 +702,6 @@ impl Resolver {
                         heading if heading.heading_level().is_some() => heading
                             .heading_level()
                             .and_then(|level| sample.headings.get(&level).cloned()),
-                        // Word's own TOC Heading: Heading 1's look, kept out
-                        // of the contents.
                         Role::TocHeading if !self.prefer_own => {
                             let heading = self.id(txn, Role::heading(1))?;
                             heading.map(|heading| Lifted {
@@ -759,8 +710,6 @@ impl Resolver {
                                 ..Lifted::default()
                             })
                         }
-                        // A deeper contents level follows the first, so
-                        // the whole contents share the template's look.
                         toc if toc.toc_level().is_some_and(|level| level > 1) => {
                             let level = i64::from(toc.toc_level().unwrap_or(2));
                             let first = self.id(txn, Role::Toc1)?;
@@ -781,9 +730,6 @@ impl Resolver {
                         }
                         _ => None,
                     };
-                    // Headings, titles and contents entries normally sit on
-                    // the default style; when the body font had to be lifted
-                    // from the template's sample text they take it too.
                     if role.toc_level().is_some()
                         || role.heading_level().is_some()
                         || matches!(role, Role::Title | Role::Subtitle | Role::TocHeading)
@@ -802,8 +748,6 @@ impl Resolver {
                 }
             },
         };
-        // An existing style whose sample paragraphs show another look by hand
-        // takes that look, so the converted text looks like the template's own.
         if !style.created && !self.prefer_own {
             let sample = self.sample.as_ref().expect("sample read above");
             let look = match role.heading_level() {
@@ -814,9 +758,6 @@ impl Resolver {
                 None if role.falls_back_to_default() => {
                     self.body_role_look(txn.tree(&part)?, role, &style)
                 }
-                // A style the template keeps for its cells takes the hand
-                // formatting the sample cells share; header cells on the
-                // body cells' style took it there.
                 None if matches!(role, Role::TableContents | Role::TableHeader) => style
                     .style_id
                     .as_deref()
@@ -842,9 +783,6 @@ impl Resolver {
         Ok(id)
     }
 
-    /// The spacing an existing style of a body-text role takes: for the
-    /// body, the prose's; for a variant wearing only the default style's
-    /// spacing, what the body took.
     fn body_role_spacing(&self, tree: &XmlTree, role: Role, style: &RoleStyle) -> Option<Spacing> {
         let sample = self.sample.as_ref()?;
         let id = style.style_id.as_deref()?;
@@ -859,9 +797,6 @@ impl Resolver {
         self.body_spacing.clone()
     }
 
-    /// The look an existing style of a body-text role takes: the one its own
-    /// sample paragraphs show, or, for a variant (First Paragraph, Compact)
-    /// wearing only the default style's look, the body's.
     fn body_role_look(&self, tree: &XmlTree, role: Role, style: &RoleStyle) -> Option<String> {
         let sample = self.sample.as_ref()?;
         let id = style.style_id.as_deref()?;
@@ -884,14 +819,10 @@ impl Resolver {
         sample.body_looks.get(&key).cloned()
     }
 
-    /// The style id `role` resolved to (`None`: not resolved, or the
-    /// default style).
     fn resolved_id(&self, role: Role) -> Option<&str> {
         self.resolved.get(&role)?.style_id.as_deref()
     }
 
-    /// Whether paragraph style `id` counts as `role`'s own cell style: a
-    /// header style that is the body cells' resolved style is not.
     fn own_cell_style(&self, role: Role, id: &str) -> bool {
         role != Role::TableHeader || self.resolved_id(Role::TableContents) != Some(id)
     }
@@ -899,10 +830,6 @@ impl Resolver {
 
 pub(super) use crate::styles::style_element_by_id as style_by_id;
 
-/// Whether a paragraph style shows only the default style's look in the
-/// respect `own` tests: neither it nor a parent short of the default has
-/// one of its own, and it does not descend from `body`, which hands its
-/// look down anyway.
 fn wears_default(
     tree: &XmlTree,
     id: &str,
@@ -933,7 +860,6 @@ fn wears_default(
     true
 }
 
-/// A font, size or colour in the style's own run properties.
 fn own_look(tree: &XmlTree, style: NodeId) -> bool {
     w_child(tree, style, "rPr").is_some_and(|rpr| {
         ["rFonts", "sz", "color"]
@@ -942,13 +868,10 @@ fn own_look(tree: &XmlTree, style: NodeId) -> bool {
     })
 }
 
-/// Paragraph spacing in the style's own paragraph properties.
 fn own_spacing(tree: &XmlTree, style: NodeId) -> bool {
     w_child(tree, style, "pPr").is_some_and(|ppr| w_child(tree, ppr, "spacing").is_some())
 }
 
-/// Paragraph spacing as Word resolves it, in twips; `line` is in 240ths
-/// of a line under the `auto` rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Spacing {
     before: String,
@@ -968,21 +891,16 @@ impl Default for Spacing {
     }
 }
 
-/// The spacing attributes somebody set, through the defaults, a style
-/// chain or the paragraph itself; `None` where nobody did.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SetSpacing {
     before: Option<String>,
     after: Option<String>,
-    /// The line and its rule.
     line: Option<(String, String)>,
     before_auto: bool,
     after_auto: bool,
 }
 
 impl SetSpacing {
-    /// Lays one `w:spacing` element over this spacing; a `line` brings its
-    /// rule along (`auto` when it names none).
     fn apply(&mut self, tree: &XmlTree, spacing: Option<NodeId>) {
         let Some(spacing) = spacing else {
             return;
@@ -1005,7 +923,6 @@ impl SetSpacing {
         }
     }
 
-    /// This spacing without the gaps Word spaces automatically.
     fn without_autospacing(mut self) -> SetSpacing {
         if self.before_auto {
             self.before = None;
@@ -1016,7 +933,6 @@ impl SetSpacing {
         self
     }
 
-    /// This spacing, with `base` where nobody set an attribute.
     fn over(&self, base: &Spacing) -> Spacing {
         let (line, line_rule) = self
             .line
@@ -1055,8 +971,6 @@ impl Spacing {
 
 pub(super) use crate::styles::based_on_chain as style_chain;
 
-/// The spacing a paragraph style sets: the document defaults under the
-/// style's ancestors, the style itself last (`None`: the defaults alone).
 fn set_spacing(styles: &XmlTree, style: Option<NodeId>) -> SetSpacing {
     let mut spacing = SetSpacing::default();
     spacing.apply(
@@ -1075,14 +989,12 @@ fn set_spacing(styles: &XmlTree, style: Option<NodeId>) -> SetSpacing {
     spacing
 }
 
-/// A font a run property names: by name, or through the theme.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Font {
     Named(String),
     Theme(String),
 }
 
-/// The font and size a paragraph's text resolves to.
 struct RunLook {
     ascii: Option<Font>,
     hansi: Option<Font>,
@@ -1090,7 +1002,6 @@ struct RunLook {
 }
 
 impl RunLook {
-    /// `w:rFonts` and `w:sz` for this look; empty when nothing is set.
     fn xml(&self) -> String {
         let mut attrs = String::new();
         for (slot, font) in [("ascii", &self.ascii), ("hAnsi", &self.hansi)] {
@@ -1115,8 +1026,6 @@ impl RunLook {
     }
 }
 
-/// The run properties a paragraph style gives, nearest first: the style's
-/// own, each style it is based on, then the document defaults.
 fn rpr_layers(styles: &XmlTree, style: Option<NodeId>) -> Vec<(&XmlTree, NodeId)> {
     style_chain(styles, style)
         .into_iter()
@@ -1130,9 +1039,6 @@ fn rpr_layers(styles: &XmlTree, style: Option<NodeId>) -> Vec<(&XmlTree, NodeId)
         .collect()
 }
 
-/// The font and size `layers` of run properties resolve to, nearest first,
-/// as Word does: each font slot from the nearest `w:rFonts` that sets it,
-/// where a theme attribute beats the name on the same element.
 fn run_look(layers: &[(&XmlTree, NodeId)]) -> RunLook {
     let font = |slot: &str| {
         let theme = format!("{slot}Theme");
@@ -1152,8 +1058,6 @@ fn run_look(layers: &[(&XmlTree, NodeId)]) -> RunLook {
     }
 }
 
-/// Writes `spacing` into the style's paragraph properties in full, so no
-/// inherited value shows through.
 fn respace(txn: &mut Txn<'_>, part: &str, id: &str, spacing: &Spacing) -> Result<()> {
     let tree = txn.tree_mut(part)?;
     let Some(style) = style_by_id(tree, id) else {
@@ -1181,7 +1085,6 @@ fn respace(txn: &mut Txn<'_>, part: &str, id: &str, spacing: &Spacing) -> Result
     Ok(())
 }
 
-/// The value carrying the most weight, when one beats every other.
 fn plurality<T: PartialEq + Clone>(values: impl Iterator<Item = (T, usize)>) -> Option<T> {
     let mut weights: Vec<(T, usize)> = Vec::new();
     for (value, weight) in values {
@@ -1220,10 +1123,6 @@ fn restyle(txn: &mut Txn<'_>, part: &str, id: &str, look: &str) -> Result<()> {
             })
             .unwrap_or_default();
         let old = w_child(tree, rpr, &local);
-        // The sample's attributes override the style's one by one; the rest
-        // stay. A font or colour set by name drops the theme attribute Word
-        // would otherwise prefer, and the other way round, short of what the
-        // sample sets itself.
         if let (Some(old), false) = (old, attrs.is_empty()) {
             for (name, _) in &attrs {
                 for shadowed in shadowed_by(&local, name) {
@@ -1261,8 +1160,6 @@ fn shadowed_by(element: &str, attribute: &str) -> &'static [&'static str] {
         ("rFonts", "cs") => &["cstheme"],
         ("rFonts", "cstheme") => &["cs"],
         ("color", "val") | ("u", "color") => &["themeColor", "themeTint", "themeShade"],
-        // `w:color` keeps its `w:val`, which the schema requires: Word
-        // prefers the theme colour when both are set anyway.
         ("u", "themeColor") => &["color"],
         _ => &[],
     }
@@ -1280,82 +1177,47 @@ fn found(tree: &XmlTree, style: NodeId, default: Option<NodeId>) -> RoleStyle {
     }
 }
 
-/// A style body taken from the reference document's sample content:
-/// `pPr`, `rPr` and table-style children, as WordprocessingML.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Lifted {
     pub ppr: String,
     pub rpr: String,
     pub extra: String,
-    /// Style name to create under instead of the role's own.
     pub name: Option<String>,
-    /// Style to base the creation on instead of the role's default.
     pub based_on: Option<String>,
 }
 
-/// Branding the reference document shows only in its sample body (the
-/// body the conversion replaces): headings made with direct outline
-/// levels, body text formatted by hand, the sample table's style or its
-/// direct formatting. Read from the document as opened.
 #[derive(Debug, Default)]
 pub(crate) struct Sample {
     headings: BTreeMap<u8, Lifted>,
-    /// The run look at least 60% of a Heading N style's sample paragraphs set
-    /// by hand: what the template shows for that heading, whatever its style
-    /// says.
     heading_looks: BTreeMap<u8, String>,
-    /// The run look carrying the most characters of a style's prose
-    /// paragraphs, by style id (`None`: the default style), when it is set
-    /// by hand and beats every other look, the style's own included;
-    /// emphasis left out.
     body_looks: BTreeMap<Option<String>, String>,
-    /// The spacing each prose paragraph sets, through its style chain and
-    /// by hand, with the paragraph's characters, by style id (`None`: the
-    /// default style).
     body_spacings: BTreeMap<Option<String>, Vec<(SetSpacing, usize)>>,
-    /// Styles of the top-level paragraphs that carry text, prose or not.
     text_styles: BTreeSet<Option<String>>,
-    /// The font and size, as Word resolves them, carrying the most
-    /// characters of the bulleted (`true`) and numbered sample paragraphs.
     list_looks: BTreeMap<bool, String>,
-    /// Heading styles by id: named `heading N` or carrying an outline level.
     heading_styles: BTreeMap<String, u8>,
     table_style: Option<String>,
     table: Option<Lifted>,
     table_look: Vec<(String, bool)>,
-    /// What the sample tables' header (`Role::TableHeader`) and body
-    /// (`Role::TableContents`) cells share, for the cells holding text.
     cells: BTreeMap<Role, CellSample>,
     cell_styles: BTreeMap<Role, BTreeSet<String>>,
-    /// Paragraph styles the template's headers and footers write in.
     story_styles: BTreeSet<String>,
 }
 
-/// What the text of a sample table's header or body cells shares: the
-/// paragraph style, not the default, carrying the most text, and the run
-/// look set by hand carrying the most (`None`: plain, or no shared look).
 #[derive(Debug, Default, Clone, PartialEq)]
 struct CellSample {
     style: Option<String>,
     look: Option<String>,
 }
 
-/// Characters from which a sample paragraph is prose the body look and
-/// spacing can be read from, rather than a letterhead or label line.
 const PROSE_CHARS: usize = 40;
 
-/// `CT_TcBorders`, `CT_TblBorders` and `CT_PBdr` child order, strict and
-/// transitional names together.
 const BORDERS_SEQ: &[&str] = &[
     "top", "start", "left", "bottom", "end", "right", "insideH", "insideV", "tl2br", "tr2bl",
     "between", "bar",
 ];
 
-/// `CT_TcMar` and `CT_TblCellMar` child order.
 const MARGINS_SEQ: &[&str] = &["top", "start", "left", "bottom", "end", "right"];
 
-/// The schema order of a properties element's children, for the elements a
-/// look is copied from; `None` keeps the template's order.
 fn child_sequence(local: &str) -> Option<&'static [&'static str]> {
     Some(match local {
         "pPr" => crate::oxml::PPR_SEQ,
@@ -1368,8 +1230,6 @@ fn child_sequence(local: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// The `w:` children of `node` in schema order, whatever order the template
-/// wrote them in; children the schema does not name follow, in their order.
 fn ordered_w_children(tree: &XmlTree, node: NodeId) -> Vec<NodeId> {
     let mut children: Vec<NodeId> = tree
         .child_elements(node)
@@ -1387,8 +1247,6 @@ fn ordered_w_children(tree: &XmlTree, node: NodeId) -> Vec<NodeId> {
     children
 }
 
-/// The `w:` children of `node` that `admit` lets through, as
-/// WordprocessingML in schema order.
 fn w_xml(tree: &XmlTree, node: NodeId, admit: impl Fn(&str) -> bool) -> String {
     let mut out = String::new();
     for child in ordered_w_children(tree, node) {
@@ -1467,7 +1325,6 @@ fn rpr_element<'a>(look: &'a str, local: &str) -> Option<&'a str> {
     None
 }
 
-/// Emphasis a sample sentence may carry that is not the body look.
 const EMPHASIS_RPR: &[&str] = &["b", "bCs", "i", "iCs", "u"];
 
 fn look_rpr(tree: &XmlTree, rpr: NodeId, skip: &[&str]) -> Option<String> {
@@ -1504,12 +1361,6 @@ fn describe_rpr(rpr: &str) -> Value {
 }
 
 impl Sample {
-    /// Whether the template writes no prose in this style while its prose
-    /// is elsewhere: in the default style, or, for a First Paragraph, in
-    /// any style at all. Only prose counts as use: templates built from a
-    /// Markdown converter's sample reference carry one short line per style
-    /// ("First Paragraph."), a label rather than use, and a Body Text
-    /// holding only the steps of a closing section is not the body.
     fn unused(&self, name: &str, id: &str) -> bool {
         let elsewhere = if name.eq_ignore_ascii_case("First Paragraph") {
             !self.body_spacings.is_empty()
@@ -1519,10 +1370,6 @@ impl Sample {
         elsewhere && !self.body_spacings.contains_key(&Some(id.to_string()))
     }
 
-    /// The font an unused heading style still on the theme's font follows:
-    /// the one the practice set by name on the nearest higher level it does
-    /// use. A heading the template uses, or one with a named font anywhere
-    /// in its chain, is left as it is.
     fn heading_font_to_follow(&self, styles: &XmlTree, level: u8, id: &str) -> Option<String> {
         let used = |id: &str| self.text_styles.contains(&Some(id.to_string()));
         let look = |id: &str| run_look(&rpr_layers(styles, style_by_id(styles, id)));
@@ -1547,9 +1394,6 @@ impl Sample {
         )
     }
 
-    /// Whether the template writes in paragraph style `id` only inside
-    /// tables, so the cells' hand formatting may join it; a style its text
-    /// or its headers and footers also use is left as it is.
     fn dedicated_to_cells(&self, id: &str) -> bool {
         !self.text_styles.contains(&Some(id.to_string())) && !self.story_styles.contains(id)
     }
@@ -1568,9 +1412,6 @@ impl Sample {
         self.cells.get(&role)?.look.as_deref()
     }
 
-    /// Whether the sample tables' header cells show a text look of their
-    /// own: set by hand, or a body-cell style or look that is not theirs.
-    /// Without one they take the body cells' style.
     fn header_text_differs(&self) -> bool {
         let plain = CellSample::default();
         let body = self.cells.get(&Role::TableContents).unwrap_or(&plain);
@@ -1579,11 +1420,6 @@ impl Sample {
             .is_some_and(|header| header != body)
     }
 
-    /// The spacing the body style takes from the prose, the unstyled
-    /// paragraphs' and the style's own, when it differs from what the style
-    /// gives; `body_style` `None` is the default style, or a style to be
-    /// created on it. Where nobody set the prose's spacing, the style's
-    /// own stands, unless Word spaces it automatically.
     fn body_spacing(&self, styles: &XmlTree, body_style: Option<&str>) -> Option<Spacing> {
         let node = match body_style {
             Some(id) => Some(style_by_id(styles, id)?),
@@ -1603,8 +1439,6 @@ impl Sample {
         plurality(prose).filter(|spacing| *spacing != own)
     }
 
-    /// What the unstyled paragraphs show that the default style does not,
-    /// for a Body Text added on it: their look and their spacing.
     fn unstyled_body(&self, styles: &XmlTree) -> Option<Lifted> {
         let rpr = self.body_looks.get(&None).cloned();
         let spacing = self.body_spacing(styles, None);
@@ -1614,7 +1448,6 @@ impl Sample {
         Some(Lifted {
             rpr: rpr.unwrap_or_default(),
             ppr: spacing.map(|spacing| spacing.xml()).unwrap_or_default(),
-            // Named apart from a Body Text the template keeps unused.
             name: find_style(styles, "Body Text", StyleType::Paragraph)
                 .is_some()
                 .then(|| "Template Body Text".to_string()),
@@ -1622,9 +1455,6 @@ impl Sample {
         })
     }
 
-    /// What a conversion lifts from the sample content, for a report;
-    /// `body_style` is the existing style the body takes (`None`: the
-    /// default, or the style added on it).
     pub(crate) fn summary(&self, styles: Option<&XmlTree>, body_style: Option<&str>) -> Value {
         serde_json::json!({
             "body": self.body_looks.get(&body_style.map(str::to_string)).map(|rpr| describe_rpr(rpr)),
@@ -1813,7 +1643,6 @@ impl Sample {
                     });
                 }
                 None if !listed && first_run.is_some() && chars >= PROSE_CHARS => {
-                    // Text over 14 pt or bold is a title, not body text.
                     let candidate = first_rpr.filter(|r| {
                         let size = w_child(tree, *r, "sz")
                             .and_then(|s| w_attr(tree, s, "val"))
@@ -1846,8 +1675,6 @@ impl Sample {
                 _ => {}
             }
         }
-        // Among the tables of the commonest style, the group sharing a header
-        // look wins: layout tables and one-offs lose to the data tables.
         let style = most_common(tables.iter().map(|t| t.style.clone()));
         if let Some(style) = style {
             let same_style: Vec<&SampleTable> =
@@ -1906,8 +1733,6 @@ impl Sample {
                 }
             }
         }
-        // A plurality by characters: a tie, or plain text in the lead,
-        // leaves the style as it is.
         for (style, runs) in body_runs {
             if let Some(look) = plurality(runs.into_iter()).filter(|look| !look.is_empty()) {
                 sample.body_looks.insert(style, look);
@@ -1927,20 +1752,13 @@ struct SampleTable {
     style: Option<String>,
     props: String,
     rows: usize,
-    /// Cell look of the first row's first cell.
     header: String,
-    /// Cell looks of every body cell (rows after the first).
     body_cells: Vec<String>,
-    /// First-cell looks of rows 1 and 2 (banding).
     row_firsts: Vec<String>,
-    /// The text of every cell holding any, in the header row (`true`) or
-    /// a body row.
     text: Vec<(bool, CellText)>,
     look: Vec<(String, bool)>,
 }
 
-/// A sample cell's text: its first paragraph's style, the look its first
-/// run sets by hand (emphasis left out below the header row), its characters.
 #[derive(Debug, Clone)]
 struct CellText {
     style: Option<String>,
@@ -1960,7 +1778,6 @@ fn most_common<T: PartialEq + Clone>(values: impl Iterator<Item = T>) -> Option<
         .map(|(_, value)| value.clone())
 }
 
-/// `w:tblLook` flag names with their bits in the hexadecimal `w:val`.
 pub(super) const TBL_LOOK_FLAGS: [(&str, u32); 6] = [
     ("firstRow", 0x20),
     ("lastRow", 0x40),
@@ -1970,8 +1787,6 @@ pub(super) const TBL_LOOK_FLAGS: [(&str, u32); 6] = [
     ("noVBand", 0x400),
 ];
 
-/// `w:tblLook` flags of a table, from the attributes Word 2010 writes or
-/// else decoded from the older hexadecimal `w:val`.
 fn table_look(tree: &XmlTree, tbl: NodeId) -> Vec<(String, bool)> {
     let Some(look) = w_child(tree, tbl, "tblPr").and_then(|p| w_child(tree, p, "tblLook")) else {
         return Vec::new();
@@ -1998,22 +1813,18 @@ fn row_look(tree: &XmlTree, tr: NodeId) -> String {
         .unwrap_or_default()
 }
 
-/// Borders, shading, margins and vertical alignment of a cell.
 fn cell_look(tree: &XmlTree, tc: NodeId) -> String {
     w_child(tree, tc, "tcPr")
         .map(|tc_pr| w_xml(tree, tc_pr, |local| LOOK_TCPR.contains(&local)))
         .unwrap_or_default()
 }
 
-/// The paragraph's `w:pStyle` id.
 fn para_style_id(tree: &XmlTree, p: NodeId) -> Option<&str> {
     w_child(tree, p, "pPr")
         .and_then(|ppr| w_child(tree, ppr, "pStyle"))
         .and_then(|s| w_attr(tree, s, "val"))
 }
 
-/// The text of a cell, `None` when it holds none; `skip` names the run
-/// properties left out of its look.
 fn cell_text(
     tree: &XmlTree,
     tc: NodeId,
@@ -2148,9 +1959,6 @@ fn border_sides(xml: &str, container: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Word draws a table style's row and column lines from `tblBorders`
-/// (`insideH`, `insideV` and the outer sides), not from a whole-table
-/// `tcBorders`.
 fn cell_borders_as_table_borders(cell: &str, table: &str) -> String {
     let mut sides: Vec<(String, String)> = border_sides(table, "tblBorders");
     let mut set = |side: &str, attrs: &str| {
@@ -2195,11 +2003,6 @@ fn cell_borders_as_table_borders(cell: &str, table: &str) -> String {
     out
 }
 
-/// The table style a group of alike sample tables adds by hand: borders,
-/// shading, margins and vertical alignment; `None` when nothing visible is
-/// added. The cells' text look goes to the cell paragraph styles instead
-/// (`Sample::cell_look`), where every reader applies it and a header size
-/// is not overridden by the body's.
 fn lift_table(group: &[&SampleTable]) -> Option<Lifted> {
     let representative = group.first()?;
     let mut props = representative.props.clone();
@@ -2209,7 +2012,6 @@ fn lift_table(group: &[&SampleTable]) -> Option<Lifted> {
             .iter()
             .flat_map(|t| t.body_cells.iter().map(String::as_str)),
     );
-    // Shading alone separates banded rows; borders are shared.
     let shading = |cell: &str| {
         cell.find("<w:shd ")
             .map(|at| cell[at..at + cell[at..].find("/>").unwrap_or(0) + 2].to_string())
@@ -2265,7 +2067,6 @@ fn lift_table(group: &[&SampleTable]) -> Option<Lifted> {
     } else {
         whole_tcpr
     };
-    // Word reads a table style's cell padding from `tblCellMar`, not `tcMar`.
     let whole_tcpr = match (whole_tcpr.find("<w:tcMar>"), whole_tcpr.find("</w:tcMar>")) {
         (Some(start), Some(end)) => {
             let end = end + "</w:tcMar>".len();
@@ -2284,7 +2085,6 @@ fn lift_table(group: &[&SampleTable]) -> Option<Lifted> {
         }
         _ => whole_tcpr,
     };
-    // CT_TblPrBase order: tblStyleRowBandSize precedes tblBorders, shd and tblCellMar.
     if conditional.contains("Horz\"") {
         props.insert_str(0, "<w:tblStyleRowBandSize w:val=\"1\"/>");
     }
@@ -2296,8 +2096,6 @@ fn lift_table(group: &[&SampleTable]) -> Option<Lifted> {
         extra.push_str(&format!("<w:tcPr>{whole_tcpr}</w:tcPr>"));
     }
     extra.push_str(&conditional);
-    // Only a visible addition is worth a style of its own (a Markdown
-    // converter's zero-width header rule, for instance, is not).
     if !carries_look(&extra) {
         return None;
     }
@@ -2307,10 +2105,6 @@ fn lift_table(group: &[&SampleTable]) -> Option<Lifted> {
     })
 }
 
-/// Header-row text colour from `table_style` (or a style it is based on)
-/// that the cell paragraph style would hide: in Word a paragraph style's
-/// colour beats a table style's, so white header text set by the table
-/// style turns body-coloured on the header fill unless written on the runs.
 pub(crate) fn header_color_override(
     tree: &XmlTree,
     table_style: Option<&str>,
@@ -2357,8 +2151,6 @@ fn table_cell_spacing(tree: &XmlTree, table_style: Option<&str>) -> String {
     out
 }
 
-/// Name a created style is written under (Word's internal name for
-/// built-ins, so Word recognizes them).
 fn internal_name(role: Role) -> String {
     match role {
         Role::FootnoteText => "footnote text".to_string(),
@@ -2379,8 +2171,6 @@ fn unique_id(tree: &XmlTree, base: &str) -> String {
         .expect("an unused style id")
 }
 
-/// Formatting of a created definition: `pPr`, `rPr` and table-style bodies,
-/// children in schema order.
 fn definition(role: Role) -> Lifted {
     let (ppr, rpr, extra): (&str, &str, &str) = match role {
         Role::Title => (
@@ -2499,7 +2289,6 @@ fn definition(role: Role) -> Lifted {
         ),
         Role::Compact => ("<w:spacing w:before=\"36\" w:after=\"36\"/>", "", ""),
         Role::Body | Role::FirstParagraph => ("", "", ""),
-        // Spacing comes from the table style (see `table_cell_spacing`).
         Role::TableContents | Role::TableHeader => ("", "", ""),
         Role::Toc1 => ("<w:spacing w:after=\"100\"/>", "", ""),
         Role::Toc2 => (
@@ -2551,7 +2340,6 @@ fn definition(role: Role) -> Lifted {
     }
 }
 
-/// The left indent paragraph style `id` sets itself, in twips.
 fn style_indent_left(tree: &XmlTree, id: &str) -> i64 {
     style_by_id(tree, id)
         .and_then(|style| w_child(tree, style, "pPr"))
@@ -2592,8 +2380,6 @@ fn create(
                 | Role::TableHeader
         );
     let tree = txn.tree(part)?;
-    // Word's ids for built-ins are the UI name without spaces
-    // (`FootnoteText`), which `style_id_from_name` gives for UI names.
     let id = unique_id(tree, &style_id_from_name(&ui_name(&internal)));
     let kind = role.kind();
     let based_on = lifted_base.or(body).or_else(|| {

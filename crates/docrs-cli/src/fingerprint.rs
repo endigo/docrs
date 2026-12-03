@@ -1,24 +1,14 @@
-//! Keyed line fingerprints for `layout --stories --line-fingerprints`:
-//! a line's letter count and an HMAC-SHA-256 of its normalised text keyed
-//! with the caller's salt, so lines can be matched with another layout's
-//! without the text. `tools/layout/pdf-line-fingerprints.swift` computes the
-//! same for a PDF's lines.
-
 use std::path::Path;
 
 use docrs::{Error, Result};
 use sha2::{Digest, Sha256};
 
-/// The fewest salt bytes accepted.
 const MIN_SALT: usize = 16;
-/// Hex digits of the HMAC kept.
 pub(crate) const DIGITS: usize = 16;
 
-/// The caller's key. Never printed.
 pub struct Salt(Vec<u8>);
 
 impl Salt {
-    /// A salt file's bytes, less one trailing line end.
     pub fn read(path: &Path) -> Result<Salt> {
         let mut bytes = std::fs::read(path).map_err(|err| {
             Error::io(
@@ -41,8 +31,6 @@ impl Salt {
         Ok(Salt(bytes))
     }
 
-    /// The letters `text` keeps once normalised, and its fingerprint when
-    /// it keeps any.
     pub fn line(&self, text: &str) -> (usize, Option<String>) {
         let normal = normalise(text);
         let letters = normal.chars().count();
@@ -52,9 +40,6 @@ impl Salt {
     }
 }
 
-/// Drops invisible characters and white space, spells out ligatures, makes
-/// Unicode hyphens ASCII and drops leader runs of three or more `.`, `·`,
-/// `-` or `_`.
 pub fn normalise(text: &str) -> String {
     let mut spelled = String::with_capacity(text.len());
     for c in text.chars() {

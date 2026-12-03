@@ -1,10 +1,3 @@
-// Writes the image fixtures of tests/fixtures/pdf/images that come from
-// the macOS system image decoder, plus photo.ppm and photo.pgm for
-// libjpeg's cjpeg
-// (tests/fixtures/pdf/images/PROVENANCE.md).
-//
-//   swift tools/pdf/image_fixtures.swift OUT_DIR
-
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -13,7 +6,6 @@ import UniformTypeIdentifiers
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
 let (width, height) = (48, 32)
 
-/// A colour gradient with a dark disc and a white bar.
 func photo(_ space: CGColorSpace) -> CGImage {
     let context = CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -43,7 +35,6 @@ func convert(_ image: CGImage, to space: CGColorSpace) -> CGImage {
     return context.makeImage()!
 }
 
-/// A blue rounded square with a hole, on a transparent background.
 func logo() -> CGImage {
     let context = CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -71,7 +62,6 @@ func write(_ name: String, _ type: UTType, _ frames: [CGImage], _ properties: [C
     precondition(CGImageDestinationFinalize(destination), name)
 }
 
-/// Binary PPM (or PGM) of the photo for cjpeg.
 func netpbm(_ name: String, grey: Bool) {
     let image = convert(photo(CGColorSpace(name: CGColorSpace.sRGB)!), to: CGColorSpace(name: CGColorSpace.sRGB)!)
     let data = image.dataProvider!.data! as Data

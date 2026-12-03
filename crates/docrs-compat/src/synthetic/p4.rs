@@ -1,7 +1,3 @@
-//! Synthetic documents for M4 work package p4 (pictures, media naming,
-//! whitespace-sensitive authoring). Every image is generated here from code
-//! (tiny PNG/GIF bytes), never committed as an opaque binary.
-
 use crate::hostile::build::{DECLS, RawMember, build_zip};
 
 const CT_HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -14,11 +10,9 @@ const DRAWING_NS: &str = "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml
 xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
 xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"";
 
-/// A 1×1 PNG (upstream `TINY_PNG`, `tests/paper/test_composition.py`).
 pub const TINY_PNG_HEX: &str = "89504e470d0a1a0a0000000d494844520000000100000001080200000090775\
 3de0000000c4944415408d763f8cfc000000301010018dd8db00000000049454e44ae426082";
 
-/// A 5×7 GIF89a.
 pub const GIF_HEX: &str = "47494638396105000700800000000000ffffff2c00000000010001000002024401003b";
 
 fn hex(text: &str) -> Vec<u8> {
@@ -137,8 +131,6 @@ fn drawings_package(protected: Option<&str>, png_type: &str) -> Vec<u8> {
     build_zip(&members)
 }
 
-/// Image parts with numbering gaps and a non-numbered name, plus a
-/// thumbnail-style package image that no `image` relationship reaches.
 fn media_gaps_package() -> Vec<u8> {
     let body = [
         para("third", &inline_pic(7, "r:embed=\"rId3\"", "inline")),
@@ -181,10 +173,6 @@ fn media_gaps_package() -> Vec<u8> {
     ])
 }
 
-/// Pretty-printed WordprocessingML: whitespace text between elements,
-/// a universal-measure page width, rsid attributes on `w:sectPr`, a merged
-/// table and a header reference (lxml tail semantics, `_block_width`,
-/// `add_section`, `Table.cell`).
 fn whitespace_package() -> Vec<u8> {
     let body = "\n    <w:p>\n      <w:pPr>\n        <w:jc w:val=\"center\"/>\n      </w:pPr>\n      <w:r>\n        <w:rPr>\n          <w:b/>\n        </w:rPr>\n        <w:t>Spaced bold</w:t>\n      </w:r>\n      <w:r>\n        <w:t>tail run</w:t>\n      </w:r>\n    </w:p>\n    <w:p>\n      <w:r>\n        <w:t>No props</w:t>\n      </w:r>\n    </w:p>\n    <w:p><!-- keep me --><w:r><w:t>Commented</w:t></w:r><?pi data?></w:p>\n    <w:tbl>\n      <w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/></w:tblPr>\n      <w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"1in\"/></w:tblGrid>\n      <w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr><w:p><w:r><w:t>span</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:vMerge w:val=\"restart\"/></w:tcPr><w:p><w:r><w:t>top</w:t></w:r></w:p></w:tc></w:tr>\n      <w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr>\n    </w:tbl>\n    <w:sectPr w:rsidR=\"00A1\" w:rsidSect=\"00B2\">\n      <w:headerReference w:type=\"default\" r:id=\"rId8\"/>\n      <w:type w:val=\"oddPage\"/>\n      <w:pgSz w:w=\"8.5in\" w:h=\"15840\"/>\n      <w:pgMar w:left=\"1800\" w:right=\"0\"/>\n    </w:sectPr>\n  ";
     let ct = format!(
@@ -212,11 +200,6 @@ fn whitespace_package() -> Vec<u8> {
     ])
 }
 
-/// The blank document (`Document()` / bundled `default.docx`) with the
-/// pretty-printing whitespace of its XML parts removed the way
-/// python-docx's `remove_blank_text` parser drops it on load. Upstream never
-/// keeps that whitespace once it edits the part, while this port preserves
-/// it, so parity cases on "a blank document" use this variant.
 fn blank_package() -> Vec<u8> {
     let (bytes, _) = docrs::Document::new()
         .patch_bytes()
@@ -224,8 +207,6 @@ fn blank_package() -> Vec<u8> {
     compact(&bytes)
 }
 
-/// Every XML part of `package` re-serialized without blank text
-/// (python-docx `remove_blank_text` semantics, see `parts::template`).
 fn compact(package: &[u8]) -> Vec<u8> {
     let contents = docrs::package::zip_read::read_archive(package, &docrs::Limits::default())
         .expect("synthetic package reads");
@@ -244,7 +225,6 @@ fn compact(package: &[u8]) -> Vec<u8> {
     build_zip(&members)
 }
 
-/// `(name, bytes)` documents usable as `synthetic:<name>` fixtures.
 pub fn documents() -> Vec<(String, Vec<u8>)> {
     vec![
         ("p4-blank".into(), blank_package()),

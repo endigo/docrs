@@ -1,5 +1,3 @@
-//! The font program a PDF embeds: a subset, an instance, or the whole face.
-
 use std::borrow::Cow;
 
 use subsetter::{GlyphRemapper, Tag};
@@ -9,9 +7,6 @@ use crate::layout::fonts::{FontError, Ttf, be16};
 use crate::layout::variation::Variation;
 use crate::{Error, Result};
 
-/// The subset of `remapper`'s glyphs (and the glyphs they are built from)
-/// at `variation`. A face that forbids subsetting keeps every glyph at its
-/// own id, and is embedded as it is when no instance has to be made.
 pub(super) fn embed(
     data: &[u8],
     index: u32,
@@ -48,9 +43,6 @@ fn subset(
     })
 }
 
-/// One face of a collection as a font file of its own. A directory whose
-/// tables add up to more than the file is refused: its records overlap,
-/// and copying each would multiply the file.
 fn standalone(data: &[u8], index: u32, outlines: Outlines) -> Result<Vec<u8>> {
     if data.get(..4) != Some(b"ttcf") {
         return Ok(data.to_vec());
@@ -63,7 +55,6 @@ fn standalone(data: &[u8], index: u32, outlines: Outlines) -> Result<Vec<u8>> {
     let total = tables
         .iter()
         .try_fold(0_usize, |sum, (_, table)| sum.checked_add(table.len()));
-    // 4096 tables or more overflow the header's 16-bit search fields.
     if tables.len() >= 4096 || total.is_none_or(|total| total > data.len()) {
         return Err(FontError::Malformed("table directory").into_error());
     }
@@ -103,7 +94,6 @@ fn standalone(data: &[u8], index: u32, outlines: Outlines) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// OpenType `head.checkSumAdjustment`: this minus the whole file's checksum.
 const CHECKSUM_MAGIC: u32 = 0xB1B0_AFBA;
 
 fn checksum(table: &[u8]) -> u32 {
@@ -114,7 +104,6 @@ fn checksum(table: &[u8]) -> u32 {
     })
 }
 
-/// Advance widths of an embedded program, by glyph id, in thousandths of an em.
 pub(super) struct Advances<'a> {
     hmtx: &'a [u8],
     metrics: usize,
@@ -163,7 +152,6 @@ mod tests {
         assert_eq!(checksum(&[0xFF; 8]), 0xFFFF_FFFE);
     }
 
-    /// A one-face collection of `count` empty tables.
     fn collection(count: u16) -> Vec<u8> {
         let mut data = b"ttcf\0\x01\0\0\0\0\0\x01\0\0\0\x10\0\x01\0\0".to_vec();
         data.extend_from_slice(&count.to_be_bytes());

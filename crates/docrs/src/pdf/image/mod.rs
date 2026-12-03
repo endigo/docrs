@@ -1,9 +1,3 @@
-//! Pictures as image XObjects. JPEG is passed through; PNG is passed through
-//! when PDF can read its data as it is, and decoded otherwise; GIF and BMP
-//! are decoded. Decoded images become 8-bit colour plus a soft mask. A
-//! picture over the pixel budget, up to [`REDUCIBLE`] times it, is reduced
-//! to fit as it decodes; a reduced JPEG is encoded as a JPEG again.
-
 #![warn(clippy::indexing_slicing)]
 
 mod bmp;
@@ -25,29 +19,20 @@ use crate::{Error, ErrorDetails, Result};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use self::sample::image_document;
 
-/// A format the engine does not draw, or a variant of one it does.
 pub(crate) const UNSUPPORTED: &str = "pdf_image_unsupported";
-/// Image data that does not read as its format.
 pub(crate) const MALFORMED: &str = "pdf_image_malformed";
-/// An embedded colour profile, which the image is drawn without.
 pub(crate) const PROFILE_IGNORED: &str = "pdf_image_profile_ignored";
-/// An animation, drawn as its first frame.
 pub(crate) const ANIMATED: &str = "pdf_image_animated";
 
-/// A decoded or passed-through image, ready to write.
 #[derive(Debug)]
 pub(crate) struct Image {
     width: u32,
     height: u32,
     space: Space,
     samples: Samples,
-    /// Adobe's CMYK JPEGs store each value inverted.
     inverted: bool,
-    /// One 8-bit opacity per pixel, row by row from the top.
     alpha: Option<Vec<u8>>,
-    /// The codes of what the PDF shows differently, each once.
     warnings: Vec<&'static str>,
-    /// The size it was decoded from, when reduced to the pixel budget.
     reduced_from: Option<[u32; 2]>,
 }
 
@@ -56,17 +41,13 @@ enum Space {
     Gray,
     Rgb,
     Cmyk,
-    /// RGB triples.
     Indexed(Vec<u8>),
 }
 
 #[derive(Debug)]
 enum Samples {
-    /// A JPEG file as it is.
     Dct(Vec<u8>),
-    /// PNG image data as it is: zlib, each row behind a PNG filter byte.
     Png(Vec<u8>),
-    /// 8 bits per component, row by row from the top.
     Raw(Vec<u8>),
 }
 
@@ -96,8 +77,6 @@ impl Space {
 }
 
 impl Image {
-    /// Reads an image, recognising its format by its bytes, within
-    /// `budget`.
     fn read(data: &[u8], budget: &Budget) -> Result<Image> {
         match format(data) {
             Format::Png => png::read(data, budget),
@@ -108,7 +87,6 @@ impl Image {
         }
     }
 
-    /// Writes the image XObject, and its soft mask before it.
     pub(crate) fn write(&self, writer: &mut Writer) -> Result<Ref> {
         let mut dict = self.xobject(&self.space)?;
         if self.inverted {
@@ -146,8 +124,6 @@ impl Image {
         Ok(at)
     }
 
-    /// The `DecodeParms` of rows of `components` samples, each behind a
-    /// PNG filter byte.
     fn predictor(&self, components: u32) -> Dict {
         Dict::new()
             .with("Predictor", 15)
@@ -156,8 +132,6 @@ impl Image {
             .with("Columns", self.width)
     }
 
-    /// `samples`, `components` to a pixel, as a Flate stream whose rows
-    /// each take PNG's Paeth filter.
     fn write_predicted(
         &self,
         writer: &mut Writer,
@@ -200,8 +174,6 @@ impl Image {
             .with("BitsPerComponent", 8))
     }
 
-    /// An image of decoded 8-bit samples, without a mask where every pixel
-    /// is opaque.
     fn decoded(
         width: u32,
         height: u32,
@@ -236,7 +208,6 @@ enum Format {
     Other(&'static str),
 }
 
-/// The format by its signature; never by a file name.
 fn format(data: &[u8]) -> Format {
     let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
     let text = text.trim_ascii_start();
@@ -264,32 +235,23 @@ fn format(data: &[u8]) -> Format {
     }
 }
 
-/// The images of one document: one XObject per media part.
 #[derive(Default)]
 pub(crate) struct ImageResources {
-    /// Each part read, with its XObject or why it has none.
     placed: BTreeMap<String, Result<Placed>>,
-    /// Pixels of every image whose size was read, drawn or not.
     pixels: u64,
 }
 
-/// An image written once, to draw wherever its part is used.
 #[derive(Debug, Clone)]
 pub(crate) struct Placed {
-    /// The name in a page's `/XObject` resources.
     pub(crate) name: String,
     pub(crate) xobject: Ref,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) warnings: Vec<&'static str>,
-    /// The size of the picture's own pixels, when reduced to the budget.
     pub(crate) reduced_from: Option<[u32; 2]>,
 }
 
 impl ImageResources {
-    /// Media part `part`, holding `data`: read and written the first time,
-    /// within the per-image and per-document pixel budgets. A part that
-    /// fails is read once too: later calls return the same error.
     pub(crate) fn add(
         &mut self,
         writer: &mut Writer,
@@ -324,7 +286,6 @@ impl ImageResources {
         placed.as_ref().map_err(Error::repeated)
     }
 
-    /// The `/XObject` resource dictionary.
     pub(crate) fn resources(&self) -> Dict {
         self.placed
             .values()
@@ -335,29 +296,19 @@ impl ImageResources {
     }
 }
 
-/// The pixels an image may decode to: its own budget, and what is left of
-/// the document's.
 struct Budget<'a> {
     part: &'a str,
     limits: &'a PdfLimits,
     used: u64,
-    /// The pixels of the size checked, once it fits.
     claimed: Cell<u64>,
 }
 
-/// How many times the per-image pixel budget a picture may have and still
-/// be reduced to fit it, rather than refused.
 pub(crate) const REDUCIBLE: u64 = 4;
 
-/// The widest picture reduced: the reducer holds a share per source column
-/// and two rows of sums per output column.
 const MAX_REDUCED_WIDTH: u32 = 65_535;
 
-/// The widest picture a refusal suggests: one whose rows of 16-bit RGBA,
-/// the widest pixels, a PNG decodes.
 const WIDEST_SUGGESTED: u32 = (png::MAX_ROW_BYTES / 8) as u32;
 
-/// Why a picture over the budget is not reduced as it decodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Unreduced {
     InterlacedPng,
@@ -368,7 +319,6 @@ pub(super) enum Unreduced {
 }
 
 impl Unreduced {
-    /// The cause, and the way to a picture that is reduced or fits.
     fn remedy(self) -> &'static str {
         match self {
             Unreduced::InterlacedPng => {
@@ -389,9 +339,6 @@ impl Unreduced {
 }
 
 impl Budget<'_> {
-    /// Checks a size read from a header, before anything is decoded, and
-    /// returns the size to draw it at: its own, or the largest at its shape
-    /// within the budget.
     fn check(&self, width: u32, height: u32) -> Result<[u32; 2]> {
         if width == 0 || height == 0 {
             return Err(malformed(format!("the image is {width} × {height} pixels")));
@@ -421,8 +368,6 @@ impl Budget<'_> {
         })
     }
 
-    /// As [`Budget::check`], for an image that cannot be reduced as it
-    /// decodes, `why`: one over the budget is refused.
     fn check_whole(&self, width: u32, height: u32, why: Unreduced) -> Result<()> {
         if u64::from(width) * u64::from(height) > self.limits.max_image_pixels {
             return Err(self.unreduced(width, height, why));
@@ -453,8 +398,6 @@ impl Budget<'_> {
             ))
     }
 
-    /// The size to suggest: the largest at the picture's shape within the
-    /// budget, narrowed to rows every format decodes.
     fn fits(&self, width: u32, height: u32) -> [u32; 2] {
         let [fit_width, fit_height] = fit(width, height, self.limits.max_image_pixels);
         if fit_width <= WIDEST_SUGGESTED {
@@ -464,8 +407,6 @@ impl Budget<'_> {
         [WIDEST_SUGGESTED, (narrowed as u32).clamp(1, fit_height)]
     }
 
-    /// The `max_image_pixels` refusal over `refused` pixels, naming the size
-    /// that fits the budget.
     fn too_large(&self, width: u32, height: u32, refused: u64) -> Error {
         let details = ErrorDetails {
             shrink_to: Some(self.fits(width, height)),
@@ -480,7 +421,6 @@ impl Budget<'_> {
     }
 }
 
-/// The largest size at `width` × `height`'s shape within `allowed` pixels.
 fn fit(width: u32, height: u32, allowed: u64) -> [u32; 2] {
     let scale = (allowed as f64 / (f64::from(width) * f64::from(height))).sqrt();
     let side = |length: u32| ((f64::from(length) * scale).floor() as u32).clamp(1, length);
@@ -500,8 +440,6 @@ fn zeroed(len: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// `plane` zero-extended to `len`, its capacity at most doubling and never
-/// past `full`.
 fn grow(plane: &mut Vec<u8>, len: usize, full: usize) -> Result<()> {
     if plane.len() >= len {
         return Ok(());
@@ -524,7 +462,6 @@ fn copied(data: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// A size whose bytes do not fit this machine's address space.
 fn too_large() -> Error {
     Error::out_of_memory("an image larger than this machine can address")
 }
@@ -537,7 +474,6 @@ fn unsupported(what: impl std::fmt::Display) -> Error {
     Error::unsupported(UNSUPPORTED, format!("the PDF engine does not draw {what}"))
 }
 
-/// `len` bytes at `at`, or a malformed-image error naming the truncation.
 fn bytes(data: &[u8], at: usize, len: usize) -> Result<&[u8]> {
     at.checked_add(len)
         .and_then(|end| data.get(at..end))
@@ -567,8 +503,6 @@ fn le32(data: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from(le16(data, at)?) | u32::from(le16(data, at + 2)?) << 16)
 }
 
-/// PNG's Paeth predictor of a sample from its left, upper and upper-left
-/// neighbours.
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let p = i16::from(a) + i16::from(b) - i16::from(c);
     let (pa, pb, pc) = (
@@ -687,8 +621,6 @@ mod tests {
         }
     }
 
-    /// A BMP header for `side` × `side` 24-bit pixels, and `rows` bytes of
-    /// pixel data.
     fn bmp(side: u8, rows: usize) -> Vec<u8> {
         let mut file = b"BM".to_vec();
         file.extend_from_slice(&[0; 8]);

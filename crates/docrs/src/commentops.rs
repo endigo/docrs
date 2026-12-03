@@ -1,13 +1,4 @@
-//! Comment thread operations: anchored text, replies, resolution, deletion
-//! (upstream `commentops.py`, MIT; see `NOTICE.md`).
-//!
-//! Word models threading and resolution outside `word/comments.xml`, in
-//! `word/commentsExtended.xml`: one `w15:commentEx` per comment, keyed by
-//! the `w14:paraId` of the comment's last paragraph, carrying `w15:done`
-//! (resolved) and `w15:paraIdParent` (reply-of). Modern identity rows live in
-//! `word/commentsIds.xml` (`w16cid`) and `word/commentsExtensible.xml`
-//! (`w16cex`). Every mutation validates first and stages all writes in one
-//! [`Txn`], so refusals change nothing.
+//! Comment threads: anchored comments, replies, resolution and deletion.
 
 use serde::Serialize;
 
@@ -57,8 +48,6 @@ fn occupied(txn: &Txn<'_>, name: &str) -> bool {
     txn.resolve(name).is_some()
 }
 
-/// The related comments part, refusing an ambiguous relationship with
-/// `purpose` in the message.
 pub(crate) fn comments_part(txn: &Txn<'_>, purpose: &str) -> Result<Option<String>> {
     match txn.part_related_by(&main_of(txn), rt::COMMENTS) {
         Ok(part) => Ok(part),
@@ -72,13 +61,11 @@ pub(crate) fn comments_part(txn: &Txn<'_>, purpose: &str) -> Result<Option<Strin
     }
 }
 
-/// Whether `part` is a parsed XML part (not an opaque blob).
 pub(crate) fn is_live(txn: &Txn<'_>, part: &str) -> bool {
     txn.content_type(part)
         .is_some_and(|ct| ct::EAGER_XML.contains(&ct.as_str()))
 }
 
-/// Refuse when `word/comments.xml` exists without the comments relationship.
 pub(crate) fn refuse_comments_name_taken(txn: &Txn<'_>) -> Result<()> {
     if occupied(txn, COMMENTS_PARTNAME) {
         return Err(Error::unsupported(
@@ -90,7 +77,6 @@ pub(crate) fn refuse_comments_name_taken(txn: &Txn<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Upstream `_preflight_comment_add`.
 pub(crate) fn preflight_comment_add(txn: &Txn<'_>) -> Result<()> {
     let Some(part) = comments_part(txn, "comment authoring")? else {
         return refuse_comments_name_taken(txn);
@@ -128,7 +114,6 @@ pub(crate) fn preflight_comment_add(txn: &Txn<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Upstream `_preflight_comment_range` (the protection gate included).
 pub(crate) fn preflight_comment_range(
     document: &Document,
     tree: &XmlTree,
@@ -207,7 +192,6 @@ pub(crate) fn preflight_comment_range(
     Ok(())
 }
 
-/// Upstream `_validate_para_id`: an 8-digit hex id, upper-cased.
 pub(crate) fn validate_para_id(raw: Option<&str>, attribute: &str) -> Result<String> {
     match raw {
         Some(value)
@@ -225,7 +209,6 @@ pub(crate) fn validate_para_id(raw: Option<&str>, attribute: &str) -> Result<Str
     }
 }
 
-/// Upstream `_last_paragraph`: the last `w:p` anywhere inside the comment.
 pub(crate) fn last_paragraph(tree: &XmlTree, comment: NodeId) -> Option<NodeId> {
     iter_w(tree, comment, &["p"]).last()
 }
@@ -259,7 +242,6 @@ fn existing_para_ids(tree: &XmlTree) -> Result<Vec<u32>> {
     Ok(values)
 }
 
-/// Upstream `_ensure_para_id`.
 pub(crate) fn ensure_para_id(
     txn: &mut Txn<'_>,
     comments: &str,
@@ -275,7 +257,6 @@ pub(crate) fn ensure_para_id(
             .max()
             .unwrap_or(0x1000_0000),
     ) + 1;
-    // A w14:paraId is non-zero and below 0x80000000.
     if next >= 0x8000_0000 {
         return Err(Error::invalid_argument(
             "para_id_exhausted",
@@ -296,7 +277,6 @@ fn new_part_from(template: &str) -> Result<XmlTree> {
     xml::parse_str(template).map_err(|err| Error::internal("comment_template", err.to_string()))
 }
 
-/// Upstream `_comments_extended_root`.
 pub(crate) fn comments_extended_root(txn: &mut Txn<'_>, create: bool) -> Result<Option<String>> {
     let existing = validate_comments_extended(txn)?;
     if existing.is_some() || !create {
@@ -326,7 +306,6 @@ pub(crate) fn comments_extended_root(txn: &mut Txn<'_>, create: bool) -> Result<
     Ok(Some(COMMENTS_EXTENDED_PARTNAME.to_string()))
 }
 
-/// The validating half of `_comments_extended_root(create=False)`.
 pub(crate) fn validate_comments_extended(txn: &Txn<'_>) -> Result<Option<String>> {
     let part = match txn.part_related_by(&main_of(txn), COMMENTS_EXTENDED_RELATIONSHIP_TYPE) {
         Ok(part) => part,
@@ -400,7 +379,6 @@ const EXTENSIBLE_PART: IdentityPart = IdentityPart {
     prefix: "w16cex",
 };
 
-/// Upstream `_xml_part_root`.
 fn xml_part_root(txn: &mut Txn<'_>, spec: &IdentityPart, create: bool) -> Result<Option<String>> {
     let shown = format!("/{}", spec.partname);
     let part = match txn.part_related_by(&main_of(txn), spec.rel_type) {
@@ -467,7 +445,6 @@ fn append_entry(
     Ok(entry)
 }
 
-/// Upstream `_ensure_comment_identity`.
 pub(crate) fn ensure_comment_identity(
     txn: &mut Txn<'_>,
     comments: &str,
@@ -548,7 +525,6 @@ pub(crate) fn ensure_comment_identity(
     Ok(())
 }
 
-/// Upstream `_preflight_comments_extended_write`.
 pub(crate) fn preflight_comments_extended_write(txn: &Txn<'_>) -> Result<()> {
     let root = validate_comments_extended(txn)?;
     if root.is_none() && occupied(txn, COMMENTS_EXTENDED_PARTNAME) {
@@ -561,7 +537,6 @@ pub(crate) fn preflight_comments_extended_write(txn: &Txn<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Upstream `_retarget_comment_identity`.
 fn retarget_comment_identity(txn: &mut Txn<'_>, previous: &str, current: &str) -> Result<()> {
     let Some(ids) = xml_part_root(txn, &IDS_PART, false)? else {
         return Ok(());
@@ -585,7 +560,6 @@ fn retarget_comment_identity(txn: &mut Txn<'_>, previous: &str, current: &str) -
     Ok(())
 }
 
-/// Upstream `_remove_comment_identity_rows`.
 pub(crate) fn remove_comment_identity_rows(txn: &mut Txn<'_>, para_ids: &[String]) -> Result<()> {
     let wanted: Vec<String> = para_ids
         .iter()
@@ -653,7 +627,6 @@ pub(crate) fn remove_comment_identity_rows(txn: &mut Txn<'_>, para_ids: &[String
     Ok(())
 }
 
-/// Upstream `_migrate_comment_extension`.
 pub(crate) fn migrate_comment_extension(
     txn: &mut Txn<'_>,
     comments: &str,
@@ -703,7 +676,6 @@ pub(crate) fn migrate_comment_extension(
     Ok(())
 }
 
-/// Upstream `_entry_for(create=False)`.
 fn entry_for(tree: &XmlTree, para_id: &str) -> Result<Option<NodeId>> {
     let normalized = validate_para_id(Some(para_id), "paragraph id")?;
     for entry in tree.child_elements(tree.root()) {
@@ -718,7 +690,6 @@ fn entry_for(tree: &XmlTree, para_id: &str) -> Result<Option<NodeId>> {
     Ok(None)
 }
 
-/// Upstream `_entry_for(create=True)`.
 fn entry_for_create(txn: &mut Txn<'_>, root: &str, para_id: &str) -> Result<NodeId> {
     if let Some(entry) = entry_for(txn.tree(root)?, para_id)? {
         return Ok(entry);
@@ -732,8 +703,6 @@ fn entry_for_create(txn: &mut Txn<'_>, root: &str, para_id: &str) -> Result<Node
     )
 }
 
-/// Upstream `require_comment_owner`: the comment's element in the live
-/// comments part.
 pub(crate) fn comment_element(txn: &Txn<'_>, comment: &Comment) -> Result<(String, NodeId)> {
     let expected = comments_part(txn, "comment ownership")?;
     let foreign = || {
@@ -843,7 +812,6 @@ fn parent_of_in(txn: &mut Txn<'_>, comment: &Comment) -> Result<Option<i64>> {
     Ok(None)
 }
 
-/// Upstream `_anchor_elements`: (start, end, reference run) in the body.
 fn anchor_elements(
     tree: &XmlTree,
     comment_id: i64,
@@ -945,8 +913,6 @@ fn anchored_text_in(txn: &Txn<'_>, comment: &Comment) -> Result<String> {
     Ok(pieces)
 }
 
-/// Validate `text`/`author`/`initials` for a new comment (upstream
-/// `_validate_xml_characters` and the `author is required` check).
 pub(crate) fn validate_comment_arguments(
     text: &str,
     author: &str,
@@ -966,7 +932,6 @@ pub(crate) fn validate_comment_arguments(
     Ok(())
 }
 
-/// Upstream `_validate_xml_characters`.
 pub(crate) fn validate_xml_characters(value: &str, argument: &str) -> Result<()> {
     let mut invalid: Vec<String> = value
         .chars()
@@ -994,7 +959,6 @@ pub(crate) fn validate_xml_characters(value: &str, argument: &str) -> Result<()>
     ))
 }
 
-/// A detached `w:commentRangeStart`/`End` with `w:id`.
 pub(crate) fn range_marker(
     tree: &mut XmlTree,
     scope: NodeId,
@@ -1006,7 +970,6 @@ pub(crate) fn range_marker(
     Ok(marker)
 }
 
-/// A detached reference run (`CT_R._new_comment_reference_run`).
 pub(crate) fn reference_run(tree: &mut XmlTree, scope: NodeId, id: i64) -> Result<NodeId> {
     let run = tree.create_element(scope, W, "r")?;
     let r_pr = tree.create_element(run, W, "rPr")?;
@@ -1021,8 +984,6 @@ pub(crate) fn reference_run(tree: &mut XmlTree, scope: NodeId, id: i64) -> Resul
     Ok(run)
 }
 
-/// Insert `commentRangeStart` before `first`, then `commentRangeEnd` and a
-/// reference run after `last` (upstream `insert_comment_range_*`).
 pub(crate) fn mark_comment_range(
     tree: &mut XmlTree,
     first: NodeId,
@@ -1178,8 +1139,6 @@ pub fn comment_thread(document: &Document) -> Result<Vec<ThreadEntry>> {
     Ok(entries)
 }
 
-/// `comment` and, transitively, its replies (comment ids are unique after
-/// `preflight_comment_add`).
 fn thread_ids_to_delete(txn: &mut Txn<'_>, part: &str, comment: &Comment) -> Result<Vec<i64>> {
     let mut wanted = vec![comment.comment_id];
     let mut parents: Vec<(i64, Option<i64>)> = Vec::new();

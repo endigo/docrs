@@ -1,8 +1,3 @@
-//! `layout --stories --line-fingerprints` against the lines of the PDF
-//! docrs draws for the same document, read back with the library's test
-//! reader, and against the text Word's PDF carries, fingerprinted with the
-//! command's own code.
-
 #[allow(dead_code)]
 #[path = "../src/fingerprint.rs"]
 mod fingerprint;
@@ -21,7 +16,6 @@ use std::process::Command;
 
 const SALT: &str = "parity-salt-0123456789";
 
-/// The reference's bullets are Word's: U+F0B7 in Symbol.
 const BULLETS: &str = "\
 - First item with a few words
 - Second item
@@ -59,7 +53,6 @@ fn bullet_list(dir: &Path) -> PathBuf {
     docx
 }
 
-/// Each page's line fingerprints, counted.
 type Prints = BTreeMap<(usize, String), usize>;
 
 fn drawn_prints(pdf: &Path, salt: &fingerprint::Salt) -> (Prints, String) {
@@ -137,8 +130,6 @@ fn paragraph(properties: &str, text: &str) -> String {
     )
 }
 
-/// A Wingdings bullet (U+F0A7) line, then a row whose left cell holds
-/// another and whose right cell's line starts 1 pt lower.
 fn wingdings_and_a_staggered_row(dir: &Path) -> PathBuf {
     let bullet = r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>"#;
     let cell = |content: String| {
@@ -190,10 +181,6 @@ fn wingdings_and_a_staggered_row(dir: &Path) -> PathBuf {
     docx
 }
 
-/// A Wingdings bullet's line, alone and in a row whose cells' lines start
-/// 1 pt apart: `fingerprint` as docrs' PDF carries the bullet (▪),
-/// `word_fingerprint` as Word for Mac's does (its low byte, §), and the row
-/// joined into one `table_lines` entry in x order at its highest top.
 #[test]
 fn a_symbol_bullet_gets_word_s_fingerprint_and_a_staggered_row_joins() {
     let dir = tempfile::tempdir().unwrap();

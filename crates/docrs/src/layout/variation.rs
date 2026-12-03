@@ -1,7 +1,3 @@
-//! Variable fonts: the `fvar` axes and named instances, and the one rule
-//! that turns a run's weight and italic into axis values: layout measures
-//! and the PDF writer embeds the same instance.
-
 #![cfg_attr(
     not(feature = "pdf"),
     allow(dead_code, reason = "named instances are read for the PDF writer")
@@ -10,7 +6,6 @@
 use super::fonts::be16;
 use super::fonts::be32;
 
-/// The weight and italic a run asks for; a static face ignores both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Style {
     pub weight: u16,
@@ -18,7 +13,6 @@ pub struct Style {
 }
 
 impl Style {
-    /// A run's style: bold is weight 700, else 400.
     pub(crate) fn of(bold: bool, italic: bool) -> Style {
         Style {
             weight: if bold { 700 } else { 400 },
@@ -35,7 +29,6 @@ impl Style {
     };
 }
 
-/// A variation axis: tag, minimum, default and maximum.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Axis {
     pub tag: [u8; 4],
@@ -48,14 +41,11 @@ pub(crate) struct Axis {
 pub(crate) struct NamedInstance {
     pub subfamily: u16,
     pub postscript: Option<u16>,
-    /// One value per axis of [`Fvar::axes`].
     pub coordinates: Vec<f32>,
 }
 
-/// Axis values away from the default location, in axis order.
 pub(crate) type Variation = Vec<([u8; 4], f32)>;
 
-/// A font's `fvar`, without the axes whose range does not hold their default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Fvar {
     pub axes: Vec<Axis>,
@@ -126,11 +116,6 @@ impl Fvar {
         Fvar { axes, instances }
     }
 
-    /// The instance `style` selects: `wght` set to the weight, and `ital`
-    /// (else `slnt`) to its italic end when the style is italic; every other
-    /// axis, `opsz` included, at its default. Word for Mac lays out at this
-    /// instance at every size (measured on Inter, Inter Italic and Fraunces,
-    /// 4–24 pt); it draws with an optical size but keeps these advances.
     pub(crate) fn variation(&self, style: Style) -> Variation {
         let has_ital = self.axes.iter().any(|axis| &axis.tag == b"ital");
         let mut variation = Variation::new();
@@ -148,7 +133,6 @@ impl Fvar {
         variation
     }
 
-    /// Every axis's value at `variation`, in axis order.
     pub(crate) fn coordinates(&self, variation: &Variation) -> Vec<f32> {
         self.axes
             .iter()
@@ -162,9 +146,6 @@ impl Fvar {
     }
 }
 
-/// The name id of the `STAT` label Word for Mac appends to a variable
-/// font's family: that of the default `opsz`, unless it is elidable
-/// (measured: "Fraunces 9pt", "Literata 12pt", but "Inter").
 pub(crate) fn optical_label(fvar: &Fvar, stat: &[u8]) -> Option<u16> {
     let default = fvar.axes.iter().find(|axis| &axis.tag == b"opsz")?.default;
     let field = |at: usize, by: usize| be16(stat, at.checked_add(by)?).map(usize::from);
@@ -177,7 +158,6 @@ pub(crate) fn optical_label(fvar: &Fvar, stat: &[u8]) -> Option<u16> {
             .and_then(|by| axes_at.checked_add(by));
         record.is_some_and(|at| stat.get(at..).is_some_and(|r| r.starts_with(b"opsz")))
     })?;
-    // Formats 1 to 3 hold the value (format 2: its nominal value) at 8.
     let (flags, name) = (0..values).find_map(|index| {
         let at = offsets_at.checked_add(field(offsets_at, 2 * index)?)?;
         let on_axis = matches!(field(at, 0)?, 1..=3) && field(at, 2)? == axis;
@@ -187,7 +167,6 @@ pub(crate) fn optical_label(fvar: &Fvar, stat: &[u8]) -> Option<u16> {
     (flags & ELIDABLE == 0).then_some(name)
 }
 
-/// `STAT` axis value flag: the label is left out of a full name.
 const ELIDABLE: usize = 0x0002;
 
 fn fixed(table: &[u8], at: usize) -> Option<f32> {
@@ -198,7 +177,6 @@ fn fixed(table: &[u8], at: usize) -> Option<f32> {
 mod tests {
     use super::*;
 
-    /// An `fvar` with the given axes and no named instances.
     fn fvar(axes: &[([u8; 4], i32, i32, i32)]) -> Vec<u8> {
         let mut out = Vec::new();
         for field in [
@@ -280,7 +258,6 @@ mod tests {
         );
     }
 
-    /// A `STAT` with one `opsz` design axis and one axis value record.
     fn stat(record: &[u16]) -> Vec<u8> {
         let mut out = Vec::new();
         for field in [1_u16, 1, 8, 1, 0, 20, 1, 0, 28, 2] {

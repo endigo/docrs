@@ -1,6 +1,3 @@
-//! Each page's header and footer extents, body area and anchored objects
-//! (`docrs layout --stories`): numbers and part names, no text.
-
 use super::anchor::{Keeps, Placer, Rect};
 use std::collections::HashMap;
 
@@ -13,68 +10,44 @@ use super::{by_look, settle, story_name};
 use crate::Result;
 use crate::txn::Txn;
 
-/// A page's stories and objects. Points from the page's top-left corner.
-/// Experimental.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct PageRecord {
-    /// Physical page, from 1.
     pub page: u32,
-    /// Into the document's sections, from 0.
     pub section: usize,
     pub page_width: f64,
     pub page_height: f64,
-    /// `w:pgMar`'s top, bottom, header and footer distances, and the
-    /// page's left and right margins.
     pub margins: Margins,
     pub header: Option<StoryRecord>,
     pub footer: Option<StoryRecord>,
-    /// The body area the header's and footer's lines leave.
     pub body_without_objects: (f64, f64),
-    /// The body area once their wrapping objects' bands are cleared.
     pub body: (f64, f64),
-    /// The top of the body's first line or row part and the bottom of its
-    /// last on the page; `None` when it has none.
     pub body_used: Option<(f64, f64)>,
     pub objects: Vec<ObjectRecord>,
-    /// What ended the page before: `overflow`, `manual`,
-    /// `page_break_before`, `keep_lines` or `section`; `None` on the first.
     pub cause: Option<&'static str>,
-    /// The body's first line or row part on the page.
     pub first_item: Option<ItemRecord>,
-    /// The paragraphs of the body's first and last lines on the page.
     pub first_paragraph: Option<ParaRecord>,
     pub last_paragraph: Option<ParaRecord>,
-    /// Every story's lines on the page, in the order they are laid out.
     pub lines: Vec<StoryLine>,
 }
 
-/// What holds a story's first line or row part on a page. Experimental.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct ItemRecord {
-    /// `paragraph`, `frame` (`w:framePr`), `table` or `floating_table`
-    /// (`w:tblpPr`); docrs lays frames and floating tables out in the flow,
-    /// but for a footer's frame beside its lines.
     pub kind: &'static str,
-    /// A frame's or floating table's placement.
     pub place: Option<FramePlace>,
-    /// Its paragraph anchors a text box.
     pub text_box: bool,
 }
 
-/// A body paragraph at the top or bottom of a page. Experimental.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct ParaRecord {
-    /// Its line's top and bottom on the page.
     pub top: f64,
     pub bottom: f64,
     pub in_table: bool,
-    /// The first: it started on an earlier page; the last: it goes on.
     pub continued: bool,
     pub space_before: f64,
     pub space_after: f64,
@@ -84,7 +57,6 @@ pub struct ParaRecord {
     pub page_break_before: bool,
 }
 
-/// A line on a page. Experimental.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -92,24 +64,15 @@ pub struct StoryLine {
     pub story: String,
     pub top: f64,
     pub height: f64,
-    /// Its label's or text's left, the width to the end of its text, and
-    /// the right edge its text may reach.
     pub x: f64,
     pub width: f64,
     pub right: f64,
-    /// Its paragraph's space after, on its last line.
     pub space_after: Option<f64>,
-    /// In a table cell (only told apart in the body).
     pub in_table: bool,
-    /// Its list label and text as docrs' PDF carries them, to fingerprint;
-    /// filled only when asked for, and never to be printed.
     pub text: Option<String>,
-    /// The same as Word for Mac's PDF carries it, when that differs: a
-    /// symbol font's codes as their low bytes.
     pub word_text: Option<String>,
 }
 
-/// A page's margins in points. Experimental.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
@@ -122,75 +85,47 @@ pub struct Margins {
     pub right: f64,
 }
 
-/// A header or footer on a page. Experimental.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct StoryRecord {
-    /// `header1`, `footer2`…
     pub story: String,
     pub part: String,
-    /// The height its lines take from the header (footer) distance, as
-    /// the body is pushed by: their content height with paragraph
-    /// spacing, or the shown lines' when it is cut short.
     pub room: (f64, f64),
-    /// `room` and its anchored objects with their distance from text.
     pub extent: (f64, f64),
-    /// Its first line or row part on the page.
     pub first_item: Option<ItemRecord>,
 }
 
-/// An anchored object on a page, where the PDF painter draws it.
-/// Experimental.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ObjectRecord {
-    /// `body`, `header1`, `footnotes`…
     pub story: String,
-    /// `wp:docPr id`.
     pub id: Option<u32>,
-    /// `picture`, `text_box`, `rule` or `other`.
     pub kind: &'static str,
     pub x: f64,
     pub y: f64,
     pub width: f64,
     pub height: f64,
-    /// `relativeFrom` across and down.
     pub from: (&'static str, &'static str),
-    /// `none`, `top_and_bottom`, `square` or `contour`.
     pub wrap: &'static str,
-    /// `wrapText`: `bothSides`, `left`, `right` or `largest`.
     pub wrap_text: Option<&'static str>,
-    /// `wp:wrapPolygon`'s points on the page.
     pub polygon: Vec<(f64, f64)>,
-    /// `distT`, `distB`, `distL` and `distR` in points.
     pub distance: [f64; 4],
     pub behind: bool,
-    /// A header's or footer's: `band` (it keeps the body out of its
-    /// height), `beside` (the body's lines run beside it) or
-    /// `nothing`. `None` for the body's and notes', which take no room.
     pub keeps: Option<&'static str>,
-    /// A header's or footer's anchored in a table cell or a text box,
-    /// which the layout gives no band: it keeps `nothing`.
     pub nested: bool,
-    /// Its band moved the body's top or bottom.
     pub took_room: bool,
 }
 
-/// What `layout --stories` reports of the whole document. Experimental.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct DocumentRecord {
-    /// The settings' `w:compatSetting compatibilityMode`.
     pub compatibility_mode: Option<i64>,
-    /// The font families measured with a substitute.
     pub missing_fonts: Vec<String>,
 }
 
-/// Every page's [`PageRecord`] of `main`, laid out for `target` with fields
-/// settled. Experimental.
 #[doc(hidden)]
 pub fn page_records(
     txn: &Txn<'_>,
@@ -225,16 +160,11 @@ struct FrameDump<'m, F> {
     model: &'m Model,
     open: Option<PageRecord>,
     page: Option<flow::PageStart>,
-    /// The page's header and footer objects, before its frame.
     furniture: Vec<(StoryId, u32, ObjectRecord)>,
     placer: Placer,
-    /// The page's header and footer lines, before its frame.
     lines: Vec<StoryLine>,
-    /// Their first items.
     furniture_items: Vec<(StoryId, ItemRecord)>,
-    /// The bottom of the page's lowest body row part.
     row_bottom: f64,
-    /// Each note's mark, when lines' texts are asked for.
     texts: Option<HashMap<NoteId, String>>,
     each: F,
 }
@@ -305,8 +235,6 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
         }
     }
 
-    /// A line or row part from `top` to `bottom` of `story`, `item` when
-    /// it is the story's first on the page.
     fn used(&mut self, story: StoryId, top: f64, bottom: f64, item: ItemRecord) {
         if matches!(story, StoryId::Header(_) | StoryId::Footer(_)) {
             if !self.furniture_items.iter().any(|(s, _)| *s == story) {
@@ -382,7 +310,6 @@ fn para_record(para: &Para, line: &StoryLine, continued: bool) -> ParaRecord {
 }
 
 impl<F> FrameDump<'_, F> {
-    /// `runs`' characters as a PDF's text carries them, by `carried`.
     fn carried_text(&self, runs: &[super::RunRecord], carried: fn(&str, char) -> char) -> String {
         runs.iter()
             .flat_map(|run| {
@@ -556,7 +483,6 @@ impl<F: FnMut(PageRecord) -> Result<()>> Sink for FrameDump<'_, F> {
     }
 }
 
-/// A margin as `w:pgMar` gives it: negative when exact.
 fn signed(margin: f64, exact: bool) -> f64 {
     if exact { -margin } else { margin }
 }

@@ -1,7 +1,3 @@
-//! The protection matrix for body and form-field edits, per mode, with
-//! enforcement and acknowledgment on and off, and the settings
-//! `set_protection` writes (docs/adr/0001-document-protection-matrix.md).
-
 mod support;
 
 use docrs::{Document, ErrorKind, RefusalKind};
@@ -11,7 +7,6 @@ const W_NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingm
 
 const BODY: &str = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Body text</w:t></w:r></w:p><w:p><w:sdt><w:sdtPr><w:tag w:val="f"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>x</w:t></w:r></w:sdtContent></w:sdt></w:p><w:sectPr/></w:body></w:document>"#;
 
-/// `w:documentProtection` attributes for each mode; `None` declares nothing.
 const MODES: &[(&str, Option<&str>)] = &[
     ("none", None),
     ("readOnly", Some(r#"w:edit="readOnly""#)),
@@ -101,7 +96,6 @@ fn body_and_form_field_edits_follow_the_matrix() {
     }
 }
 
-/// `CT_Settings` children in schema order.
 const CT_SETTINGS: &[&str] = &[
     "writeProtection",
     "view",
@@ -203,7 +197,6 @@ const CT_SETTINGS: &[&str] = &[
     "listSeparator",
 ];
 
-/// Local names of the settings root's children, in document order.
 fn settings_children(doc: &Document) -> Vec<String> {
     let xml = part_xml(doc, "word/settings.xml");
     let mut depth = 0usize;

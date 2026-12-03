@@ -1,5 +1,4 @@
 #!/bin/sh
-# Checks for the Word oracle tools (macOS; not in CI): tools/pdf/checks/run.sh
 set -e
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 work=$root/target/pdf-oracle/checks

@@ -1,6 +1,3 @@
-//! Ops adapters for upstream `docx.revision` (oracle helpers `ext.p5_*` in
-//! `tools/oracle/ext_p5.py`).
-
 use docrs::revision::{Revision, Revisions};
 use docrs::{Document, Error, Result};
 use serde_json::{Value, json};
@@ -11,7 +8,6 @@ fn author(step: &Step<'_>) -> Option<String> {
     step.param("author", 0).as_str().map(str::to_string)
 }
 
-/// Upstream `_select` in `ext_p5.py`.
 pub(crate) fn select<'a>(revisions: &'a Revisions, spec: &Value) -> Result<&'a Revision> {
     let bad = || Error::invalid_argument("bad_case", format!("no revision matches {spec}"));
     if spec.is_null() {
@@ -136,7 +132,6 @@ fn accept_all_twice(doc: &mut Document, _step: &Step<'_>) -> Result<Value> {
     Ok(json!([first, second, snapshot.len()]))
 }
 
-/// Adapter for an upstream `revision.*` name or its `ext.p5_*` helper.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "ext.p5_revisions" => Some(revisions),

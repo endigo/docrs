@@ -1,15 +1,9 @@
-//! GIF (GIF89a): the first frame, on the logical screen, with its
-//! transparent colour as alpha. Later frames are only counted. A frame
-//! over the pixel budget is reduced as its rows decode, unless it is
-//! interlaced.
-
 use super::reduce::Canvas;
 use super::{ANIMATED, Budget, Image, Space, Unreduced, byte, bytes, le16, malformed, zeroed};
 use crate::{Error, Result};
 
 const MAX_CODES: usize = 4096;
 
-/// The first image and the extension before it.
 struct Frame<'a> {
     left: u32,
     top: u32,
@@ -32,7 +26,6 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
         &[]
     };
     let (frame, data_at) = first_frame(data, at, global)?;
-    // A logical screen of 0 × 0, seen in the wild, is the frame's extent.
     let screen = |at, extent| match le16(data, at).map(u32::from)? {
         0 => Ok(extent),
         side => Ok(side),
@@ -79,7 +72,6 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
     Ok(image)
 }
 
-/// The first image descriptor, and where its LZW data starts.
 fn first_frame<'a>(data: &'a [u8], mut at: usize, global: &'a [u8]) -> Result<(Frame<'a>, usize)> {
     let mut transparent = None;
     loop {
@@ -122,7 +114,6 @@ fn first_frame<'a>(data: &'a [u8], mut at: usize, global: &'a [u8]) -> Result<(F
     }
 }
 
-/// Past a run of data sub-blocks starting at `at`, and its terminator.
 fn skip_blocks(data: &[u8], mut at: usize) -> Result<usize> {
     loop {
         let size = usize::from(byte(data, at)?);
@@ -135,8 +126,6 @@ fn skip_blocks(data: &[u8], mut at: usize) -> Result<usize> {
     }
 }
 
-/// Whether another image follows; a file cut short after the first frame
-/// is drawn as if it ended there.
 fn later_frame(data: &[u8], mut at: usize) -> bool {
     loop {
         match data.get(at) {
@@ -150,10 +139,6 @@ fn later_frame(data: &[u8], mut at: usize) -> bool {
     }
 }
 
-/// Passes each row of the frame's colour indices to `row` in stored order,
-/// with its index, and returns where the data ends. Decoding stops at the
-/// frame's last pixel, so the work is bounded by the pixels and the input,
-/// whatever the codes after it.
 fn decompress(
     data: &[u8],
     mut at: usize,
@@ -204,7 +189,6 @@ fn decompress(
     Ok(at)
 }
 
-/// GIF's variable-width LZW: each code is a prefix code plus one index.
 struct Lzw {
     min_code: u8,
     width: u8,
@@ -254,7 +238,6 @@ impl Lzw {
         self.first.get(usize::from(code)).copied().unwrap_or(0)
     }
 
-    /// Takes one code, writing its indices; `false` at the end code.
     fn code(&mut self, code: u16, out: &mut Vec<u8>, total: usize) -> Result<bool> {
         let clear = self.clear();
         if code == clear {
@@ -294,8 +277,6 @@ impl Lzw {
         Ok(true)
     }
 
-    /// Appends the indices of `code` to `out`, up to `total`; memory grows
-    /// with the data, not with the size the header claims.
     fn emit(&mut self, mut code: u16, out: &mut Vec<u8>, total: usize) -> Result<()> {
         self.stack.clear();
         while code >= self.clear() {
@@ -312,8 +293,6 @@ impl Lzw {
     }
 }
 
-/// The frame's row of `indices` as colours and opacities in `line`, a row
-/// of the logical screen.
 fn color(frame: &Frame, indices: &[u8], line: &mut [u8]) -> Result<()> {
     let start = frame.left as usize * 4;
     let span = line
@@ -332,8 +311,6 @@ fn color(frame: &Frame, indices: &[u8], line: &mut [u8]) -> Result<()> {
     Ok(())
 }
 
-/// The image row each stored row is: in order, or in GIF's four
-/// interlaced passes.
 fn stored_rows(height: u32, interlaced: bool) -> Vec<u32> {
     if !interlaced {
         return (0..height).collect();

@@ -1,12 +1,3 @@
-//! Build a customized Markdown reference document: the starter reference
-//! (every Markdown style present) restyled with the library's style API,
-//! on A4 with a running header and a page-numbered footer.
-//!
-//! It also writes `letterhead.docx` next to it: the same styles with a memo
-//! heading block and a `{{content}}` paragraph, for `--placeholder`.
-//!
-//! cargo run -p docrs --features markdown --example markdown_reference -- reference.docx
-
 use docrs::anchor::BlockTarget;
 use docrs::authoring::{FontChange, LineSpacing, ParagraphFormat};
 use docrs::sections::SectionChange;
@@ -180,7 +171,6 @@ fn main() -> Result<()> {
         &[sans(), FontChange::Color(Some(TEAL))],
     )?;
 
-    // A4, 2.2 cm margins, running header and page-numbered footer.
     let section = doc.sections()?.remove(0);
     section.set(
         &mut doc,
@@ -213,9 +203,6 @@ fn main() -> Result<()> {
     paragraph.set_alignment(&mut doc, Some("right"))?;
     paragraph.add_run(&mut doc, Some("Page "), None)?;
     doc.add_page_number_field(BlockTarget::Text("Page "))?;
-    // Re-render the sample body: a replaced body also drops the "update
-    // fields on open" flag the PAGE field set (Word computes PAGE itself),
-    // so documents made from this template open without a prompt.
     let options = docrs::markdown::MarkdownOptions {
         toc: Some(true),
         ..docrs::markdown::MarkdownOptions::default()
@@ -225,7 +212,6 @@ fn main() -> Result<()> {
     doc.save(&out)?;
     println!("wrote {out}");
 
-    // The letterhead: the reference with a memo block around a placeholder.
     let mut memo = Document::open_path(&out, &docrs::Limits::default())?;
     memo.clear_body_content()?;
     memo.add_paragraph("MEMORANDUM", Some("Title"))?;

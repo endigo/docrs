@@ -1,5 +1,3 @@
-//! `layout --stories`'s bound on what it lists.
-
 use crate::commands::{stories_report, write_pretty, write_stories};
 use crate::fonts::Loaded;
 
@@ -10,7 +8,6 @@ const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const CT: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml";
 
-/// A ZIP of `parts`, stored.
 fn zip(parts: &[(&str, String)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
@@ -50,8 +47,6 @@ fn zip(parts: &[(&str, String)]) -> Vec<u8> {
     out
 }
 
-/// `pages` pages, each repeating the header `header` (a part name under
-/// `word/`) and its anchored object, whose wrap polygon has `points` points.
 fn document(pages: usize, points: usize, header: &str) -> docrs::Document {
     let polygon: String = (0..points)
         .map(|i| {
@@ -116,7 +111,6 @@ fn stories(document: &docrs::Document, json_mode: bool, budget: u64) -> docrs::R
     Ok(String::from_utf8(out).unwrap())
 }
 
-/// Each page's compact text, as the report keeps it.
 fn page_bytes(document: &docrs::Document) -> Vec<u64> {
     let report: serde_json::Value =
         serde_json::from_str(&stories(document, true, u64::MAX).unwrap()).unwrap();
@@ -140,8 +134,6 @@ fn refused_on(document: &docrs::Document, budget: u64) -> (u32, u64) {
     (page, limit.observed)
 }
 
-/// Each page lists the header's object with all its points again; the
-/// report keeps the pages' text up to the budget and refuses past it.
 #[test]
 fn a_header_polygon_repeated_on_every_page_is_charged_on_each() {
     let document = document(5, 100, "header1.xml");
@@ -154,8 +146,6 @@ fn a_header_polygon_repeated_on_every_page_is_charged_on_each() {
     assert_eq!(refused_on(&document, bytes[0]).0, 2);
 }
 
-/// Objects and their points are written without a value each, in the key
-/// order and format a whole value prints in.
 #[test]
 fn a_page_prints_as_a_whole_value_would() {
     let text = stories(&document(2, 50, "header1.xml"), true, u64::MAX).unwrap();
@@ -164,7 +154,6 @@ fn a_page_prints_as_a_whole_value_would() {
     assert_eq!(text, format!("{value}\n"));
 }
 
-/// A page whose points alone pass the budget is refused before it is built.
 #[test]
 fn a_page_is_refused_by_its_least_size_first() {
     let document = document(1, 1000, "header1.xml");
@@ -176,7 +165,6 @@ fn a_page_is_refused_by_its_least_size_first() {
     );
 }
 
-/// A long header part name is printed again on every page, and charged.
 #[test]
 fn a_long_header_part_name_is_charged_on_every_page() {
     let name = format!("{}.xml", "h".repeat(1000));
@@ -187,8 +175,6 @@ fn a_long_header_part_name_is_charged_on_every_page() {
     assert_eq!(refused_on(&document, three).0, 4);
 }
 
-/// Pages kept as text print as the whole report does at once: compact
-/// with `schema_version` under `--json`, pretty without.
 #[test]
 fn the_report_prints_as_one_value_would() {
     for pages in [1, 3] {
@@ -206,8 +192,6 @@ fn the_report_prints_as_one_value_would() {
     }
 }
 
-/// A page prints as `serde_json`'s pretty printer would, strings with
-/// brackets, commas, colons and escapes included.
 #[test]
 fn a_page_prints_pretty_without_being_parsed() {
     let page = serde_json::json!({

@@ -1,15 +1,11 @@
-//! Sections: page setup, starts and page numbering per section.
-
 use super::story_tests::{
     Doc, LINES_PER_PAGE, PAGE, body, break_para, field, lines, para, para_with, run, sect,
 };
 use super::*;
 
-/// Letter paper turned, 1-inch margins: 39 body lines a page.
 const LANDSCAPE: &str = r#"<w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
 const LANDSCAPE_LINES: usize = 39;
 
-/// `sect`'s properties on `page` instead of portrait Letter.
 fn sect_on(page: &str, refs: &[&str], extra: &str) -> String {
     sect(refs, extra).replace(PAGE, page)
 }
@@ -27,7 +23,6 @@ fn footer_doc(content: String, last: String) -> Doc<'static> {
     }
 }
 
-/// Each body line: page, left edge, width, text.
 fn body_lines(doc: &Doc<'_>) -> Vec<(u32, f64, f64, String)> {
     let mut out = Vec::new();
     doc.with(|txn, main| {
@@ -92,8 +87,6 @@ fn a_landscape_section_between_portrait_ones_has_its_own_paper() {
     );
 }
 
-/// A page number at an extreme start stays short in every format: the
-/// start is kept within 0 and the largest 32-bit integer.
 #[test]
 fn a_page_number_at_an_extreme_start_stays_short() {
     let formats = [
@@ -179,8 +172,6 @@ fn roman_front_matter_is_followed_by_decimal_pages_from_1() {
     assert_eq!(layout.page_number(4), 4);
 }
 
-/// One page in a first section, then `kind`'s section with `numbering`:
-/// each page's footer and body text.
 fn second_section_starting(kind: &str, numbering: &str) -> Vec<(String, String)> {
     let first = sect(&["footer:default:f1"], "");
     let content = [para(&run("First")), break_para(&first)].concat();
@@ -248,7 +239,6 @@ fn a_continuous_section_on_the_same_paper_stays_on_the_page() {
     assert!(doc.settle().unwrap().warnings.is_empty());
 }
 
-/// Each page's size, from the section `paginate` opens it in.
 struct Paper<'m>(&'m [model::Section], Vec<(f64, f64)>);
 
 impl flow::Sink for Paper<'_> {
@@ -338,8 +328,6 @@ fn a_section_s_first_paragraph_keeps_the_space_before_its_previous_after_left() 
     assert_eq!(tops(600), 72.0);
 }
 
-/// A contents field listing bookmarks `front` (page 3 of roman front
-/// matter) and `body` (page 1 after a restart), with stored numbers.
 fn contents_doc() -> Doc<'static> {
     let char = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
     let instr = |code: &str| {
@@ -439,7 +427,6 @@ fn contents_numbers_past_roman_and_letters_are_written_as_word_writes_them() {
             .map(|(t, _)| tree.text_content(t))
             .collect::<Vec<_>>()
     };
-    // The front heading is the section's third page.
     assert_eq!(shown(3997, 780), ["mmmcmxcix", &"Z".repeat(30)]);
     assert_eq!(shown(3998, 781), ["mmmm", fields::PAST_FORMAT_TEXT]);
     assert_eq!(
@@ -514,8 +501,6 @@ fn contents_entries_in_chapter_numbered_sections_keep_their_numbers() {
     assert_eq!(refresh.changed, 1);
 }
 
-/// Each body line's top on a one-page section aligned `valign`, its
-/// content ending in an empty section-break paragraph when `broken`.
 fn aligned_tops(valign: &str, broken: bool) -> Vec<f64> {
     let extra = format!(r#"<w:vAlign w:val="{valign}"/>"#);
     let content = lines(2);
@@ -538,12 +523,10 @@ fn aligned_tops(valign: &str, broken: bool) -> Vec<f64> {
 
 #[test]
 fn a_centred_or_bottom_aligned_section_moves_its_pages_body_down() {
-    // 648 pt between the margins; two 12 pt lines leave 624.
     assert_eq!(aligned_tops("top", false), [72.0, 84.0]);
     assert_eq!(aligned_tops("center", false), [384.0, 396.0]);
     assert_eq!(aligned_tops("bottom", false), [696.0, 708.0]);
     assert_eq!(aligned_tops("both", false), [72.0, 84.0]);
-    // The empty paragraph ending the section takes no room in the block.
     assert_eq!(aligned_tops("center", true), [384.0, 396.0, 408.0]);
 }
 
@@ -557,15 +540,12 @@ fn a_continuous_section_after_a_centred_one_s_empty_break_centres_the_whole_page
         even_and_odd: false,
     };
     let tops: Vec<_> = doc.lines().iter().map(|l| (l.0, l.2)).collect();
-    // 33 lines of 12 pt leave 252 of the 648 between the margins.
     assert_eq!(tops.len(), 33);
     assert!(tops.iter().all(|&(page, _)| page == 1));
     assert_eq!(tops[0].1, 72.0 + 126.0);
     assert_eq!(tops[32].1 + 12.0, 720.0 - 126.0);
 }
 
-/// Each line's page, story and left edge with mirror margins: left 90,
-/// right 36, gutter 54, as in the `mm` probes.
 fn mirrored_lines(page_start: &str) -> Vec<(u32, String, f64)> {
     mirrored_lines_with(page_start, &para(&run("Header")))
 }
@@ -603,8 +583,6 @@ fn mirrored_lines_with(page_start: &str, header: &str) -> Vec<(u32, String, f64)
     out
 }
 
-/// Word for Mac 16.115 (`mm03`, `mm08`): the gutter is on the inside, and
-/// the number a page shows makes it odd or even.
 #[test]
 fn mirror_margins_swap_on_pages_showing_an_even_number() {
     let at = |page: u32, story: &str, x: f64| (page, story.to_string(), x);
@@ -628,8 +606,6 @@ fn mirror_margins_swap_on_pages_showing_an_even_number() {
     );
 }
 
-/// A header's text box positioned from the margin follows the mirrored
-/// margin; one positioned from the page stays.
 #[test]
 fn a_header_s_text_box_from_the_margin_follows_mirror_margins() {
     let text_box = |from: &str| {

@@ -1,26 +1,4 @@
-//! Revision enumeration and resolution (upstream `revision.py`, MIT; see
-//! `NOTICE.md`).
-//!
-//! [`Document::revisions`] enumerates every tracked change across every
-//! story part: insertions, deletions, moves, run/paragraph/paragraph-mark
-//! format changes, table-row markers and the exotic remainder (table/cell
-//! property changes, section and numbering changes, custom-XML ranges),
-//! which are counted but never resolved.
-//!
-//! Resolution follows upstream exactly: accepting applies a change
-//! (insertions unwrap, deletions disappear), rejecting undoes it (insertions
-//! disappear, deleted text returns as live `w:t`); moves resolve as paired
-//! units; paragraph-mark revisions join or remove paragraphs; row markers keep
-//! or remove rows (a table's last row takes the table with it). Every
-//! dependency a resolution can touch is validated first, and all writes are
-//! staged in one [`Txn`], so a refusal leaves the document and every handle
-//! unchanged. Discarded content takes its comments (anchors, bodies,
-//! `commentsExtended`, `commentsIds`, `commentsExtensible` rows), note bodies
-//! and now-unreferenced relationships with it.
-//!
-//! A [`Revisions`] snapshot and its [`Revision`] items carry freshness
-//! evidence (document identity plus the identity signature of every
-//! enumerable revision); any change to the revision set makes them stale.
+//! Tracked revisions: listing, accepting and rejecting them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -53,7 +31,6 @@ pub const RESOLVABLE_TYPES: &[&str] = &[
     "move_to",
 ];
 
-/// Upstream `_REVISION_TYPES` (tag → type), by `w:` local name.
 fn base_revision_type(local: &str) -> Option<&'static str> {
     Some(match local {
         "ins" => "insertion",
@@ -75,7 +52,6 @@ fn base_revision_type(local: &str) -> Option<&'static str> {
     })
 }
 
-/// Upstream `_MARKUP_SCAN_TAGS` beyond the enumerated types.
 const EXTRA_SCAN_TAGS: &[&str] = &[
     "moveFromRangeStart",
     "moveFromRangeEnd",
@@ -87,7 +63,6 @@ const EXTRA_SCAN_TAGS: &[&str] = &[
     "customXmlMoveToRangeEnd",
 ];
 
-/// `w:` local name of an element (None for other namespaces / non-elements).
 pub(crate) fn w_local(tree: &XmlTree, id: NodeId) -> Option<&str> {
     if tree.ns_uri(id) == Some(W) {
         tree.local_name(id)
@@ -100,19 +75,16 @@ fn is_tag(tree: &XmlTree, id: NodeId, local: &str) -> bool {
     w_local(tree, id) == Some(local)
 }
 
-/// Whether `id` is an element upstream `Document.revisions` enumerates.
 pub(crate) fn is_revision_tag(tree: &XmlTree, id: NodeId) -> bool {
     w_local(tree, id).and_then(base_revision_type).is_some()
 }
 
-/// Whether `id` is any revision markup (upstream `_MARKUP_SCAN_TAGS`).
 pub(crate) fn is_scan_tag(tree: &XmlTree, id: NodeId) -> bool {
     w_local(tree, id).is_some_and(|local| {
         base_revision_type(local).is_some() || EXTRA_SCAN_TAGS.contains(&local)
     })
 }
 
-/// Upstream `_revision_type_of`.
 fn revision_type_of(tree: &XmlTree, node: NodeId) -> &'static str {
     if tree
         .parent(node)
@@ -129,7 +101,6 @@ fn revision_type_of(tree: &XmlTree, node: NodeId) -> &'static str {
         .unwrap_or("unknown")
 }
 
-/// lxml `element.iter(*tags)`: descendant-or-self `w:` elements named in `tags`.
 pub(crate) fn iter_w<'t>(
     tree: &'t XmlTree,
     root: NodeId,
@@ -139,12 +110,10 @@ pub(crate) fn iter_w<'t>(
         .filter(move |node| w_local(tree, *node).is_some_and(|local| tags.contains(&local)))
 }
 
-/// lxml `len(element)`: element, comment and PI children.
 fn lxml_len(tree: &XmlTree, id: NodeId) -> usize {
     node_children(tree, id).count()
 }
 
-/// Raw child index of the `k`-th lxml child of `parent` (or the end).
 fn raw_index(tree: &XmlTree, parent: NodeId, k: usize) -> usize {
     let children = tree.children(parent);
     let mut seen = 0;
@@ -159,7 +128,6 @@ fn raw_index(tree: &XmlTree, parent: NodeId, k: usize) -> usize {
     children.len()
 }
 
-/// Python `repr` of a string (simple quoting rules).
 pub(crate) fn py_repr(value: &str) -> String {
     let quote = if value.contains('\'') && !value.contains('"') {
         '"'
@@ -185,7 +153,6 @@ pub(crate) fn py_repr(value: &str) -> String {
     out
 }
 
-/// Python `repr` of a list of strings.
 pub(crate) fn py_list(values: &[String]) -> String {
     let items: Vec<String> = values.iter().map(|value| py_repr(value)).collect();
     format!("[{}]", items.join(", "))
@@ -233,7 +200,6 @@ fn digits(text: &str) -> Option<u32> {
     text.parse().ok()
 }
 
-/// `_parse_hh_mm_ss_ff`: `HH[:?MM[:?SS[{.,}f+]]]`.
 #[allow(clippy::needless_range_loop)]
 fn parse_hh_mm_ss_ff(text: &str) -> Option<[u32; 4]> {
     let bytes: Vec<char> = text.chars().collect();
@@ -419,13 +385,11 @@ impl RevisionDate {
     }
 }
 
-/// Upstream `_parse_date`.
 fn parse_date(value: Option<&str>) -> Option<RevisionDate> {
     let value = value.filter(|v| !v.is_empty())?;
     RevisionDate::from_isoformat(&value.replace('Z', "+00:00"))
 }
 
-/// Read access to (possibly staged) part trees.
 pub(crate) trait Trees {
     fn tree_of(&self, part: &str) -> Result<&XmlTree>;
 }
@@ -442,7 +406,6 @@ impl Trees for Txn<'_> {
     }
 }
 
-/// One element in one part.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct NodeRef {
     pub part: String,
@@ -458,7 +421,6 @@ impl NodeRef {
     }
 }
 
-/// Elements grouped by part, for membership tests without allocating.
 #[derive(Default)]
 struct NodeSet<'a>(HashMap<&'a str, HashSet<NodeId>>);
 
@@ -690,7 +652,6 @@ fn applies_to_text(tree: &XmlTree, node: NodeId) -> String {
     String::new()
 }
 
-/// Upstream `_is_paragraph_mark_revision`.
 fn is_paragraph_mark(tree: &XmlTree, node: NodeId) -> bool {
     tree.parent(node).is_some_and(|parent| {
         is_tag(tree, parent, "rPr")
@@ -700,7 +661,6 @@ fn is_paragraph_mark(tree: &XmlTree, node: NodeId) -> bool {
     })
 }
 
-/// Upstream `_iter_revision_nodes` (pre-order over first-choice children).
 fn iter_revision_nodes(tree: &XmlTree, element: NodeId, skip_text_boxes: bool) -> Vec<NodeId> {
     let mut out = Vec::new();
     let mut stack: Vec<NodeId> = first_choice_children(tree, element)
@@ -745,7 +705,6 @@ fn raw_revision(
     }
 }
 
-/// Upstream `_enumerate_revisions`.
 fn enumerate(trees: &impl Trees, stories: &[Story], document: DocumentId) -> Result<Vec<Raw>> {
     let mut out = Vec::new();
     for story in stories {
@@ -874,7 +833,6 @@ impl<'a, 'd> Ctx<'a, 'd> {
         self.stories.iter().any(|story| story.part == part)
     }
 
-    /// Upstream `_is_in_story`.
     fn is_in_story(&self, node: &NodeRef) -> Result<bool> {
         if !self.is_story_part(&node.part) {
             return Ok(false);
@@ -888,8 +846,6 @@ impl<'a, 'd> Ctx<'a, 'd> {
     }
 }
 
-/// Upstream `_related_xml_root`: the single related live-XML part or a
-/// refusal for an ambiguous/opaque one.
 pub(crate) fn related_xml_part(
     txn: &Txn<'_>,
     main: &str,
@@ -1040,7 +996,6 @@ fn scan_story_moves(
     }
 }
 
-/// Upstream `_move_units`.
 fn move_units(trees: &impl Trees, stories: &[Story]) -> Result<(Vec<MoveUnit>, Orphans)> {
     let mut sites = Vec::new();
     let mut orphans = Vec::new();
@@ -1093,7 +1048,6 @@ fn move_units(trees: &impl Trees, stories: &[Story]) -> Result<(Vec<MoveUnit>, O
     Ok((units, orphans))
 }
 
-/// Upstream `_validate_moves`.
 fn validate_moves(
     ctx: &Ctx<'_, '_>,
     selected: &[Selected],
@@ -1194,7 +1148,6 @@ impl Selected {
     }
 }
 
-/// Upstream `_comment_id` / `_note_id` (malformed → refusal).
 fn marker_id(tree: &XmlTree, node: NodeId, note: bool) -> Result<i64> {
     let raw = w_attr(tree, node, "id");
     match raw.and_then(py_int) {
@@ -1233,7 +1186,6 @@ fn note_id(tree: &XmlTree, node: NodeId) -> Result<i64> {
 
 const COMMENT_MARKERS: &[&str] = &["commentRangeStart", "commentRangeEnd", "commentReference"];
 
-/// Upstream `_validate_comment_marker_ids`.
 fn validate_comment_marker_ids(ctx: &Ctx<'_, '_>) -> Result<()> {
     for story in ctx.stories {
         let tree = ctx.tree(&story.part)?;
@@ -1308,7 +1260,6 @@ const TRANSPARENT_BLOCK_MARKERS: &[&str] = &[
     "customXmlMoveToRangeEnd",
 ];
 
-/// Upstream `_next_paragraph_sibling`.
 fn next_paragraph_sibling(tree: &XmlTree, paragraph: NodeId) -> Result<Option<NodeId>> {
     let mut node = next_sibling(tree, paragraph);
     while let Some(current) = node {
@@ -1340,7 +1291,6 @@ fn paragraph_mark_applies(tree: &XmlTree, node: NodeId, accept: bool) -> bool {
     (accept && is_deletion) || (!accept && !is_deletion)
 }
 
-/// Upstream `_validate_paragraph_mark_joins`.
 fn validate_paragraph_mark_joins(
     ctx: &Ctx<'_, '_>,
     selected: &[Selected],
@@ -1379,7 +1329,6 @@ fn validate_paragraph_mark_joins(
     Ok(())
 }
 
-/// Upstream `_resolution_discard_roots`.
 fn discard_roots(
     ctx: &Ctx<'_, '_>,
     selected: &[Selected],
@@ -1459,7 +1408,6 @@ fn discard_roots(
     Ok(roots)
 }
 
-/// Upstream `_validate_destructive_closure`.
 fn validate_destructive_closure(
     ctx: &Ctx<'_, '_>,
     roots: &[NodeRef],
@@ -1572,8 +1520,6 @@ fn py_dict(counts: &BTreeMap<String, usize>) -> String {
     format!("{{{}}}", items.join(", "))
 }
 
-/// Upstream `_refuse_unaccounted_markup` (`enumerated` is the current
-/// revision enumeration, taken before any mutation).
 fn refuse_unaccounted_markup(
     ctx: &Ctx<'_, '_>,
     units: &[MoveUnit],
@@ -1722,7 +1668,6 @@ const NOTE_KINDS: [NoteKind; 2] = [
     },
 ];
 
-/// Upstream `_validate_note_cleanup_graph`.
 fn validate_note_cleanup_graph(ctx: &Ctx<'_, '_>) -> Result<()> {
     let mut roots: Vec<String> = ctx.stories.iter().map(|story| story.part.clone()).collect();
     if let Some(part) = related_xml_part(
@@ -1773,7 +1718,6 @@ fn validate_note_cleanup_graph(ctx: &Ctx<'_, '_>) -> Result<()> {
     Ok(())
 }
 
-/// Upstream `_validate_cleanup_dependencies`.
 fn validate_cleanup_dependencies(ctx: &Ctx<'_, '_>, roots: &[NodeRef]) -> Result<()> {
     let mut has_note_references = false;
     let mut comment_ids: Vec<i64> = Vec::new();
@@ -1835,7 +1779,6 @@ fn validate_cleanup_dependencies(ctx: &Ctx<'_, '_>, roots: &[NodeRef]) -> Result
     Ok(())
 }
 
-/// Upstream `_validate_comment_cleanup_graph`.
 fn validate_comment_cleanup_graph(
     ctx: &Ctx<'_, '_>,
     comment_ids: &[i64],
@@ -1917,8 +1860,6 @@ fn validate_comment_cleanup_graph(
     Ok(())
 }
 
-/// Upstream `_preflight_resolution` (`enumerated`: the caller's freshness
-/// enumeration of the same trees).
 fn preflight(
     ctx: &Ctx<'_, '_>,
     selected: &[Selected],
@@ -1950,7 +1891,6 @@ fn part_rel_ids(ctx: &Ctx<'_, '_>, part: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Remove relationship `r_id` from `part`'s relationships part.
 pub(crate) fn drop_rel(txn: &mut Txn<'_>, part: &str, r_id: &str) -> Result<()> {
     let rels_member = rels_member_for(&format!("/{}", part.trim_start_matches('/')));
     let Some(member) = txn.resolve(&rels_member) else {
@@ -2156,7 +2096,6 @@ fn cleanup_comment_anchors(ctx: &mut Ctx<'_, '_>, comment_ids: &[i64]) -> Result
     Ok(())
 }
 
-/// Upstream `_discard_element`: detach a subtree and prune what only it used.
 fn discard_element(ctx: &mut Ctx<'_, '_>, node: &NodeRef) -> Result<()> {
     if !ctx.attached(node)? {
         return Err(Error::unsupported(
@@ -2420,7 +2359,6 @@ fn stale_error() -> Error {
     )
 }
 
-/// Upstream `_resolve_one`.
 fn resolve_one(ctx: &mut Ctx<'_, '_>, node: &NodeRef, accept: bool) -> Result<()> {
     if !ctx.attached(node)? || !ctx.is_in_story(node)? {
         return Err(stale_error());
@@ -2580,9 +2518,6 @@ fn resolve_all(
             handled.insert(revision.node.clone());
         }
         count = selected.len();
-        // The refreshed snapshot is taken from the staged trees, so nothing
-        // fallible follows the commit. Resolution never adds, removes or
-        // re-types parts, so the story list is unchanged by it.
         inject_refresh()?;
         let refreshed = snapshot_of(&ctx.txn, &stories, ctx.document)?;
         (ctx.txn.finish()?, refreshed)
@@ -2643,7 +2578,6 @@ fn inject_refresh() -> Result<()> {
     Ok(())
 }
 
-/// Map from a revision's element to its index in a snapshot (test support).
 #[doc(hidden)]
 pub fn revision_index(revisions: &Revisions) -> HashMap<(String, u32), usize> {
     revisions

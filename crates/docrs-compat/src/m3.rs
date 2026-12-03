@@ -1,7 +1,3 @@
-//! M3 safe-replacement parity: generated replace cases run through Rust and
-//! the oracle on fresh documents, comparing outcomes, reports, changed-part
-//! sets and the semantic content of the edited parts.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -199,7 +195,6 @@ pub(crate) fn rust_case(doc_bytes: &[u8], case: &Value, out: &Path) -> Value {
     }
 }
 
-/// Keep only the story, anchor and error of each refused match.
 fn strip_refused(report: &mut Value) {
     if let Some(refused) = report["refused"].as_array_mut() {
         for item in refused {
@@ -225,8 +220,6 @@ pub(crate) fn normalize_python_result(result: &Value, all: bool) -> Value {
     value
 }
 
-/// Whether the Rust and oracle replace reports agree once the oracle's is
-/// normalized (the `schema` of either is not compared).
 pub(crate) fn reports_equal(rust: &Value, python: &Value, all: bool) -> bool {
     let mut rust_cmp = rust["result"].clone();
     rust_cmp.as_object_mut().map(|o| o.remove("schema"));
@@ -277,7 +270,6 @@ pub(crate) fn parts_equivalent(
     Ok(ro == po)
 }
 
-/// (name, input, cases, rust results, rust outputs) for one document.
 type Plan = (String, PathBuf, Vec<Value>, Vec<Value>, Vec<PathBuf>);
 
 pub fn run(python: &Path, report_path: Option<&Path>) -> Result<bool, String> {

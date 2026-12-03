@@ -1,26 +1,4 @@
-//! Effective-format resolver — read-only, provenance-bearing (upstream
-//! `formatting.py`).
-//!
-//! "What formatting does this text actually carry": document defaults →
-//! paragraph-style inheritance chain → character-style chain → direct
-//! formatting. Every [`ResolvedValue`] names the layer it came from; what
-//! the resolver does not compute is declared in
-//! [`EffectiveFormat::unresolved`] — "unresolved" is a legal answer, a wrong
-//! guess is not.
-//!
-//! Toggle properties (ISO 29500-1 §17.7.3) XOR through the style layers:
-//! direct formatting is absolute; otherwise the effective value is the XOR
-//! of every layer that specifies *true*. Ordinary properties take the
-//! nearest specification. Table-style conditional formatting, numbering-mark
-//! properties and theme resolution are declared unresolved, exactly as
-//! upstream.
-//!
-//! Targets map upstream's python-docx proxies onto live Rust handles:
-//! `Span` → [`FormatTarget::Span`], `Paragraph` → [`FormatTarget::Paragraph`]
-//! (any [`BlockTarget`] addressing one paragraph), `Run` →
-//! [`FormatTarget::RunAt`] (the run holding a span's first character).
-//! Resolution never mutates the document: without a styles part the bundled
-//! default styles are read (upstream would add that part as a side effect).
+//! Effective formatting of text, with where each value comes from.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -34,7 +12,6 @@ use crate::wml::{W, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Document, Error, RefusalKind, Result, Span};
 
-/// The twelve OOXML run toggle properties → property keys.
 const TOGGLES: &[(&str, &str)] = &[
     ("b", "bold"),
     ("bCs", "bold_cs"),
@@ -225,7 +202,6 @@ impl StyleSource<'_> {
         w_child(self.tree, holder, props)
     }
 
-    /// `(styleId, element)` root-first along `w:basedOn`, cycle-guarded.
     fn chain(&self, style_id: Option<&str>) -> Vec<(String, NodeId)> {
         let mut chain: Vec<(String, NodeId)> = Vec::new();
         let mut current = style_id.map(str::to_string);
@@ -245,8 +221,6 @@ impl StyleSource<'_> {
         chain
     }
 
-    /// Last default paragraph style (`_default_style_id`): raw `w:type` and
-    /// `w:default` in `("1", "true", "on")`.
     fn default_paragraph_style(&self) -> Option<String> {
         let mut last = None;
         for style in crate::styles::style_elements(self.tree) {
@@ -265,7 +239,6 @@ impl StyleSource<'_> {
 
 type Layers = Vec<(String, Option<NodeId>)>;
 
-/// `w:local` attribute `attr` of the first `w:tag` child of `container`.
 fn attr_of<'a>(
     tree: &'a XmlTree,
     container: Option<NodeId>,
@@ -290,8 +263,6 @@ struct Trees<'a> {
     story: &'a XmlTree,
 }
 
-/// Layer names starting `direct` read from the story tree, others from the
-/// styles tree.
 fn tree_of<'a>(trees: Trees<'a>, layer: &str) -> &'a XmlTree {
     if layer == "direct" {
         trees.story
@@ -397,7 +368,6 @@ fn size_reader(tree: &XmlTree, props: Option<NodeId>) -> Result<Option<FormatVal
     }
 }
 
-/// The ascii font; theme references report as `theme:<token>`.
 fn font_reader(tree: &XmlTree, props: Option<NodeId>) -> Result<Option<FormatValue>> {
     if let Some(literal) = attr_of(tree, props, "rFonts", "ascii") {
         return Ok(Some(FormatValue::Text(literal.to_string())));
@@ -558,8 +528,6 @@ pub fn format_of(document: &Document, target: FormatTarget<'_>) -> Result<Effect
             let story = document.package().xml(&located.part)?;
             with_styles(document, |source| {
                 let mut properties = paragraph_properties(source, story, located.element)?;
-                // The run defaults implied by the paragraph's own style chain
-                // (a probe run without direct properties).
                 for (key, value) in resolve_run(source, story, None, Some(located.element))? {
                     properties.entry(key).or_insert(value);
                 }

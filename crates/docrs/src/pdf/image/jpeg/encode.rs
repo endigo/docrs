@@ -1,11 +1,6 @@
-//! Baseline JPEG of grey or RGB samples: YCbCr without chroma subsampling,
-//! the example tables of ITU T.81 Annex K scaled to a quality.
-
 use super::{IDCT, ZIGZAG};
 use crate::{Error, Result};
 
-/// The quality reduced pictures are encoded at, on the usual 1 to 100 scale
-/// of the Annex K tables (50 the tables as they are, 100 all ones).
 pub(super) const QUALITY: u32 = 90;
 
 const LUMA_QUANT: [u8; 64] = [
@@ -64,8 +59,6 @@ const CHROMA_AC: ([u8; 16], &[u8]) = (
     ],
 );
 
-/// A component's tables: quantisation in zig-zag order, and the code and
-/// length of each DC and AC symbol.
 struct Tables {
     quant: [f32; 64],
     dc: Vec<(u16, u8)>,
@@ -88,7 +81,6 @@ fn codes((counts, values): ([u8; 16], &[u8])) -> Vec<(u16, u8)> {
     table
 }
 
-/// The base table scaled to `quality`, in zig-zag order.
 fn scaled(base: &[u8; 64], quality: u32) -> [u8; 64] {
     let scale = if quality < 50 {
         5000 / quality
@@ -103,7 +95,6 @@ fn scaled(base: &[u8; 64], quality: u32) -> [u8; 64] {
     table
 }
 
-/// `samples`, `components` (1 or 3) to a pixel, as a baseline JPEG.
 pub(super) fn encode(
     width: u32,
     height: u32,
@@ -173,7 +164,6 @@ pub(super) fn encode(
     Ok(out)
 }
 
-/// `bytes` appended, or `out_of_memory`.
 fn extend(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
     out.try_reserve(bytes.len())
         .map_err(|_| Error::out_of_memory("an encoded JPEG"))?;
@@ -181,7 +171,6 @@ fn extend(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// A marker segment of the concatenated `parts`.
 fn segment(out: &mut Vec<u8>, marker: u8, parts: &[&[u8]]) -> Result<()> {
     let length: usize = parts.iter().map(|p| p.len()).sum::<usize>() + 2;
     extend(out, &[0xFF, marker])?;
@@ -189,8 +178,6 @@ fn segment(out: &mut Vec<u8>, marker: u8, parts: &[&[u8]]) -> Result<()> {
     parts.iter().try_for_each(|part| extend(out, part))
 }
 
-/// The 8 × 8 block at `left`, `top` of each component as Y, Cb, Cr (or
-/// grey) less 128, its edge pixels repeated past the image.
 fn gather(
     samples: &[u8],
     width: usize,
@@ -228,8 +215,6 @@ fn gather(
     Ok(blocks)
 }
 
-/// The forward DCT of a block, in natural order: the transpose of the
-/// inverse's basis.
 fn forward(block: &[f32; 64]) -> [f32; 64] {
     let mut rows = [0f32; 64];
     for (out, samples) in rows
@@ -261,12 +246,10 @@ fn forward(block: &[f32; 64]) -> [f32; 64] {
     out
 }
 
-/// The bits a value's magnitude takes (T.81 F.1.2.1).
 fn category(value: i32) -> u8 {
     (32 - value.unsigned_abs().leading_zeros()) as u8
 }
 
-/// Entropy-coded data with its 0xFF bytes stuffed.
 struct Writer {
     out: Vec<u8>,
     held: u32,
@@ -341,7 +324,6 @@ impl Writer {
         self.bits(bits as u32, u32::from(size))
     }
 
-    /// The data, its last byte padded with ones.
     fn finish(mut self) -> Result<Vec<u8>> {
         if self.count > 0 {
             let pad = 8 - self.count;

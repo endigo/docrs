@@ -1,9 +1,3 @@
-//! Markdown events (pulldown-cmark) folded into a small block/inline tree.
-//!
-//! Rendering needs things the event stream only reveals later — whether a
-//! list is tight, which footnotes are defined, whether a paragraph holds
-//! nothing but an image — so the whole document is collected first.
-
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -27,10 +21,8 @@ use crate::{Error, Result};
 /// [`crate::Limits::max_xml_depth`]'s default of 256.
 pub const MAX_NESTING_DEPTH: usize = 128;
 
-/// Word's limit on the columns of a table.
 pub(crate) const MAX_TABLE_COLUMNS: usize = 63;
 
-/// The refusal for structure nested `observed` levels deep.
 pub(crate) fn too_deep(observed: usize) -> Error {
     Error::limit(
         "markdown_nesting_too_deep",
@@ -42,8 +34,6 @@ pub(crate) fn too_deep(observed: usize) -> Error {
     ))
 }
 
-/// Add a warning unless an identical one (code and message) is already
-/// there: one warning per kind of loss, at its first line.
 pub(crate) fn warn_once(
     warnings: &mut Vec<MarkdownWarning>,
     code: &'static str,
@@ -62,14 +52,12 @@ pub(crate) fn warn_once(
     }
 }
 
-/// Add `item` to `list` unless it is already there.
 pub(crate) fn note_once(list: &mut Vec<String>, item: &str) {
     if !list.iter().any(|known| known == item) {
         list.push(item.to_string());
     }
 }
 
-/// `inlines` as a paragraph, or as the plain content of a tight list item.
 pub(crate) fn paragraph(inlines: Vec<Inline>, plain: bool) -> Block {
     if plain {
         Block::Plain(inlines)
@@ -78,18 +66,14 @@ pub(crate) fn paragraph(inlines: Vec<Inline>, plain: bool) -> Block {
     }
 }
 
-/// Whether an item's blocks make its list loose (a paragraph rather than
-/// plain content).
 fn loose(blocks: &[Block]) -> bool {
     blocks.iter().any(|b| matches!(b, Block::Paragraph(_)))
 }
 
-/// Whether a list of `items` is tight: no item holds a paragraph.
 pub(crate) fn tight(items: &[ListItem]) -> bool {
     items.iter().all(|item| !loose(&item.blocks))
 }
 
-/// Column alignment of a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Align {
     None,
@@ -99,7 +83,6 @@ pub(crate) enum Align {
     Justify,
 }
 
-/// Vertical alignment of a table cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VAlign {
     Top,
@@ -107,8 +90,6 @@ pub(crate) enum VAlign {
     Bottom,
 }
 
-/// Direct run formatting an editor set on a span (HTML `style`): colours as
-/// `RRGGBB`, the first font family, a size in half-points.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RunStyle {
     pub color: Option<String>,
@@ -117,7 +98,6 @@ pub(crate) struct RunStyle {
     pub size: Option<u32>,
 }
 
-/// One HTML table cell's spans and vertical alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CellSpan {
     pub colspan: usize,
@@ -135,34 +115,28 @@ impl Default for CellSpan {
     }
 }
 
-/// What an HTML table says beyond its cells: spans, header rows and the
-/// editor's column widths.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TableLayout {
-    /// Per row (head first, then body rows), per cell.
     pub spans: Vec<Vec<CellSpan>>,
-    /// Leading rows that repeat as the header (head first, then body).
     pub header_rows: usize,
-    /// Width of each grid column when the editor gave one: CSS pixels, or
-    /// a percentage of the text width as a negative number.
     pub widths: Vec<Option<f64>>,
 }
 
-/// A grid position of a table row once spans are placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Slot {
-    /// The row's cell `index`, starting at column `col`; `merges_down` when
-    /// it spans further rows.
     Cell {
         index: usize,
         col: usize,
         span: CellSpan,
         merges_down: bool,
     },
-    /// Covered by a cell from a row above (Word's `vMerge` continue).
-    Continue { col: usize, span: CellSpan },
-    /// No cell: the row is shorter than the grid.
-    Empty { col: usize },
+    Continue {
+        col: usize,
+        span: CellSpan,
+    },
+    Empty {
+        col: usize,
+    },
 }
 
 impl Slot {
@@ -180,12 +154,6 @@ impl Slot {
     }
 }
 
-/// Place each row's cells on the grid (HTML's table model: a cell takes the
-/// next column not covered by a row span from above). Every row gets a slot
-/// for every grid column, sorted by column; returns the rows and the
-/// column count. Spans never widen the grid past Word's 63 columns: a span
-/// reaching past the last column is cut back to it, and a cell starting
-/// beyond it spans one column and one row.
 pub(crate) fn place(spans: &[Vec<CellSpan>]) -> (Vec<Vec<Slot>>, usize) {
     let rows = spans.len();
     let mut covered: Vec<Vec<bool>> = vec![Vec::new(); rows];
@@ -246,7 +214,6 @@ fn clamped_span(span: &CellSpan, col: usize, rows_left: usize) -> (usize, usize)
     )
 }
 
-/// GitHub alert kind (`> [!NOTE]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AlertKind {
     Note,
@@ -280,7 +247,6 @@ pub(crate) enum Inline {
     Subscript(Vec<Inline>),
     Underline(Vec<Inline>),
     Highlight(Vec<Inline>),
-    /// Editor colours, highlight and font.
     Styled(RunStyle, Vec<Inline>),
     Link {
         url: String,
@@ -292,7 +258,6 @@ pub(crate) enum Inline {
         title: String,
         alt: Vec<Inline>,
         line: usize,
-        /// Display size in CSS pixels (HTML `width` / `height`).
         width: Option<f64>,
         height: Option<f64>,
     },
@@ -318,7 +283,6 @@ pub(crate) enum Block {
         content: Vec<Inline>,
     },
     Paragraph(Vec<Inline>),
-    /// Inline content placed directly in a tight list item.
     Plain(Vec<Inline>),
     Code {
         language: Option<String>,
@@ -335,41 +299,30 @@ pub(crate) enum Block {
     },
     Table {
         aligns: Vec<Align>,
-        /// Header cells; each cell holds blocks (GFM cells hold one
-        /// `Plain`, HTML cells may hold paragraphs and lists).
         head: Vec<Vec<Block>>,
         rows: Vec<Vec<Vec<Block>>>,
-        /// HTML tables: spans, header rows, editor column widths.
         layout: Option<Box<TableLayout>>,
     },
-    /// A block with an explicit horizontal alignment (HTML `text-align`).
     Aligned(Align, Box<Block>),
     DefinitionList(Vec<(Vec<Inline>, Vec<Vec<Block>>)>),
     DisplayMath(String),
     Rule,
     PageBreak,
     Toc,
-    /// Raw HTML the converter cannot represent (reported, not rendered).
     Html {
         html: String,
         line: usize,
     },
 }
 
-/// A parsed document: blocks, footnote definitions and front matter text.
 #[derive(Debug, Default)]
 pub(crate) struct Parsed {
     pub blocks: Vec<Block>,
     pub footnotes: BTreeMap<String, Vec<Block>>,
     pub metadata: Option<(MetadataKind, String)>,
     pub unknown_html: Vec<(usize, String)>,
-    /// CSS declarations with no Word equivalent (`property on <tag>`).
     pub dropped_styles: Vec<(usize, String)>,
-    /// Other losses found while parsing (skipped HTML elements, tables
-    /// narrowed to Word's column limit).
     pub warnings: Vec<MarkdownWarning>,
-    /// Parsed from HTML: a picture alone in a paragraph is an ordinary
-    /// paragraph, not a figure.
     pub html: bool,
 }
 
@@ -379,9 +332,6 @@ pub(crate) enum MetadataKind {
     Toml,
 }
 
-/// Parser options for the supported dialect (CommonMark + GFM tables, task
-/// lists, strikethrough, footnotes, alerts; definition lists, heading
-/// attributes, super/subscript, math, front matter).
 pub(crate) fn options(smart_punctuation: bool) -> Options {
     let mut options = Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
@@ -447,9 +397,6 @@ enum Frame {
 }
 
 impl Frame {
-    /// Whether the frame is a level of [`MAX_NESTING_DEPTH`]. The others
-    /// add at most one frame to a level: an item to its list, a row and
-    /// cell to their table, a paragraph or heading to its container.
     fn nests(&self) -> bool {
         matches!(
             self,
@@ -474,14 +421,10 @@ enum SpanKind {
     Underline,
     Highlight,
     Code,
-    /// `<b>`/`<i>`-style raw HTML spans close on their own tag.
     Html(&'static str, Box<SpanKind>),
     Format(Box<super::html::SpanFormat>),
     Hidden,
-    Link {
-        url: String,
-        title: String,
-    },
+    Link { url: String, title: String },
 }
 
 struct Level {
@@ -502,9 +445,7 @@ impl Level {
 
 struct Folder {
     stack: Vec<Level>,
-    /// Open frames that count toward [`MAX_NESTING_DEPTH`].
     depth: usize,
-    /// The refusal that stops folding (nesting too deep).
     error: Option<Error>,
     footnotes: BTreeMap<String, Vec<Block>>,
     metadata: Option<(MetadataKind, String)>,
@@ -514,8 +455,6 @@ struct Folder {
     line_starts: Vec<usize>,
 }
 
-/// Whether `event` is of a cell the parser added to pad a short row: unlike
-/// a written empty cell, which follows its `|`, it is empty past the row's end.
 fn is_padding_cell(source: &str, event: &Event<'_>, range: &Range<usize>) -> bool {
     matches!(
         event,
@@ -531,8 +470,6 @@ fn line_of(line_starts: &[usize], offset: usize) -> usize {
     }
 }
 
-/// Parse `source` into blocks. Refuses structure nested deeper than
-/// [`MAX_NESTING_DEPTH`].
 pub(crate) fn parse(source: &str, smart_punctuation: bool) -> Result<Parsed> {
     let mut line_starts = vec![0];
     line_starts.extend(source.match_indices('\n').map(|(i, _)| i + 1));
@@ -557,7 +494,6 @@ pub(crate) fn parse(source: &str, smart_punctuation: bool) -> Result<Parsed> {
             return Err(error);
         }
     }
-    // Close anything an unbalanced raw-HTML span left open.
     while folder.stack.len() > 1 {
         folder.close();
     }
@@ -588,8 +524,6 @@ pub(crate) fn parse(source: &str, smart_punctuation: bool) -> Result<Parsed> {
     })
 }
 
-/// Parse an HTML document or fragment (an editor's HTML) into blocks.
-/// Refuses elements nested deeper than [`MAX_NESTING_DEPTH`].
 pub(crate) fn parse_html(source: &str) -> Result<Parsed> {
     let mut parsed = Parsed {
         html: true,
@@ -638,7 +572,6 @@ fn record_unmapped(
     }
 }
 
-/// The warning for an element browsers do not display.
 pub(crate) fn skipped_message(tag: &str) -> String {
     format!("HTML <{tag}> is not displayed; it was dropped with its content")
 }
@@ -659,8 +592,6 @@ fn special_paragraph(block: Block) -> Block {
     }
 }
 
-/// Markdown converters read `H~2~O` and `x^2^` inside words; the parser only accepts
-/// `~sub~` and `^sup^` at word boundaries, so text runs are rescanned.
 fn intraword_scripts(block: Block) -> Block {
     match block {
         Block::Heading { level, id, content } => Block::Heading {
@@ -752,7 +683,6 @@ fn scripts(inlines: Vec<Inline>) -> Vec<Inline> {
     out
 }
 
-/// `~x~` is a subscript and `^x^` a superscript: non-empty, no whitespace, not in a `~~` run.
 fn split_scripts(text: &str) -> Vec<Inline> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
@@ -792,7 +722,6 @@ fn split_scripts(text: &str) -> Vec<Inline> {
     out
 }
 
-/// Text of inline content as a reader sees it (alt text, captions, slugs).
 pub(crate) fn inline_text(inlines: &[Inline]) -> String {
     let mut out = String::new();
     for inline in inlines {
@@ -856,9 +785,6 @@ fn html_span(name: &str) -> Option<SpanKind> {
     Some(SpanKind::Html(tag, Box::new(kind)))
 }
 
-/// HTML that means "page break": `<!-- pagebreak -->`, or one empty element
-/// such as `<div data-page-break="">` or a `div` with
-/// `page-break-before/after: always` or `break-before/after: page`.
 pub(crate) fn is_page_break_html(html: &str) -> bool {
     let lower = html.to_ascii_lowercase();
     let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
@@ -867,10 +793,6 @@ pub(crate) fn is_page_break_html(html: &str) -> bool {
         || super::html::is_page_break_element(html)
 }
 
-/// Blocks for raw HTML at nesting `depth`: page-break markers, intentional
-/// blank lines (`<p></p>`), and the HTML subset `html::convert` reads; tags
-/// and CSS declarations it cannot map are recorded in `unknown` and
-/// `dropped`, other losses in `warnings`.
 pub(crate) fn html_blocks(
     html: &str,
     line: usize,
@@ -924,8 +846,6 @@ impl Folder {
         self.stack.push(Level::new(frame));
     }
 
-    /// Close the raw-HTML spans open at the top: inline HTML cannot hold
-    /// blocks, so an unclosed one ends with its block, as browsers end it.
     fn close_html_spans(&mut self) {
         while matches!(self.top().frame, Frame::Span(SpanKind::Html(..))) {
             self.close();
@@ -946,7 +866,6 @@ impl Folder {
         level.blocks.push(block);
     }
 
-    /// Adjacent text events (the parser splits text at `[`, `!`, …) merge.
     fn push_inline(&mut self, inline: Inline) {
         let inlines = &mut self.top().inlines;
         if let (Some(Inline::Text(last)), Inline::Text(text)) = (inlines.last_mut(), &inline) {
@@ -1004,7 +923,6 @@ impl Folder {
                             .blocks
                             .push(Block::DisplayMath(math.into_string()));
                     }
-                    // A span, heading or cell holds no blocks: kept in line.
                     _ => self.push_inline(Inline::Math(math.into_string())),
                 }
             }
@@ -1047,24 +965,17 @@ impl Folder {
             return;
         }
         if closing {
-            // An unmatched end tag needs no report: its start tag was reported
-            // or was a transparent wrapper.
             let Some(index) = self.stack.iter().rposition(
                 |level| matches!(&level.frame, Frame::Span(SpanKind::Html(tag, _)) if *tag == name),
             ) else {
                 return;
             };
-            // With an image open inside it the end tag waits for the image's
-            // container to close it.
             if self.stack[index + 1..]
                 .iter()
                 .any(|level| !matches!(level.frame, Frame::Span(_)))
             {
                 return;
             }
-            // Markdown spans opened inside it (`<b>*x</b>*`) end with it and
-            // reopen after it, as browsers treat misnested formatting: the
-            // parser still has to close them.
             let mut reopen = Vec::new();
             while self.stack.len() > index + 1 {
                 if let Frame::Span(kind) = &self.top().frame
@@ -1087,7 +998,6 @@ impl Folder {
                 skipped_message(tag),
                 Some(line),
             );
-            // A void element (`<meta>`) holds nothing to drop.
             if !super::html::is_void(tag) && !html.trim_end().ends_with("/>") {
                 self.push(Frame::Span(SpanKind::Html(tag, Box::new(SpanKind::Hidden))));
             }
@@ -1112,7 +1022,6 @@ impl Folder {
         }
         match html_span(&name) {
             Some(kind) => self.push(Frame::Span(kind)),
-            // Presentation-only wrappers: their text needs no markup.
             None if matches!(name.as_str(), "small" | "big" | "abbr") => {}
             None => self.unknown_html.push((line, html.to_string())),
         }
@@ -1138,7 +1047,6 @@ impl Folder {
         }
     }
 
-    /// Math nests on top of the Markdown around it.
     fn check_math(&mut self, source: &str) {
         if let Err(error) = super::math::check_depth(source, self.depth) {
             self.fail(error);
@@ -1423,8 +1331,6 @@ impl Folder {
     }
 }
 
-/// A table row past Word's 63 columns keeps 63 cells: the cells past the
-/// last column move into it, one after another. Returns whether any moved.
 pub(crate) fn fold_wide_row(cells: &mut Vec<Vec<Block>>) -> bool {
     if cells.len() <= MAX_TABLE_COLUMNS {
         return false;
@@ -1462,9 +1368,6 @@ fn span_inline(kind: SpanKind, children: Vec<Inline>) -> Inline {
     }
 }
 
-/// Whether XML 1.0 cannot carry `c` in text or an attribute: a C0 control
-/// other than tab, line feed and carriage return, or the non-characters
-/// U+FFFE and U+FFFF. Word refuses a file holding one.
 pub(crate) fn xml_illegal(c: char) -> bool {
     !matches!(
         c,
@@ -1472,9 +1375,6 @@ pub(crate) fn xml_illegal(c: char) -> bool {
     )
 }
 
-/// Remove the characters XML cannot carry from every string the renderer
-/// writes (text, code, equations, addresses, titles, alt text, heading ids,
-/// footnote labels and front matter), returning how many were dropped.
 pub(crate) fn drop_illegal_chars(parsed: &mut Parsed) -> usize {
     let mut dropped = 0;
     let mut scrub = |text: &mut String| {
@@ -1688,7 +1588,6 @@ mod tests {
         }
     }
 
-    /// `is_padding_cell` rests on offsets pulldown-cmark does not document.
     #[test]
     fn pulldown_cmark_puts_a_padding_cell_after_its_row_s_line_end() {
         let source = "|a|b|c|\n|-|-|-|\n||x\n";

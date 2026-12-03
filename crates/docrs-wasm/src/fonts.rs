@@ -1,7 +1,3 @@
-//! Font sets the caller loads once and passes to conversions by registry
-//! id. The registry lives in the instance's memory: `js/index.js` keeps the
-//! files and registers them again on a fresh instance.
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
@@ -12,18 +8,12 @@ use wasm_bindgen::prelude::*;
 
 use crate::{js_error, js_length, profile, set_fields, to_js};
 
-/// Font budgets of a `limits` profile.
 #[derive(Debug, Clone, Copy)]
 pub struct FontLimits {
-    /// One face: a font file's length, or for a face of a collection the
-    /// bytes it reads ([`face_bytes`]).
     pub file_bytes: u64,
-    /// A collection's length, held whole however few bytes its faces read.
     pub collection_bytes: u64,
-    /// Every file's length, collections whole.
     pub set_bytes: u64,
     pub faces: u64,
-    /// Font set handles alive at once (counted by `js/index.js`).
     pub sets: u64,
 }
 
@@ -43,8 +33,6 @@ impl FontLimits {
         sets: 8,
     };
 
-    /// Refuse files by their sizes alone, before any is read: a
-    /// collection by its own cap, its faces once it is read.
     fn check_files(&self, sizes: &[FileSize]) -> Result<(), Error> {
         let count = sizes.len() as u64;
         if count > self.faces {
@@ -82,7 +70,6 @@ impl FontLimits {
     }
 }
 
-/// A font file's length, and whether it is a collection (`ttcf`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileSize {
     pub bytes: u64,
@@ -98,7 +85,6 @@ impl FileSize {
     }
 }
 
-/// What the budgets are checked against.
 #[derive(Debug, Clone, Copy, Default)]
 struct Tally {
     largest_face: u64,
@@ -108,7 +94,6 @@ struct Tally {
 }
 
 impl Tally {
-    /// Before the files are read, a collection's faces count as nothing.
     fn of(sizes: &[FileSize]) -> Tally {
         let mut tally = Tally::default();
         for size in sizes {
@@ -123,13 +108,8 @@ impl Tally {
     }
 }
 
-/// Faces read from one collection, as `docrs` reads them.
 const MAX_COLLECTION_FACES: usize = 64;
 
-/// The bytes the largest of a collection's first 64 faces reads: its table
-/// directory and the tables it lists, each clipped to the file, as a copy of
-/// that face alone would hold them. The whole file when a face's directory
-/// cannot be read.
 fn face_bytes(data: &[u8]) -> u64 {
     let whole = data.len() as u64;
     let count = be32(data, 8).map_or(0, |count| count as usize);
@@ -168,8 +148,6 @@ fn be32(data: &[u8], at: usize) -> Option<u32> {
     ))
 }
 
-/// A font set and the sizes of the files it was built from, which every
-/// call checks against its own profile.
 #[derive(Debug, Clone, Default)]
 pub struct LoadedFonts {
     pub set: FontSet,
@@ -185,18 +163,13 @@ impl LoadedFonts {
     }
 }
 
-/// Options of `loadFonts`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct FontOptions {
     pub limits: Option<String>,
-    /// Family a document names → family of the set to lay it out with.
     pub aliases: BTreeMap<String, String>,
 }
 
-/// Build a set from `files` under `limits`, refusing them all when one
-/// cannot be read (the error names its index), and the number of faces
-/// each file gave. A collection's faces are measured before it is parsed.
 pub fn load(
     files: impl Iterator<Item = Vec<u8>>,
     sizes: &[FileSize],
@@ -244,8 +217,6 @@ thread_local! {
     static REGISTRY: RefCell<Registry> = RefCell::default();
 }
 
-/// Live sets are capped by `js/index.js`, which counts its handles across
-/// instances; here they only need ids that are never reused.
 fn register(loaded: LoadedFonts) -> Result<u32, Error> {
     REGISTRY.with_borrow_mut(|registry| {
         let id = registry.next.checked_add(1).ok_or_else(|| {
@@ -261,7 +232,6 @@ fn register(loaded: LoadedFonts) -> Result<u32, Error> {
     })
 }
 
-/// The set registered as `id`.
 pub fn registered(id: u32) -> Result<LoadedFonts, Error> {
     REGISTRY
         .with_borrow(|registry| registry.sets.get(&id).cloned())
@@ -273,7 +243,6 @@ pub fn registered(id: u32) -> Result<LoadedFonts, Error> {
         })
 }
 
-/// The registry id `options.fonts` gives, if any.
 pub fn id_of(value: &JsValue) -> Result<u32, Error> {
     value
         .as_f64()
@@ -306,8 +275,6 @@ fn faces_to_js(faces: &[FontInfo]) -> JsValue {
     ))
 }
 
-/// `loadFonts` options, refusing unknown ones (serde-wasm-bindgen reads only
-/// the fields it knows).
 fn font_options(options: Option<js_sys::Object>) -> Result<FontOptions, Error> {
     let Some(options) = options else {
         return Ok(FontOptions::default());
@@ -425,9 +392,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// A collection of `faces` faces that all read `ttf`'s tables, each
-    /// through a directory of its own, followed by `padding` bytes no face
-    /// reads.
     fn collection(ttf: &[u8], faces: usize, padding: usize) -> Vec<u8> {
         let tables = usize::from(u16::from_be_bytes([ttf[4], ttf[5]]));
         let directory = 12 + 16 * tables;

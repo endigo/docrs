@@ -7,23 +7,16 @@ use crate::layout::fields::{MAX_REPEATS, MAX_ROMAN, roman};
 use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
-/// Word keeps `w:start` and `w:startOverride` at 0 or more; the schema's
-/// type is a 32-bit integer.
 const MAX_START: i64 = i32::MAX as i64;
 
-/// Characters read of a `w:lvlText` and kept of a list label; Word allows
-/// 31 ([MS-OI29500] 17.9.11).
 const MAX_LABEL: usize = 255;
 
-/// Bytes of a `w:numId` or `w:abstractNumId` read. Both are numbers, and
-/// each list item copies and hashes them.
 const MAX_ID: usize = 255;
 
 pub(super) fn list_id(value: &str) -> Option<&str> {
     (value.len() <= MAX_ID).then_some(value)
 }
 
-/// `w:suff`: what follows a list label.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Suffix {
     Tab,
@@ -35,13 +28,11 @@ pub(super) struct Level {
     format: String,
     text: String,
     start: i64,
-    /// Its paragraph and run properties; `None` when it has neither.
     pub(super) look: Option<Box<(PPr, RPr)>>,
     pub(super) suffix: Suffix,
     pub(super) align: Align,
 }
 
-/// A `w:num`: its abstractNumId, level overrides and start overrides.
 type Num = (String, HashMap<u8, Level>, HashMap<u8, i64>);
 
 #[derive(Default)]
@@ -49,9 +40,7 @@ pub(super) struct Numbering {
     nums: HashMap<String, Num>,
     abstracts: HashMap<String, HashMap<u8, Level>>,
     counters: HashMap<String, [i64; 9]>,
-    /// The `w:num`s used so far.
     used: HashSet<String>,
-    /// Some start is not the number written for it.
     pub(super) start_changed: bool,
 }
 
@@ -147,7 +136,6 @@ impl Numbering {
         level_in(&self.nums, &self.abstracts, num, ilvl)
     }
 
-    /// Advance the counters and return the label text.
     pub(super) fn label(&mut self, num: &str, ilvl: u8) -> Option<String> {
         let (abs, _, starts) = self.nums.get(num)?;
         let level = level_in(&self.nums, &self.abstracts, num, ilvl)?;
@@ -166,7 +154,6 @@ impl Numbering {
             }
             c
         });
-        // On an instance's first use, the levels it overrides restart.
         if self.used.insert(num.to_string()) {
             for (level, start) in starts {
                 if let Some(counter) = counters.get_mut(usize::from(*level)) {
@@ -192,8 +179,6 @@ impl Numbering {
                 chars.next();
                 let index = (d as usize).saturating_sub(1).min(8);
                 let mut value = values[index];
-                // A level with no item yet is not the value 0 Word writes
-                // empty: letters and symbols start at their first.
                 if value < starts_by_level[index] {
                     match level.format.as_str() {
                         "chicago" | "lowerLetter" | "upperLetter" => value = value.max(1),
@@ -210,8 +195,6 @@ impl Numbering {
     }
 }
 
-/// `Numbering::level` over the maps alone, so `label` can hold a level
-/// while it advances the counters.
 fn level_in<'a>(
     nums: &'a HashMap<String, Num>,
     abstracts: &'a HashMap<String, HashMap<u8, Level>>,
@@ -224,8 +207,6 @@ fn level_in<'a>(
         .or_else(|| abstracts.get(abs).and_then(|levels| levels.get(&ilvl)))
 }
 
-/// Whether [`format_number`] writes `format` as asked; any other is
-/// written in arabic digits.
 #[cfg(feature = "pdf")]
 pub(super) fn writes_format(format: &str) -> bool {
     matches!(
@@ -241,9 +222,6 @@ pub(super) fn writes_format(format: &str) -> bool {
     )
 }
 
-/// Word for Mac starts letters and note symbols over past [`MAX_REPEATS`]
-/// repeats and roman numerals past [`MAX_ROMAN`]. It writes 0 as a space in
-/// letters and roman numerals, and as nothing in symbols.
 pub(super) fn format_number(value: i64, format: &str) -> String {
     match format {
         "lowerLetter" | "upperLetter" | "lowerRoman" | "upperRoman" if value == 0 => {
@@ -260,7 +238,6 @@ pub(super) fn format_number(value: i64, format: &str) -> String {
     }
 }
 
-/// `value` counted from 1 to `last` and over again; 0 for 0 and below.
 fn wrapped(value: i64, last: i64) -> i64 {
     if value > 0 { (value - 1) % last + 1 } else { 0 }
 }
@@ -269,8 +246,6 @@ fn letter(index: usize) -> char {
     char::from(b'a' + index as u8)
 }
 
-/// The `value`th of `cycle` symbols, written once more each time round:
-/// y, z, aa, bb.
 fn repeated(value: i64, cycle: i64, symbol: impl Fn(usize) -> char) -> String {
     let n = wrapped(value, cycle * MAX_REPEATS) - 1;
     if n < 0 {
@@ -393,7 +368,6 @@ mod tests {
         for format in formats {
             for value in extremes {
                 let written = format_number(value, format);
-                // The longest: 31888 in roman, 43 characters.
                 assert!(written.len() <= 64, "{format} {value}: {written}");
                 assert!(written.capacity() <= 128, "{format} {value}");
             }

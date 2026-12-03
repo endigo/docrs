@@ -1,33 +1,3 @@
-//! TipTap document JSON (`editor.getJSON()`, the editor's document
-//! format) folded into the converter's blocks.
-//!
-//! The document is a tree of nodes, `{"type": "doc", "content": [...]}`,
-//! each node `{"type", "attrs"?, "content"?, "marks"?, "text"?}`. The node
-//! and mark names of Tiptap 3's own extensions map onto the same tree the
-//! Markdown and HTML sources produce, so a document converts the same from
-//! its JSON as from its `getHTML()`: paragraphs and headings with
-//! `textAlign`, bullet, ordered and task lists, block quotes, code blocks,
-//! rules, hard breaks, images (a picture standing alone in its paragraph
-//! aligns it by its own `textAlign`), tables with `colspan`, `rowspan` and
-//! `colwidth`, the marks bold, italic, underline, strike, code, subscript,
-//! superscript, link, highlight and textStyle (colour, font, size,
-//! background), inline and block math, details, mentions, YouTube embeds
-//! (as links), a table of contents and page breaks. An editor's default
-//! alignment (`left`, `start`) is not written, so the reference document's
-//! styles keep theirs.
-//!
-//! Nothing is dropped silently: a node type with no Word equivalent keeps
-//! its text (`tiptap_node_dropped`), a mark type keeps its text without the
-//! formatting (`tiptap_mark_dropped`), and a formatting attribute with no
-//! equivalent is ignored (`tiptap_attribute_dropped`). Attributes that carry
-//! no formatting (ids, classes, an app's own data) are ignored like HTML's
-//! `class`.
-//!
-//! Refused, with nothing changed: a source that is not JSON, a root that is
-//! not a `doc` node and a node without a `type` (`tiptap_json_invalid`), and
-//! arrays and objects nested deeper than [`MAX_NESTING_DEPTH`]
-//! (`markdown_nesting_too_deep`; a node and its content are two levels).
-
 use serde_json::{Map, Value};
 
 use super::ast::{
@@ -37,11 +7,8 @@ use super::ast::{
 use super::html::{HtmlCell, HtmlRow, SpanFormat, aligned, assemble_table, css_align, css_pixels};
 use crate::{Error, Result};
 
-/// The line every warning of a JSON conversion is filed under; the document
-/// has no lines of its own (editor HTML is treated the same).
 const LINE: usize = 1;
 
-/// Parse a TipTap document into blocks. Refuses what the module docs list.
 pub(crate) fn parse(source: &str) -> Result<Parsed> {
     let depth = nesting(source);
     if depth > MAX_NESTING_DEPTH {
@@ -110,8 +77,6 @@ fn invalid(message: String) -> Error {
     Error::invalid_argument("tiptap_json_invalid", message)
 }
 
-/// The deepest nesting of arrays and objects in `source`. Cheap enough to run
-/// before parsing, and serde_json refuses the same depth on its own.
 fn nesting(source: &str) -> usize {
     let (mut depth, mut deepest) = (0usize, 0usize);
     let (mut in_string, mut escaped) = (false, false);
@@ -139,8 +104,6 @@ fn nesting(source: &str) -> usize {
     deepest
 }
 
-/// A node as read: the editor's `{type, attrs, content, marks, text}`.
-/// Marks have the same shape without content.
 struct Node<'a> {
     kind: &'a str,
     attrs: Option<&'a Map<String, Value>>,
@@ -190,9 +153,6 @@ fn inside(kind: &str) -> String {
 }
 
 impl<'a> Node<'a> {
-    /// An attribute that is set. `null` and `""` count as unset: Tiptap
-    /// writes `null` for a default (`textAlign`) and `""` for a style a
-    /// text has none of (`textStyle`'s `color`, `highlight`'s `color`).
     fn attr(&self, name: &str) -> Option<&'a Value> {
         self.attrs?
             .get(name)
@@ -212,7 +172,6 @@ impl<'a> Node<'a> {
         .filter(|number| number.is_finite())
     }
 
-    /// A cell span: at least 1, and no wider than HTML's spans are read.
     fn span_attr(&self, name: &str) -> usize {
         self.number_attr(name)
             .map_or(1, |number| (number as i64).clamp(1, 1000) as usize)
@@ -234,8 +193,6 @@ fn is_inline(kind: &str) -> bool {
     )
 }
 
-/// `pageBreak`, `page-break`, `page_break`, … as apps and Tiptap Pages name
-/// their page-break node.
 fn is_page_break(kind: &str) -> bool {
     kind.chars()
         .filter(char::is_ascii_alphanumeric)
@@ -243,8 +200,6 @@ fn is_page_break(kind: &str) -> bool {
         .eq_ignore_ascii_case("pagebreak")
 }
 
-/// Join a link onto an equal link before it: an editor writes one link as a
-/// text node per change of formatting.
 fn push(out: &mut Vec<Inline>, inline: Inline) {
     match (out.last_mut(), inline) {
         (Some(Inline::Text(last)), Inline::Text(text)) => last.push_str(&text),
@@ -289,9 +244,6 @@ impl Converter {
         note_once(&mut self.dropped, &format!("{attribute} on {on}"));
     }
 
-    /// The alignment a block asks for. The editor's default (`null` in
-    /// Tiptap 3, `left` before) is not an instruction, so the reference
-    /// document's styles keep their own.
     fn align(&mut self, node: &Node) -> Option<Align> {
         let value = node.text_attr("textAlign")?;
         match value.trim().to_ascii_lowercase().as_str() {
@@ -306,8 +258,6 @@ impl Converter {
         }
     }
 
-    /// `own`, or for a picture standing alone its own `textAlign` (Tiptap's
-    /// TextAlign extension configured for `image`).
     fn with_pictures(
         &mut self,
         own: Option<Align>,
@@ -316,7 +266,6 @@ impl Converter {
     ) -> Option<Align> {
         let mut align = own;
         for value in content {
-            // `inlines` read the same nodes already, so none can be refused here.
             let Some(picture) = read(value, &inside(parent))
                 .ok()
                 .filter(|node| node.kind == "image")
@@ -333,11 +282,8 @@ impl Converter {
         align
     }
 
-    /// A picture with an alignment of its own (Tiptap's block image) is a
-    /// paragraph of its own.
     fn blocks(&mut self, nodes: &[Value], plain: bool, parent: &str) -> Result<Vec<Block>> {
         let mut out = Vec::new();
-        // The inline nodes since `start` run together into one paragraph.
         let mut start = 0;
         for (index, value) in nodes.iter().enumerate() {
             let node = read(value, &inside(parent))?;
@@ -466,7 +412,6 @@ impl Converter {
                 }
             }
             "tableOfContents" => out.push(Block::Toc),
-            // An embedded video has no place in Word; its address does.
             "youtube" => {
                 if let Some(src) = node.text_attr("src") {
                     out.push(paragraph(
@@ -532,7 +477,6 @@ impl Converter {
                     let image = self.image(&node);
                     out.push(image);
                 }
-                // As the editor shows it.
                 "mention" => {
                     let label = node
                         .text_attr("label")
@@ -544,7 +488,6 @@ impl Converter {
                         push(&mut out, inline);
                     }
                 }
-                // The glyph is the editor's to look up; the name stays.
                 "emoji" => {
                     self.note_node(node.kind);
                     if let Some(name) = node.text_attr("name") {
@@ -565,8 +508,6 @@ impl Converter {
         Ok(out)
     }
 
-    /// `text` with its `marks` applied, nested as the HTML source nests the
-    /// same formatting.
     fn marked(&mut self, text: &str, marks: &[Value], on: &str) -> Result<Vec<Inline>> {
         let mut format = SpanFormat::default();
         let mut code = false;
@@ -581,8 +522,6 @@ impl Converter {
                 "superscript" => format.superscript = true,
                 "subscript" => format.subscript = true,
                 "code" => code = true,
-                // `target`, `rel` and `class` are the page's concern, not
-                // the document's.
                 "link" => {
                     link = mark.text_attr("href").map(|href| {
                         (
@@ -615,7 +554,6 @@ impl Converter {
                                 self.drop_attr("lineHeight", "textStyle");
                                 continue;
                             }
-                            // An app's own attribute.
                             _ => continue,
                         };
                         if !format.declare(property, &text) {
@@ -758,7 +696,6 @@ impl Converter {
                     }
                     _ => Vec::new(),
                 };
-                // Tiptap 3.32's cell `align`, as `<td align>`.
                 let align = cell.text_attr("align").and_then(css_align);
                 let blocks = self.blocks(cell.content, true, cell.kind)?;
                 cells.push(HtmlCell {

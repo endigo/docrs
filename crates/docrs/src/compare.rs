@@ -1,18 +1,4 @@
-//! Compare: a native tracked-changes redline (upstream `_compare.py`).
-//!
-//! `compare(original, revised)` returns the original with `w:ins`/`w:del`
-//! markup that transforms it into the revised document. The algebra is the
-//! contract — `accept_all(compare(A, B)) == B`, `reject_all(compare(A, B)) ==
-//! A`, `compare(A, A)` emits nothing, and fixed inputs (with a fixed date)
-//! produce identical output. Everything compare cannot express as a clean
-//! redline refuses with `unsupported_structure` (declared limits: insertions
-//! and deletions only; no move or format synthesis; no cross-story moves;
-//! whole-block add/remove only beside story-container blocks; changed merged
-//! rows, objects, fields, controls, package-part changes and formatting
-//! differences refuse; block and sequence budgets refuse before quadratic
-//! work). The original is gated like any writer: Restrict Editing that
-//! forbids body edits refuses unless [`CompareOptions::acknowledge_protection`]
-//! is set.
+//! Compare two documents into a tracked-changes redline.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -433,7 +419,6 @@ fn cnode_text(node: &CNode) -> String {
     }
 }
 
-/// lxml `.text`: leading character data.
 fn leading(children: &[CNode]) -> String {
     let mut out = String::new();
     for child in children {
@@ -564,7 +549,6 @@ fn canonicalize(node: &mut CNode) {
         if let CNode::Elem { children, .. } = node {
             let mut index = 0;
             while index + 1 < children.len() {
-                // lxml indexes element children only; text nodes are tails.
                 let next =
                     (index + 1..children.len()).find(|i| !matches!(children[*i], CNode::Text(_)));
                 let Some(next) = next else { break };
@@ -686,7 +670,6 @@ fn canonical_cnode(mut node: CNode) -> String {
     out
 }
 
-/// Canonical story form for semantically inert run splitting.
 fn canonical_story_bytes(tree: &XmlTree, node: NodeId) -> String {
     canonical_cnode(to_cnode(tree, node))
 }
@@ -816,7 +799,6 @@ fn aligned_opcodes(
 }
 
 impl Ctx<'_> {
-    /// Upstream `_next_revision_id` over the finished stories and `working`.
     fn scan_next_id(&self, working: &XmlTree) -> Result<i64> {
         next_revision_id_staged(self.document, |part| {
             if part == self.part {
@@ -827,7 +809,6 @@ impl Ctx<'_> {
         })
     }
 
-    /// Upstream `_next_id`: max of the shared counter and the attached scan.
     fn next_id(&mut self, working: &XmlTree) -> Result<i64> {
         let value = self.id_cell.max(self.scan_next_id(working)?);
         self.id_cell = value + 1;
@@ -835,7 +816,6 @@ impl Ctx<'_> {
     }
 }
 
-/// Upstream `blocks._wrap_paragraph_content_as_insertion`.
 fn wrap_paragraph_content_as_insertion(
     tree: &mut XmlTree,
     paragraph: NodeId,
@@ -1408,7 +1388,6 @@ fn replace_row_cells(
     Ok(true)
 }
 
-/// Upstream `_token_regions`: `\S+|\s+` tokens diffed without autojunk.
 fn token_regions(old: &str, new: &str) -> Result<Vec<(usize, usize, String)>> {
     let tokens = |text: &str| -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -1450,7 +1429,6 @@ fn token_regions(old: &str, new: &str) -> Result<Vec<(usize, usize, String)>> {
     Ok(regions)
 }
 
-/// Upstream `_paragraph_span`.
 fn paragraph_span(
     ctx: &Ctx<'_>,
     tree: &XmlTree,
@@ -1670,8 +1648,6 @@ fn compare_story(ctx: &mut Ctx<'_>, tree: &mut XmlTree, revised: &XmlTree) -> Re
 }
 
 fn numbering_ids(document: &Document) -> HashSet<i64> {
-    // Upstream `_numbering_ids`: definitions from `list_numbering`, and any
-    // failure (missing part, unresolvable paragraph numbering) means none.
     match crate::numbering::list_numbering(document) {
         Ok(report) => report.definitions.iter().map(|d| d.num_id).collect(),
         Err(_) => HashSet::new(),
@@ -1690,15 +1666,10 @@ fn story_revision_count(document: &Document) -> Result<usize> {
     Ok(count)
 }
 
-/// Hook for materializing input revisions and proving the algebra; filled
-/// in by the revision engine (`crate::revision`).
 struct Verifier {
-    /// Resolve every revision (accept = true / reject = false).
     resolve_all: fn(&mut Document, bool) -> Result<()>,
 }
 
-/// `author` goes into every `w:author`: required, XML 1.0 text without
-/// control characters, at most [`MAX_AUTHOR_CHARS`] characters.
 fn validate_author(author: &str) -> Result<()> {
     if author.is_empty() {
         return Err(Error::invalid_argument(
@@ -1723,10 +1694,6 @@ fn validate_author(author: &str) -> Result<()> {
     Ok(())
 }
 
-/// Produce the redline. `verifier` resolves revisions for `materialize` and
-/// for the algebra proof; without it compare refuses inputs that need
-/// materialization and skips nothing silently (`algebra_unverified` is
-/// reported as a finding).
 fn compare_with(
     original: &[u8],
     revised: &[u8],
@@ -1776,9 +1743,6 @@ fn compare_with(
                     ));
                 }
                 (Some(mode), Some(verifier)) => {
-                    // The revised input is a throwaway working copy; the
-                    // original was gated above and keeps the caller's
-                    // acknowledgment.
                     if which == "revised" && doc.protection_status()?.enforced {
                         doc.acknowledge_protection()?;
                     }
@@ -2009,7 +1973,7 @@ fn assert_packages_match(
     Ok(())
 }
 
-/// Compare `original` and `revised` package bytes (see module docs).
+/// Compare `original` and `revised` package bytes.
 pub fn compare(
     original: &[u8],
     revised: &[u8],
@@ -2025,7 +1989,6 @@ pub fn compare(
     )
 }
 
-/// The verifier backed by the revision engine.
 fn default_verifier() -> Option<Verifier> {
     fn resolve_all(document: &mut Document, accept: bool) -> Result<()> {
         let mut revisions = document.revisions()?;

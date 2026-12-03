@@ -1,5 +1,3 @@
-//! Ops adapters for upstream `docx.blocks`.
-
 use docrs::blocks::{
     ListBlock, ParagraphRange, RichBlock, RichParagraph, SectionOptions, TableBlock, TextRun,
 };
@@ -9,7 +7,6 @@ use serde_json::Value;
 
 use super::{OpFn, Step, Target, bad, strings, target};
 
-/// Decode `{"$date": "..."}` (or null).
 pub(crate) fn date(value: &Value) -> Result<Option<Timestamp>> {
     match value {
         Value::Null => Ok(None),
@@ -174,7 +171,6 @@ fn insert_blocks_after(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     .map(|result| result.to_json())
 }
 
-/// Adapter for an upstream `blocks.*` name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "blocks.insert_section_after" => Some(insert_section_after),

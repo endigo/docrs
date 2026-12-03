@@ -1,6 +1,3 @@
-//! M1 preservation-kernel contracts over the frozen upstream corpus
-//! (upstream `test_kernel.py`, `test_manifest.py`, `test_audit_package.py`).
-
 mod support;
 
 use docrs::package::diff::{diff_packages, sha256_hex};
@@ -72,8 +69,6 @@ fn corrupt_fixtures_refuse_with_their_ground_truth() {
     assert_eq!(malformed.reason(), "unparseable_xml_part");
 }
 
-/// Every XML member of every fixture survives parse → serialize → parse
-/// with identical semantics (names, scopes, attributes, text, comments, PIs).
 #[test]
 fn every_xml_part_round_trips_semantically() {
     let mut parts = 0;
@@ -128,7 +123,6 @@ fn forced_reserialization_restores_all_parts() {
             "{rel}: {:?}",
             report.changed_parts
         );
-        // Parts whose re-serialization is byte-identical need no restoring.
         assert!(!report.restored_parts.is_empty() && report.restored_parts.len() <= names.len());
         assert!(report.verbatim_copy);
         assert_eq!(out, bytes);
@@ -226,7 +220,6 @@ fn edit_then_revert_is_verbatim() {
 
 #[test]
 fn orphan_members_survive_a_changed_save() {
-    // A member no relationship reaches (upstream drops these on save).
     let mut members = minimal_members();
     members.push(RawMember::new("customXml/orphan.bin", b"\x00\x01opaque"));
     let bytes = build_zip(&members);

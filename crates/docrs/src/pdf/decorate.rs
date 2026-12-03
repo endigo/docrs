@@ -1,6 +1,3 @@
-//! What the painter draws around a line's text: highlight and shading
-//! behind it, underlines and strikethrough over it.
-
 use std::sync::Arc;
 
 use super::table::Cap;
@@ -9,20 +6,15 @@ use crate::Result;
 use crate::layout::fonts::{Face, Stroke};
 use crate::layout::model::{Appearance, Colour, Rgb, Strike, UnderlineStyle};
 
-/// A piece of a line as decorations see it: page x, from the left edge.
 pub(super) struct Span<'m> {
     pub look: &'m Appearance,
     pub face: Arc<Face>,
     pub from: f64,
     pub to: f64,
-    /// A space or tab: a words-only underline leaves it out.
     pub blank: bool,
-    /// An ordinary space after the line's last other piece: highlighted,
-    /// not underlined or struck.
     pub trailing: bool,
 }
 
-/// Whether text in `look` has a fill or a line to draw.
 pub(super) fn decorated(look: &Appearance) -> bool {
     look.highlight.is_some()
         || look.shade.is_some()
@@ -30,9 +22,6 @@ pub(super) fn decorated(look: &Appearance) -> bool {
         || look.strike != Strike::None
 }
 
-/// The colour `colour` draws in, for text shaded `look`'s shading, else
-/// the paragraph's or its text box's fill `under`: `auto` is white on a
-/// [dark](Rgb::dark) one, else black; a highlight never changes it.
 pub(super) fn ink(colour: Colour, look: &Appearance, under: Option<Rgb>) -> [u8; 3] {
     match colour {
         Colour::Rgb(rgb) => [rgb.r, rgb.g, rgb.b],
@@ -41,8 +30,6 @@ pub(super) fn ink(colour: Colour, look: &Appearance, under: Option<Rgb>) -> [u8;
     }
 }
 
-/// Highlight and shading rectangles from the line's `top`, `height` tall;
-/// `page` is the page height.
 pub(super) fn backgrounds(
     out: &mut Vec<u8>,
     spans: &[Span],
@@ -65,13 +52,11 @@ pub(super) fn backgrounds(
     Ok(())
 }
 
-/// One straight or wavy line over the text.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Mark {
     rgb: [u8; 3],
     from: f64,
     to: f64,
-    /// Its centre, in page y.
     y: f64,
     width: f64,
     pattern: Pattern,
@@ -80,39 +65,18 @@ struct Mark {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Pattern {
     Solid,
-    /// Dash and gap lengths in points.
     Dashed(&'static [f64]),
-    /// From peak to trough, and the band about its centre it is clipped
-    /// to, in points.
-    Wave {
-        height: f64,
-        clip: f64,
-    },
+    Wave { height: f64, clip: f64 },
 }
 
-// Word for Mac 16.115's underline shapes, measured on Inter 11 pt and
-// Times New Roman 11 and 16 pt. Single, dotted and dashed lines take the
-// face's `post` line; double, thick, heavy and wavy ones start at a top
-// placed by the size and take widths from the face's thickness. Lengths
-// are fixed in points, whatever the size or face.
-
-/// Where double, thick, heavy and wavy lines start below the baseline, in
-/// ems (0.72 pt at 11 pt, 0.96 at 16).
 const SHAPE_TOP: f64 = 0.065;
-/// Double: two lines half the face's thickness, this far apart.
 const DOUBLE_GAP: f64 = 0.96;
-/// Thick and heavy lines are this many face thicknesses wide.
 const HEAVY: f64 = 2.0;
 const DOTTED: [f64; 2] = [1.44, 1.44];
 const DASH: [f64; 2] = [3.84, 1.92];
 const DASH_LONG: [f64; 2] = [7.92, 3.84];
 const DOT_DASH: [f64; 4] = [2.88, 0.96, 0.96, 0.96];
 const DOT_DOT_DASH: [f64; 6] = [2.16, 0.72, 0.72, 0.72, 0.72, 0.72];
-/// A wave: from peak to trough the face's thickness, its top this far
-/// below the shapes' top; stroked 0.24 pt (heavy 0.96), 2.4 pt long,
-/// clipped to a 2 pt band. A double wave is two plain ones 0.48 pt apart,
-/// each clipped to 1 pt. Word's bands were measured at 11 pt; a band is
-/// never narrower than its wave and stroke, so larger waves are not cut.
 const WAVE_DROP: f64 = 0.12;
 const WAVE_WIDTH: f64 = 0.24;
 const WAVE_HEAVY_WIDTH: f64 = 0.96;
@@ -121,9 +85,6 @@ const WAVE_CLIP: f64 = 2.0;
 const WAVE_DOUBLE_GAP: f64 = 0.48;
 const WAVE_DOUBLE_CLIP: f64 = 1.0;
 
-/// The underlines and strikethrough of a line whose baseline is at page y
-/// `baseline`, over a paragraph's shading or text box's fill `under`, on a
-/// page `page` wide.
 pub(super) fn decorations(
     out: &mut Vec<u8>,
     spans: &[Span],
@@ -145,8 +106,6 @@ pub(super) fn decorations(
     Ok(())
 }
 
-/// One underline under each stretch of underlined text, as Word draws
-/// it, sized by its largest text.
 fn underlines(spans: &[Span], baseline: f64, under: Option<Rgb>) -> Vec<Mark> {
     let mut marks = Vec::new();
     let underlined = |span: &Span| span.look.underline.is_some() && !span.trailing;
@@ -184,16 +143,9 @@ fn underlines(spans: &[Span], baseline: f64, under: Option<Rgb>) -> Vec<Mark> {
     marks
 }
 
-/// Word's underline under a stretch mixing sizes is at 0.88 of the largest
-/// run's position and 0.86 of its thickness (fitted to Word for Mac on
-/// Inter, 8–24 pt: within 0.25 pt for two sizes; Word's own rule is not
-/// known). Raised and lowered runs, super- and subscript included, are
-/// underlined with the text on the baseline and do not count.
 const MIXED_POSITION: f64 = 0.88;
 const MIXED_THICKNESS: f64 = 0.86;
 
-/// The size of a stretch's largest text, and the underline in points it
-/// gets: that text's face's own, or Word's under mixed sizes.
 fn stretch_line(stretch: &[Span]) -> Option<(f64, Stroke)> {
     let level: Vec<&Span> = stretch
         .iter()
@@ -223,7 +175,6 @@ fn stretch_line(stretch: &[Span]) -> Option<(f64, Stroke)> {
     ))
 }
 
-/// `colour`, or `text`'s for `auto`.
 fn ink_or(colour: Colour, text: [u8; 3]) -> [u8; 3] {
     match colour {
         Colour::Rgb(rgb) => [rgb.r, rgb.g, rgb.b],
@@ -231,8 +182,6 @@ fn ink_or(colour: Colour, text: [u8; 3]) -> [u8; 3] {
     }
 }
 
-/// `plain`, a single underline at the face's line, drawn in `style`;
-/// `top` is the page y where the shapes Word places by size start.
 fn underline(marks: &mut Vec<Mark>, style: UnderlineStyle, plain: Mark, top: f64) {
     use UnderlineStyle as U;
     let t = plain.width;
@@ -285,8 +234,6 @@ fn underline(marks: &mut Vec<Mark>, style: UnderlineStyle, plain: Mark, top: f64
     }
 }
 
-/// Strikethrough at each run's own line, raised with the run; a double
-/// one is two lines a thickness apart on either side of it.
 fn strikes(spans: &[Span], baseline: f64, under: Option<Rgb>) -> Vec<Mark> {
     let parts = merged(spans, |span| {
         let look = span.look;
@@ -337,8 +284,6 @@ fn scaled(stroke: Stroke, size: f64) -> Stroke {
     }
 }
 
-/// Adjacent spans with the same `key`, joined: the key, the first span,
-/// and the x they cover. Spans whose key is `None` are left out.
 fn merged<'s, 'm, K: PartialEq>(
     spans: &'s [Span<'m>],
     key: impl Fn(&Span) -> Option<K>,
@@ -379,8 +324,6 @@ fn draw(out: &mut Vec<u8>, mark: &Mark, page: f64, cap: Cap) -> Result<()> {
                 write_number(out, *length)?;
             }
             out.extend_from_slice(b"] ");
-            // The pattern runs from the page's left edge, so stretches of
-            // one underline keep its rhythm.
             write_number(out, mark.from)?;
             out.extend_from_slice(b" d ");
         }
@@ -398,11 +341,6 @@ fn draw(out: &mut Vec<u8>, mark: &Mark, page: f64, cap: Cap) -> Result<()> {
     }
 }
 
-/// A wave from `from` to `to` about `y`, `height` from peak to trough,
-/// clipped to the underline's extent and a band `band` high: whole half
-/// waves, the last one cut by the clip. Only those on a page `page` wide
-/// are written: a font's advance is unbounded, and so is the underline
-/// under its glyph.
 fn wave(
     out: &mut Vec<u8>,
     mark: &Mark,
@@ -411,7 +349,6 @@ fn wave(
     cap: Cap,
 ) -> Result<()> {
     let half = WAVE_PERIOD / 2.0;
-    // A cubic's control points 4/3 out put its peak at the wave's height.
     let lift = height / 2.0 * 4.0 / 3.0;
     out.extend_from_slice(b"q ");
     numbers(
@@ -419,7 +356,6 @@ fn wave(
         [mark.from, mark.y - band / 2.0, mark.to - mark.from, band],
     )?;
     out.extend_from_slice(b"re W n ");
-    // Whole periods left of the page are skipped, which keeps the phase.
     let mut x = mark.from + (-mark.from / WAVE_PERIOD).floor().max(0.0) * WAVE_PERIOD;
     let end = mark.to.min(page);
     numbers(out, [x, mark.y])?;
@@ -470,8 +406,6 @@ mod tests {
         }
     }
 
-    /// A font with a huge advance makes one glyph's underline millions of
-    /// points long; only the half waves on the page are written.
     #[test]
     fn a_wave_is_written_only_across_the_page() {
         let cap = Cap {
@@ -502,13 +436,9 @@ mod tests {
         assert!(out.len() < 1200, "{} bytes written", out.len());
     }
 
-    /// Word for Mac 16.115's bands, top to bottom below the baseline, on
-    /// Inter 11 pt and Times New Roman 11 and 16 pt (`pr-proof/pr65`).
     #[test]
     fn underline_shapes_follow_word_in_two_faces() {
         type Bands = &'static [(f64, f64)];
-        // Size, `post` top and thickness in points, then Word's single,
-        // double, thick and wave (the wave's path) bands.
         const FACES: [(&str, f64, f64, f64, [Bands; 4]); 3] = [
             (
                 "Inter 11",
@@ -602,7 +532,6 @@ mod tests {
 
     #[test]
     fn a_large_wave_is_not_cut_by_its_band() {
-        // Inter at 36 pt: a 2.45 pt line, wider than Word's 11 pt bands.
         let thickness = 0.068 * 36.0;
         let plain = Mark {
             rgb: [0; 3],
@@ -626,7 +555,6 @@ mod tests {
                 assert!(clip >= height + mark.width - 1e-9, "{style:?}: {mark:?}");
             }
         }
-        // At 11 pt Word's bands hold.
         let mut marks = Vec::new();
         let plain = Mark {
             width: 0.752,
@@ -649,7 +577,6 @@ mod tests {
             g: (hex >> 8) as u8,
             b: hex as u8,
         };
-        // Word for Mac 16.115 on run and paragraph shading.
         for (fill, white) in [
             (0x4A4A4A, true),
             (0x4C4C4C, false),

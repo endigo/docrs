@@ -1,20 +1,4 @@
-//! Semantic XML equivalence (upstream `xml_equivalent`).
-//!
-//! Element and attribute names compare by namespace URI plus local name, so
-//! prefix choices never matter while URIs always do. Attribute order is
-//! insignificant; child order is significant; character data compares
-//! verbatim, whitespace included. Comments and processing instructions are
-//! nodes (inside elements and in the prolog/epilog). The XML declaration is
-//! not compared.
-//!
-//! **Compatibility deviation (deliberate correction):** upstream compares
-//! QName-valued attribute *values* textually. This port resolves the prefixes
-//! in the known QName-valued attributes — `xsi:type`, the
-//! markup-compatibility attributes (`mc:Ignorable`, `mc:MustUnderstand`,
-//! `mc:ProcessContent`, `mc:PreserveElements`, `mc:PreserveAttributes`) and
-//! `mc:Choice/@Requires` — and compares the resolved names. A prefix rebound
-//! to a different URI is therefore a change, and two prefixes bound to the
-//! same URI are equal.
+//! Semantic XML equivalence.
 
 use std::borrow::Cow;
 
@@ -168,11 +152,8 @@ fn shallow_equal(a: &XmlTree, x: NodeId, b: &XmlTree, y: NodeId) -> bool {
 
 #[derive(Clone, Copy)]
 enum ValueKind {
-    /// One QName (`xsi:type`).
     QName,
-    /// Whitespace-separated prefixes.
     Prefixes,
-    /// Whitespace-separated `prefix:local` or `prefix:*` names.
     QNames,
 }
 

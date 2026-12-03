@@ -1,10 +1,4 @@
-//! Byte-to-text decoding for XML parts.
-//!
-//! Supported encodings: UTF-8 (with or without BOM), UTF-16 LE/BE (BOM or
-//! byte-pattern autodetection, as libxml2 does), US-ASCII, ISO-8859-1 and
-//! windows-1252. Any other declared encoding is refused rather than guessed.
-//! A modified part is always re-serialized as UTF-8 with a matching
-//! declaration.
+//! Decoding XML part bytes to text.
 
 use std::borrow::Cow;
 
@@ -35,7 +29,6 @@ pub fn decode(bytes: &[u8]) -> Result<(String, SourceEncoding), XmlError> {
     decode_cow(bytes).map(|(text, encoding)| (text.into_owned(), encoding))
 }
 
-/// [`decode`] that borrows UTF-8 input instead of copying it.
 pub(crate) fn decode_cow(bytes: &[u8]) -> Result<(Cow<'_, str>, SourceEncoding), XmlError> {
     if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
         return utf8(rest).map(|s| (Cow::Borrowed(s), SourceEncoding::Utf8 { bom: true }));
@@ -138,7 +131,6 @@ fn utf16(bytes: &[u8], big_endian: bool) -> Result<String, XmlError> {
         .map_err(|_| XmlError::malformed("invalid_encoding", "invalid UTF-16 surrogate sequence"))
 }
 
-/// The `encoding` pseudo-attribute of an ASCII-compatible XML declaration.
 fn declared_encoding(bytes: &[u8]) -> Option<&str> {
     let rest = bytes.strip_prefix(b"<?xml")?;
     if !matches!(rest.first(), Some(b' ' | b'\t' | b'\r' | b'\n')) {

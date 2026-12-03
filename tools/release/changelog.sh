@@ -1,7 +1,4 @@
 #!/bin/sh
-# Exit 1 unless CHANGELOG.md has a dated section for the version,
-# "## VERSION (YYYY-MM-DD)", which the release notes are cut from
-# (.github/workflows/release.yml):  tools/release/changelog.sh VERSION
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 version=${1:?usage: tools/release/changelog.sh VERSION}

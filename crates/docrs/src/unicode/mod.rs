@@ -1,14 +1,4 @@
-//! Python-compatible Unicode predicates and folding.
-//!
-//! The upstream oracle's text semantics are defined by CPython 3.13
-//! (Unicode 15.1). Rust's `char::is_whitespace`, `is_alphabetic` and
-//! `to_lowercase` differ from Python's `str.isspace`, `str.isalpha` and
-//! `str.casefold` (e.g. `ß → ss`, `ſ → s`, U+001C..U+001F count as space in
-//! Python, U+0345 and U+24B6 are not letters), so this module uses tables
-//! generated from the pinned interpreter (`tools/gen_unicode_tables.py`).
-//!
-//! Text offsets reported to callers are Unicode scalar positions, matching
-//! Python string indexing; [`ScalarIndex`] maps them to UTF-8 byte offsets.
+//! Unicode predicates and case folding as Python defines them.
 
 mod tables;
 
@@ -29,28 +19,22 @@ fn in_ranges(table: &[(u32, u32)], c: char) -> bool {
     range_of(table, c).is_some()
 }
 
-/// Python `str.isalpha()` for one character (categories Lu, Ll, Lt, Lm, Lo).
 pub(crate) fn is_py_alpha(c: char) -> bool {
     in_ranges(tables::ISALPHA, c)
 }
 
-/// Python `str.isalnum()` for one character: `isalpha` or any Numeric_Type.
 pub(crate) fn is_py_alnum(c: char) -> bool {
     in_ranges(tables::ISALNUM, c)
 }
 
-/// Python `str.isdecimal()` for one character (`re` `\d`).
 pub(crate) fn is_py_decimal(c: char) -> bool {
     in_ranges(tables::ISDECIMAL, c)
 }
 
-/// The value Python's `int()` gives a `str.isdecimal()` character.
 pub(crate) fn py_decimal_value(c: char) -> Option<u32> {
-    // Unicode encodes each set of decimal digits as one run from 0 to 9.
     range_of(tables::ISDECIMAL, c).map(|(lo, _)| (c as u32 - lo) % 10)
 }
 
-/// Python `re` `\w` on `str`.
 pub(crate) fn is_py_word(c: char) -> bool {
     c == '_' || is_py_alnum(c)
 }
@@ -77,8 +61,7 @@ pub fn py_strip(s: &str) -> &str {
     s.trim_matches(is_py_space)
 }
 
-/// Python `str.lower()` is not table-pinned here; ASCII lowering is used
-/// only where upstream compares ASCII-only identifiers.
+/// ASCII lowering, for identifiers upstream compares ASCII-only.
 pub fn ascii_lower(s: &str) -> String {
     s.to_ascii_lowercase()
 }
@@ -86,7 +69,6 @@ pub fn ascii_lower(s: &str) -> String {
 /// Maps Unicode scalar positions to UTF-8 byte offsets of one string.
 #[derive(Debug, Clone)]
 pub struct ScalarIndex {
-    /// Byte offset of each scalar, plus the total length at the end.
     offsets: Vec<usize>,
 }
 
@@ -141,7 +123,6 @@ mod tests {
         ] {
             assert!(is_py_space(c), "{c:?}");
         }
-        // Mongolian vowel separator and ZWSP are not Python whitespace.
         assert!(!is_py_space('\u{180e}'));
         assert!(!is_py_space('\u{200b}'));
     }

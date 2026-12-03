@@ -1,15 +1,4 @@
-//! Content controls (structured document tags) — upstream `controls.py`.
-//!
-//! Enumerate a document's controls by tag/alias, read their values and set
-//! them type-correctly: text controls get their runs replaced (placeholder
-//! state cleared), checkboxes flip `w14:checked` *and* their glyph,
-//! dropdowns validate against their `w:listItem` choices, dates set
-//! `w:fullDate` alongside the display text. Data-bound controls
-//! (`w:dataBinding`) write the custom XML store Word re-syncs on open, then
-//! update the visible surface. Every write is staged in one transaction and
-//! committed only after every check passed.
-//!
-//! Adapted from paper-docx (MIT); see `NOTICE.md`.
+//! Content controls (structured document tags).
 
 use serde::Serialize;
 
@@ -69,7 +58,6 @@ const WEEKDAY_NAMES: [&str; 7] = [
     "Sunday",
 ];
 
-/// Python `repr` of a string (single quotes unless the text holds one).
 pub(crate) fn py_repr(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
@@ -98,12 +86,10 @@ pub(crate) fn py_repr(text: &str) -> String {
     out
 }
 
-/// `w:val` of the `w:local` child of a control's `w:sdtPr`.
 fn sdt_pr_val<'a>(tree: &'a XmlTree, sdt_pr: Option<NodeId>, local: &str) -> Option<&'a str> {
     w_attr(tree, w_child(tree, sdt_pr?, local)?, "val")
 }
 
-/// Whether a control's `w:sdtPr` holds a `w:local` child.
 fn sdt_pr_has(tree: &XmlTree, sdt_pr: Option<NodeId>, local: &str) -> bool {
     sdt_pr.is_some_and(|pr| w_child(tree, pr, local).is_some())
 }
@@ -163,7 +149,6 @@ impl From<Timestamp> for ControlValue {
     }
 }
 
-/// UTC calendar fields of a date stamp (upstream `_utc_date_stamp`).
 #[derive(Debug, Clone, Copy)]
 struct Stamp {
     year: i64,
@@ -172,7 +157,6 @@ struct Stamp {
     hour: u32,
     minute: u32,
     second: u32,
-    /// Monday = 0 (Python `weekday()`).
     weekday: usize,
 }
 
@@ -209,7 +193,6 @@ impl Stamp {
             hour: (secs / 3600) as u32,
             minute: ((secs % 3600) / 60) as u32,
             second: (secs % 60) as u32,
-            // 1970-01-01 was a Thursday (weekday 3).
             weekday: (days + 3).rem_euclid(7) as usize,
         }
     }
@@ -280,7 +263,6 @@ impl ControlInfo {
     }
 }
 
-/// Upstream `_control_type`.
 pub(crate) fn control_type(tree: &XmlTree, sdt_pr: Option<NodeId>) -> &'static str {
     let Some(pr) = sdt_pr else {
         return "rich_text";
@@ -342,7 +324,6 @@ fn checkbox_checked(tree: &XmlTree, sdt_pr: Option<NodeId>) -> bool {
         .is_some_and(|value| matches!(value, "1" | "true"))
 }
 
-/// Upstream `_iter_sdts`: pre-order over first-choice children.
 fn iter_sdts(tree: &XmlTree, element: NodeId, out: &mut Vec<NodeId>) {
     for child in first_choice_children(tree, element) {
         if is_w(tree, child, "sdt") {
@@ -472,7 +453,6 @@ impl Control {
         })
     }
 
-    /// Upstream `_validate_ownership`.
     fn validate_ownership(&self, document: &Document) -> Result<()> {
         let tree = self.tree(document)?;
         for story in crate::story::stories(document) {
@@ -739,7 +719,6 @@ impl Document {
     }
 }
 
-/// Upstream `_validate_span_surface_edit`.
 pub(crate) fn validate_span_surface_edit(tree: &XmlTree, sdt: NodeId) -> Result<()> {
     let sdt_pr = w_child(tree, sdt, "sdtPr");
     if sdt_pr_has(tree, sdt_pr, "dataBinding") {
@@ -760,7 +739,6 @@ pub(crate) fn validate_span_surface_edit(tree: &XmlTree, sdt: NodeId) -> Result<
     Ok(())
 }
 
-/// Upstream `_refuse_locked_control_content`.
 pub(crate) fn refuse_locked_control_content(tree: &XmlTree, sdt: NodeId) -> Result<()> {
     let Some(pr) = w_child(tree, sdt, "sdtPr") else {
         return Ok(());
@@ -786,7 +764,6 @@ pub(crate) fn refuse_locked_control_content(tree: &XmlTree, sdt: NodeId) -> Resu
     Ok(())
 }
 
-/// Upstream `_refuse_control_write_restrictions`.
 pub(crate) fn refuse_control_write_restrictions(tree: &XmlTree, sdt: NodeId) -> Result<()> {
     if sdt_pr_has(tree, w_child(tree, sdt, "sdtPr"), "dataBinding") {
         return Err(Error::unsupported(
@@ -797,9 +774,6 @@ pub(crate) fn refuse_control_write_restrictions(tree: &XmlTree, sdt: NodeId) -> 
     refuse_locked_control_content(tree, sdt)
 }
 
-/// The `_refuse_control_surface` check of `links.py` and `notes.py`: every
-/// control around the span must be an unlocked, unbound rich-text surface.
-/// `what` names the inserted markup in the plain-text refusal.
 pub(crate) fn refuse_control_surface(tree: &XmlTree, span: &Span, what: &str) -> Result<()> {
     let mut controls: Vec<NodeId> = Vec::new();
     for atom in &span.atoms {
@@ -824,8 +798,6 @@ pub(crate) fn refuse_control_surface(tree: &XmlTree, span: &Span, what: &str) ->
     Ok(())
 }
 
-/// Python `int(raw, 16)`: optional sign, optional `0x`, `_` separators,
-/// surrounding whitespace.
 fn py_int_hex(raw: &str) -> Option<i64> {
     let trimmed = crate::unicode::py_strip(raw);
     let (negative, body) = match trimmed.as_bytes().first() {
@@ -852,7 +824,6 @@ fn py_int_hex(raw: &str) -> Option<i64> {
     Some(if negative { -value } else { value })
 }
 
-/// Upstream `_declared_checkbox_state`: the declared glyph and font.
 fn declared_checkbox_state(
     tree: &XmlTree,
     checkbox: NodeId,
@@ -898,7 +869,6 @@ fn set_checkbox_state(tree: &mut XmlTree, checkbox: NodeId, checked: bool) -> Re
     tree.set_attr(state, Some(W14), "val", if checked { "1" } else { "0" })
 }
 
-/// Upstream `_format_declared_date`.
 fn format_declared_date(tree: &XmlTree, date_pr: NodeId, stamp: &Stamp) -> Result<String> {
     let calendar = w_child(tree, date_pr, "calendar").and_then(|c| w_attr(tree, c, "val"));
     if calendar.is_some_and(|c| c != "gregorian") {
@@ -1029,7 +999,6 @@ fn format_declared_date(tree: &XmlTree, date_pr: NodeId, stamp: &Stamp) -> Resul
     Ok(pieces)
 }
 
-/// Upstream `_control_level`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Level {
     Block,
@@ -1082,8 +1051,6 @@ fn control_level(tree: &XmlTree, sdt: NodeId, content: Option<NodeId>) -> Result
     })
 }
 
-/// lxml `parent.remove(node)`: the node leaves together with its tail (the
-/// character data that follows it).
 pub(crate) fn remove_with_tail(tree: &mut XmlTree, node: NodeId) -> Result<()> {
     let tail = tail_nodes(tree, node);
     tree.detach(node)?;
@@ -1093,7 +1060,6 @@ pub(crate) fn remove_with_tail(tree: &mut XmlTree, node: NodeId) -> Result<()> {
     Ok(())
 }
 
-/// The text nodes directly following `node` (its lxml tail).
 pub(crate) fn tail_nodes(tree: &XmlTree, node: NodeId) -> Vec<NodeId> {
     let Some(parent) = tree.parent(node) else {
         return Vec::new();
@@ -1134,9 +1100,6 @@ fn clear_placeholder_state(tree: &mut XmlTree, sdt: NodeId) -> Result<()> {
     Ok(())
 }
 
-/// Upstream `Control._set_text`: replace the control's content with one run
-/// of `text`, keeping the first run's formatting (block controls keep one
-/// paragraph with its `w:pPr`).
 fn set_text(tree: &mut XmlTree, sdt: NodeId, text: &str, font: Option<&str>) -> Result<()> {
     let content = w_child(tree, sdt, "sdtContent");
     if let Some(content) = content {
@@ -1243,7 +1206,6 @@ fn set_text(tree: &mut XmlTree, sdt: NodeId, text: &str, font: Option<&str>) -> 
     clear_placeholder_state(tree, sdt)
 }
 
-/// `[\w.-]` of a Python `str` regex.
 fn is_name_tail(c: char) -> bool {
     crate::unicode::is_py_word(c) || c == '.' || c == '-'
 }
@@ -1252,7 +1214,6 @@ fn is_name_head(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
 
-/// Length of `[A-Za-z_][\w.-]*` at `chars[at..]`.
 fn match_name(chars: &[char], at: usize) -> Option<usize> {
     if !chars.get(at).is_some_and(|c| is_name_head(*c)) {
         return None;
@@ -1264,7 +1225,6 @@ fn match_name(chars: &[char], at: usize) -> Option<usize> {
     Some(end - at)
 }
 
-/// Upstream `_prefix_map` (the `xmlns(?::prefix)?\s*=\s*['"]uri['"]` scan).
 fn prefix_map(raw: &str) -> Vec<(String, String)> {
     let chars: Vec<char> = raw.chars().collect();
     let mut out: Vec<(String, String)> = Vec::new();
@@ -1320,7 +1280,6 @@ fn prefix_map(raw: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Upstream `_binding_namespaces`.
 fn binding_namespaces(item: &XmlTree, binding_mappings: Option<&str>) -> Vec<(String, String)> {
     let mapped = prefix_map(binding_mappings.unwrap_or(""));
     if !mapped.is_empty() {
@@ -1341,7 +1300,6 @@ fn binding_namespaces(item: &XmlTree, binding_mappings: Option<&str>) -> Vec<(St
     out
 }
 
-/// Upstream `_evaluate_store_xpath`.
 fn evaluate_store_xpath(
     item: &XmlTree,
     expr: &str,
@@ -1381,7 +1339,6 @@ fn evaluate_store_xpath(
     }
 }
 
-/// `re.search(r"(^|/)[A-Za-z_][\w.-]*:", xpath)`.
 fn has_prefixed_step(chars: &[char]) -> bool {
     std::iter::once(0)
         .chain(
@@ -1394,7 +1351,6 @@ fn has_prefixed_step(chars: &[char]) -> bool {
         .any(|at| match_name(chars, at).is_some_and(|length| chars.get(at + length) == Some(&':')))
 }
 
-/// `re.sub(r"(^|/)([A-Za-z_][\w.-]*)", r"\1_:\2", xpath)`.
 fn qualify_steps(chars: &[char]) -> String {
     let mut out = String::new();
     let mut pos = 0;
@@ -1421,7 +1377,6 @@ fn qualify_steps(chars: &[char]) -> String {
     out
 }
 
-/// Upstream `_eval_store_xpath` (with the default-namespace retry).
 fn eval_store_xpath(
     item: &XmlTree,
     expr: &str,
@@ -1438,8 +1393,6 @@ fn eval_store_xpath(
     evaluate_store_xpath(item, &qualify_steps(&chars), namespaces)
 }
 
-/// Upstream `_write_bound_store`: write `value` into the custom XML item the
-/// binding names (staged in `txn`).
 fn write_bound_store(
     txn: &mut Txn<'_>,
     tree: &XmlTree,
@@ -1579,7 +1532,6 @@ mod tests {
 
     #[test]
     fn weekday_matches_python() {
-        // 2026-07-08 is a Wednesday (weekday 2).
         let stamp = Stamp::of(&ControlValue::Date {
             year: 2026,
             month: 7,

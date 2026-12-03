@@ -1,25 +1,4 @@
-//! Error contract.
-//!
-//! Every fallible operation returns [`Error`]. Its [`ErrorKind`] separates the
-//! outcome classes the port must keep distinct:
-//!
-//! * [`ErrorKind::Refusal`] — a *safe refusal*. The operation changed nothing:
-//!   the in-memory document, every live handle and every file on disk are
-//!   exactly as they were. The seven [`RefusalKind`]s mirror upstream's
-//!   `PaperRefusal` subclasses (`MalformedPackageError` included).
-//! * [`ErrorKind::InvalidArgument`] — the caller passed something unusable
-//!   (upstream raises `TypeError`/`ValueError`). Also leaves state unchanged.
-//! * [`ErrorKind::ResourceLimit`] — an explicit [`crate::Limits`] budget was
-//!   exceeded, and [`LimitExceeded`] names the budget; or (reason
-//!   `out_of_memory`, without [`LimitExceeded`]) the memory an input needs
-//!   could not be reserved. Never evidence that the input is malformed.
-//! * [`ErrorKind::Io`] — the filesystem failed. A failed save never replaces
-//!   an existing destination, but it does not undo an earlier successful edit.
-//! * [`ErrorKind::Internal`] — an invariant inside this crate failed (a bug).
-//!
-//! Machine-readable identity is [`Error::code`] (stable, snake_case) plus
-//! [`Error::reason`] (a finer stable sub-code). Human messages are context
-//! only and are not part of the compatibility contract.
+//! The error type and its stable codes.
 
 use std::fmt;
 
@@ -198,8 +177,6 @@ impl Error {
         }
     }
 
-    /// A fixed internal bound on work, not a configured [`crate::Limits`]
-    /// budget.
     pub(crate) fn work_bound(limit: &'static str, allowed: u64, observed: u64) -> Self {
         Error {
             kind: ErrorKind::ResourceLimit,
@@ -218,7 +195,6 @@ impl Error {
         }
     }
 
-    /// A package member's name over the fixed bound every profile applies.
     pub(crate) fn part_name(allowed: u64, observed: u64) -> Self {
         Error {
             kind: ErrorKind::ResourceLimit,
@@ -256,8 +232,6 @@ impl Error {
         }
     }
 
-    /// `max_layout_lines`: layout built more lines than the package's
-    /// `max_xml_units` allows.
     pub(crate) fn layout_lines(allowed: u64, observed: u64) -> Self {
         let message = format!(
             "resource budget max_layout_lines exceeded: layout builds at most a line a unit of \
@@ -270,8 +244,6 @@ impl Error {
         }
     }
 
-    /// `max_xml_nodes` passed by the table grid slots layout builds, not
-    /// by the nodes of a part.
     pub(crate) fn grid_slots(allowed: u64, observed: u64) -> Self {
         let message = format!(
             "resource budget max_xml_nodes exceeded by table grid slots (rows times grid \
@@ -284,8 +256,6 @@ impl Error {
         }
     }
 
-    /// `max_xml_nodes` passed by the table cells a conversion would build
-    /// beyond those its source wrote.
     #[cfg(feature = "markdown")]
     pub(crate) fn unwritten_cells(allowed: u64, observed: u64) -> Self {
         let message = format!(
@@ -300,8 +270,6 @@ impl Error {
         }
     }
 
-    /// Memory for `what` could not be reserved: the input needs more than
-    /// this process has, which no budget names (no [`LimitExceeded`]).
     #[cfg(feature = "pdf")]
     pub(crate) fn out_of_memory(what: impl fmt::Display) -> Self {
         Error {
@@ -314,7 +282,6 @@ impl Error {
         }
     }
 
-    /// The same error without its `source`, for an outcome given again.
     #[cfg(feature = "pdf")]
     pub(crate) fn repeated(&self) -> Self {
         Error {
@@ -415,7 +382,6 @@ impl Error {
         message
     }
 
-    /// Attach structured details.
     #[cfg(feature = "pdf")]
     pub(crate) fn with_details(mut self, details: ErrorDetails) -> Self {
         self.details = Some(Box::new(details));

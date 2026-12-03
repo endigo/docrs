@@ -8,13 +8,10 @@ use crate::layout::fonts::Face;
 use crate::wml::M;
 use crate::xml::parse_str;
 
-/// The bundled document, with this body and these styles. Its theme is
-/// Office 2007's: light 2 is EEECE1, accent 1 4F81BD.
 fn model(body: &str, styles: &str) -> Model {
     model_with(body, styles, "", Vec::new())
 }
 
-/// With this settings part too, unless empty, and the document's own fonts `own`.
 fn model_with(body: &str, styles: &str, settings: &str, own: Vec<Face>) -> Model {
     let doc = Document::new();
     let mut txn = Txn::new(&doc);
@@ -24,7 +21,6 @@ fn model_with(body: &str, styles: &str, settings: &str, own: Vec<Face>) -> Model
         "<w:document xmlns:w=\"{W}\" xmlns:m=\"{M}\"><w:body>{body}</w:body></w:document>"
     ))
     .unwrap();
-    // A `w:docDefaults` half left out takes Word's defaults; these take none.
     let defaults = if styles.contains("<w:docDefaults") {
         ""
     } else {
@@ -139,8 +135,6 @@ fn tables(model: &Model) -> Vec<&Table> {
         .collect()
 }
 
-/// A table of `rows` rows of three cells, each cell's text its row and
-/// column, `extra` in its `w:tblPr` and `row_extra(row)` before its cells.
 fn table_xml(style: &str, extra: &str, rows: usize, row_extra: impl Fn(usize) -> String) -> String {
     let cells = |row: usize| {
         (0..3)
@@ -191,12 +185,10 @@ fn conditional_formats_reach_cells_by_position_in_order() {
     assert_eq!(
         fills(table),
         [
-            // The first row comes after the first column.
             vec![header.clone(), header.clone(), header],
             vec![column.clone(), band.clone(), band.clone()],
             vec![column.clone(), None, None],
             vec![column.clone(), band.clone(), band],
-            // The last row is in no band and sets no fill.
             vec![column, None, None],
         ]
     );
@@ -210,15 +202,12 @@ fn conditional_formats_reach_cells_by_position_in_order() {
     assert!(cell_look(&model, table, 4, 1).bold);
     assert!(!cell_look(&model, table, 2, 1).bold);
     assert_eq!(cell_look(&model, table, 2, 1).size, 9.0);
-    // The last row's top border beats the inside one: double 4 weighs 12.
     let above_last = table.edges.horizontal(4, 1).unwrap();
     assert_eq!(above_last.style, BorderStyle::Double);
     assert_eq!(
         table.edges.horizontal(3, 1).unwrap().style,
         BorderStyle::Single
     );
-    // Word reads no whole-table cell borders from a style (MS-OI29500
-    // §2.1.255), but keeps its alignment.
     assert_eq!(table.edges.vertical(1, 1), None);
     assert_eq!(table.rows[1].cells[1].valign, VAlign::Center);
 }
@@ -234,8 +223,6 @@ fn without_a_look_the_table_shows_the_first_row_column_and_row_bands() {
 
 #[test]
 fn cnf_style_does_not_move_a_cell_into_a_format() {
-    // cnfStyle records what applied; the position decides (ECMA-376
-    // §17.4.7).
     let claims_first_row = |row: usize| {
         if row == 2 {
             r#"<w:trPr><w:cnfStyle w:val="100000000000" w:firstRow="1"/></w:trPr>"#.to_string()
@@ -275,7 +262,6 @@ fn a_row_exception_gives_its_row_table_borders_but_no_fill() {
         BorderStyle::Dashed
     );
     assert_eq!(table.edges.vertical(0, 1), None);
-    // Word for Mac draws no fill from the exception's w:shd.
     assert_eq!(fills(table)[1], vec![None; 3]);
 }
 
@@ -301,9 +287,6 @@ fn a_style_format_beats_a_row_exception_and_a_cell_nil_stops_both() {
         Some("2F5496"),
         "the first row's fill"
     );
-    // Above the last row: its top (double, from the style) beats the
-    // exception's insideH. The third cell's own nil stops its lookup before
-    // the double, and yields to the row above's insideH.
     assert_eq!(
         table.edges.horizontal(3, 0).unwrap().style,
         BorderStyle::Double
@@ -370,8 +353,6 @@ fn widths(para: &Para) -> Vec<f64> {
 
 #[test]
 fn kerning_runs_on_across_runs_of_the_same_look() {
-    // `g3b-k1` "kern2 split": Word for Mac 16.115 kerns a line set one
-    // character a run as the same line in one run.
     let arial =
         r#"<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:kern w:val="2"/><w:sz w:val="20"/>"#;
     let run =
@@ -421,8 +402,6 @@ fn kerning_runs_on_across_runs_of_the_same_look() {
     assert!(a < plain - 0.5, "AV kerns");
     assert_eq!(widths(split)[0], a);
     assert_eq!(widths(bold)[0], plain, "not across a change of look");
-    // Nor across the edge of a field layout computes, nor after a field
-    // character in the run.
     assert_eq!(widths(page_number)[0], plain, "a page number between");
     assert_eq!(
         widths(cached_page)[0],
@@ -439,7 +418,6 @@ fn kerning_runs_on_across_runs_of_the_same_look() {
 
 #[test]
 fn kerning_starts_at_the_size_w_kern_gives() {
-    // `g3b-k1` "kern28": 12 pt text under a 14 pt threshold is not kerned.
     let para = |from: u32| {
         format!(
             r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:kern w:val="{from}"/><w:sz w:val="20"/></w:rPr><w:t>AV</w:t></w:r></w:p>"#
@@ -456,10 +434,6 @@ fn kerning_starts_at_the_size_w_kern_gives() {
 
 #[test]
 fn kerning_takes_gpos_pairs_in_mode_15_and_the_kern_table_below() {
-    // `rp-kern-both-m12`, `-m14`, `-m15`, `-none`: Word for Mac 16.115's
-    // widths of 12 pt kerned lines. Below mode 15, or with no mode, they are
-    // the `kern` table's; in mode 15 the `GPOS` feature's, which Aptos has
-    // more pairs in and Palatino Linotype other ones.
     const LINES: [&str; 10] = [
         "Wave To Yard AV Ta Te Vo Ya LT ry ve",
         "Toward Average Yearly Value Tax Avoidance",
@@ -727,7 +701,6 @@ fn cells_sit_on_the_grid_and_the_table_on_its_indent() {
     let cell = &word_2013.rows[0].cells[0];
     assert_eq!((cell.column, cell.width), (1, 250.0));
     assert_eq!(word_2013.left(468.0), 36.0);
-    // Below mode 15 the first cell's left margin hangs outside the indent.
     assert_eq!(table(body, &compat("14")).left(468.0), 26.0);
     assert_eq!(
         table(
@@ -744,8 +717,6 @@ fn cells_sit_on_the_grid_and_the_table_on_its_indent() {
     );
 }
 
-/// `t0`-`t6` (Word for Mac 16.115): below mode 15, a cell margin from a
-/// table style apart from the default one does not hang out.
 #[test]
 fn only_the_default_table_style_s_family_hangs_its_styled_margin_out() {
     let body = r#"<w:tbl><w:tblPr><w:tblStyle w:val="T"/></w:tblPr><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p/>"#;
@@ -760,8 +731,6 @@ fn only_the_default_table_style_s_family_hangs_its_styled_margin_out() {
     assert_eq!(left(r#"<w:basedOn w:val="N"/>"#), -10.0);
 }
 
-/// Where Word for Mac 16.115 puts a 0.5-point bordered table's left line
-/// and first cell's text, from the body's left edge.
 #[test]
 fn a_bordered_table_and_its_text_sit_where_word_puts_them() {
     let place = |mode: &str, margin: u32, style: &str| {
@@ -784,13 +753,9 @@ fn a_bordered_table_and_its_text_sit_where_word_puts_them() {
             (text * 100.0).round() / 100.0,
         )
     };
-    // Mode 15, 5.4-point margin: Word's line at 0, text at 5.76 (quantised).
     assert_eq!(place("15", 108, "single"), (0.0, 5.65));
-    // Below 15 the margin as written hangs out: line -5.76, text 0.
     assert_eq!(place("14", 108, "single"), (-5.65, 0.0));
-    // With no margin, nothing but the line hangs out: line -0.24, text 0.24.
     assert_eq!(place("12", 0, "single"), (-0.25, 0.25));
-    // A double border takes its drawn 1.5 points.
     assert_eq!(place("15", 0, "double"), (0.0, 1.5));
 }
 
@@ -960,7 +925,6 @@ fn a_paragraph_keeps_64_tab_stops_shared_with_the_next_alike() {
         stops(1)
     );
     let styled = r#"<w:p><w:pPr><w:pStyle w:val="T"/></w:pPr></w:p>"#;
-    // Its own list, not the style's, between paragraphs that share one.
     let direct = format!(
         r#"<w:p><w:pPr><w:tabs>{}</w:tabs></w:pPr></w:p>"#,
         stops(1000)
@@ -1044,8 +1008,6 @@ fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
     };
     let length = para.pieces.len();
     let (moved, _) = show_para(para, &context);
-    // Each stored piece once and each shown one once; moving the tail per
-    // field would be some 400,000.
     assert_eq!(moved, length + 200 * "100".len());
     let shown = 200 * "100".len() - stored;
     assert_eq!(para.pieces.len(), end as usize + shown);
@@ -1120,8 +1082,6 @@ fn a_list_suffix_is_a_tab_a_space_or_nothing() {
     assert_eq!(kinds, [tab, tab, space, nothing, nothing]);
 }
 
-/// Word for Mac 16.115 (`line-heights` lh15, lh37b): a label is measured
-/// in the face that draws it, not in a font that lacks its character.
 #[test]
 fn a_label_takes_the_height_of_the_face_drawing_it() {
     let numbering = |font: &str| {
@@ -1140,14 +1100,10 @@ fn a_label_takes_the_height_of_the_face_drawing_it() {
             .unwrap();
         model.metrics[metric as usize].height
     };
-    // Zapfino's line is 3.38 em; the bullet is drawn, and measured, in Arial.
     assert_eq!(label_height("Zapfino"), label_height("Arial"));
     assert!((label_height("Arial") - 12.65).abs() < 0.01);
 }
 
-/// Word for Mac 16.115: `w:vanish` on the level hides the label
-/// (`line-heights` lh14); on the paragraph mark only, as a style separator
-/// writes it, the label is drawn (`review-pr175` r02).
 #[test]
 fn only_the_levels_own_vanish_hides_a_label() {
     let numbering = |rpr: &str| {
@@ -1173,7 +1129,6 @@ fn only_the_levels_own_vanish_hides_a_label() {
 
 #[test]
 fn list_label_characters_are_bounded_over_the_document() {
-    // 200 characters a label.
     let numbering = format!(
         r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:lvlText w:val="{}"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
         "x".repeat(200)
@@ -1190,14 +1145,12 @@ fn list_label_characters_are_bounded_over_the_document() {
         let trusted = limited_list(&Limits::trusted(), &item.repeat(items), &numbering);
         assert!(trusted.is_ok());
         let limit = error.limit_exceeded().unwrap();
-        // Nothing is counted, or kept, past the label that passes it.
         assert_eq!((limit.allowed, limit.observed), (1_000_000, 1_000_200));
     }
 }
 
 #[test]
 fn distinct_link_targets_are_bounded_over_the_document() {
-    // 1,000 bytes a bookmark, each its own link.
     let links = |count: usize| {
         let links: String = (0..count)
             .map(|i| {
@@ -1221,8 +1174,6 @@ fn distinct_link_targets_are_bounded_over_the_document() {
     assert!(limited_list(&Limits::trusted(), &links(4_001), "").is_ok());
 }
 
-/// `body` under the default budgets, with a hyperlink relationship `h` to
-/// `target`.
 fn linked(target: &str, body: &str) -> crate::Result<Model> {
     let bytes = Document::new().patch_bytes().unwrap().0;
     let doc = Document::open_bytes(&bytes, &Limits::default()).unwrap();
@@ -1305,12 +1256,10 @@ fn sections_share_the_settings_note_number_format() {
     assert!(Arc::ptr_eq(&format(first), &format(second)));
 }
 
-/// `body` built from a document opened with the serverless budgets.
 fn serverless_model(body: &str) -> crate::Result<Model> {
     serverless_list(body, "")
 }
 
-/// [`serverless_model`] with these lists, unless empty.
 fn serverless_list(body: &str, numbering: &str) -> crate::Result<Model> {
     limited_list(&Limits::serverless(), body, numbering)
 }
@@ -1319,7 +1268,6 @@ fn limited_list(limits: &Limits, body: &str, numbering: &str) -> crate::Result<M
     styled_list(limits, body, "", numbering)
 }
 
-/// [`limited_list`] with these styles too, unless empty.
 fn styled_list(limits: &Limits, body: &str, styles: &str, numbering: &str) -> crate::Result<Model> {
     let bytes = Document::new().patch_bytes().unwrap().0;
     let doc = Document::open_bytes(&bytes, limits).unwrap();
@@ -1344,7 +1292,6 @@ fn styled_list(limits: &Limits, body: &str, styles: &str, numbering: &str) -> cr
     build(&txn, &main, &mut FontBook::new(Vec::new()))
 }
 
-/// A table of `columns` grid columns and `rows` rows alike.
 fn grid_table(columns: usize, rows: usize, row: &str) -> String {
     format!(
         "<w:tbl><w:tblGrid>{}</w:tblGrid>{}</w:tbl>",
@@ -1356,9 +1303,7 @@ fn grid_table(columns: usize, rows: usize, row: &str) -> String {
 #[test]
 fn table_rows_times_grid_columns_are_bounded_by_max_xml_nodes() {
     let empty = |rows| grid_table(63, rows, "<w:tr/>");
-    // 64 slots a row.
     serverless_model(&empty(2_343)).unwrap();
-    // The tables of a document count together.
     for body in [empty(2_344), empty(1_172).repeat(2)] {
         let error = serverless_model(&body).err().unwrap();
         assert_eq!(error.reason(), "max_xml_nodes");
@@ -1370,7 +1315,6 @@ fn table_rows_times_grid_columns_are_bounded_by_max_xml_nodes() {
             error.message()
         );
     }
-    // 55,000 slots: an ordinary large table is far inside.
     let row = format!("<w:tr>{}</w:tr>", "<w:tc><w:p/></w:tc>".repeat(10));
     let model = serverless_model(&grid_table(10, 5_000, &row)).unwrap();
     let Block::Table(table) = &model.blocks[0] else {
@@ -1430,8 +1374,6 @@ fn a_cell_ending_left_of_its_start_takes_no_column() {
 
 #[test]
 fn deleted_cells_add_no_grid_columns_past_word_s_63() {
-    // Each row deletes one cell, so the cells after it end where no other
-    // row's do.
     let widths: Vec<usize> = (0..15).map(|n| 400 + n * n * 7).collect();
     let grid: String = widths
         .iter()
@@ -1515,8 +1457,6 @@ fn header_rows_are_one_first_row_in_mode_15_unless_the_setting_says_not() {
         };
         table.edges.horizontal(1, 0).is_some()
     };
-    // Word for Mac 16.115: the first row's bottom rule is only under the
-    // last header row in mode 15, and under each in mode 12.
     assert!(!ruled_between(15, None));
     assert!(ruled_between(12, None));
     assert!(ruled_between(15, Some(0)));
@@ -1533,7 +1473,6 @@ fn a_nested_table_as_wide_as_its_bordered_cell_keeps_its_columns() {
             r#"<w:tbl><w:tblPr><w:tblBorders>{rules}</w:tblBorders>{layout}</w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{content}</w:tc></w:tr></w:tbl>"#
         )
     };
-    // Autofit and fixed, as Word for Mac 16.115 draws them.
     for layout in ["", r#"<w:tblLayout w:type="fixed"/>"#] {
         let inner = table(layout, "<w:p/>");
         let outer = table("", &format!("{inner}<w:p/>"));
@@ -1548,8 +1487,6 @@ fn a_nested_table_as_wide_as_its_bordered_cell_keeps_its_columns() {
     }
 }
 
-/// Left, right and top margins of a page showing an odd and an even number,
-/// with the `mm` probes' margins: left 90, right 36, top 72, gutter 54.
 fn margins(settings: &str, sect_extra: &str) -> [(f64, f64, f64); 2] {
     let body = format!(
         r#"<w:p/><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="720" w:bottom="1440" w:left="1800" w:header="720" w:footer="720" w:gutter="1080"/>{sect_extra}</w:sectPr>"#
@@ -1567,7 +1504,6 @@ fn margins(settings: &str, sect_extra: &str) -> [(f64, f64, f64); 2] {
 fn the_gutter_and_mirror_margins_place_the_margins_as_word_does() {
     let even_odd = "<w:evenAndOddHeaders/>";
     let rtl = "<w:rtlGutter/>";
-    // Word for Mac 16.115, probes `mm01` to `mm13`.
     let cases = [
         (even_odd, "", [(144.0, 36.0, 72.0), (90.0, 90.0, 72.0)]),
         (even_odd, rtl, [(90.0, 90.0, 72.0), (144.0, 36.0, 72.0)]),
@@ -1601,7 +1537,6 @@ fn the_gutter_and_mirror_margins_place_the_margins_as_word_does() {
     }
 }
 
-/// The look of each paragraph's first character.
 fn first_looks(model: &Model) -> Vec<&Appearance> {
     paras(&model.blocks)
         .iter()
@@ -1629,7 +1564,6 @@ const UNSTYLED_THEN_NORMAL: &str = r#"<w:p><w:r><w:t>a</w:t></w:r></w:p><w:p><w:
 
 #[test]
 fn a_style_named_normal_without_w_default_is_the_default_paragraph_style() {
-    // def01: Word for Mac sets the unstyled paragraph, and one in a table cell, in Normal.
     let styles = format!(
         r#"{TEN_POINT}<w:style w:type="paragraph" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:b/><w:spacing w:val="15"/><w:sz w:val="32"/></w:rPr></w:style>"#
     );
@@ -1653,7 +1587,6 @@ fn a_style_named_normal_without_w_default_is_the_default_paragraph_style() {
 
 #[test]
 fn the_default_paragraph_style_is_found_by_its_name_not_its_id() {
-    // def02a, def02d, def02b, def02c, def02e: 16 pt is the style named Normal.
     for (styles, unstyled) in [
         (paragraph_style("Standard", "Normal", "", 32), 16.0),
         (paragraph_style("Body1", "normal", "", 32), 16.0),
@@ -1672,8 +1605,6 @@ fn the_default_paragraph_style_is_found_by_its_name_not_its_id() {
 
 #[test]
 fn the_last_w_default_paragraph_style_wins_and_an_off_one_still_falls_back_to_normal() {
-    // def03b, def03c, def03a, def02g; a style off by w:default="0" and a character style named
-    // Normal are passed over.
     let normal = |default| paragraph_style("Normal", "Normal", default, 32);
     let alt = |default| paragraph_style("Alt", "Alt Body", default, 48);
     let on = r#" w:default="1""#;
@@ -1697,8 +1628,6 @@ fn the_last_w_default_paragraph_style_wins_and_an_off_one_still_falls_back_to_no
 
 #[test]
 fn start_and_end_and_indent_characters_win_over_left_and_right() {
-    // `g3a-i01` to `g3a-i05`: a character is Normal's 14 pt, not the
-    // defaults' 10 or the paragraph's own 18.
     let styles = format!(
         r#"{TEN_POINT}<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:sz w:val="28"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Big"><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="36"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Chars"><w:pPr><w:ind w:rightChars="-300"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="End"><w:pPr><w:ind w:end="-720"/></w:pPr></w:style>"#
     );
@@ -1733,7 +1662,6 @@ fn start_and_end_and_indent_characters_win_over_left_and_right() {
 
 #[test]
 fn a_paragraph_style_s_list_level_indents_beneath_the_style() {
-    // `p31-restart-indent` and `rv185-chain`, modes 12 and 15 alike.
     let ind =
         |left, hanging| format!(r#"<w:pPr><w:ind w:left="{left}" w:hanging="{hanging}"/></w:pPr>"#);
     let lvl = |i, ppr: &str| {

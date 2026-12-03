@@ -1,15 +1,4 @@
-//! Document comments: the inherited python-docx API (`comments.py`,
-//! `parts/comments.py`, `oxml/comments.py`; MIT, see `NOTICE.md`) and
-//! upstream `Span.comment`.
-//!
-//! [`Document::comments`] is a read snapshot of the `w:comment` children of
-//! the related comments part; it never creates the part (upstream
-//! materializes an empty `word/comments.xml` on first read). [`Comment`]
-//! handles carry freshness evidence: mutations re-validate that the comment
-//! element is still a child of the document's live comments part.
-//! Authoring creates `word/comments.xml` (from upstream's
-//! `default-comments.xml` template) and the modern identity parts on first
-//! use, all inside one transaction.
+//! Document comments and their parts.
 
 use serde::Serialize;
 
@@ -32,7 +21,6 @@ use crate::wml::{W, node_children, paragraph_text, w_attr};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Document, DocumentId, Error, RefusalKind, Result};
 
-/// Upstream `templates/default-comments.xml` (MIT; see `NOTICE.md`).
 const DEFAULT_COMMENTS: &[u8] = include_bytes!("../assets/default-comments.xml");
 
 /// A comment (a read snapshot plus a live handle for mutations).
@@ -44,10 +32,10 @@ pub struct Comment {
     pub author: String,
     /// `w:initials` (`None` when absent).
     pub initials: Option<String>,
-    /// `w:date`, parsed like python-docx `ST_DateTime`.
+    /// `w:date`, parsed like upstream `ST_DateTime`.
     #[serde(serialize_with = "serialize_date")]
     pub timestamp: Option<RevisionDate>,
-    /// Paragraph texts joined with `\n` (python-docx `Comment.text`).
+    /// Paragraph texts joined with `\n` (upstream `Comment.text`).
     pub text: String,
     /// Direct paragraph texts.
     pub paragraphs: Vec<String>,
@@ -107,7 +95,7 @@ impl Comments {
     }
 
     /// The first comment whose `w:id` attribute is exactly `comment_id`
-    /// (python-docx `Comments.get` compares the attribute text).
+    /// (upstream `Comments.get` compares the attribute text).
     pub fn get(&self, comment_id: i64) -> Option<&Comment> {
         let wanted = comment_id.to_string();
         self.items.iter().find(|c| c.raw_id == wanted)
@@ -123,8 +111,6 @@ impl<'a> IntoIterator for &'a Comments {
     }
 }
 
-/// python-docx `ST_DateTime.convert_from_xml` (never fails: unparseable
-/// values become the Unix epoch, UTC).
 pub(crate) fn st_datetime(raw: &str) -> RevisionDate {
     let epoch = RevisionDate {
         year: 1970,
@@ -185,7 +171,6 @@ fn comment_from(
     })
 }
 
-/// The comments of `part` as seen through `txn`.
 pub(crate) fn comments_in(txn: &Txn<'_>, part: &str) -> Result<Comments> {
     let tree = txn.tree(part)?;
     let document = txn.document().id();
@@ -198,7 +183,6 @@ pub(crate) fn comments_in(txn: &Txn<'_>, part: &str) -> Result<Comments> {
     Ok(Comments { items })
 }
 
-/// The comment at `element` of `part` (after a commit).
 pub(crate) fn comment_at(document: &Document, part: &str, element: NodeId) -> Result<Comment> {
     comment_from(document.package().xml(part)?, part, element, document.id())
 }
@@ -212,8 +196,6 @@ pub fn comments(document: &Document) -> Result<Comments> {
     }
 }
 
-/// `DocumentPart._comments_part`: the related comments part, or a new
-/// `word/comments.xml` from the default template.
 fn ensure_comments_part(txn: &mut Txn<'_>) -> Result<String> {
     if let Some(part) = commentops::comments_part(txn, "comment authoring")? {
         return Ok(part);
@@ -229,7 +211,6 @@ fn ensure_comments_part(txn: &mut Txn<'_>) -> Result<String> {
     Ok(COMMENTS_PARTNAME.to_string())
 }
 
-/// `CT_Comments._next_available_comment_id`.
 fn next_comment_id(tree: &XmlTree) -> Result<i64> {
     let mut used = Vec::new();
     for comment in tree.child_elements(tree.root()) {
@@ -245,7 +226,6 @@ fn next_comment_id(tree: &XmlTree) -> Result<i64> {
             })?);
         }
     }
-    // `w:id` is a signed 32-bit decimal; past it, reuse the lowest gap.
     let next = used.iter().copied().max().unwrap_or(-1).checked_add(1);
     if let Some(next) = next.filter(|next| *next <= i64::from(i32::MAX)) {
         return Ok(next);
@@ -267,7 +247,6 @@ fn next_comment_id(tree: &XmlTree) -> Result<i64> {
     Ok(next)
 }
 
-/// `_RunContentAppender.append_to_run_from_text`.
 fn append_run_text(tree: &mut XmlTree, run: NodeId, text: &str) -> Result<()> {
     let mut buffer = String::new();
     let flush = |tree: &mut XmlTree, buffer: &mut String| -> Result<()> {
@@ -295,7 +274,6 @@ fn append_run_text(tree: &mut XmlTree, run: NodeId, text: &str) -> Result<()> {
     flush(tree, &mut buffer)
 }
 
-/// `Paragraph.add_run(text)`.
 fn add_run(tree: &mut XmlTree, paragraph: NodeId, text: &str) -> Result<()> {
     let run = tree.create_element(paragraph, W, "r")?;
     append(tree, paragraph, run)?;
@@ -305,8 +283,6 @@ fn add_run(tree: &mut XmlTree, paragraph: NodeId, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// `CT_Comments.add_comment` plus the attribute writes of
-/// `Comments.add_comment`.
 fn new_comment_element(
     tree: &mut XmlTree,
     id: i64,
@@ -342,8 +318,6 @@ fn new_comment_element(
     Ok(comment)
 }
 
-/// Append a comment paragraph (`Comment.add_paragraph(text)` with the
-/// default `CommentText` style) and migrate thread state.
 fn stage_comment_paragraph(
     txn: &mut Txn<'_>,
     part: &str,
@@ -364,9 +338,6 @@ fn stage_comment_paragraph(
     Ok(p)
 }
 
-/// Stage upstream `Comments.add_comment(text, author, initials)`: the new
-/// comment (part created on demand) with its identity rows. `date` is the
-/// `ST_DateTime` value (`None` → now). Returns (part, element, id).
 pub(crate) fn stage_add_comment(
     txn: &mut Txn<'_>,
     text: &str,
@@ -655,7 +626,6 @@ fn split_after(tree: &mut XmlTree, run: NodeId, element: NodeId, tail: &str) -> 
     Ok(())
 }
 
-/// Upstream `Span._isolate_edge_runs`.
 fn isolate_edge_runs(tree: &mut XmlTree, span: &Span) -> Result<()> {
     let mut start_offset = span.start_offset;
     let mut end_offset = span.end_offset;

@@ -1,6 +1,3 @@
-//! `ext.p7_*` adapters: style writing (oracle helpers in
-//! `tools/oracle/p7_styles.py`).
-
 use docrs::styles::{LatentStyle, StyleType, Styles};
 use docrs::styles_write::{
     LatentDefaultsChange, LatentStyleChange, StyleChange, StyleRef, latent_style_refs,
@@ -11,7 +8,6 @@ use serde_json::{Map, Value, json};
 use crate::ops::inherited::{error_class, font_changes, font_json, parfmt_json, parfmt_props};
 use crate::ops::{OpFn, Step, bad};
 
-/// `p7_common.error_class` plus the style-specific `AttributeError`.
 fn classify(result: Result<Value>) -> Result<Value> {
     match result {
         Err(err) if err.reason() == "style_attribute_unsupported" => {
@@ -27,7 +23,6 @@ fn key<'a>(step: &'a Step<'_>) -> Result<&'a str> {
         .ok_or_else(|| bad("style key must be a string"))
 }
 
-/// `p7_styles._summary`.
 fn summary(doc: &Document, style: &StyleRef) -> Result<Value> {
     let info = style.info(doc)?;
     let mut out = Map::new();
@@ -253,7 +248,6 @@ fn latent_set(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
         let Some(value) = props.get(prop) else {
             continue;
         };
-        // `bool(value)` for the flags.
         let flag = value
             .as_bool()
             .unwrap_or_else(|| value.as_i64().unwrap_or(0) != 0);
@@ -319,7 +313,6 @@ fn latent_style_set(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     }))
 }
 
-/// Adapter for an `ext.p7_*` styles name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     Some(match name {
         "ext.p7_styles" => styles,

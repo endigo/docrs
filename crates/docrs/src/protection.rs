@@ -1,11 +1,4 @@
-//! Document-protection awareness (upstream `protection.py`).
-//!
-//! Word's Restrict Editing writes `w:documentProtection` into the settings
-//! part. Mutating operations consult it per mode *and* per operation class
-//! (the matrix below, see `docs/adr/0001-document-protection-matrix.md`) and
-//! refuse with `document_protected`. Protection is advisory: the single
-//! override is [`crate::Document::acknowledge_protection`], an in-memory flag
-//! that is never persisted. This crate never strips the setting.
+//! Document protection (Restrict Editing) and the operations it permits.
 
 use serde::Serialize;
 
@@ -96,8 +89,6 @@ pub fn status(document: &Document) -> Result<ProtectionStatus> {
     })
 }
 
-/// The protection matrix, measured in Word (`docs/adr/0001-document-protection-matrix.md`);
-/// `None` mode is the formatting-only row.
 fn permits(mode: Option<&str>, class: OperationClass) -> bool {
     use OperationClass::*;
     match (mode, class) {
@@ -108,7 +99,6 @@ fn permits(mode: Option<&str>, class: OperationClass) -> bool {
         (Some("forms"), FormFieldValue) => true,
         (Some("forms"), _) => false,
         (None, _) => true,
-        // An unrecognised restriction is not a licence.
         (Some(_), _) => false,
     }
 }

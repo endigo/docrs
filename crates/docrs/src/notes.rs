@@ -1,7 +1,4 @@
-//! Footnotes and endnotes, including the note body and the reference mark —
-//! upstream `notes.py`.
-//!
-//! Adapted from paper-docx (MIT); see `NOTICE.md`.
+//! Footnotes and endnotes.
 
 use crate::controls::refuse_control_surface;
 use crate::links::{
@@ -45,8 +42,6 @@ impl Kind {
     }
 }
 
-/// Upstream `_ensure_notes_part`: the related notes part, or a new
-/// `word/{footnotes,endnotes}.xml` from the separator template.
 fn ensure_notes_part(txn: &mut Txn<'_>, kind: Kind) -> Result<String> {
     let (rel_type, name, content_type) = match kind {
         Kind::Footnote => (rt::FOOTNOTES, "word/footnotes.xml", ct::WML_FOOTNOTES),
@@ -61,8 +56,6 @@ fn ensure_notes_part(txn: &mut Txn<'_>, kind: Kind) -> Result<String> {
     )
 }
 
-/// The footnotes part and the next free footnote id, inside `txn` (the
-/// part is created from the separator template when missing).
 #[cfg(feature = "markdown")]
 pub(crate) fn footnotes_part_and_next_id(txn: &mut Txn<'_>) -> Result<(String, i64)> {
     let part = ensure_notes_part(txn, Kind::Footnote)?;
@@ -70,8 +63,6 @@ pub(crate) fn footnotes_part_and_next_id(txn: &mut Txn<'_>) -> Result<(String, i
     Ok((part, next))
 }
 
-/// Upstream `_next_note_id`: one past the highest non-separator id among
-/// the root's direct note children.
 fn next_note_id(tree: &XmlTree, kind: Kind) -> Result<i64> {
     let mut highest: Option<i64> = None;
     for note in tree

@@ -1,6 +1,3 @@
-//! Ops adapters for upstream `docx.drawing.Drawing` (oracle helpers
-//! `ext.p4_has_picture`, `ext.p4_drawing_image`, `ext.p4_replace_picture`).
-
 use docrs::drawing::Drawing;
 use docrs::{Document, Result};
 use serde_json::{Value, json};
@@ -49,7 +46,6 @@ fn replace_picture(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(Value::Null)
 }
 
-/// Adapter for an `ext.p4_*` drawing name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     Some(match name {
         "ext.p4_has_picture" => has_picture,

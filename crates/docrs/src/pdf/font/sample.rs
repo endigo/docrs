@@ -1,6 +1,3 @@
-//! A page of text lines in embedded fonts, for tests: one glyph per
-//! character through the cmap, kerned from `kern` as layout measures.
-
 use std::sync::Arc;
 
 use super::{FontResources, Style};
@@ -13,19 +10,15 @@ use crate::{Limits, Result};
 const A4: (f64, f64) = (595.2756, 841.8898);
 const MARGIN: f64 = 56.0;
 
-/// One line of [`text_document`].
 #[derive(Debug, Clone)]
 pub struct SampleLine<'a> {
     pub font: &'a [u8],
     pub index: u32,
     pub style: Style,
     pub size: f64,
-    /// Each glyph with the text it draws, as [`glyphs_by_cmap`] gives them.
     pub glyphs: Vec<(u16, String)>,
 }
 
-/// Each character's glyph in face `index`'s Unicode cmap, glyph 0 for a
-/// character it does not map.
 pub(crate) fn glyphs_by_cmap(font: &[u8], index: u32, text: &str) -> Result<Vec<(u16, String)>> {
     let face = Face::read_at(&Arc::from(font), index as usize)?;
     Ok(text
@@ -34,7 +27,6 @@ pub(crate) fn glyphs_by_cmap(font: &[u8], index: u32, text: &str) -> Result<Vec<
         .collect())
 }
 
-/// An A4 page with each line in its own face, from the top margin down.
 pub(crate) fn text_document(
     lines: &[SampleLine],
     info: &Info,

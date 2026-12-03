@@ -133,7 +133,7 @@ def p3_style_get_style_id(document, name, style_type):
         warnings.simplefilter("ignore")
         try:
             return document.styles.get_style_id(name, _wd(style_type))
-        except KeyError as exc:  # the Rust API reports an unknown name as invalid_argument
+        except KeyError as exc:
             raise ValueError(str(exc)) from exc
 
 

@@ -1,5 +1,4 @@
-//! Relationship parts (upstream `pkgreader._validate_relationship_records`,
-//! `_SerializedRelationships`, `_rels.py`, `PackURI`).
+//! Relationship parts.
 
 use std::collections::HashMap;
 
@@ -110,7 +109,6 @@ pub fn resolve_target(base_uri: &str, reference: &str) -> String {
     normpath(&joined)
 }
 
-/// Python `posixpath.normpath` for an absolute path.
 fn normpath(path: &str) -> String {
     let leading = if path.starts_with("//") && !path.starts_with("///") {
         "//"
@@ -160,8 +158,6 @@ pub fn base_uri(part_name: &str) -> &str {
     }
 }
 
-/// The `/`-prefixed part name a relationship source is written as (`/` is
-/// the package itself).
 pub(crate) fn source_part_name(source: &str) -> String {
     if source == "/" {
         "/".to_string()
@@ -170,8 +166,6 @@ pub(crate) fn source_part_name(source: &str) -> String {
     }
 }
 
-/// Part name the single internal `rel_type` relationship among `rels`
-/// targets (upstream `part_related_by`); several make it ambiguous.
 pub(crate) fn single_target(
     rels: &[Relationship],
     rel_type: &str,
@@ -218,8 +212,6 @@ pub fn parse_relationships(data: &[u8], base: &str) -> Result<Vec<Relationship>>
     parse_relationships_within(data, base, &what, &Limits::default())
 }
 
-/// [`parse_relationships`] under `limits`; `what` names the part in a
-/// budget's error.
 pub(crate) fn parse_relationships_within(
     data: &[u8],
     base: &str,
@@ -229,8 +221,6 @@ pub(crate) fn parse_relationships_within(
     parse_relationships_counted(data, base, what, limits, 0).map(|(rels, _)| rels)
 }
 
-/// [`parse_relationships_within`] after `units_before` of `max_xml_units`;
-/// also returns the part's units.
 pub(crate) fn parse_relationships_counted(
     data: &[u8],
     base: &str,

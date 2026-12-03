@@ -1,9 +1,3 @@
-//! Ops adapters for upstream `docx.tableops`.
-//!
-//! `{"$table": "near text", "match"?}` decodes through `find_table`, as the
-//! oracle does; a returned table encodes as `{"type": "Table", "rows":
-//! [[cell text…]…]}` (see `tools/oracle/ext_p3.py`).
-
 use docrs::replace::ReplaceReport;
 use docrs::tableops::{Table, UpdateCellOptions};
 use docrs::{Document, Error, MatchPolicy, RefusalKind, Result};
@@ -30,7 +24,6 @@ fn table_json(doc: &Document, table: &Table) -> Result<Value> {
     Ok(json!({"type": "Table", "rows": doc.table_grid(table)?}))
 }
 
-/// Upstream `to_dict()` of a `ReplaceResult` (no Rust-only `changed`).
 fn report_json(report: &ReplaceReport) -> Value {
     let mut value = report.to_json();
     if let Some(map) = value.as_object_mut() {
@@ -39,7 +32,6 @@ fn report_json(report: &ReplaceReport) -> Value {
     value
 }
 
-/// A 0-based index argument; negative indices are out of range upstream.
 fn index(value: &Value, what: &str) -> Result<std::result::Result<usize, i64>> {
     let number = value
         .as_i64()
@@ -137,7 +129,6 @@ fn table_grid(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(json!(doc.table_grid(&handle)?))
 }
 
-/// Adapter for an upstream `tableops.*` name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "tableops.find_table" => Some(find_table),

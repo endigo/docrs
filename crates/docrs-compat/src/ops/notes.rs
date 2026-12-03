@@ -1,5 +1,3 @@
-//! Ops adapters for upstream `docx.notes`.
-
 use docrs::{Document, Result};
 use serde_json::{Value, json};
 
@@ -23,8 +21,6 @@ fn add_endnote(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(json!(doc.add_endnote(&mut span, &text)?))
 }
 
-/// `ext.p1_stacked_notes`: several notes on one span object, in order
-/// (`[kind, text]` pairs; kind `footnote` or `endnote`).
 fn stacked_notes(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     let mut span = super::span(doc, step.arg(0))?;
     let mut ids = Vec::new();
@@ -40,7 +36,6 @@ fn stacked_notes(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(json!(ids))
 }
 
-/// Adapter for an upstream `notes.*` name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "notes.add_footnote" => Some(add_footnote),

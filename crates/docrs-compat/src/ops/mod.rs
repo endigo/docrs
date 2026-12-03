@@ -1,10 +1,3 @@
-//! Rust side of shared ops cases: `"module.function"` → adapter.
-//!
-//! Each module file exposes `lookup(name) -> Option<OpFn>` for the upstream
-//! names it implements (e.g. `"bookmarks.create_bookmark"`). Arguments use
-//! the same `$`-tagged encoding as `tools/oracle/oracle.py` (`$span`,
-//! `$paragraph`, `$block`, `$table`, `$date`, `$new`).
-
 pub mod authoring;
 pub mod blocks;
 pub mod bookmarks;
@@ -27,24 +20,20 @@ use docrs::clock::Timestamp;
 use docrs::{Block, Document, Error, FindOptions, MatchPolicy, Result, Span, View};
 use serde_json::Value;
 
-/// One step of an ops case.
 pub struct Step<'a> {
     pub args: &'a [Value],
     pub kwargs: &'a serde_json::Map<String, Value>,
 }
 
 impl Step<'_> {
-    /// Positional argument `index` (after the implicit document).
     pub fn arg(&self, index: usize) -> &Value {
         self.args.get(index).unwrap_or(&Value::Null)
     }
 
-    /// Keyword argument.
     pub fn kwarg(&self, name: &str) -> &Value {
         self.kwargs.get(name).unwrap_or(&Value::Null)
     }
 
-    /// Keyword or positional.
     pub fn param(&self, name: &str, index: usize) -> &Value {
         match self.kwargs.get(name) {
             Some(value) => value,
@@ -53,10 +42,8 @@ impl Step<'_> {
     }
 }
 
-/// Adapter signature.
 pub type OpFn = fn(&mut Document, &Step<'_>) -> Result<Value>;
 
-/// Find the adapter for `name`.
 pub fn lookup(name: &str) -> Option<OpFn> {
     authoring::lookup(name)
         .or_else(|| blocks::lookup(name))
@@ -76,12 +63,10 @@ pub fn lookup(name: &str) -> Option<OpFn> {
         .or_else(|| inherited::lookup(name))
 }
 
-/// A malformed case argument.
 pub(crate) fn bad(message: impl Into<String>) -> Error {
     Error::invalid_argument("bad_case", message)
 }
 
-/// Decode `{"$date": "..."}` (or null).
 pub(crate) fn date(value: &Value) -> Result<Option<Timestamp>> {
     match value {
         Value::Null => Ok(None),
@@ -92,7 +77,6 @@ pub(crate) fn date(value: &Value) -> Result<Option<Timestamp>> {
     }
 }
 
-/// Decode a `$span` argument.
 pub fn span(doc: &Document, value: &Value) -> Result<Span> {
     let text = value["$span"]
         .as_str()
@@ -107,7 +91,6 @@ pub fn span(doc: &Document, value: &Value) -> Result<Span> {
     doc.find_one(text, &options)
 }
 
-/// Decode a `$block` argument (first block whose text equals the value).
 pub fn block(doc: &Document, value: &Value) -> Result<Block> {
     let wanted = value["$block"]
         .as_str()
@@ -121,7 +104,6 @@ pub fn block(doc: &Document, value: &Value) -> Result<Block> {
         .ok_or_else(|| bad(format!("no block with text {wanted:?}")))
 }
 
-/// An owned [`BlockTarget`].
 pub enum Target {
     Text(String),
     Block(Block),
@@ -138,8 +120,6 @@ impl Target {
     }
 }
 
-/// Decode a block target: a plain string, `$block`, `$span` or `$paragraph`
-/// (a paragraph is addressed through a span inside it).
 pub fn target(doc: &Document, value: &Value) -> Result<Target> {
     if let Some(text) = value.as_str() {
         return Ok(Target::Text(text.to_string()));
@@ -158,7 +138,6 @@ pub fn target(doc: &Document, value: &Value) -> Result<Target> {
     Err(bad(format!("cannot decode target {value}")))
 }
 
-/// Strings from a JSON array argument.
 pub fn strings(value: &Value) -> Vec<String> {
     value
         .as_array()

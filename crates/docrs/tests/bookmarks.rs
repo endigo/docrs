@@ -1,8 +1,3 @@
-//! Bookmarks (upstream `bookmarks.py`): listing, exact-span creation with
-//! edge-run isolation, reference-aware deletion, refusal atomicity and span
-//! freshness. Expected values are frozen from the pinned oracle (see
-//! `tests/ops/m4-bookmarks-*.json`).
-
 mod support;
 
 use docrs::{Document, FindOptions, Limits, RefusalKind};
@@ -92,7 +87,6 @@ fn creates_a_bookmark_on_an_exact_span() {
             )
             .is_ok()
     );
-    // The span follows the split and stays usable, as upstream's does.
     assert_eq!(doc.add_footnote(&mut span, "A note.").unwrap(), 1);
 }
 

@@ -1,6 +1,3 @@
-//! Several sections, document property fields and the two special hyphens,
-//! each drawn under `strict`.
-
 #[allow(dead_code)]
 #[path = "support/pdf.rs"]
 mod reader;
@@ -40,28 +37,18 @@ fn fonts_with(with: impl FnOnce(&mut FontSetBuilder)) -> FontSet {
     builder.build()
 }
 
-/// What a test document holds beside its body.
 #[derive(Default)]
 struct Parts {
-    /// `(relationship id, kind, content)` of each header and footer.
     stories: Vec<(&'static str, &'static str, String)>,
     footnote: Option<String>,
-    /// The footnote separator's paragraphs, for a footnote; else Word's line.
     separator: Option<String>,
     endnote: Option<String>,
-    /// `dc:` and `cp:` elements of the core properties.
     core: String,
-    /// `(name, value)` custom text properties.
     custom: Vec<(&'static str, &'static str)>,
-    /// The content of the numbering part.
     numbering: Option<String>,
-    /// The content of the settings part.
     settings: Option<String>,
-    /// The content of the font table.
     font_table: Option<String>,
-    /// The theme's minor font.
     minor_font: Option<&'static str>,
-    /// The theme's major font, with a minor font.
     major_font: Option<&'static str>,
 }
 
@@ -200,8 +187,6 @@ fn field(instruction: &str) -> String {
     )
 }
 
-/// A section of a page `width` by `height` twips with 50 pt margins;
-/// `extra` holds its references, type and numbering.
 fn section(width: u32, height: u32, extra: &str) -> String {
     format!(
         r#"<w:sectPr>{extra}<w:pgSz w:w="{width}" w:h="{height}"/><w:pgMar w:top="1000" w:right="1000" w:bottom="1000" w:left="1000" w:header="400" w:footer="400" w:gutter="0"/></w:sectPr>"#
@@ -221,8 +206,6 @@ fn strict(document: &Document) -> (Vec<u8>, PdfReport) {
     (bytes, report)
 }
 
-/// The text each page of the strict PDF draws, its glyphs where layout
-/// placed them.
 fn pages(document: &Document) -> Vec<String> {
     let drawn = glyphs(&Pdf::parse(&strict(document).0).unwrap());
     assert_same_places("strict", &drawn, &expected(&records(document, &fonts())));
@@ -291,8 +274,6 @@ fn roman_front_matter_then_arabic_from_one() {
 
 const PAST: &str = "Error! Number cannot be represented in specified format.";
 
-/// One section of `pages` pages, each holding `|`, numbered from `start` in
-/// `fmt`, with a footer showing `instruction`.
 fn numbered(fmt: &str, start: u32, instruction: &str, pages: usize) -> Document {
     let numbering = format!(
         r#"<w:footerReference w:type="default" r:id="number"/><w:pgNumType w:fmt="{fmt}" w:start="{start}"/>"#
@@ -307,7 +288,6 @@ fn numbered(fmt: &str, start: u32, instruction: &str, pages: usize) -> Document 
     document(&body, &parts)
 }
 
-/// The numbers drawn between the `|` of each page.
 fn numbers_drawn(drawn: &str) -> Vec<String> {
     drawn
         .split('|')
@@ -381,7 +361,6 @@ fn a_page_number_past_its_letters_or_numerals_is_written_as_word_writes_it() {
     }
 }
 
-/// `font` (TrueType) mapping only the characters of `keep`.
 fn keeping(font: &[u8], keep: &str) -> Vec<u8> {
     let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);
     let face = docrs::layout::Face::parse_file(font).remove(0);
@@ -574,7 +553,6 @@ fn an_empty_paragraph_measured_by_a_fallback_is_reported() {
     assert!(render(&document, &options).is_err());
 }
 
-/// A page field with no saved result: only painting finds what it draws.
 #[test]
 fn a_font_only_a_footer_s_page_field_uses_is_warned_of() {
     let footer = r#"<w:footerReference w:type="default" r:id="number"/>"#;
@@ -615,8 +593,6 @@ fn a_font_only_a_footer_s_page_field_uses_is_warned_of() {
     );
 }
 
-/// A page field may show any digit; the message of a warning only painting
-/// earned quotes those drawn.
 #[test]
 fn a_warning_only_painting_earned_quotes_what_was_painted() {
     let footer = r#"<w:footerReference w:type="default" r:id="number"/>"#;
@@ -653,7 +629,6 @@ fn a_warning_only_painting_earned_quotes_what_was_painted() {
     );
 }
 
-/// A page number's character drawn twice running is counted twice.
 #[test]
 fn a_warning_only_painting_earned_counts_each_character_painted() {
     let footer =
@@ -710,7 +685,6 @@ fn an_odd_page_section_leaves_a_blank_page_with_its_paper() {
     );
 }
 
-/// A one-page section whose header holds `content`.
 fn in_header(content: &str, mut parts: Parts) -> Document {
     let reference = r#"<w:headerReference w:type="default" r:id="head"/>"#;
     let body = paragraph("") + &section(12000, 8000, reference);
@@ -759,7 +733,6 @@ fn a_custom_property_name_matches_in_any_case_past_ascii() {
     assert_eq!(pages(&header), ["Acme"]);
 }
 
-/// A field with a fldChar run each side of its saved result, if it has one.
 fn complex_field(instruction: &str, result: Option<&str>) -> String {
     let mark = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
     let result = result.map_or_else(String::new, |text| mark("separate") + &run(text));
@@ -770,7 +743,6 @@ fn complex_field(instruction: &str, result: Option<&str>) -> String {
     )
 }
 
-/// Word for Mac's PDF export updates these in headers, not in the body.
 #[test]
 fn body_property_fields_keep_their_saved_results() {
     let saved = [
@@ -787,7 +759,6 @@ fn body_property_fields_keep_their_saved_results() {
     let text: String = drawn[0].iter().map(|g| g.text.as_str()).collect();
     assert_eq!(text, "saved".repeat(5));
     assert_eq!(strict(&saved).1.warnings, []);
-    // `KEYWORDS` keeps its result too, and with none a field shows nothing.
     let rest = run("[") + &field("KEYWORDS") + &complex_field("TITLE", None) + &run("]");
     let body = paragraph(&rest) + &section(12000, 8000, "");
     let (drawn, warnings) = rendered(&document(&body, &named_properties()));
@@ -795,7 +766,6 @@ fn body_property_fields_keep_their_saved_results() {
     assert_eq!(warnings, []);
 }
 
-/// Each preflight warning's count, and whether it is of an unmeasured field.
 fn preflighted(document: &Document) -> Vec<(usize, bool)> {
     let report = preflight(document).unwrap();
     report
@@ -810,8 +780,6 @@ fn preflighted(document: &Document) -> Vec<(usize, bool)> {
         .collect()
 }
 
-/// Word was not measured on these: the PDF shows the current property, as
-/// before, and `strict` refuses.
 #[test]
 fn an_unmeasured_body_property_field_shows_the_current_property_and_warns() {
     let mark = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
@@ -873,7 +841,6 @@ fn an_unmeasured_body_property_field_shows_the_current_property_and_warns() {
         assert!(refused_under_strict(&unmeasured), "{content}");
         assert_eq!(preflighted(&unmeasured), [(1, true)], "{content}");
     }
-    // Each field counts.
     let two = paragraph(&(simple("", "") + &simple("", ""))) + &section(12000, 8000, "");
     let two = document(&two, &named_properties());
     assert_eq!(preflighted(&two), [(2, true)]);
@@ -882,7 +849,6 @@ fn an_unmeasured_body_property_field_shows_the_current_property_and_warns() {
     let report = render(&two, &options).unwrap().1;
     let counts: Vec<usize> = report.warnings.iter().map(|w| w.count).collect();
     assert_eq!(counts, [2]);
-    // Measured: neither mark is set, and a nested field is a result.
     let page = complex_field("PAGE", None);
     for (content, parts, shown) in [
         (
@@ -901,12 +867,10 @@ fn an_unmeasured_body_property_field_shows_the_current_property_and_warns() {
             "{content}"
         );
     }
-    // A locked field keeps its result, dirty or not.
     let locked = simple(r#" w:dirty="true" w:fldLock="true""#, &run("saved"));
     let body = paragraph(&locked) + &section(12000, 8000, "");
     let locked = document(&body, &named_properties());
     assert_eq!(rendered(&locked), ("saved".to_string(), vec![]));
-    // The current property, shown, is checked for what the PDF draws.
     let parts = Parts {
         core: "<dc:title>\u{8a08}\u{753b}</dc:title>".to_string(),
         ..Parts::default()
@@ -931,7 +895,6 @@ fn a_property_the_body_does_not_show_is_not_checked_or_measured() {
     let saved = document(&body, &parts());
     assert_eq!(strict(&saved).1.warnings, []);
     assert_eq!(used_fonts(&saved).unwrap().len(), 1);
-    // Layout's estimate of the .docx, which numbers contents, is unchanged.
     let estimated: String = expected(&records(&saved, &fonts()))
         .concat()
         .iter()
@@ -967,7 +930,6 @@ fn a_property_the_document_lacks_keeps_the_saved_result_and_warns() {
     assert_eq!(warnings, [("pdf_field_cached", "document property")]);
 }
 
-/// The text of each line of a text column 100 pt wide, as the PDF draws it.
 fn lines(content: &str) -> Vec<String> {
     let body = paragraph(content) + &section(4000, 8000, "");
     let document = document(&body, &Parts::default());
@@ -983,7 +945,6 @@ fn lines(content: &str) -> Vec<String> {
     lines.into_iter().map(|(_, text)| text).collect()
 }
 
-/// A run of `text` with a `w:softHyphen` for each `~`.
 fn hyphenated(text: &str) -> String {
     let text = text.replace('~', "</w:t><w:softHyphen/><w:t>");
     run(&text)
@@ -1003,8 +964,6 @@ fn a_literal_u00ad_is_a_hyphen_drawn_everywhere() {
     assert_eq!(lines(&run("co\u{AD}op\u{AD} end\u{AD}")), ["co-op- end-"]);
 }
 
-/// Word for Mac gives no line break after a literal U+00AD: the word moves
-/// whole, and one longer than its line breaks by width.
 #[test]
 fn a_line_never_breaks_after_a_literal_u00ad() {
     assert_eq!(
@@ -1019,8 +978,6 @@ fn a_line_never_breaks_after_a_literal_u00ad() {
 
 #[test]
 fn a_soft_hyphen_whose_hyphen_does_not_fit_is_no_break() {
-    // Of the 100 pt: 15 n and an i are 93.3, a second i is 3.3 more and the
-    // hyphen 4.
     let n = "n".repeat(15);
     assert_eq!(
         lines(&hyphenated(&format!("{n}i~nnnn"))),
@@ -1076,7 +1033,6 @@ fn used_fonts_lists_the_stories_and_notes_too() {
     assert_eq!(families, ["Liberation Serif", "Inter", "Source Sans 3"]);
 }
 
-/// The text a PDF that may warn draws, and its warnings.
 fn rendered(document: &Document) -> (String, Vec<(&'static str, &'static str)>) {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -1156,7 +1112,6 @@ fn a_property_field_s_format_it_is_not_written_in_warns() {
 
 #[test]
 fn docproperty_reads_a_built_in_name_never_a_custom_property() {
-    // `Company` is a built-in property the PDF does not read.
     let (drawn, warnings) = rendered(&with_properties("DOCPROPERTY Company"));
     assert_eq!(drawn, "saved");
     assert_eq!(warnings, [("pdf_field_cached", "document property")]);
@@ -1197,7 +1152,6 @@ fn used_fonts_lists_every_face_a_pdf_asks_for() {
     let accented = r#"w:hAnsi="MS Mincho""#;
     let body = [
         paragraph(&complex(&latin("Inter"), "KEYWORDS", "")),
-        // The saved result is ASCII; the property takes the other font slot.
         paragraph(
             &complex(
                 accented,
@@ -1350,7 +1304,6 @@ fn font_entry(name: &str, alt: Option<&str>, family: &str) -> String {
     )
 }
 
-/// Each name's resolved family and candidates, in the order used.
 fn candidates_of(document: &Document) -> Vec<(String, String, Vec<String>)> {
     used_fonts(document)
         .unwrap()
@@ -1362,7 +1315,6 @@ fn candidates_of(document: &Document) -> Vec<(String, String, Vec<String>)> {
 
 #[test]
 fn used_fonts_name_the_families_word_tries_for_a_name_in_its_order() {
-    // Measured in Word for Mac 16.115, none supplied, but for the Inter cases.
     let cases = [
         (
             "Brand-SemiBold;Calibri",
@@ -1616,8 +1568,6 @@ fn links_and_the_outline_use_each_page_s_own_height() {
         panic!("no destination");
     };
     assert_eq!(pdf.page_index(&dest[0]).unwrap(), 1);
-    // From the bottom of the second page, 300 pt high: just above the
-    // heading's baseline, 50 pt down.
     let top = dest[3].number().unwrap();
     assert!((top - 250.0).abs() < 1.0, "{top}, baseline {heading_y}");
     let Value::Array(links) = pdf.get(pdf.pages().unwrap()[0], "Annots") else {
@@ -1627,7 +1577,6 @@ fn links_and_the_outline_use_each_page_s_own_height() {
     let Value::Array(rect) = pdf.get(rect, "Rect") else {
         panic!("no rect");
     };
-    // The first page is 400 pt high and the link on its first line.
     let bottom = rect[1].number().unwrap();
     assert!(bottom > 330.0 && bottom < 350.0, "{bottom}");
 }
@@ -1664,13 +1613,11 @@ fn a_soft_hyphen_in_a_field_value_breaks_its_line() {
     assert_eq!(report.warnings, []);
 }
 
-/// `references` fields showing a custom property of `bytes` letters.
 fn repeated_property(bytes: usize, references: usize) -> Document {
     let parts = Parts {
         custom: vec![("Big", "a".repeat(bytes).leak())],
         ..Parts::default()
     };
-    // A page tall enough that a 4 KB header stays above its middle.
     let reference = r#"<w:headerReference w:type="default" r:id="head"/>"#;
     let body = paragraph("") + &section(12000, 31000, reference);
     let header = paragraph(&field("DOCPROPERTY Big").repeat(references));
@@ -1685,7 +1632,6 @@ fn repeated_property(bytes: usize, references: usize) -> Document {
 fn the_property_text_one_document_shows_is_bounded() {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
-    // 1,200,000 bytes from one property of 4,000.
     let error = render(&repeated_property(4_000, 300), &options).unwrap_err();
     assert_eq!(error.reason(), "max_property_text");
     let limit = error.limit_exceeded().unwrap();
@@ -1707,8 +1653,6 @@ fn a_property_longer_than_4096_bytes_keeps_its_saved_result() {
     assert_eq!(codes, ["pdf_field_cached"]);
 }
 
-/// Word was not measured on an endnote's property field, nor on one inside
-/// another field's result.
 #[test]
 fn an_endnote_s_or_a_nested_property_field_is_warned_of() {
     let note =
@@ -1733,8 +1677,6 @@ fn an_endnote_s_or_a_nested_property_field_is_warned_of() {
     );
 }
 
-/// Word was not measured on a title page or a vertical alignment of a
-/// section starting on a page another opened.
 #[test]
 fn a_title_page_or_alignment_starting_mid_page_is_warned_of() {
     let warned = |extra: &str| {
@@ -1764,8 +1706,6 @@ fn a_title_page_or_alignment_starting_mid_page_is_warned_of() {
 
 #[test]
 fn a_theme_font_is_read_through_its_alt_name_as_a_direct_one() {
-    // word-evidence/font-report-faces/theme-altname-m12 and -m15 (Word for
-    // Mac 16.115): the theme and direct runs of each name draw its altName.
     let minor = "BrandT-SemiBold;Calibri";
     let major = "BrandU";
     let theme = |slot: &str| {
@@ -1922,7 +1862,6 @@ fn a_theme_font_list_with_no_alt_name_names_the_substitute_it_is_drawn_in() {
     }
 }
 
-/// Each listed face's family with whether it is optional and possible.
 fn certainty(document: &Document) -> Vec<(String, bool, bool)> {
     used_fonts(document)
         .unwrap()
@@ -2106,7 +2045,6 @@ fn an_even_first_page_surely_shows_the_even_header() {
 
 #[test]
 fn a_note_mark_written_by_two_faces_is_possibly_drawn_in_each() {
-    // Chicago marks: `*` takes the ascii font, `†`, `‡` and `§` the hAnsi.
     let mark = r#"<w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Georgia"/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#;
     let numbering = r#"<w:footnotePr><w:numFmt w:val="chicago"/></w:footnotePr>"#;
     let body = paragraph(mark) + &section(6000, 8000, numbering);
@@ -2141,9 +2079,6 @@ fn a_face_with_any_surely_drawn_character_is_surely_needed() {
 
 #[test]
 fn a_theme_font_with_no_alt_name_is_read_as_a_direct_one() {
-    // word-evidence/font-report-faces/theme-readas-m12 and -m15 (Word for
-    // Mac 16.115): the theme and direct runs of `Arial;X` draw Arial, of
-    // `Calibri;X` Word's substitute for a roman font, Cambria.
     let (minor, major) = ("Arial;X", "Calibri;X");
     let theme = |slot: &str| {
         in_font(

@@ -1,6 +1,3 @@
-//! `ext.p7_*` adapters: core properties (oracle helpers in
-//! `tools/oracle/p7_coreprops.py`).
-
 use docrs::clock::Timestamp;
 use docrs::coreprops::{CoreProperties, CoreProperty, CorePropertyChange, CoreValue};
 use docrs::{Document, Result};
@@ -8,7 +5,6 @@ use serde_json::{Map, Value, json};
 
 use crate::ops::{OpFn, Step, bad, date};
 
-/// `p7_coreprops._props`.
 fn props_json(props: &CoreProperties) -> Value {
     let mut out = Map::new();
     for property in CoreProperty::ALL {
@@ -51,7 +47,6 @@ fn set_core_properties(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(props_json(&doc.set_core_properties(&out, now)?))
 }
 
-/// Adapter for an `ext.p7_*` core-properties name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     Some(match name {
         "ext.p7_core_properties" => core_properties,

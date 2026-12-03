@@ -104,7 +104,7 @@ def p7_container_add_table(document, container, rows, cols, width=None):
 
     target = c.container(document, container)
     if width is None:
-        table = target.add_table(rows, cols)  # _Cell.add_table(rows, cols)
+        table = target.add_table(rows, cols)
     else:
         table = target.add_table(rows, cols, Emu(width))
     return _block_summary(table)

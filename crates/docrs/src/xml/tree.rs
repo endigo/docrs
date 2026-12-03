@@ -1,21 +1,4 @@
-//! Lossless, namespace-aware XML arena.
-//!
-//! The arena is the preservation authority for a parsed part. It keeps:
-//!
-//! * every node in document order — elements, merged character data
-//!   (text, CDATA and references, like lxml's `.text`/`.tail`), comments and
-//!   processing instructions, plus top-level prolog/epilog comments and PIs;
-//! * each element's lexical prefix and namespace declarations exactly where
-//!   they appeared, so serialization reproduces the original scopes and
-//!   QName-valued attribute values (`xsi:type`, `mc:Ignorable`,
-//!   `mc:Choice/@Requires`, unknown vocabularies) keep their meaning;
-//! * attributes in original order with their resolved namespace.
-//!
-//! [`NodeId`]s index an append-only arena and are never reused, so a detached
-//! node can never be confused with later content. Cloning a tree (used for
-//! transaction staging) retains the IDs of the same logical nodes. Every
-//! mutation bumps the touched node's revision and the tree's mutation counter;
-//! handles use these as local freshness evidence.
+//! The XML tree.
 
 use std::collections::HashMap;
 
@@ -113,7 +96,6 @@ struct Slot {
     data: NodeData,
     parent: Option<NodeId>,
     rev: u32,
-    /// Bumped whenever the node is detached or (re)inserted.
     struct_gen: u32,
 }
 
@@ -139,9 +121,7 @@ pub struct XmlTree {
     pub(crate) root: NodeId,
     pub(crate) source_encoding: SourceEncoding,
     mutations: u64,
-    /// Scope a detached or cloned node was taken from, for relocation checks.
     origin_scope: HashMap<NodeId, NodeId>,
-    /// See [`XmlTree::incarnation`].
     incarnation: u32,
 }
 
@@ -211,7 +191,6 @@ impl XmlTree {
         self.slots.len()
     }
 
-    /// The document element.
     /// Which incarnation of its package member this tree belongs to: 0 for a
     /// member as opened or first added, one more each time the member's name
     /// was removed and added again. Live handles capture it, so a handle into
@@ -225,6 +204,7 @@ impl XmlTree {
         self.incarnation = incarnation;
     }
 
+    /// The document element.
     pub fn root(&self) -> NodeId {
         self.root
     }
@@ -381,7 +361,6 @@ impl XmlTree {
         Some(&element.attrs[index].value)
     }
 
-    /// Position of attribute `{ns}local` among `id`'s attributes.
     fn attr_index(&self, id: NodeId, ns: Option<&str>, local: &str) -> Option<usize> {
         self.element(id)?
             .attrs
@@ -418,8 +397,6 @@ impl XmlTree {
         }
     }
 
-    /// Parent for namespace scoping: the real parent, or for a detached node
-    /// the scope it was created for or taken from.
     fn scope_parent(&self, id: NodeId) -> Option<NodeId> {
         self.parent(id)
             .or_else(|| self.origin_scope.get(&id).copied())
@@ -521,8 +498,6 @@ impl XmlTree {
             Some(XML_NS) => (Some("xml".into()), self.ns_id(XML_NS)),
             Some(uri) => match self.prefix_for(id, uri).flatten() {
                 Some(prefix) => (Some(prefix), self.ns_id(uri)),
-                // Attributes cannot use the default namespace: declare a
-                // prefix on the element itself (lxml generates one too).
                 None => {
                     let prefix = self.declare_prefix(id, uri);
                     (Some(prefix), self.ns_id(uri))
@@ -588,7 +563,6 @@ impl XmlTree {
         Ok(id)
     }
 
-    /// A prefix unbound at `scope`, preferring the conventional one for `uri`.
     fn fresh_prefix(&self, scope: NodeId, uri: &str) -> Box<str> {
         let preferred = conventional_prefix(uri);
         let unbound = |candidate: &str| self.lookup_prefix(scope, Some(candidate)).is_none();
@@ -653,8 +627,6 @@ impl XmlTree {
         copy
     }
 
-    /// Copy the subtree at `id` in pre-order (copies get IDs in document
-    /// order) with an explicit stack, so depth costs no call stack.
     fn clone_subtree(&mut self, id: NodeId) -> NodeId {
         let top = NodeId(self.slots.len() as u32);
         let mut stack: Vec<(NodeId, Option<NodeId>)> = vec![(id, None)];
@@ -751,7 +723,6 @@ impl XmlTree {
                 Ok(())
             }
             None => {
-                // Brand-new markup: every name must resolve to its stored namespace.
                 for node in self.descendants(child) {
                     let Some(element) = self.element(node) else {
                         continue;
@@ -785,8 +756,6 @@ impl XmlTree {
         }
     }
 
-    /// Resolve `prefix` at `node` inside detached subtree `top` as if `top`
-    /// were inserted under `destination`.
     fn resolve_detached(
         &self,
         node: NodeId,
@@ -823,7 +792,7 @@ impl XmlTree {
     }
 
     /// Copy `node` (and its subtree) from another arena as a new detached
-    /// subtree scoped for insertion under `scope` (lxml cross-document
+    /// subtree scoped for insertion under `scope` (upstream XML cross-document
     /// `deepcopy`): lexical prefixes, attributes and the subtree's own
     /// declarations are kept, and any prefix the subtree uses without
     /// declaring is declared on the copy unless `scope` already binds it to
@@ -835,9 +804,6 @@ impl XmlTree {
         scope: NodeId,
     ) -> Result<NodeId> {
         let copy = self.import_nodes(source, node);
-        // Free prefixes: used in the subtree but bound outside it, in
-        // document order of first use. One pre-order pass keeps count of the
-        // declarations on the path from `node` to the visited element.
         enum Step {
             Enter(NodeId),
             Leave(NodeId),
@@ -907,8 +873,6 @@ impl XmlTree {
         Ok(copy)
     }
 
-    /// Copy the subtree at `node` of `source` into this arena in pre-order
-    /// (namespaces re-interned here) with an explicit stack.
     fn import_nodes(&mut self, source: &XmlTree, node: NodeId) -> NodeId {
         let top = NodeId(self.slots.len() as u32);
         let mut stack: Vec<(NodeId, Option<NodeId>)> = vec![(node, None)];
@@ -999,8 +963,6 @@ thread_local! {
     static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// Count `units` of work on this thread: children listed and relationships
-/// read (`test-support` feature; nothing otherwise).
 pub(crate) fn count_work(units: usize) {
     #[cfg(feature = "test-support")]
     WORK.with(|work| work.set(work.get() + units as u64));
@@ -1008,13 +970,12 @@ pub(crate) fn count_work(units: usize) {
     let _ = units;
 }
 
-/// The work counted on this thread so far (`test-support` feature).
 #[cfg(feature = "test-support")]
 pub(crate) fn work() -> u64 {
     WORK.with(std::cell::Cell::get)
 }
 
-/// The python-docx `nsmap` prefix for well-known OOXML namespaces.
+/// The upstream `nsmap` prefix for well-known OOXML namespaces.
 pub fn conventional_prefix(uri: &str) -> Option<&'static str> {
     Some(match uri {
         "http://schemas.openxmlformats.org/wordprocessingml/2006/main" => "w",

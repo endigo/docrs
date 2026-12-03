@@ -1,8 +1,3 @@
-//! Run appearance in the layout model, read through `layout::line_records`:
-//! every property through the style chain and direct formatting. The
-//! fixtures `tests/fixtures/pdf/appearance.docx` and `superscript.docx` are
-//! `fixture()` and `script_fixture()`, written with `DOCRS_UPDATE_SNAPSHOTS=1`.
-
 mod support;
 
 use docrs::layout::{Appearance, Caps, Colour, FontSet, Link, Record, Rgb, Strike, records_with};
@@ -54,7 +49,6 @@ const HIGHLIGHTS: [(&str, &str); 16] = [
     ("lightGray", "D3D3D3"),
 ];
 
-/// The Office theme's colours (Word 2013–2022).
 fn theme() -> String {
     let srgb = |slot: &str, hex: &str| format!("<a:{slot}><a:srgbClr val=\"{hex}\"/></a:{slot}>");
     let scheme = [
@@ -79,7 +73,6 @@ fn theme() -> String {
     )
 }
 
-/// Word refuses a theme whose four style lists have fewer than three entries.
 fn format_scheme() -> String {
     let fill = "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>";
     let fills = fill.repeat(3);
@@ -184,7 +177,6 @@ fn field(code: &str, result: &str) -> String {
     )
 }
 
-/// A paragraph for each property, each run named for what it shows.
 fn body() -> String {
     let colour = |attrs: &str| format!("<w:color {attrs}/>");
     let link = rstyle("Hyperlink");
@@ -332,7 +324,6 @@ fn fixture() -> Vec<u8> {
     package(&body(), &styles())
 }
 
-/// A line naming what its middle run shows: `label: ` and ` end` are plain.
 fn sample(label: &str, rpr: &str, text: &str) -> String {
     para(
         "",
@@ -345,8 +336,6 @@ fn sample(label: &str, rpr: &str, text: &str) -> String {
     )
 }
 
-/// The decoration sheet, in Inter: every underline, strikethrough,
-/// highlight and shading, theme colours, and `auto` on dark fills.
 fn decoration_body() -> String {
     let fox = "quick brown fox";
     let mut out: Vec<String> = UNDERLINES
@@ -503,9 +492,6 @@ fn decoration_fixture() -> Vec<u8> {
     package_in("Inter", &decoration_body(), "")
 }
 
-/// Fill-in lines, in Inter: an underlined and a struck tab to a stop at
-/// 300 pt, and underlined text ending in no-break spaces, in spaces, or
-/// in spaces before a line break.
 fn fill_in_fixture() -> Vec<u8> {
     let stop = "<w:tabs><w:tab w:val=\"left\" w:pos=\"6000\"/></w:tabs>";
     let tab = |rpr: &str| format!("<w:r><w:rPr>{rpr}</w:rPr><w:tab/></w:r>");
@@ -534,7 +520,6 @@ fn fill_in_fixture() -> Vec<u8> {
 
 const SCRIPT_FONTS: [&str; 4] = ["Arial", "Times New Roman", "Georgia", "Courier New"];
 const SCRIPT_SIZES: [u32; 6] = [8, 10, 11, 12, 24, 72];
-/// The marker paragraph's runs, with their properties.
 const SCRIPT_RUNS: [(&str, &str); 8] = [
     ("", "x"),
     ("<w:vertAlign w:val=\"superscript\"/>", "sup"),
@@ -546,14 +531,11 @@ const SCRIPT_RUNS: [(&str, &str); 8] = [
     ("<w:position w:val=\"-6\"/>", "down3"),
 ];
 
-/// The letters of the long runs at `size`: 60, fewer above 12 pt so that
-/// each fits on one line.
 fn script_letters(size: u32) -> String {
     let count = 60 * 12 / size.max(12);
     ('a'..='z').cycle().take(count as usize).collect()
 }
 
-/// `superscript.docx`: every `SCRIPT_FONTS` at every `SCRIPT_SIZES`.
 fn script_fixture() -> Vec<u8> {
     let groups: Vec<_> = SCRIPT_FONTS
         .iter()
@@ -562,9 +544,6 @@ fn script_fixture() -> Vec<u8> {
     script_groups(&groups)
 }
 
-/// For each font and size: a heading in the default font, the
-/// `SCRIPT_RUNS`, then the same letters plain, as superscript and as
-/// subscript, each in a paragraph of its own.
 fn script_groups(groups: &[(&str, u32)]) -> Vec<u8> {
     let group = |font: &str, size: u32| {
         let rpr = |extra: &str| {
@@ -591,7 +570,6 @@ fn script_groups(groups: &[(&str, u32)]) -> Vec<u8> {
     package(&body, "")
 }
 
-/// Each run's text with its look and link.
 fn runs(bytes: &[u8]) -> Vec<(String, Appearance, Option<Link>)> {
     runs_with(bytes, &FontSet::default())
 }
@@ -675,7 +653,6 @@ fn the_committed_fixtures_are_the_ones_these_tests_build() {
     }
 }
 
-/// The number of elements directly inside the first `<a:{list}>`.
 fn entries(xml: &str, list: &str) -> usize {
     let open = format!("<a:{list}>");
     let start = xml.find(&open).unwrap() + open.len();
@@ -797,8 +774,6 @@ fn caps_spacing_scale_and_shading_are_kept() {
     assert_eq!(look(&runs, "rgb-red").shade, None);
 }
 
-/// Word 16.115.2's script size: 60 raised letters' width over the plain
-/// ones', times the size (Inter's 11 pt from its `Tf`).
 fn word_script_size(font: &str, size: u32) -> f64 {
     match (font, size) {
         ("Inter", 11) => 6.5,
@@ -816,7 +791,6 @@ fn word_script_size(font: &str, size: u32) -> f64 {
     }
 }
 
-/// The runs after the heading `{font} {size} pt`, up to the next heading.
 fn script_group<'r>(
     runs: &'r [(String, Appearance, Option<Link>)],
     font: &str,
@@ -831,7 +805,6 @@ fn script_group<'r>(
     &runs[at..end]
 }
 
-/// The plain, superscript and subscript letter runs' sizes.
 fn script_sizes(group: &[(String, Appearance, Option<Link>)], size: u32) -> Vec<f64> {
     let letters = script_letters(size);
     group
@@ -854,14 +827,11 @@ fn arial_s_script_table_follows_the_family_the_document_asks_for() {
     aliased.metric_aliases().alias("Helvetica", "Arial");
     let aliased = aliased.build();
 
-    // Word's table at 11 pt; Liberation Sans's own metrics give 4.
     assert_eq!(shift("Arial", &aliased), 4.56);
     assert_eq!(shift("Liberation Sans", &aliased), 4.0);
     assert_eq!(shift("Helvetica", &aliased), 4.0);
 }
 
-/// Word 16.115.2's superscript rise and subscript drop at each of
-/// `SCRIPT_SIZES`. Georgia is left out: the bundled metrics lack its offsets.
 const WORD_SHIFTS: [(&str, [(f64, f64); 6]); 3] = [
     (
         "Arial",
@@ -916,7 +886,6 @@ fn super_and_subscript_shift_within_half_a_point_of_word_s() {
 fn a_bundled_helvetica_script_leaves_word_s_line_gap_out_of_its_room() {
     let runs = runs(&script_groups(&[("Helvetica", 10)]));
     let group = script_group(&runs, "Helvetica", 10);
-    // Word 16.115.2 raises it 2.40 pt and lowers it 0.96 pt (0.24 pt grid).
     assert_eq!(look(group, "sup").rise, 2.5);
     assert_eq!(look(group, "sub").rise, -1.0);
 }

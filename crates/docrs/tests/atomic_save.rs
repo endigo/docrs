@@ -1,6 +1,3 @@
-//! Atomic save and late-failure behavior (upstream
-//! `test_audit_late_failure_atomicity.py` save cases, `patch_save` docs).
-
 mod support;
 
 use std::fs;

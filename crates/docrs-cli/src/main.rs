@@ -1,14 +1,3 @@
-//! `docrs` command-line interface.
-//!
-//! Exit codes: 0 success; 2 invalid usage or argument; 3 safe refusal
-//! (nothing changed); 4 resource budget exceeded; 5 I/O failure; 70 internal
-//! error (a panic is reported as one, reason `internal_panic`). With
-//! `--json`, stdout carries one JSON object with `schema_version: 1`; errors,
-//! argument errors included, are JSON on stdout as well.
-//!
-//! Mutating commands select and edit within one process and publish success
-//! only after the output file has been atomically committed.
-
 mod commands;
 mod fingerprint;
 #[cfg(test)]
@@ -379,8 +368,6 @@ enum Command {
     },
 }
 
-/// Fonts to lay out with, where the document embeds none of the family.
-/// They are read locally and never stored in the output.
 #[derive(Args)]
 struct FontArgs {
     /// A font file: TTF, OTF, TTC or OTC (repeatable). A file that cannot
@@ -411,7 +398,6 @@ enum OutputFormat {
     Pdf,
 }
 
-/// The options `from-markdown`, `from-html` and `from-json` share.
 #[derive(Args)]
 struct ConvertArgs {
     /// Source file (`-` reads standard input).
@@ -514,7 +500,6 @@ struct ConvertArgs {
     fonts: FontArgs,
 }
 
-/// What a PDF lets readers navigate by.
 #[derive(Args)]
 struct NavigationArgs {
     /// With PDF output: no bookmarks of the headings.
@@ -537,8 +522,6 @@ fn exit_code(err: &Error) -> u8 {
 }
 
 fn main() -> ExitCode {
-    // Clap's own errors would be plain text; under `--json` a script reads
-    // stdout for the error envelope, so look for the flag before parsing.
     let json = std::env::args_os().any(|arg| arg == "--json");
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -562,8 +545,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// `--help` and `--version` print to stdout and succeed; every other parse
-/// failure is an invalid argument (exit 2), as JSON under `--json`.
 fn usage_error(err: clap::Error, json: bool) -> ExitCode {
     use clap::error::ErrorKind as Clap;
     if !json || matches!(err.kind(), Clap::DisplayHelp | Clap::DisplayVersion) {
@@ -587,12 +568,8 @@ fn usage_error(err: clap::Error, json: bool) -> ExitCode {
     ExitCode::from(exit_code(&err))
 }
 
-/// Location of the last panic, recorded by the hook `guarded` installs.
 static PANIC_LOCATION: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-/// Run `command`, turning a panic (a bug) into an internal error (exit 70,
-/// reason `internal_panic`) instead of Rust's default report and exit 101.
-/// `RUST_BACKTRACE` still prints the default report to stderr.
 fn guarded(command: impl FnOnce() -> docrs::Result<u8>) -> docrs::Result<u8> {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

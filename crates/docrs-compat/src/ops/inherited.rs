@@ -1,13 +1,3 @@
-//! Ops adapters for the remaining inherited python-docx public API (work
-//! package P7, M7). Oracle helpers live in `tools/oracle/ext_p7.py` (which
-//! loads `tools/oracle/p7_*.py`); every `ext.p7_*` name registered there has
-//! an adapter here with the same name. The shared encoders below mirror
-//! `tools/oracle/p7_common.py`.
-//!
-//! Submodules by area: sections / headers / footers / settings, core
-//! properties, styles (writing), text (paragraph format, tab stops, fonts,
-//! inline shapes, comment ranges) and tables.
-
 use docrs::authoring::{
     BlockContainer, BlockItem, FONT_FLAGS, FontChange, FontValues, LineSpacing, LineSpacingRule,
     Paragraph, ParagraphFormat, ParagraphFormatValues, Run, Table, Underline,
@@ -24,7 +14,6 @@ mod styles;
 mod tables;
 mod text;
 
-/// Adapter for an `ext.p7_*` name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     sections::lookup(name)
         .or_else(|| coreprops::lookup(name))
@@ -33,7 +22,6 @@ pub fn lookup(name: &str) -> Option<OpFn> {
         .or_else(|| tables::lookup(name))
 }
 
-/// Python list indexing (negative from the end).
 pub(crate) fn pick<T: Clone>(items: &[T], index: i64, what: &str) -> Result<T> {
     let len = items.len() as i64;
     let real = if index < 0 { len + index } else { index };
@@ -49,7 +37,6 @@ pub(crate) fn index_arg(value: &Value, what: &str) -> Result<i64> {
         .ok_or_else(|| bad(format!("bad {what} index {value}")))
 }
 
-/// A section's header or footer by upstream property name.
 pub(crate) fn hdrftr(doc: &Document, section: &Value, part: &Value) -> Result<HeaderFooter> {
     let sections = doc.sections()?;
     let section = pick(&sections, index_arg(section, "section")?, "section")?;
@@ -64,7 +51,6 @@ pub(crate) fn hdrftr(doc: &Document, section: &Value, part: &Value) -> Result<He
     })
 }
 
-/// `p7_common.container` (a header/footer gets or adds its definition).
 pub(crate) fn container(doc: &mut Document, key: &Value) -> Result<BlockContainer> {
     if key.is_null() || key.as_str() == Some("body") {
         return doc.body();
@@ -84,7 +70,6 @@ pub(crate) fn container(doc: &mut Document, key: &Value) -> Result<BlockContaine
     Err(bad(format!("bad container locator {key}")))
 }
 
-/// `p7_common.table`.
 pub(crate) fn table(doc: &mut Document, key: &Value) -> Result<Table> {
     if let Some(index) = key.as_i64() {
         return pick(&doc.tables()?, index, "table");
@@ -97,7 +82,6 @@ pub(crate) fn table(doc: &mut Document, key: &Value) -> Result<Table> {
     )
 }
 
-/// `p7_common.paragraph`.
 pub(crate) fn paragraph(doc: &mut Document, key: &Value) -> Result<Paragraph> {
     if key.is_object() {
         let container = container(doc, &key["in"])?;
@@ -122,13 +106,11 @@ pub(crate) fn paragraph(doc: &mut Document, key: &Value) -> Result<Paragraph> {
     Err(bad(format!("no paragraph with text {wanted:?}")))
 }
 
-/// `p7_common.run`.
 pub(crate) fn run(doc: &mut Document, para: &Value, index: &Value) -> Result<Run> {
     let paragraph = paragraph(doc, para)?;
     pick(&paragraph.runs(doc)?, index_arg(index, "run")?, "run")
 }
 
-/// `_block_summary` of `p7_sections.py`.
 pub(crate) fn block_summary(doc: &Document, item: &BlockItem) -> Result<Value> {
     Ok(match item {
         BlockItem::Paragraph(p) => {
@@ -140,7 +122,6 @@ pub(crate) fn block_summary(doc: &Document, item: &BlockItem) -> Result<Value> {
     })
 }
 
-/// Absolute path of `{"$p7_test_file": name}` in the pinned checkout.
 pub(crate) fn test_file(value: &Value) -> Result<std::path::PathBuf> {
     let name = value["$p7_test_file"]
         .as_str()
@@ -150,7 +131,6 @@ pub(crate) fn test_file(value: &Value) -> Result<std::path::PathBuf> {
         .join(name))
 }
 
-/// `p7_common.font_values`.
 pub(crate) fn font_json(font: &FontValues) -> Value {
     let flags: Map<String, Value> = font
         .flags
@@ -178,7 +158,6 @@ pub(crate) fn font_json(font: &FontValues) -> Value {
     })
 }
 
-/// `p7_common.parfmt_values`.
 pub(crate) fn parfmt_json(fmt: &ParagraphFormatValues) -> Value {
     let line_spacing = match fmt.line_spacing {
         None => Value::Null,
@@ -201,7 +180,6 @@ pub(crate) fn parfmt_json(fmt: &ParagraphFormatValues) -> Value {
     })
 }
 
-/// `p7_common.apply_parfmt` arguments → [`ParagraphFormat`].
 pub(crate) fn parfmt_props(value: &Value) -> Result<ParagraphFormat> {
     let props = value
         .as_object()
@@ -259,7 +237,6 @@ fn hex_color(value: &str) -> Result<(u8, u8, u8)> {
     Ok((byte(0)?, byte(2)?, byte(4)?))
 }
 
-/// `p7_common.apply_font` arguments (`[[name, value], …]`) → changes.
 pub(crate) fn font_changes(value: &Value) -> Result<Vec<FontChange>> {
     let changes = value
         .as_array()
@@ -290,9 +267,6 @@ pub(crate) fn font_changes(value: &Value) -> Result<Vec<FontChange>> {
     Ok(out)
 }
 
-/// Upstream exception class for a Rust error reason that stands for a
-/// non-refusal python-docx exception (`p7_common.error_class`); `None` when
-/// the error should surface as an error step.
 pub(crate) fn upstream_class(err: &Error) -> Option<&'static str> {
     Some(match err.reason() {
         "invalid_span" => "InvalidSpanError",
@@ -303,8 +277,6 @@ pub(crate) fn upstream_class(err: &Error) -> Option<&'static str> {
     })
 }
 
-/// Run `f`; an error with an upstream exception class becomes
-/// `{"error": class}` (as `p7_common.error_class`).
 pub(crate) fn error_class(result: Result<Value>) -> Result<Value> {
     match result {
         Err(err) => match upstream_class(&err) {

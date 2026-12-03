@@ -1,21 +1,3 @@
-//! Ops adapters for upstream `docx.composition`.
-//!
-//! The ops runner gives every case one fresh destination document; the
-//! source document is an argument:
-//!
-//! * `{"$source": "<fixture>"}` or `{"$source": "<fixture>", "steps": [...]}`
-//!   — the fixture (`new`, `synthetic:<name>` or an upstream fixture path)
-//!   opened fresh, then built with ordinary ops steps run on it. Sources are
-//!   cached per destination document and spec, so several arguments of one
-//!   case address the same source object (as in the oracle).
-//! * `{"$source_span": "<text>", "source": <spec>, "view"?, "nth"?, ...}` and
-//!   `{"$source_block": "<text>", "source": <spec>, "view"?, "index"?}` —
-//!   live source anchors.
-//!
-//! Synthetic and `new` sources are also written to `target/p6-sources/`
-//! so the oracle (`tools/oracle/ext_p6.py`) opens the same bytes; the ops
-//! runner runs every Rust case before the oracle batch.
-
 use std::cell::RefCell;
 
 use docrs::composition::{
@@ -136,8 +118,6 @@ fn source_spec_of(value: &Value) -> Option<&Value> {
     value.get("$source").map(|_| value)
 }
 
-/// Every source spec an argument mentions (so all are built before the
-/// cache is borrowed).
 fn mentioned_sources(value: &Value) -> Vec<&Value> {
     if let Some(spec) = source_spec_of(value) {
         return vec![spec];
@@ -270,8 +250,6 @@ fn append_document(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     })
 }
 
-/// `ext.p6_copy_letterhead(source, styles=)`: upstream `_copy_letterhead`
-/// with a fresh report (success paths only; upstream has no rollback there).
 fn copy_letterhead(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     let styles = StylesMode::parse(str_kw(step, "styles", "match_by_name")?)?;
     let keys = prepare(doc, &[step.arg(0)])?;
@@ -300,7 +278,6 @@ fn source_unchanged(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     })
 }
 
-/// Adapter for an upstream `composition.*` name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     Some(match name {
         "composition.insert_blocks_from" => insert_blocks_from,

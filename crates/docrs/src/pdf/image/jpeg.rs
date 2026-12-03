@@ -1,8 +1,3 @@
-//! JPEG, passed through as `DCTDecode` once its frame header is read. One
-//! over the pixel budget is decoded, reduced and encoded again when it is
-//! sequential and its first scan holds every component; reduced CMYK is
-//! kept as decoded samples.
-
 mod decode;
 mod encode;
 
@@ -16,15 +11,12 @@ use super::{
 };
 use crate::Result;
 
-/// The natural position of each coefficient in zig-zag order.
 const ZIGZAG: [u8; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
     13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
     52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
 
-/// The orthonormal DCT basis: entry `x * 8 + u` weighs frequency `u` at
-/// sample `x`.
 static IDCT: LazyLock<[f32; 64]> = LazyLock::new(|| {
     let mut basis = [0f32; 64];
     for (i, value) in basis.iter_mut().enumerate() {
@@ -45,19 +37,14 @@ struct Frame {
     width: u32,
     height: u32,
     components: Vec<Component>,
-    /// Sequential and Huffman-coded, as this module decodes.
     sequential: bool,
 }
 
-/// What the segments before the first scan say.
 struct Header<'a> {
     frame: Frame,
-    /// The transform of Adobe's APP14 marker.
     adobe: Option<u8>,
     profile: bool,
-    /// The Huffman, quantisation and restart segments, in file order.
     tables: Vec<(u8, &'a [u8])>,
-    /// Where the scan header starts.
     scan: usize,
 }
 
@@ -153,8 +140,6 @@ fn read_header(data: &[u8]) -> Result<Header<'_>> {
 }
 
 fn space(header: &Header) -> Result<Space> {
-    // Adobe's four-component JPEGs store CMYK inverted; DCTDecode undoes
-    // YCCK (transform 2) itself, as the marker asks.
     Ok(match (header.frame.components.len(), header.adobe) {
         (1, _) => Space::Gray,
         (3, _) => Space::Rgb,
@@ -173,8 +158,6 @@ fn space(header: &Header) -> Result<Space> {
     })
 }
 
-/// The marker at `at` and where its segment starts; fill bytes before a
-/// marker are skipped.
 fn marker(data: &[u8], mut at: usize) -> Result<(u8, usize)> {
     if byte(data, at)? != 0xFF {
         return Err(malformed("a JPEG segment does not start with a marker"));
@@ -185,8 +168,6 @@ fn marker(data: &[u8], mut at: usize) -> Result<(u8, usize)> {
     Ok((byte(data, at)?, at + 1))
 }
 
-/// The image decoded and reduced to `size`; grey and RGB are encoded as a
-/// JPEG again.
 fn reduce(data: &[u8], header: &Header, space: Space, size: [u32; 2]) -> Result<Image> {
     let components = header.frame.components.len();
     let mut image = decode(data, header, space, size)?;
@@ -203,7 +184,6 @@ fn reduce(data: &[u8], header: &Header, space: Space, size: [u32; 2]) -> Result<
     Ok(image)
 }
 
-/// The image's samples at `size`, as stored: CMYK inverted.
 fn decode(data: &[u8], header: &Header, space: Space, size: [u32; 2]) -> Result<Image> {
     let mut tables = Tables::default();
     for &(marker, segment) in &header.tables {
@@ -282,7 +262,6 @@ mod tests {
         std::fs::read(format!("{dir}{name}")).unwrap()
     }
 
-    /// The samples of a PNM file after its three header lines.
     fn pnm(name: &str) -> Vec<u8> {
         let file = fixture(name);
         let mut lines = 0;
@@ -303,14 +282,12 @@ mod tests {
         }
     }
 
-    /// Every sample decoded at its own size.
     fn whole(data: &[u8]) -> Image {
         let header = read_header(data).unwrap();
         let size = [header.frame.width, header.frame.height];
         decode(data, &header, space(&header).unwrap(), size).unwrap()
     }
 
-    /// The mean and largest difference of two runs of samples.
     fn difference(a: &[u8], b: &[u8]) -> (f64, u8) {
         assert_eq!(a.len(), b.len());
         let diffs = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b));
@@ -414,7 +391,6 @@ mod tests {
         assert_eq!(err.limit_exceeded().unwrap().allowed, 24 * 16);
     }
 
-    /// `data` read with a budget of `pixels`.
     fn reduced(data: &[u8], pixels: u64) -> Result<Image> {
         let limits = PdfLimits {
             max_image_pixels: pixels,

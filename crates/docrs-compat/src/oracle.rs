@@ -1,5 +1,3 @@
-//! Invocation of the pinned Python oracle (`tools/oracle/oracle.py`).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -9,7 +7,6 @@ pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Refuse to compare against an oracle checkout at the wrong revision.
 pub fn check_revision(expected: &str) -> Result<(), String> {
     let checkout = repo_root().join(".reference/paper-docx");
     let output = Command::new("git")
@@ -19,8 +16,6 @@ pub fn check_revision(expected: &str) -> Result<(), String> {
         .output()
         .map_err(|e| format!("cannot run git for the oracle checkout: {e}"))?;
     let head = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    // An abbreviated expected revision must still be unambiguous, and a
-    // failed `git` (empty output) never matches.
     if !output.status.success() || expected.len() < 7 || !head.starts_with(expected) {
         return Err(format!(
             "oracle checkout {} is at {head:?}, expected {expected}",
@@ -30,18 +25,12 @@ pub fn check_revision(expected: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Run `requests` through the oracle; results come back in order.
-///
-/// Requests are independent, so they are dealt round-robin to parallel
-/// oracle processes (`DOCRS_ORACLE_JOBS`, default one per core).
 pub fn run(python: &Path, requests: &[Value]) -> Result<Vec<Value>, String> {
     let python = if python.is_relative() {
         repo_root().join(python)
     } else {
         python.to_path_buf()
     };
-    // Each process pays the interpreter and import start-up, so keep a few
-    // requests per process.
     let jobs = std::env::var("DOCRS_ORACLE_JOBS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())

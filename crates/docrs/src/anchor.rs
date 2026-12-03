@@ -1,9 +1,4 @@
-//! Block-operation anchors (upstream `blocks._locate_anchor_paragraph`).
-//!
-//! A [`BlockTarget`] is an exact string (found with `find_one`; ambiguity
-//! refuses), a live [`Span`] wholly inside one paragraph, or a live [`Block`].
-//! Live targets must belong to the document, be fresh, and come from the
-//! `current` view; legacy anchors cannot authorize mutations.
+//! Anchors that locate the paragraph a block operation acts on.
 
 use crate::protection::{OperationClass, refuse_if_protected};
 use crate::replace::validate_fresh;
@@ -223,7 +218,6 @@ pub fn resolve_anchor_paragraph(document: &Document, target: BlockTarget<'_>) ->
     resolve_anchor_paragraph_for(document, target, "insert or remove paragraphs")
 }
 
-/// [`resolve_anchor_paragraph`] with the protection gate naming `operation`.
 pub(crate) fn resolve_anchor_paragraph_for(
     document: &Document,
     target: BlockTarget<'_>,

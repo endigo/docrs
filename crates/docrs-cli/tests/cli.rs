@@ -1,6 +1,3 @@
-//! End-to-end CLI acceptance (contract checks 1, 3 and 5 through a real
-//! process).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -385,8 +382,6 @@ fn markdown_reference_and_styles_commands() {
 
 #[test]
 fn from_markdown_sets_aside_package_quirks_word_tolerates() {
-    // The fixture whose ZIP directory entries hold empty compressed
-    // streams: refused by the guarded reader, set aside for a reference.
     let reference = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/markdown/templates/docx-template-missing-pandoc-styles.docx");
     let dir = tempfile::tempdir().unwrap();
@@ -413,7 +408,6 @@ fn from_markdown_sets_aside_package_quirks_word_tolerates() {
     );
     let report = json_of(&output);
     assert_eq!(report["reference_set_aside"].as_array().unwrap().len(), 2);
-    // The output itself opens under the strict reader.
     assert!(
         bin()
             .args(["outline"])
@@ -428,7 +422,6 @@ fn from_markdown_sets_aside_package_quirks_word_tolerates() {
     let output = run(&["--strict-package"]);
     assert_eq!(output.status.code(), Some(3));
     assert!(!out.exists());
-    // This template has no distinct first page.
     let output = run(&["--cover-page"]);
     assert!(output.status.success());
     assert!(json_of(&output)["markdown"]["cover_page"].is_null());
@@ -527,7 +520,6 @@ fn an_unreadable_font_is_an_io_error() {
 
 #[test]
 fn a_panic_is_an_internal_error() {
-    // The DOCRS_TEST_PANIC hook exists in debug builds only.
     if !cfg!(debug_assertions) {
         return;
     }
@@ -619,7 +611,6 @@ fn each_source_format_has_its_command() {
     assert_eq!(report["markdown"]["counts"]["tables"], 2);
     assert_eq!(outline_of(&from_html), text);
 
-    // The command decides the format, not the file name.
     let renamed = dir.path().join("page.txt");
     std::fs::copy(tiptap_fixture("core.json"), &renamed).unwrap();
     let output = convert("from-json", &renamed, &dir.path().join("renamed.docx"));
@@ -746,8 +737,6 @@ fn layout_lines_prints_one_json_object_a_line() {
     );
 }
 
-/// Every string in a `layout --stories` report is a part or story name, a
-/// missing font family or a fixed value: never document text.
 fn stories_strings_are_allowed(value: &serde_json::Value, key: &str) {
     const RELATIVE: [&str; 13] = [
         "page",
@@ -889,8 +878,6 @@ fn layout_stories_reports_each_page_s_header_footer_and_objects_without_text() {
     }
 }
 
-/// The salt and every line's text stay out of a fingerprinted report;
-/// fingerprints change with the salt.
 #[test]
 fn layout_stories_fingerprints_lines_without_text_or_salt() {
     let file = repo("tests/fixtures/markdown/templates/v2/letterhead-header-footer.docx");
@@ -1039,8 +1026,6 @@ fn layout_lines_puts_the_showcase_footnotes_where_word_does() {
         .filter(|l| l["story"] == "footnotes" && l["text"] != "")
         .map(|l| (l["text"].as_str().unwrap(), l["baseline"].as_f64().unwrap()))
         .collect();
-    // Word for Mac 16.115 draws them on page 2 at these baselines
-    // (pr-proof/corpus/reference.showcase-md).
     let word = [
         ("1 A short footnote with formatting and a link.", 746.16),
         ("2 A footnote with two paragraphs.", 757.44),
@@ -1062,8 +1047,6 @@ fn layout_lines_puts_the_showcase_footnotes_where_word_does() {
     );
 }
 
-/// `docrs layout --lines` of `source` converted through the example
-/// reference, one JSON object per line.
 fn lines_through_reference(source: &std::path::Path, toc: bool) -> Vec<serde_json::Value> {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.docx");
@@ -1093,7 +1076,6 @@ fn lines_through_reference(source: &std::path::Path, toc: bool) -> Vec<serde_jso
         .collect()
 }
 
-/// The baselines of a page's note lines with text.
 fn note_baselines(lines: &[serde_json::Value], page: u64) -> Vec<f64> {
     lines
         .iter()
@@ -1126,7 +1108,6 @@ fn layout_lines_continue_a_long_note_where_word_does() {
     let source = dir.path().join("long-note.md");
     std::fs::write(&source, markdown).unwrap();
     let lines = lines_through_reference(&source, false);
-    // Word for Mac 16.115's PDF of the same DOCX (pr-proof/pr68/word).
     let cited = lines
         .iter()
         .find(|l| l["text"] == "This paragraph cites a long note.1 The body goes on after it.")
@@ -1197,8 +1178,6 @@ fn repo(rel: &str) -> PathBuf {
 
 const INTER_DIR: &str = "tests/fixtures/fonts/inter";
 
-/// A font directory: Inter, a text file, a `.ttf` that is not a font and
-/// a sparse `.otf` over the size cap.
 fn font_dir() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let inter = repo(INTER_DIR).join("Inter[opsz,wght].ttf");
@@ -1327,7 +1306,6 @@ fn pdf_preflight_prints_the_report() {
     );
 }
 
-/// The memo converted into the Inter reference, as a .docx in `dir`.
 fn inter_memo(dir: &Path) -> PathBuf {
     let docx = dir.join("memo.docx");
     let output = bin()
@@ -1521,14 +1499,12 @@ fn pdf_refuses_to_write_over_its_input() {
     std::fs::hard_link(&docx, &hard).unwrap();
     let through_new_directory = dir.path().join("new").join("..").join("memo.docx");
     let outs = vec![docx.clone(), hard, through_new_directory];
-    // Symbolic links need a privilege on Windows.
     #[cfg(unix)]
     let outs = {
         let mut outs = outs;
         let soft = dir.path().join("soft.pdf");
         std::os::unix::fs::symlink(&docx, &soft).unwrap();
         outs.push(soft);
-        // Dangling until the write would create `nodir`.
         let dangling = dir.path().join("dangling.pdf");
         std::os::unix::fs::symlink("nodir/../memo.docx", &dangling).unwrap();
         outs.push(dangling);
@@ -1570,8 +1546,6 @@ fn pdf_refuses_to_write_over_its_input() {
     }
 }
 
-/// A named pipe as the output is replaced by the PDF, without the guard
-/// blocking on opening it.
 #[cfg(unix)]
 #[test]
 fn pdf_replaces_a_named_pipe_output_without_blocking() {
@@ -1672,13 +1646,10 @@ fn each_convert_command_writes_pdf_with_format_pdf() {
     );
 }
 
-/// A table whose middle-aligned merged cell goes on to a second page, which
-/// a PDF warns of.
 fn merge_across_pages_html() -> String {
     let rows: String = (1..80)
         .map(|n| format!("<tr><td>row {n}</td></tr>"))
         .collect();
-    // More lines than the first page holds: Word was not measured there.
     let merged = "merged<br>".repeat(60);
     format!(
         r#"<table><tbody><tr><td rowspan="80" style="vertical-align: middle">{merged}</td><td>row 0</td></tr>{rows}</tbody></table>"#
@@ -1755,8 +1726,6 @@ fn pdf_warns_of_an_aligned_merge_across_pages_and_strict_exits_3() {
     assert!(is_pdf(&pdf));
 }
 
-/// Output larger than a pipe holds, its reader closed first: each command
-/// stops quietly, as `layout --lines` does.
 #[test]
 fn a_closed_output_pipe_ends_outline_and_layout_with_exit_0() {
     let large = fixture("generated/large/large-5000-paragraphs.docx");

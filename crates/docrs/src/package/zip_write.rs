@@ -1,11 +1,4 @@
-//! Deterministic ZIP output (upstream `_deterministic_zip_bytes`).
-//!
-//! Members are written in the given order, deflated at the default level,
-//! with a fixed 1980-01-01 00:00:00 timestamp, `0o644` permissions, no extra
-//! fields and no data descriptors. For a fixed input and a pinned build the
-//! bytes are identical across runs; they are not expected to match Python's
-//! compressor output byte-for-byte. ZIP64 is not emitted: outputs that would
-//! need it are refused as a resource limit.
+//! Deterministic ZIP output.
 
 use std::io::Write;
 
@@ -24,9 +17,6 @@ pub fn write_archive<'a, I>(members: I, limits: &Limits) -> Result<Vec<u8>>
 where
     I: IntoIterator<Item = (&'a str, &'a [u8])>,
 {
-    // Reserve the stored size up front (deflate rarely exceeds it), so the
-    // output does not grow by doubling: a large package would otherwise hold
-    // its old and new buffers at once.
     let members: Vec<(&str, &[u8])> = members.into_iter().collect();
     let estimate: usize = members
         .iter()

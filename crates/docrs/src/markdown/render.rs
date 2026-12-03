@@ -1,9 +1,3 @@
-//! The parsed Markdown tree written as WordprocessingML inside one
-//! transaction.
-//!
-//! Blocks are built as detached elements scoped to their final parent and
-//! attached at the end, so the body is only touched once everything built.
-
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -34,22 +28,17 @@ use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Error, RefusalKind, Result};
 
-/// Width used when the document has no section properties (6in in EMU).
 const FALLBACK_BLOCK_WIDTH: i64 = 5_486_400;
 use crate::units::EMU_PER_TWIP;
 
 const EMU_PER_PX: f64 = crate::units::EMU_PER_PX as f64;
 const TWIPS_PER_PX: f64 = EMU_PER_PX / EMU_PER_TWIP as f64;
-/// The editor's narrowest column (Tiptap's `cellMinWidth`).
 const MIN_COLUMN_PX: f64 = 25.0;
-/// Left indent per list level, in twips (with a 360 hanging indent).
 const LIST_INDENT: i64 = 720;
-/// Title above the table of contents, what Word's own insertion gives.
 const TOC_TITLE: &str = "Table of Contents";
 const BULLET_NAME: &str = "PaperMarkdownBullet";
 const DECIMAL_NAME: &str = "PaperMarkdownDecimal";
 
-/// Run formatting accumulated from enclosing inline spans.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Fmt {
     bold: bool,
@@ -61,15 +50,12 @@ struct Fmt {
     highlight: bool,
     code: bool,
     link: bool,
-    /// Editor colours and font (the innermost setting wins).
     style: RunStyle,
 }
 
-/// Flattened inline content of one paragraph.
 #[derive(Debug, Clone)]
 enum Piece {
     Text(Fmt, String),
-    /// LaTeX source of inline math.
     Math(String),
     Break(Fmt),
     Image {
@@ -171,8 +157,6 @@ fn flatten(inlines: &[Inline], fmt: &Fmt, out: &mut Vec<Piece>) {
     }
 }
 
-/// Word's sixteen highlight colours (`w:highlight`); any other colour is
-/// written as run shading.
 const HIGHLIGHTS: &[(&str, &str)] = &[
     ("FFFF00", "yellow"),
     ("00FF00", "green"),
@@ -209,7 +193,6 @@ fn unaligned(block: &Block) -> (&Block, Option<Align>) {
     }
 }
 
-/// Paragraph properties written in `CT_PPr` order.
 #[derive(Debug, Clone, Default)]
 struct ParaProps {
     style: Option<String>,
@@ -218,11 +201,9 @@ struct ParaProps {
     indent_left: Option<i64>,
     hanging: Option<i64>,
     align: Option<&'static str>,
-    /// A horizontal rule: a bottom border under an otherwise empty line.
     rule: bool,
 }
 
-/// Run properties written in `CT_RPr` order.
 #[derive(Debug, Clone, Default)]
 struct RunProps {
     style: Option<String>,
@@ -231,35 +212,26 @@ struct RunProps {
     italic: bool,
     strike: bool,
     color: Option<String>,
-    /// Font size in half-points.
     size: Option<u32>,
-    /// A `w:highlight` colour name.
     highlight: Option<&'static str>,
     underline: bool,
-    /// Run shading fill (`RRGGBB`): a highlight in a colour Word's
-    /// highlighter lacks.
     shading: Option<String>,
     vert_align: Option<&'static str>,
     ballot_box: bool,
 }
 
-/// Where paragraphs of a block sequence go and how they look.
 #[derive(Debug, Clone, Copy)]
 struct Ctx {
     paragraph_role: Option<Role>,
-    /// Left indent for paragraphs continuing a list item (twips).
     indent: Option<i64>,
     quote_depth: u8,
     in_note: bool,
     top_level: bool,
-    /// Widest picture that fits (EMU).
     max_image_width: i64,
     align: Option<Align>,
 }
 
 impl Ctx {
-    /// Where a paragraph outside the block sequence goes (a caption, the
-    /// title block, the contents).
     fn detached(in_note: bool) -> Ctx {
         Ctx {
             paragraph_role: None,
@@ -273,9 +245,6 @@ impl Ctx {
     }
 }
 
-/// A table cell the grid placed: its row and first column, its width in
-/// twips, the index of its content in the row (none for a merged slot),
-/// and its `w:tc` with the paragraph `new_tbl` gave it.
 struct CellSlot {
     row: usize,
     col: usize,
@@ -286,7 +255,6 @@ struct CellSlot {
 }
 
 enum Anchor {
-    /// Before the body's final `w:sectPr` (or at the end).
     End,
     Replace(NodeId),
 }
@@ -296,22 +264,16 @@ struct Lists {
     bullet_abstract: i64,
     decimal_abstract: i64,
     bullet_num: Option<i64>,
-    /// The reference document's `List Bullet` / `List Number` numbering,
-    /// when those styles carry one.
     template_bullet: Option<TemplateList>,
     template_number: Option<TemplateList>,
 }
 
-/// A list look the reference document defines through paragraph styles
-/// (`List Bullet`, `List Bullet 2`, …) bound to numbering instances.
 #[derive(Debug, Clone)]
 struct TemplateList {
-    /// UI name of the base style (`List Bullet`).
     name: String,
     levels: BTreeMap<i64, LevelSource>,
 }
 
-/// Levels a numbering instance defines: `ilvl → (left indent, hanging)`.
 type LevelIndents = BTreeMap<i64, (i64, i64)>;
 
 #[derive(Debug, Clone)]
@@ -320,12 +282,8 @@ struct LevelSource {
     abstract_id: i64,
     ilvl: i64,
     style_id: Option<String>,
-    /// Left indent of the level's text (twips).
     indent: i64,
-    /// Hanging indent of the level's marker (twips).
     hanging: i64,
-    /// Paragraph indent written on the item when the template defines no
-    /// such level (`(left, hanging)`, extrapolated from its deepest level).
     extrapolated: Option<(i64, i64)>,
 }
 
@@ -335,52 +293,36 @@ pub(crate) struct Renderer<'t, 'd, 'p> {
     options: &'p MarkdownOptions,
     fonts: &'p FontSet,
     report: &'t mut MarkdownReport,
-    /// Table cells built so far that the source did not write.
     unwritten_cells: u64,
     styles: &'t mut Resolver,
     main: String,
     lists: Option<Lists>,
-    /// Heading bookmark names in document order.
     heading_bookmarks: VecDeque<String>,
-    /// Link target (`slug` or explicit id) → bookmark name.
     anchors: BTreeMap<String, String>,
     next_bookmark_id: i64,
-    /// `(level, text, bookmark)` of every body heading, for the contents.
     toc_entries: Vec<(u8, String, String)>,
-    /// `wp:docPr` elements created, renumbered once attached.
     pictures: Vec<(String, NodeId)>,
     line_breaks: bool,
-    /// The text width (EMU).
     block_width: i64,
     toc: TocState,
-    /// The title above the contents, and where it came from (the report's code).
     toc_title: String,
     toc_title_source: &'static str,
-    /// The styles part, once ensured.
     styles_part: Option<String>,
-    /// The footnotes part and the id the next footnote takes, once known:
-    /// every note this renderer adds has the highest id so far.
     next_footnote: Option<(String, i64)>,
-    /// The shape id the next picture in a part takes (`next_id` over the
-    /// part's attached tree), once read. Blocks are built detached, so only
-    /// attaching a footnote's content raises it.
     next_shape_ids: HashMap<String, u128>,
 }
 
 struct TocState {
     depth: i64,
     rendered: usize,
-    /// Each entry's page number `w:t` and its heading's bookmark.
     numbers: Vec<(NodeId, String)>,
 }
 
-/// A parsed source and its front matter.
 pub(crate) struct Input<'a> {
     pub parsed: &'a Parsed,
     pub metadata: &'a Metadata,
 }
 
-/// Render `input` into the transaction's main document.
 pub(crate) fn render(
     txn: &mut Txn<'_>,
     Input { parsed, metadata }: Input<'_>,
@@ -504,8 +446,6 @@ pub(crate) fn render(
     }
     renderer.number_pictures()?;
     if prefer_own_styles {
-        // A starter reference document carries every role's style, used
-        // or not, so each can be restyled in Word.
         for role in Role::ALL {
             renderer.style(role)?;
         }
@@ -564,8 +504,6 @@ pub(crate) fn render(
     Ok(renderer.toc.numbers.iter().map(|(t, _)| *t).collect())
 }
 
-/// Relationship types (last path segment) whose targets only body content
-/// refers to, by `r:id`/`r:embed`/`r:link`.
 const CONTENT_RELATIONSHIPS: &[&str] = &[
     "image",
     "hdphoto",
@@ -587,7 +525,6 @@ const CONTENT_RELATIONSHIPS: &[&str] = &[
     "hyperlink",
 ];
 
-/// Comment machinery, dropped when no comment is referenced any more.
 const COMMENT_RELATIONSHIPS: &[&str] = &[
     "comments",
     "commentsExtended",
@@ -596,7 +533,6 @@ const COMMENT_RELATIONSHIPS: &[&str] = &[
     "people",
 ];
 
-/// A lower bound of [`place`]'s column count, from the spans alone.
 fn columns_at_least(spans: &[Vec<super::ast::CellSpan>]) -> usize {
     spans
         .iter()
@@ -610,17 +546,11 @@ fn columns_at_least(spans: &[Vec<super::ast::CellSpan>]) -> usize {
         .min(MAX_TABLE_COLUMNS)
 }
 
-/// The cells a table of `columns` has beyond those the source wrote.
 fn unwritten_cells(rows: &[&[Vec<Block>]], columns: usize) -> u64 {
     let written: usize = rows.iter().map(|row| row.len()).sum();
     (rows.len() as u64 * columns as u64).saturating_sub(written as u64)
 }
 
-/// After replacing the body, nothing of the template's sample content may
-/// remain in the package: for a template made from a real client document,
-/// its pictures, embedded files and comments are that client's data.
-/// Headers, footers, styles, numbering, theme, settings and everything they
-/// reference stay.
 fn drop_unreferenced_parts(txn: &mut Txn<'_>, main: &str) -> Result<()> {
     let (referenced, comments_used) = {
         let tree = txn.tree(main)?;
@@ -633,7 +563,6 @@ fn drop_unreferenced_parts(txn: &mut Txn<'_>, main: &str) -> Result<()> {
         (referenced, comments_used)
     };
     let rels = txn.relationships(main)?;
-    // Content controls in the kept stories bound to custom XML keep it.
     let mut bound = false;
     for part in story_parts(txn, main)? {
         let tree = txn.tree(&part)?;
@@ -661,7 +590,6 @@ fn drop_unreferenced_parts(txn: &mut Txn<'_>, main: &str) -> Result<()> {
     for r_id in doomed {
         crate::revision::drop_rel(txn, main, &r_id)?;
     }
-    // The package thumbnail is a picture of the template's first page.
     let thumbnails: Vec<String> = txn
         .relationships("/")?
         .into_iter()
@@ -700,7 +628,6 @@ const EXTENDED_PROPERTIES: &str =
 const CUSTOM_PROPERTIES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties";
 
-/// The header, footer, footnotes and endnotes parts `main` relates.
 fn story_parts(txn: &Txn<'_>, main: &str) -> Result<Vec<String>> {
     Ok(txn
         .resolved_relationships(main)?
@@ -713,16 +640,12 @@ fn story_parts(txn: &Txn<'_>, main: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Field instructions (simple and complex fields) in the main part and the
-/// headers, footers and notes it relates.
 fn kept_field_instructions(txn: &Txn<'_>, main: &str) -> Result<Vec<String>> {
     let mut parts = vec![main.to_string()];
     parts.extend(story_parts(txn, main)?);
     let mut out = Vec::new();
     for part in parts {
         let tree = txn.tree(&part)?;
-        // Complex fields nest; each collects the instruction text between
-        // its begin and end.
         let mut open: Vec<String> = Vec::new();
         for node in tree.descendants(tree.root()) {
             if tree.is(node, W, "fldSimple") {
@@ -746,7 +669,6 @@ fn kept_field_instructions(txn: &Txn<'_>, main: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// A field instruction's words, quotes removed.
 fn field_words(instruction: &str) -> impl Iterator<Item = String> + '_ {
     let mut chars = instruction.chars().peekable();
     std::iter::from_fn(move || {
@@ -770,10 +692,6 @@ fn field_words(instruction: &str) -> impl Iterator<Item = String> + '_ {
     })
 }
 
-/// Clean up after replacing the body: hyperlink relationships and
-/// footnotes/endnotes only the old body used go. Image relationships stay:
-/// the package keeps every member, and an image part left unreachable
-/// would block the next image part name.
 fn drop_replaced_body_leftovers(txn: &mut Txn<'_>, main: &str) -> Result<()> {
     let (referenced, notes) = {
         let tree = txn.tree(main)?;
@@ -829,7 +747,6 @@ fn drop_replaced_body_leftovers(txn: &mut Txn<'_>, main: &str) -> Result<()> {
     Ok(())
 }
 
-/// `CT_Compat` child order.
 const COMPAT_SEQ: &[&str] = &[
     "useSingleBorderforContiguousCells",
     "wpJustification",
@@ -899,11 +816,6 @@ const COMPAT_SEQ: &[&str] = &[
     "compatSetting",
 ];
 
-/// Settings for a document whose body was replaced: an inherited
-/// "update fields on open" (left by fields in the old body) would make Word
-/// ask about fields the new body may not have, and a template without any
-/// compatibility settings is laid out by Word in legacy mode, so it gets
-/// Word 2013+ mode as Word itself writes it.
 fn tidy_settings(txn: &mut Txn<'_>, keep_update_fields: bool, line_breaks: bool) -> Result<()> {
     let main = txn.document().package().main_part_name().to_string();
     let Some(settings) = txn.part_related_by(&main, rt::SETTINGS)? else {
@@ -928,7 +840,6 @@ fn tidy_settings(txn: &mut Txn<'_>, keep_update_fields: bool, line_breaks: bool)
             "<w:compat xmlns:w=\"{W}\"><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat>"
         );
         let compat = import_fragment(tree, root, &fragment)?;
-        // CT_Settings: compat precedes docVars, rsids, mathPr, … .
         const SUCCESSORS: &[&str] = &[
             "docVars",
             "rsids",
@@ -957,8 +868,6 @@ fn tidy_settings(txn: &mut Txn<'_>, keep_update_fields: bool, line_breaks: bool)
             None => append(tree, root, compat)?,
         }
     }
-    // Markdown line breaks become manual breaks; in a justified body style
-    // Word would stretch each such line across the page unless told not to.
     let missing = {
         let tree = txn.tree(&settings)?;
         w_child(tree, tree.root(), "compat")
@@ -974,9 +883,6 @@ fn tidy_settings(txn: &mut Txn<'_>, keep_update_fields: bool, line_breaks: bool)
     Ok(())
 }
 
-/// `(space before, space after)` in twips a paragraph of style `style_id`
-/// (the default paragraph style when `None`) gets from its style chain and
-/// the document defaults.
 fn effective_spacing(styles: &XmlTree, style_id: Option<&str>) -> (Option<i64>, Option<i64>) {
     let root = styles.root();
     let start = match style_id {
@@ -1009,10 +915,6 @@ fn effective_spacing(styles: &XmlTree, style_id: Option<&str>) -> (Option<i64>, 
     )
 }
 
-/// Writes what the output's section shows into the body's final section
-/// properties: the header and footer references it lacks are added ahead
-/// of its other children, those it does not show removed, and its distinct
-/// first page turned on or off.
 fn set_references(
     tree: &mut XmlTree,
     body_node: NodeId,
@@ -1063,9 +965,6 @@ fn set_references(
     Ok(())
 }
 
-/// Whether the reference document's own body leaves its first page blank:
-/// it opens with empty paragraphs up to a page break, or with at least
-/// eight of them (padding that pushes the sample past a cover).
 fn blank_first_page(tree: &XmlTree, body_node: NodeId) -> bool {
     let mut blank = 0;
     for block in tree.child_elements(body_node) {
@@ -1092,7 +991,6 @@ fn blank_first_page(tree: &XmlTree, body_node: NodeId) -> bool {
     blank >= 8
 }
 
-/// The `w:numFmt` of level `ilvl` of numbering instance `num_id`.
 pub(crate) fn level_format(numbering: &XmlTree, num_id: i64, ilvl: i64) -> Option<String> {
     let root = numbering.root();
     let int = |node: NodeId, name: &str| {
@@ -1144,7 +1042,6 @@ fn find_placeholder(tree: &XmlTree, body_node: NodeId, marker: &str) -> Result<N
     }
 }
 
-/// GitHub's heading slug: lower-case, punctuation dropped, spaces → `-`.
 pub(crate) fn slug(text: &str) -> String {
     text.trim()
         .to_lowercase()
@@ -1158,8 +1055,6 @@ pub(crate) fn slug(text: &str) -> String {
         .collect()
 }
 
-/// A Word-legal bookmark name for `slug` (letter first, word characters,
-/// at most 40), unique against `taken` (case-insensitive).
 fn bookmark_name(slug: &str, taken: &HashSet<String>) -> String {
     let mut base: String = slug
         .chars()
@@ -1232,8 +1127,6 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The bytes `text` decodes to (what [`base64_decode`] returns when it is
-/// valid), counted without decoding.
 fn base64_len(text: &str) -> u64 {
     let digits = text
         .bytes()
@@ -1269,7 +1162,6 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Encode characters a relationship target cannot hold raw.
 fn link_target(url: &str) -> String {
     let mut out = String::new();
     for c in url.chars() {
@@ -1288,11 +1180,6 @@ fn link_target(url: &str) -> String {
     out
 }
 
-/// Whether a hyperlink may point at `target` (as [`link_target`] wrote
-/// it): an `http`, `https`, `mailto` or `tel` URL, or a relative reference.
-/// A colon before the first `/`, `?` or `#` starts some other scheme
-/// (`javascript:`, `file:`, `C:`), and a leading `//` or `\\` names a
-/// network host; neither is linked.
 fn safe_link_target(target: &str) -> bool {
     if target.starts_with("//") || target.starts_with("\\\\") {
         return false;
@@ -1326,13 +1213,10 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(self.styles_part.clone().expect("styles part"))
     }
 
-    /// A heading's level shifted by the heading offset, within Word's nine.
     fn heading_level(&self, level: u8) -> u8 {
         (i16::from(level) + i16::from(self.options.heading_offset)).clamp(1, 9) as u8
     }
 
-    /// Bookmark names for every heading, planned before rendering so links
-    /// can point forward.
     fn plan_bookmarks(&mut self) -> Result<()> {
         let mut taken: HashSet<String> = HashSet::new();
         let mut highest = 0i64;
@@ -1419,8 +1303,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                             continue;
                         }
                     }
-                    // Editor HTML has no figures: its pictures sit in
-                    // ordinary paragraphs.
                     if let Some(image) = lone_image(inlines).filter(|_| !self.parsed.html) {
                         out.extend(self.figure(part, scope, image, ctx)?);
                         continue;
@@ -1481,7 +1363,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                     if let Some(caption) = pending_caption.take() {
                         out.push(self.caption(part, scope, Role::TableCaption, &caption)?);
                     }
-                    // Word joins tables that touch; keep them apart.
                     let touches_table = {
                         let tree = self.txn.tree(part)?;
                         out.last().is_some_and(|node| tree.is(*node, W, "tbl"))
@@ -1572,12 +1453,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(out)
     }
 
-    /// A paragraph right after a table or a list gets the gap the template
-    /// leaves between paragraphs (its style's space after, else 6 pt) as
-    /// space before, when its style gives it none: Word puts no space under
-    /// a table, and list styles usually have none after their last item, so
-    /// the text would touch the last row or item. `list_ends` are the
-    /// indices in `nodes` of each outermost list's last node.
     fn space_after_blocks(
         &mut self,
         part: &str,
@@ -1621,7 +1496,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                 effective_spacing(styles, style.as_deref())
             };
             let gap = after.filter(|a| *a > 0).unwrap_or(120);
-            // A last item that already leaves the gap below needs no more.
             if before.unwrap_or(0) > 0 || above >= gap {
                 continue;
             }
@@ -1643,7 +1517,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(p)
     }
 
-    /// A body-styled paragraph holding a page break.
     fn page_break_paragraph(&mut self, part: &str, scope: NodeId) -> Result<NodeId> {
         let props = ParaProps {
             style: self.style(Role::Body)?,
@@ -1656,7 +1529,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(p)
     }
 
-    /// Write `inlines` into `parent`.
     fn inlines(&mut self, part: &str, parent: NodeId, inlines: &[Inline], ctx: Ctx) -> Result<()> {
         let mut pieces = Vec::new();
         flatten(inlines, &Fmt::default(), &mut pieces);
@@ -1936,9 +1808,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(out)
     }
 
-    /// A short row or a span makes a few bytes of source ask for 63 cells.
-    /// Refuses `more` such cells when, at four nodes each, the document's
-    /// unwritten cells alone pass `max_xml_nodes`.
     fn check_unwritten_cells(&self, more: u64) -> Result<()> {
         let allowed = self.txn.document().package().limits().max_xml_nodes;
         let nodes = self.unwritten_cells.saturating_add(more).saturating_mul(4);
@@ -1959,8 +1828,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         layout: Option<&TableLayout>,
         ctx: Ctx,
     ) -> Result<NodeId> {
-        // An HTML table lists its header rows among the rows; a Markdown
-        // table always has exactly one.
         let mut all_rows: Vec<&[Vec<Block>]> = Vec::new();
         if layout.is_none() || !head.is_empty() {
             all_rows.push(head);
@@ -1977,7 +1844,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                 .map(|row| vec![super::ast::CellSpan::default(); row.len()])
                 .collect(),
         };
-        // Refused before the grid is built, where the spans already tell.
         self.check_unwritten_cells(unwritten_cells(&all_rows, columns_at_least(&spans)))?;
         let (grid, cols) = place(&spans);
         let cols = cols.max(1);
@@ -1999,9 +1865,6 @@ impl<'p> Renderer<'_, '_, 'p> {
             let tree = self.txn.tree_mut(part)?;
             let tbl = new_tbl(tree, scope, all_rows.len(), cols, width)?;
             set_table_style_id(tree, tbl, table_style.as_deref())?;
-            // The template's sample table shows which conditional looks
-            // (first column, banding, …) it wants; the header row look
-            // follows whether the table has one.
             let look_flags = self.styles.sample_table_look();
             if let Some(look) =
                 w_child(tree, tbl, "tblPr").and_then(|p| w_child(tree, p, "tblLook"))
@@ -2023,9 +1886,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                 }
                 set_w(tree, look, "val", &format!("{bits:04X}"))?;
             }
-            // Fixed layout at the full text width: a percentage width
-            // (`pct`) would also fill the page in desktop Word, but Word for
-            // the web mis-lays such tables.
             if let Some(tbl_pr) = w_child(tree, tbl, "tblPr") {
                 if let Some(tbl_w) = w_child(tree, tbl_pr, "tblW") {
                     set_w(tree, tbl_w, "type", "dxa")?;
@@ -2068,8 +1928,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                 }
                 let tcs: Vec<NodeId> = w_children(tree, tr, "tc").collect();
                 let slots = &grid[row_index];
-                // One `w:tc` per slot; a spanning cell covers several
-                // columns, so the row needs fewer.
                 for extra in tcs.iter().skip(slots.len()) {
                     crate::authoring::remove(tree, *extra)?;
                 }
@@ -2182,7 +2040,6 @@ impl<'p> Renderer<'_, '_, 'p> {
             for node in nodes {
                 append(tree, tc, node)?;
             }
-            // A cell must end with a paragraph.
             let ends_with_paragraph = tree
                 .child_elements(tc)
                 .last()
@@ -2209,7 +2066,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                 .unwrap_or_default();
             for run in header_runs {
                 let rpr = crate::oxml::get_or_add_rpr(tree, run)?;
-                // Code and link runs keep their own character style.
                 if w_child(tree, rpr, "rStyle").is_some() || w_child(tree, rpr, "color").is_some() {
                     continue;
                 }
@@ -2479,11 +2335,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(())
     }
 
-    /// The picture bytes a reference names, and the file name its media part
-    /// may take: `images` first, then a `data:` URI, then a file inside
-    /// `resource_dir` (see [`resolve_in`]); remote URLs are never fetched.
-    /// Warnings quote the reference as written, never a resolved path or an
-    /// operating system error.
     fn load_image(&mut self, url: &str, line: usize) -> Option<(Cow<'p, [u8]>, Option<String>)> {
         let options: &'p MarkdownOptions = self.options;
         let limit = self.txn.document().package().limits().max_part_bytes;
@@ -2538,7 +2389,6 @@ impl<'p> Renderer<'_, '_, 'p> {
             return None;
         }
         let dir = match &options.resource_dir {
-            // No file system: only images supplied in `images` exist.
             Some(dir) if !cfg!(all(target_family = "wasm", target_os = "unknown")) => dir,
             _ => {
                 self.warn(
@@ -2627,9 +2477,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                 return Ok(false);
             }
         };
-        // The media part is named after the source only when that name has
-        // an image extension (`img-123`, `photo?id=4` do not); otherwise
-        // after the detected format, so the part gets a content type.
         let filename = filename.filter(|name| {
             matches!(
                 crate::image::py_splitext_ext(name)
@@ -2640,8 +2487,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         });
         let max_width =
             (ctx.max_image_width - ctx.indent.unwrap_or(0) * EMU_PER_TWIP).max(EMU_PER_TWIP);
-        // The editor's size (CSS pixels, 96 per inch), else the image's
-        // own; never wider than the text.
         let px = |value: f64| (value * EMU_PER_PX).round() as i64;
         let Ok((mut width, mut height)) =
             image.layout_dimensions(width_px.map(px), height_px.map(px))
@@ -2653,7 +2498,6 @@ impl<'p> Renderer<'_, '_, 'p> {
             height = (height as f64 * max_width as f64 / width as f64).round() as i64;
             width = max_width;
         }
-        // A size no drawing can hold: a damaged header or an absurd editor size.
         if !(0..=MAX_EXTENT).contains(&height) || !(0..=MAX_EXTENT).contains(&width) {
             self.image_unreadable(&shown, line);
             return Ok(false);
@@ -2703,8 +2547,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         );
     }
 
-    /// Pictures were built detached, so each took the same next free id;
-    /// give them distinct ones now that they are attached.
     fn number_pictures(&mut self) -> Result<()> {
         let mut by_part: BTreeMap<String, Vec<NodeId>> = BTreeMap::new();
         for (part, node) in std::mem::take(&mut self.pictures) {
@@ -2760,17 +2602,9 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(self.lists.as_mut().expect("lists"))
     }
 
-    /// The list look the reference document's `name` styles define: level
-    /// `n` comes from `"{name} {n+1}"` when that style binds numbering
-    /// (Word's built-in list styles are separate lists), else from level
-    /// `n` of the base style's numbering.
     fn template_list(&mut self, numbering: &str, name: &str) -> Result<Option<TemplateList>> {
         let styles_part = self.styles_part()?;
         let mut bound: BTreeMap<i64, (Option<String>, i64, i64)> = BTreeMap::new();
-        // Without such styles, the list paragraphs of the template's own
-        // sample body (Word's list buttons, or a custom style that binds
-        // numbering), read from the document as opened, before the body was
-        // replaced.
         let mut samples: Vec<(Option<String>, i64, i64)> = Vec::new();
         let bound_styles: Vec<String>;
         {
@@ -2821,11 +2655,6 @@ impl<'p> Renderer<'_, '_, 'p> {
             }
             bound_styles = bound.values().filter_map(|(id, _, _)| id.clone()).collect();
             if bound.is_empty() {
-                // A sample list paragraph's style is taken only when it is a
-                // list style (it binds the numbering itself) or List
-                // Paragraph; a general style the sample body used for
-                // everything (Normal (Web) in HTML-converted documents) is
-                // replaced by List Paragraph, or else by the body role.
                 let list_paragraph = find_style(tree, "List Paragraph", StyleType::Paragraph)
                     .and_then(|s| w_attr(tree, s, "styleId"))
                     .map(str::to_string);
@@ -2847,7 +2676,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                         .and_then(|s| w_attr(main, s, "val"))
                         .map(str::to_string);
                     let style = style_id.as_deref().and_then(|id| style_by_id(tree, id));
-                    // Numbered headings are not lists.
                     let heading =
                         w_child(main, ppr, "outlineLvl").is_some() || style.is_some_and(outlined);
                     if heading {
@@ -2930,8 +2758,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         let Some((base_abstract, base_levels)) = instance(base_num) else {
             return Ok(None);
         };
-        // Each further sample list indented deeper than the last becomes
-        // the next level ("Second Bullet Point").
         if bound.is_empty() {
             let mut last = base_levels.get(&base_ilvl).map(|(indent, _)| *indent);
             for (style, num_id, ilvl) in samples.iter().skip(1) {
@@ -2980,12 +2806,9 @@ impl<'p> Renderer<'_, '_, 'p> {
                 Some(source) => {
                     levels.insert(level, source);
                 }
-                // Deeper than the template goes: its deepest look, its indent step continued.
                 None => {
                     let deepest: Vec<&LevelSource> = levels.values().collect();
                     if let [.., previous, last] | [previous @ last] = deepest.as_slice() {
-                        // Step by the template's own spacing, never less
-                        // than the marker's hanging width.
                         let step = (last.indent - previous.indent).max(last.hanging);
                         let hanging = last.hanging;
                         let indent = last.indent + step;
@@ -3007,7 +2830,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(Some(list))
     }
 
-    /// The abstract definition named `name`, added when missing.
     fn abstract_definition(&mut self, part: &str, name: &str) -> Result<i64> {
         let tree = self.txn.tree_mut(part)?;
         let root = tree.root();
@@ -3047,8 +2869,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(num)
     }
 
-    /// Every ordered list gets its own instance restarted at its start
-    /// number (instances of one definition otherwise continue counting).
     fn ordered_num(&mut self, level: i64, start: u64) -> Result<i64> {
         let abstract_id = self.lists()?.decimal_abstract;
         self.add_num(abstract_id, Some((level, start)))
@@ -3095,8 +2915,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         let depth = self.toc.depth;
         self.toc.rendered += 1;
         self.report.toc_title_source = Some(self.toc_title_source.to_string());
-        // Word's table-of-contents block: heading and entries in one content
-        // control, so Word offers Update Table and replaces them together.
         let (sdt, content) = {
             let tree = self.txn.tree_mut(&main)?;
             let sdt = w_el(tree, scope, "sdt")?;
@@ -3125,16 +2943,11 @@ impl<'p> Renderer<'_, '_, 'p> {
             ctx,
         )?;
         append(self.txn.tree_mut(&main)?, content, heading)?;
-        // The field's result is built from the headings, so every reader
-        // shows the entries without updating fields; page numbers need
-        // layout, which Word's own update of the field (the instruction has
-        // no `\n` switch) supplies.
         let numbers = self.options.toc_page_numbers;
         let instruction = format!(" TOC \\o \"1-{depth}\" \\h \\z \\u ");
         let entries: Vec<(u8, String, String)> = self
             .toc_entries
             .iter()
-            // Word's own update lists no heading without text.
             .filter(|(level, text, _)| i64::from(*level) <= depth && !text.trim().is_empty())
             .cloned()
             .collect();
@@ -3168,9 +2981,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                     let r = add_w_child(tree, link, "r", &[])?;
                     append_run_content(tree, r, text)?;
                     if self.options.toc_numbers {
-                        // As Word writes an entry: a dot-leader tab to the
-                        // right margin and a PAGEREF field whose result is
-                        // the page number (filled in after layout).
                         let ppr = crate::oxml::get_or_add_ppr(tree, p)?;
                         let tabs =
                             crate::oxml::get_or_add(tree, ppr, "tabs", crate::oxml::PPR_SEQ)?;
@@ -3216,10 +3026,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(vec![sdt])
     }
 
-    /// Write each contents entry's page number: settle the finished
-    /// document's layout (Word for Mac's line and page breaking from font
-    /// metrics), the numbers included, then write them. When the layout
-    /// does not settle within its bounds, Word is asked to number them.
     fn toc_page_numbers(&mut self, main: &str) -> Result<()> {
         let layout = match crate::layout::write_page_numbers(
             self.txn,
@@ -3258,10 +3064,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(())
     }
 
-    /// The content after the table of contents starts on a new page: the
-    /// first body paragraph gets `pageBreakBefore`, a leading table gets a
-    /// page-break paragraph in front, and a body that already opens with a
-    /// page break is left alone (no empty page).
     fn break_after_toc(
         &mut self,
         main: &str,
@@ -3287,9 +3089,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(())
     }
 
-    /// Apply [`MarkdownOptions::cover_page`]: a page break before the
-    /// content when the first page stays a cover, or the distinct first page
-    /// turned off.
     fn cover_page(
         &mut self,
         main: &str,
@@ -3347,8 +3146,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(vec![p])
     }
 
-    /// A centred PAGE field in a new default footer, unless the final
-    /// section already has a footer (a template's footer is never changed).
     fn page_number_footer(&mut self, main: &str, body_node: NodeId) -> Result<()> {
         let sect_pr = {
             let tree = self.txn.tree(main)?;
@@ -3390,7 +3187,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         let reference = w_el(tree, sect_pr, "footerReference")?;
         set_w(tree, reference, "type", "default")?;
         tree.set_attr(reference, Some(R), "id", &r_id)?;
-        // Header/footer references lead the section properties.
         insert_before_successors(tree, sect_pr, reference, SECT_PR_SEQ)?;
         self.report.page_numbers = Some("footer_added".into());
         Ok(())
@@ -3436,12 +3232,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(set)
     }
 
-    /// The template's document properties describe the template, often a
-    /// finished client document: its people, title, statistics and
-    /// SharePoint metadata, none of which may ship in every export. Core and
-    /// extended properties lose those (but what the front matter `set`);
-    /// custom properties stay only while a `DOCPROPERTY` field in a kept
-    /// story reads them.
     fn clear_template_properties(&mut self, main: &str, set: &[CoreProperty]) -> Result<()> {
         let fields = kept_field_instructions(self.txn, main)?;
         let read_property: HashSet<String> = fields
@@ -3539,7 +3329,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                 cleared.push(format!("custom:{name}"));
             }
             if kept == 0 {
-                // Unrelated, the part goes with the others nothing reaches.
                 let ids: Vec<String> = self
                     .txn
                     .relationships("/")?
@@ -3552,8 +3341,6 @@ impl<'p> Renderer<'_, '_, 'p> {
                 }
             }
         }
-        // A kept field that shows a cleared property would come up empty
-        // once Word updates it.
         let mut warned = HashSet::new();
         for instruction in &fields {
             let mut words = field_words(instruction);
@@ -3596,8 +3383,6 @@ impl<'p> Renderer<'_, '_, 'p> {
         Ok(())
     }
 
-    /// LaTeX math as a Word equation (`m:oMath`, or `m:oMathPara` for
-    /// display math).
     fn math(&mut self, part: &str, parent: NodeId, source: &str, display: bool) -> Result<()> {
         let parsed = super::math::parse(source);
         if !parsed.unknown.is_empty() {
@@ -3621,11 +3406,8 @@ impl<'p> Renderer<'_, '_, 'p> {
     }
 }
 
-/// The largest extent a drawing may have (`ST_PositiveCoordinate`).
 const MAX_EXTENT: i64 = 27_273_042_316_900;
 
-/// An image reference as the `images` map is matched: percent-decoded once,
-/// without a leading `./`.
 fn image_key(reference: &str) -> String {
     percent_decode(reference)
         .trim_start_matches("./")
@@ -3642,19 +3424,11 @@ fn image_name(url: &str) -> String {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Unread {
-    /// Not a relative path that stays inside the resource directory.
     Outside,
-    /// No such file, not a file, or unreadable.
     Missing,
-    /// Larger than `max_part_bytes`.
     TooLarge,
 }
 
-/// The file `reference` names inside `dir`. Absolute paths, drive and UNC
-/// prefixes, `file:` URLs and a `..` that climbs above `dir` are refused
-/// before the file system is asked, so nothing outside answers whether it
-/// exists; what is left is canonicalised and must lie inside `dir` with
-/// symbolic links resolved.
 fn resolve_in(dir: &Path, reference: &str) -> std::result::Result<PathBuf, Unread> {
     use std::path::Component;
     let lower = reference.get(..5).map(str::to_ascii_lowercase);
@@ -3683,10 +3457,6 @@ fn resolve_in(dir: &Path, reference: &str) -> std::result::Result<PathBuf, Unrea
     let joined = root.join(relative);
     let path = match std::fs::canonicalize(&joined) {
         Ok(path) => path,
-        // Whether the answer is "missing" or "outside" comes from the nearest
-        // ancestor that exists: past a symbolic link leading out of `dir`,
-        // every path is "outside", so the two warnings never tell whether a
-        // file outside exists.
         Err(_) => {
             let mut ancestor = joined.parent();
             while let Some(candidate) = ancestor {
@@ -3728,12 +3498,6 @@ fn read_within(path: &Path, limit: u64) -> std::result::Result<Vec<u8>, Unread> 
     Ok(bytes)
 }
 
-/// Column widths in twips filling `total`: the editor's widths in
-/// proportion when it sized every column, weights from the text when it
-/// sized none. In between, a sized column keeps its pixels (a percentage
-/// is of the text width) and the others share what is left by their text,
-/// none narrower than the editor's minimum column; the whole is scaled
-/// down only when the sized columns and those minimums do not fit.
 fn column_widths(
     rows: &[&[Vec<Block>]],
     grid: &[Vec<Slot>],
@@ -3763,7 +3527,6 @@ fn column_widths(
         let mut widths: Vec<f64> = given.iter().map(|w| w.map_or(0.0, twips)).collect();
         let mut open: Vec<usize> = (0..cols).filter(|c| given[*c].is_none()).collect();
         let mut left = total as f64 - widths.iter().sum::<f64>();
-        // A column the sharing would put under the floor takes the floor; the others share the rest.
         loop {
             let weight: f64 = open.iter().map(|c| text[*c]).sum();
             let short: Vec<usize> = open
@@ -3790,7 +3553,6 @@ fn column_widths(
         .iter()
         .map(|w| (total as f64 * w / sum).floor() as i64)
         .collect();
-    // The last column takes the rounding so the columns fill the width.
     let drawn: i64 = widths.iter().sum();
     if let Some(last) = widths.last_mut() {
         *last += total - drawn;
@@ -3798,9 +3560,6 @@ fn column_widths(
     widths
 }
 
-/// Each column's weight from its text: long body text wants room, within
-/// limits, a header wraps between its words, and no column is narrower
-/// than its longest word.
 fn text_weights(
     rows: &[&[Vec<Block>]],
     grid: &[Vec<Slot>],
@@ -3862,7 +3621,6 @@ fn longest_line(blocks: &[Block]) -> usize {
             Block::Code { text, .. } => text.lines().map(|l| l.chars().count()).max().unwrap_or(0),
             Block::Quote { blocks, .. } => longest_line(blocks),
             Block::Aligned(_, block) => longest_line(std::slice::from_ref(block)),
-            // List items also take the marker's width.
             Block::List { items, .. } => items
                 .iter()
                 .map(|item| longest_line(&item.blocks) + 3)
@@ -3878,8 +3636,6 @@ fn quote_indent(depth: u8) -> Option<i64> {
     (depth >= 2).then(|| LIST_INDENT * i64::from(depth))
 }
 
-/// `Table: caption` / `: caption` (the extended Markdown table caption syntax): the
-/// caption without its marker.
 fn table_caption(inlines: &[Inline]) -> Option<Vec<Inline>> {
     let Some(Inline::Text(text)) = inlines.first() else {
         return None;
@@ -3954,8 +3710,6 @@ fn abstract_xml(abstract_id: i64, name: &str) -> String {
     xml
 }
 
-/// Symbol's U+F0B7 and Wingdings' U+F0A7 are Word's own bullets; Courier
-/// New has U+25E6.
 fn bullet_level(level: i64) -> (&'static str, &'static str) {
     match level {
         0 => ("\u{F0B7}", "Symbol"),
@@ -3964,7 +3718,6 @@ fn bullet_level(level: i64) -> (&'static str, &'static str) {
     }
 }
 
-/// A new `w:local` appended to `parent`, with `attrs` set as `w:` attributes.
 fn add_w_child(
     tree: &mut XmlTree,
     parent: NodeId,
@@ -4035,7 +3788,6 @@ fn write_ppr(tree: &mut XmlTree, p: NodeId, props: &ParaProps) -> Result<()> {
         add_w_child(tree, ppr, "jc", &[("val", align)])?;
     }
     if props.rule {
-        // A 1 pt paragraph mark keeps the empty line thin.
         let rpr = add_w_child(tree, ppr, "rPr", &[])?;
         for local in ["sz", "szCs"] {
             add_w_child(tree, rpr, local, &[("val", "2")])?;
@@ -4150,10 +3902,6 @@ fn new_run(tree: &mut XmlTree, parent: NodeId, props: &RunProps) -> Result<NodeI
     Ok(r)
 }
 
-/// The title of the reference document's own table of contents: the first
-/// text before the TOC field in its table-of-contents block (the content
-/// control Word and other office suites write), or the TOC Heading paragraph just
-/// before a bare TOC field. Trimmed; none when blank or over 80 characters.
 pub(crate) fn reference_toc_title(txn: &Txn<'_>, main: &str) -> Result<Option<String>> {
     let tree = txn.tree(main)?;
     let body = body(tree)?;
@@ -4268,10 +4016,6 @@ mod tests {
 
     #[test]
     fn the_output_section_shows_page_one_then_the_body_pages() {
-        // Section 1 (page 1): header rId1, footer rId2. The last section
-        // defines footer rId3 and inherits the header: page 1 differs from
-        // the body pages by its footer, so the section gets a distinct
-        // first page carrying page 1's header and footer.
         let xml = format!(
             "<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\"><w:body>\
              <w:p><w:pPr><w:sectPr><w:headerReference w:type=\"default\" r:id=\"rId1\"/>\

@@ -1,5 +1,4 @@
-//! `[Content_Types].xml` validation and lookup (upstream
-//! `_zipguard._parse_content_types`, `pkgreader._ContentTypeMap`).
+//! The `[Content_Types].xml` part: validation and lookup.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,12 +20,9 @@ pub struct ContentTypes {
     pub defaults: Vec<(String, String)>,
     /// `(part name, content type)` from `Override` elements.
     pub overrides: Vec<(String, String)>,
-    /// Lower-cased keys of the declarations above, built by
-    /// [`parse_content_types`].
     index: LookupIndex,
 }
 
-/// Lower-cased extension or part name → position of its first declaration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct LookupIndex {
     defaults: HashMap<String, usize>,
@@ -41,8 +37,6 @@ pub(crate) fn parse_tree(data: &[u8], limits: &Limits) -> Result<XmlTree> {
     parse_tree_counted(data, limits, 0).map(|(tree, _)| tree)
 }
 
-/// [`parse_tree`] after `units_before` of `max_xml_units`; also returns its
-/// units.
 pub(crate) fn parse_tree_counted(
     data: &[u8],
     limits: &Limits,
@@ -69,7 +63,6 @@ pub fn parse_content_types(data: &[u8]) -> Result<ContentTypes> {
     parse_content_types_within(data, &Limits::default())
 }
 
-/// [`parse_content_types`] under `limits`.
 pub(crate) fn parse_content_types_within(data: &[u8], limits: &Limits) -> Result<ContentTypes> {
     content_types_from_tree(&parse_tree(data, limits)?)
 }

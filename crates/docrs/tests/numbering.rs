@@ -1,7 +1,3 @@
-//! Numbering contracts (upstream `numbering.py`): report shape, application,
-//! canonical authoring, restarts, refusal atomicity. Expected values are
-//! frozen from the pinned oracle.
-
 mod support;
 
 use docrs::anchor::BlockTarget;
@@ -149,7 +145,6 @@ fn ensure_is_idempotent_and_kinds_differ() {
     let decimal = doc.ensure_decimal_definition().unwrap();
     assert_ne!(decimal, bullet);
     assert_eq!(decimal, doc.ensure_decimal_definition().unwrap());
-    // Frozen from the oracle: minimal.docx defines numIds 1..=9.
     assert_eq!(bullet, 10);
     assert_eq!(decimal, 11);
 }
@@ -251,7 +246,6 @@ fn protection_and_stale_targets_refuse_without_change() {
     assert_eq!(refusal(&err), Some(RefusalKind::BoundaryViolation));
     doc.apply_numbering(BlockTarget::Span(&span), 42, 0)
         .unwrap();
-    // The live span still addresses the same paragraph (only pPr changed).
     doc.apply_numbering(BlockTarget::Span(&span), 42, 1)
         .unwrap();
     let historical = doc

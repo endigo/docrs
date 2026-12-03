@@ -1,17 +1,4 @@
-//! Anchor-relative block operations and clause-level redlines (upstream
-//! `blocks.py`, MIT; see `NOTICE.md`).
-//!
-//! Operations compose whole paragraphs: insert a section or a typed block
-//! list after an anchor, tracked-delete a paragraph range, tracked-replace a
-//! range. Every selected paragraph must share one parent element; ranges
-//! crossing story regions, tables or content controls refuse.
-//!
-//! Tracked deletion moves the paragraph's own runs into `w:del` (retagging
-//! `w:t` → `w:delText`), keeping each run's `rPr`; tracked insert/delete also
-//! stamp the paragraph mark (`w:pPr/w:rPr/w:ins|w:del`), so accepting a
-//! deletion removes the paragraph and rejecting an insertion removes it.
-//!
-//! Every operation validates first and stages its writes in a [`Txn`].
+//! Block operations relative to an anchor, and clause-level redlines.
 
 use std::collections::BTreeMap;
 
@@ -184,7 +171,6 @@ fn is_xml_representable(c: char) -> bool {
     matches!(c as u32, 0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
-/// Upstream `search._validate_xml_characters`.
 pub(crate) fn validate_xml_characters(value: &str, argument: &str) -> Result<()> {
     let mut invalid: Vec<String> = value
         .chars()
@@ -202,7 +188,6 @@ pub(crate) fn validate_xml_characters(value: &str, argument: &str) -> Result<()>
     Ok(())
 }
 
-/// Upstream `_validate_tracked_identity` (the date is typed in Rust).
 fn validate_tracked_identity(author: Option<&str>) -> Result<()> {
     if let Some(author) = author {
         validate_xml_characters(author, "author")?;
@@ -210,7 +195,6 @@ fn validate_tracked_identity(author: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Upstream `_refuse_cell_anchor`.
 fn refuse_cell_anchor(tree: &XmlTree, paragraph: NodeId) -> Result<()> {
     if tree
         .parent(paragraph)
@@ -225,9 +209,6 @@ fn refuse_cell_anchor(tree: &XmlTree, paragraph: NodeId) -> Result<()> {
     Ok(())
 }
 
-/// Upstream `_field_open_flags`: complex-field state before and after the
-/// block containing `element` (a top-level content control is measured
-/// among the body children).
 pub(crate) fn field_open_flags(
     tree: &XmlTree,
     story: &str,
@@ -260,7 +241,6 @@ pub(crate) fn field_open_flags(
     Ok((false, false))
 }
 
-/// Upstream `_refuse_paragraph_in_open_field`.
 pub(crate) fn refuse_paragraph_in_open_field(
     tree: &XmlTree,
     story: &str,
@@ -310,7 +290,6 @@ fn display_tag(tree: &XmlTree, node: NodeId) -> String {
     }
 }
 
-/// Upstream `_validate_deletable_paragraph`.
 fn validate_deletable_paragraph(tree: &XmlTree, paragraph: NodeId) -> Result<()> {
     let hollowable = named_bookmarks_in(tree, paragraph);
     if !hollowable.is_empty() {
@@ -355,7 +334,6 @@ fn validate_deletable_paragraph(tree: &XmlTree, paragraph: NodeId) -> Result<()>
     Ok(())
 }
 
-/// Upstream `_paragraph_visible_text`.
 fn paragraph_visible_text(tree: &XmlTree, paragraph: NodeId) -> String {
     let mut out = String::new();
     for node in iter_nodes(tree, paragraph) {
@@ -375,7 +353,6 @@ struct Stamp<'a> {
     date: Timestamp,
 }
 
-/// `CT_RunTrackChange.new(tag, id, author, date)`.
 fn new_track_change(
     tree: &mut XmlTree,
     scope: NodeId,
@@ -393,7 +370,6 @@ fn new_track_change(
     )
 }
 
-/// Upstream `_stamp_paragraph_mark`.
 fn stamp_paragraph_mark(
     tree: &mut XmlTree,
     paragraph: NodeId,
@@ -411,7 +387,6 @@ fn stamp_paragraph_mark(
     )
 }
 
-/// Detach `node` and its tail text (lxml moves an element with its tail).
 fn detach_with_tail(tree: &mut XmlTree, node: NodeId) -> Result<Vec<NodeId>> {
     let mut moved = vec![node];
     if let Some(parent) = tree.parent(node) {
@@ -430,7 +405,6 @@ fn detach_with_tail(tree: &mut XmlTree, node: NodeId) -> Result<Vec<NodeId>> {
     Ok(moved)
 }
 
-/// Upstream `_wrap_paragraph_content_as_insertion`.
 fn wrap_paragraph_content_as_insertion(
     tree: &mut XmlTree,
     paragraph: NodeId,
@@ -451,7 +425,6 @@ fn wrap_paragraph_content_as_insertion(
     Ok(())
 }
 
-/// Upstream `_mark_paragraph_deleted`; returns the deleted visible text.
 fn mark_paragraph_deleted(
     tree: &mut XmlTree,
     paragraph: NodeId,
@@ -507,7 +480,6 @@ fn mark_paragraph_deleted(
     Ok(text)
 }
 
-/// Upstream `_insert_after`: each node after the previous (lxml `addnext`).
 pub(crate) fn insert_after(tree: &mut XmlTree, anchor: NodeId, nodes: &[NodeId]) -> Result<()> {
     let mut point = anchor;
     for node in nodes {
@@ -517,7 +489,6 @@ pub(crate) fn insert_after(tree: &mut XmlTree, anchor: NodeId, nodes: &[NodeId])
     Ok(())
 }
 
-/// Upstream `_new_paragraph`.
 fn new_paragraph(
     tree: &mut XmlTree,
     scope: NodeId,
@@ -646,7 +617,6 @@ pub(crate) fn check_insertion_anchor(document: &Document, located: &Located) -> 
     refuse_paragraph_in_open_field(tree, &located.story, located.element, true)
 }
 
-/// Upstream `_select_paragraph_range`: (story, part, selected paragraphs).
 fn select_paragraph_range(
     document: &Document,
     range: &ParagraphRange<'_>,
@@ -828,7 +798,6 @@ fn tracked_range_edit(
     })
 }
 
-/// Upstream `_validate_rich_blocks`.
 fn validate_rich_blocks(
     styles: Option<&StylesView<'_>>,
     blocks: &[RichBlock],
@@ -911,7 +880,6 @@ fn validate_rich_blocks(
     Ok(())
 }
 
-/// python-docx `ST_TwipsMeasure` → EMU.
 fn twips_measure_emu(value: &str) -> Result<i64> {
     if value.contains(['i', 'm', 'p']) {
         let split = value.len().saturating_sub(2);
@@ -952,8 +920,6 @@ fn twips_measure_emu(value: &str) -> Result<i64> {
     Ok(twips * 635)
 }
 
-/// Upstream `_new_table` width rule: last section's page width minus its
-/// left and right margins, else 6 inches.
 fn section_text_width(document: &Document) -> Result<i64> {
     const SIX_INCHES: i64 = 5_486_400;
     let package = document.package();
@@ -982,7 +948,6 @@ fn section_text_width(document: &Document) -> Result<i64> {
         attr("pgMar", "left"),
         attr("pgMar", "right"),
     ) else {
-        // Upstream converts in order and stops at the first missing value.
         for value in [
             attr("pgSz", "w"),
             attr("pgMar", "left"),
@@ -998,7 +963,6 @@ fn section_text_width(document: &Document) -> Result<i64> {
     Ok(twips_measure_emu(width)? - twips_measure_emu(left)? - twips_measure_emu(right)?)
 }
 
-/// Upstream `_new_rich_paragraph`.
 fn new_rich_paragraph(tree: &mut XmlTree, scope: NodeId, rich: &RichParagraph) -> Result<NodeId> {
     let paragraph = w_el(tree, scope, "p")?;
     if let Some(style) = rich.style.as_deref().filter(|s| !s.is_empty()) {
@@ -1051,7 +1015,6 @@ pub fn insert_blocks_after(
     let styles_missing = {
         let mut styles = None;
         if needs_styles && !blocks.is_empty() {
-            // Upstream touches `document.styles` only when validating a style.
             styles = Some(StylesView::from_txn(&txn)?);
         }
         validate_rich_blocks(styles.as_ref(), blocks, tracked)?;
@@ -1074,7 +1037,6 @@ pub fn insert_blocks_after(
         None
     };
     finish_styles(&mut txn, styles_missing)?;
-    // Numbering definitions first (they live in another part).
     let mut list_num_ids = Vec::new();
     for block in blocks {
         if let RichBlock::List(list) = block {
@@ -1122,8 +1084,6 @@ pub fn insert_blocks_after(
             }
         }
     }
-    // Word fuses adjacent sibling tables and refuses a story ending in a
-    // table: pad with an empty paragraph where needed.
     let following_is_table_or_end = {
         let parent = tree.parent(located.element);
         let next = parent.and_then(|parent| {

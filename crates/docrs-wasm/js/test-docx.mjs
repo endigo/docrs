@@ -1,5 +1,3 @@
-// Node tests of docrs-wasm beside test.mjs: nothing of PDF output or font
-// sets is exported, accepted or typed.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

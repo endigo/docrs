@@ -1,8 +1,3 @@
-//! Synthetic documents for M4 work package p2 (numbering, blocks, fields).
-//!
-//! Every part is written compactly (no indentation whitespace) so the
-//! oracle's `remove_blank_text` parse and the Rust arena agree on content.
-
 use crate::hostile::build::{DECLS, RawMember, build_zip};
 
 const W_DECL: &str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
@@ -332,7 +327,6 @@ fn bare_doc(sect: &str) -> Vec<u8> {
     )
 }
 
-/// `(name, bytes)` documents usable as `synthetic:<name>` fixtures.
 pub fn documents() -> Vec<(String, Vec<u8>)> {
     vec![
         ("p2-numbering".to_string(), numbering_doc()),
@@ -417,7 +411,6 @@ pub fn documents() -> Vec<(String, Vec<u8>)> {
     ]
 }
 
-/// The canonical `PaperBulletList` abstract (as upstream writes it).
 fn canonical_bullet(abstract_id: &str) -> String {
     format!(
         "<w:abstractNum w:abstractNumId=\"{abstract_id}\"><w:name w:val=\"PaperBulletList\"/><w:multiLevelType w:val=\"hybridMultilevel\"/><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"\u{2022}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Symbol\" w:hAnsi=\"Symbol\" w:hint=\"default\"/></w:rPr></w:lvl><w:lvl w:ilvl=\"1\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"o\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"1440\" w:hanging=\"360\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\" w:hint=\"default\"/></w:rPr></w:lvl><w:lvl w:ilvl=\"2\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"\u{25aa}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"2160\" w:hanging=\"360\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Wingdings\" w:hAnsi=\"Wingdings\" w:hint=\"default\"/></w:rPr></w:lvl></w:abstractNum>"

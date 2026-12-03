@@ -1,9 +1,3 @@
-//! Fonts: each face a document draws with becomes a `Type0` font with
-//! `Identity-H`, holding a subset of the glyphs it drew and a `ToUnicode`
-//! CMap so the text extracts as it was written. The built-in symbol font
-//! is a `Type3` font, and a face drawn without its program a simple
-//! `TrueType` font referenced by name.
-
 mod face;
 mod program;
 #[cfg(any(test, feature = "test-support"))]
@@ -34,32 +28,25 @@ use self::unembedded::Unembedded;
 pub(crate) use self::unembedded::code as win_ansi;
 pub use crate::layout::variation::Style;
 
-/// A character code in an embedded font's content stream (two bytes, `Identity-H`).
 pub(crate) type Cid = u16;
 
-/// A face added to [`FontResources`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FaceRef(usize);
 
 impl FaceRef {
-    /// The face's name in a page's `/Font` resources.
     pub(crate) fn resource_name(self) -> String {
         format!("F{}", self.0 + 1)
     }
 }
 
-/// A font a run is drawn in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PdfFont {
     Embedded(FaceRef),
-    /// The built-in symbol font of that index.
     Shapes(usize),
-    /// Referenced by name, at its index among them.
     Named(usize),
 }
 
 impl PdfFont {
-    /// Its name in a page's `/Font` resources.
     pub(crate) fn resource_name(self) -> String {
         match self {
             PdfFont::Embedded(face) => face.resource_name(),
@@ -68,7 +55,6 @@ impl PdfFont {
         }
     }
 
-    /// Bytes per character code.
     pub(crate) fn code_bytes(self) -> usize {
         match self {
             PdfFont::Embedded(_) => 2,
@@ -77,12 +63,9 @@ impl PdfFont {
     }
 }
 
-/// The fonts of one document, by font file, face and variation instance.
 #[derive(Default)]
 pub(crate) struct FontResources {
     files: Vec<SourceFile>,
-    /// Each file's own allocation (held by `files`, so its address stays
-    /// its own), by address and length.
     seen: HashMap<(usize, usize), usize>,
     infos: HashMap<(usize, u32), Arc<FaceInfo>>,
     refs: HashMap<InstanceKey, FaceRef>,
@@ -91,10 +74,8 @@ pub(crate) struct FontResources {
     named: Vec<Unembedded>,
 }
 
-/// File, face index, and each axis value away from the default (as bits).
 type InstanceKey = (usize, u32, Vec<([u8; 4], u32)>);
 
-/// A font file, once per content.
 struct SourceFile {
     data: Arc<[u8]>,
     digest: [u8; 32],
@@ -105,24 +86,12 @@ struct Resource {
     index: u32,
     info: Arc<FaceInfo>,
     instance: Instance,
-    /// Source glyphs in the order they were first used; unused when the
-    /// face may not be subset.
     remapper: GlyphRemapper,
-    /// CID to the source glyph and the text it was first drawn for.
     glyphs: BTreeMap<Cid, (u16, String)>,
-    /// Source glyph to each text it was drawn for, with its CID.
     cids: HashMap<u16, Vec<(String, Cid)>>,
 }
 
 impl FontResources {
-    /// Face `index` of a font file at the instance `style` selects (`None`:
-    /// the default instance), as layout measured it. The face
-    /// must read as layout reads fonts (`font_malformed`,
-    /// `font_cmap_invalid`, `font_too_large`, …), and its licence must allow
-    /// embedding (`pdf_font_embedding_restricted`). A file is read once. The
-    /// first allocation of each content is kept and recognised by address;
-    /// another copy is hashed on every call, so the painter should pass the
-    /// `FontSet`'s own `Arc`.
     pub(crate) fn add_face(
         &mut self,
         data: Arc<[u8]>,
@@ -158,7 +127,6 @@ impl FontResources {
         Ok(face)
     }
 
-    /// The file `data` holds: known by its allocation, else by its digest.
     fn file(&mut self, data: Arc<[u8]>) -> usize {
         let address = (Arc::as_ptr(&data) as *const u8 as usize, data.len());
         if let Some(file) = self.seen.get(&address) {
@@ -193,11 +161,6 @@ impl FontResources {
         Ok(info)
     }
 
-    /// The CID that draws glyph `glyph` of `face` and extracts as `text`.
-    /// A TrueType face gives each (glyph, text) pair its own CID, so a space
-    /// and a no-break space sharing a glyph extract apart. A CFF face's CID
-    /// is its glyph id in the embedded program, so a glyph drawn for two
-    /// texts extracts as the first.
     pub(crate) fn use_glyph(&mut self, face: FaceRef, glyph: u16, text: &str) -> Result<Cid> {
         let face = &mut self.faces[face.0];
         if glyph >= face.info.glyphs {
@@ -238,16 +201,11 @@ impl FontResources {
         Ok(cid)
     }
 
-    /// The built-in font and code that draw `shape` and extract as `text`,
-    /// and its width in thousandths of an em.
     pub(crate) fn use_shape(&mut self, shape: Shape, text: &str) -> (PdfFont, u8, f64) {
         let (font, code) = self.shapes.code(shape, text);
         (PdfFont::Shapes(font), code, shape.width())
     }
 
-    /// The index of `family` in a style, referenced by name and measured
-    /// by `face` ([`PdfFont::Named`]); `program` (the face's file and
-    /// index) gives its descriptor, else one estimated from `face`.
     pub(crate) fn named(
         &mut self,
         family: &str,
@@ -269,13 +227,10 @@ impl FontResources {
         self.named.len() - 1
     }
 
-    /// The width `code` is drawn with in a font referenced by name.
     pub(crate) fn named_width(&self, font: usize, code: u8) -> f64 {
         self.named[font].width(code)
     }
 
-    /// Writes every font's objects, returning each resource name with its
-    /// font.
     pub(crate) fn finish(self, writer: &mut Writer) -> Result<Vec<(String, Ref)>> {
         let mut out = Vec::new();
         for (index, face) in self.faces.iter().enumerate() {
@@ -347,8 +302,6 @@ impl Resource {
             .iter()
             .map(|(cid, (_, text))| (*cid, text.as_str()));
         writer.stream(to_unicode, Dict::new(), &to_unicode::cmap(texts, 2))?;
-        // ISO 32000-1 9.7.6.1: a Type0 font over a CIDFontType0 font is
-        // named after it and its CMap.
         let type0_name = if cff {
             format!("{base_font}-Identity-H")
         } else {
@@ -367,7 +320,6 @@ impl Resource {
         Ok(type0)
     }
 
-    /// Keeps `glyph` in the subset, returning its id in the embedded program.
     fn keep(&mut self, glyph: u16) -> u16 {
         if self.info.subsettable {
             self.remapper.remap(glyph)
@@ -376,7 +328,6 @@ impl Resource {
         }
     }
 
-    /// The glyph's id in the embedded program.
     fn embedded(&self, glyph: u16) -> u16 {
         if self.info.subsettable {
             self.remapper.get(glyph).unwrap_or(0)
@@ -385,7 +336,6 @@ impl Resource {
         }
     }
 
-    /// The PostScript name, after a subset tag when the program is a subset.
     fn base_font(&self) -> String {
         if self.info.subsettable {
             format!("{}+{}", self.tag(), self.instance.postscript_name)
@@ -394,8 +344,6 @@ impl Resource {
         }
     }
 
-    /// Six capitals from a hash of the face, its instance and its glyphs,
-    /// so different subsets of one font get different names (ISO 32000-1 9.6.4).
     fn tag(&self) -> String {
         let mut hash = Sha256::new();
         hash.update(self.instance.postscript_name.as_bytes());
@@ -413,7 +361,6 @@ impl Resource {
             .collect()
     }
 
-    /// `/W`: the advance of each used CID, consecutive CIDs in one array.
     fn widths(&self, advances: &Advances) -> Vec<Object> {
         let mut out = Vec::new();
         let mut run: Option<(Cid, Vec<Object>)> = None;
@@ -439,7 +386,6 @@ impl Resource {
         out
     }
 
-    /// `CIDToGIDMap`: two bytes per CID from 0 to the last one used.
     fn cid_to_gid(&self) -> Vec<u8> {
         let last = self.glyphs.keys().next_back().copied().unwrap_or(0);
         let mut map = vec![0; 2 * (usize::from(last) + 1)];
@@ -451,9 +397,6 @@ impl Resource {
     }
 }
 
-/// A font descriptor without its font file. The bbox, and the italic angle
-/// of an `ital` instance, are the default instance's: subsetter keeps the
-/// source `head` and `post` tables.
 fn descriptor(info: &FaceInfo, instance: &Instance, base_font: &str, encoding: u32) -> Dict {
     let scale = |value: f64| (value * 1000.0 / info.units_per_em).round();
     let mut flags = encoding;
@@ -486,8 +429,6 @@ fn descriptor(info: &FaceInfo, instance: &Instance, base_font: &str, encoding: u
         )
 }
 
-/// Font descriptor flags (ISO 32000-1 Table 123). Every embedded font is
-/// symbolic: its glyphs are reached by CID, not a standard encoding.
 const FIXED_PITCH: u32 = 1;
 const SERIF: u32 = 1 << 1;
 const SYMBOLIC: u32 = 1 << 2;
@@ -528,7 +469,6 @@ mod tests {
         assert_eq!(written[0].0, "N1");
         let body = String::from_utf8_lossy(writer.body()).into_owned();
         assert!(body.contains("/BaseFont /Arial"), "{body}");
-        // Estimated from the measured face: its ascent and descent, no bbox.
         assert!(body.contains("/FontBBox [0 -212 1000 938]"), "{body}");
     }
 }

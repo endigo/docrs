@@ -1,10 +1,4 @@
-//! A faithful port of CPython 3.13 `difflib.SequenceMatcher` (no `isjunk`,
-//! `autojunk=True`) and `unified_diff`, used by text diffs and compare.
-//!
-//! Exactness matters: upstream reports and compare redlines are defined by
-//! which matching blocks this algorithm picks, including its "popular
-//! element" junk heuristic for sequences of 200+ items and the order in
-//! which longest matches are extended.
+//! Sequence matching and unified diffs, as Python's `difflib` computes them.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -59,8 +53,6 @@ impl<'a, T: Eq + Hash> SequenceMatcher<'a, T> {
                 b2j.remove(element);
             }
         }
-        // Popular elements leave b2j but are not "junk": `bjunk` is empty
-        // without `isjunk`, so upstream's junk-extension passes never match.
         SequenceMatcher { a, b, b2j }
     }
 
@@ -277,7 +269,6 @@ mod tests {
 
     #[test]
     fn matches_cpython_examples() {
-        // difflib docs: SequenceMatcher(None, "abxcd", "abcd").get_matching_blocks()
         let a: Vec<char> = "abxcd".chars().collect();
         let b: Vec<char> = "abcd".chars().collect();
         assert_eq!(

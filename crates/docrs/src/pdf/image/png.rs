@@ -1,9 +1,3 @@
-//! PNG (ISO/IEC 15948). Passed through when PDF's Flate predictor reads the
-//! data as it is: 8-bit grey, RGB or palette, no transparency, not
-//! interlaced. Everything else is decoded into 8-bit colour plus alpha;
-//! one over the pixel budget is reduced as its rows decode, unless it is
-//! interlaced.
-
 use std::io::{self, Read};
 
 use flate2::read::ZlibDecoder;
@@ -27,11 +21,9 @@ struct Header {
     depth: u8,
     color: u8,
     interlaced: bool,
-    /// The size to draw it at, within the pixel budget.
     size: [u32; 2],
 }
 
-/// What the chunks hold, in file order.
 #[derive(Default)]
 struct Chunks<'a> {
     palette: Option<&'a [u8]>,
@@ -96,8 +88,6 @@ fn read_chunks<'a>(data: &'a [u8], budget: &Budget) -> Result<(Header, Chunks<'a
         }
         let critical = kind.first().is_some_and(u8::is_ascii_uppercase);
         if !intact {
-            // As libpng and browsers do: a damaged ancillary chunk is
-            // treated as absent.
             if critical {
                 return Err(malformed("a PNG chunk fails its CRC"));
             }
@@ -177,7 +167,6 @@ fn check_palette(header: &Header, chunks: &Chunks) -> Result<()> {
     Ok(())
 }
 
-/// Each pass of the image: where it starts, its step and its size.
 struct Pass {
     x: u32,
     y: u32,
@@ -227,7 +216,6 @@ fn channels(color: u8) -> usize {
     }
 }
 
-/// Bytes in one row of `width` pixels, without the filter byte.
 fn row_bytes(header: &Header, width: u32) -> Result<usize> {
     usize::try_from(width)
         .ok()
@@ -236,7 +224,6 @@ fn row_bytes(header: &Header, width: u32) -> Result<usize> {
         .ok_or_else(too_large)
 }
 
-/// The inflated size of every pass, filter bytes included.
 fn inflated_size(header: &Header) -> Result<usize> {
     passes(header).iter().try_fold(0usize, |total, pass| {
         let rows = usize::try_from(pass.height).ok();
@@ -249,17 +236,10 @@ fn inflated_size(header: &Header) -> Result<usize> {
     })
 }
 
-/// Deflate expands data at most about 1,032 times: data shorter than that
-/// share of the rows cannot hold them, and is refused before anything is
-/// allocated for them.
 const MAX_DEFLATE_RATIO: u64 = 1_033;
 
-/// The longest row decoded, filter byte excluded: 4 MiB, which is 524,288
-/// pixels of 16-bit RGBA and 4,194,304 of 8-bit grey.
 pub(super) const MAX_ROW_BYTES: usize = 4 << 20;
 
-/// Inflates and unfilters each row of every pass in turn, holding two rows
-/// at a time; returns the decoder after the last row.
 fn each_row<'a>(
     header: &Header,
     data: &'a [u8],
@@ -302,10 +282,6 @@ fn each_row<'a>(
     Ok(decoder)
 }
 
-/// Checks the passed-through data as decoding would, without keeping it:
-/// every row with a known filter, every index in the palette, and nothing
-/// after the last row. Returns the length of the zlib stream, so the PDF
-/// holds no more than the image.
 fn check_rows(header: &Header, chunks: &Chunks) -> Result<usize> {
     let entries = chunks.palette.map_or(0, |palette| palette.len() / 3);
     let mut decoder = each_row(header, &chunks.data, |_, _, line| {
@@ -321,7 +297,6 @@ fn check_rows(header: &Header, chunks: &Chunks) -> Result<usize> {
     }
 }
 
-/// What a decoded pixel becomes.
 struct Colors<'a> {
     header: &'a Header,
     palette: &'a [u8],
@@ -391,8 +366,6 @@ fn unfilter(filter: u8, line: &mut [u8], previous: &[u8], bpp: usize) -> Result<
 }
 
 impl Colors<'_> {
-    /// Pixel `column` of an unfiltered `line` as its colour samples and
-    /// opacity.
     fn pixel(&self, line: &[u8], column: u32, out: &mut [u8]) -> Result<()> {
         let header = self.header;
         let channels = channels(header.color);
@@ -449,7 +422,6 @@ impl Colors<'_> {
     }
 }
 
-/// Sample `index` of a row of `depth`-bit samples, packed from the high bit.
 fn sample_at(line: &[u8], index: usize, depth: u8) -> u16 {
     let byte = |at: usize| line.get(at).copied().unwrap_or(0);
     match depth {
@@ -463,7 +435,6 @@ fn sample_at(line: &[u8], index: usize, depth: u8) -> u16 {
     }
 }
 
-/// A `tRNS` grey or RGB value: two bytes per channel.
 fn be16_at(data: &[u8], index: usize) -> Option<u16> {
     let pair = data.get(index * 2..index * 2 + 2)?;
     Some(u16::from_be_bytes([*pair.first()?, *pair.get(1)?]))

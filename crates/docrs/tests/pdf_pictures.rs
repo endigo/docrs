@@ -1,7 +1,3 @@
-//! Pictures painted from the layout, read back by the test reader: inline
-//! ones on their line's baseline, anchored ones where their position puts
-//! them, in their layer, each part written once.
-
 #[allow(dead_code)]
 #[path = "support/pdf.rs"]
 mod reader;
@@ -33,7 +29,6 @@ const NAMESPACES: &str = concat!(
 );
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PICTURE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
-/// Letter, with margins that differ on every side.
 const SECTION: &str = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1080" w:left="1800" w:header="720" w:footer="720" w:gutter="0"/>"#;
 
 fn fixtures() -> PathBuf {
@@ -58,11 +53,6 @@ fn logo() -> Vec<u8> {
     read("pdf/images/logo.png")
 }
 
-/// A package: the body (its `w:sectPr` included), headers, footers and
-/// footnotes `(name, root, content)`, and media `(name, bytes)`. Every
-/// story relates to every media part as `rIdM<n>` from 1 (footnotes as
-/// `rIdF<n>`, so a picture there reads its own part's relationships) and
-/// the main part to each story as `rIdS<n>`.
 struct Package<'a> {
     body: String,
     stories: Vec<(&'a str, &'a str, String)>,
@@ -165,15 +155,12 @@ fn para(content: &str) -> String {
     format!("<w:p>{content}</w:p>")
 }
 
-/// A run of Liberation Serif.
 fn text(text: &str) -> String {
     format!(
         r#"<w:r><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#
     )
 }
 
-/// `pic:pic` for `rel`, `width` × `height` points, with `fill` in its
-/// `pic:blipFill` after the blip and `xfrm` attributes.
 fn pic(rel: &str, width: f64, height: f64, fill: &str, xfrm: &str) -> String {
     let (cx, cy) = (width * EMU, height * EMU);
     format!(
@@ -194,8 +181,6 @@ fn inline_of(rel: &str, width: f64, height: f64, fill: &str, xfrm: &str) -> Stri
     )
 }
 
-/// An anchored picture: `attributes` on `wp:anchor` (behindDoc,
-/// relativeHeight, …) and its `wp:positionH`/`wp:positionV`.
 fn anchor(width: f64, height: f64, attributes: &str, h: &str, v: &str) -> String {
     format!(
         r#"<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" locked="0" layoutInCell="1" allowOverlap="1" {attributes}><wp:simplePos x="0" y="0"/>{h}{v}<wp:extent cx="{}" cy="{}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="2" name="Picture 2"/>{}</wp:anchor></w:drawing></w:r>"#,
@@ -218,9 +203,6 @@ fn aligned(axis: &str, from: &str, align: &str) -> String {
     )
 }
 
-/// What a page draws, in content order: each image with the matrix that
-/// maps its unit square and whether a clip was set, each placeholder box
-/// and each text object.
 #[derive(Debug, Clone, PartialEq)]
 enum Mark {
     Image {
@@ -229,7 +211,6 @@ enum Mark {
         clipped: bool,
     },
     Placeholder([f64; 6]),
-    /// A filled path: a paragraph box's shading or border.
     Fill,
     Text,
 }
@@ -292,8 +273,6 @@ fn images(marks: &[Mark]) -> Vec<(String, [f64; 6], bool)> {
         .collect()
 }
 
-/// Where `ctm` takes unit-square point `(u, v)` (`v` up), in points from
-/// the top-left corner of a page `height` tall.
 fn point(ctm: [f64; 6], (u, v): (f64, f64), height: f64) -> (f64, f64) {
     (
         u * ctm[0] + v * ctm[2] + ctm[4],
@@ -301,7 +280,6 @@ fn point(ctm: [f64; 6], (u, v): (f64, f64), height: f64) -> (f64, f64) {
     )
 }
 
-/// The box `ctm` takes the unit square to: left, top, right, bottom.
 fn bounds(ctm: [f64; 6], height: f64) -> [f64; 4] {
     let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|c| point(ctm, c, height));
     let xs = corners.map(|c| c.0);
@@ -330,7 +308,6 @@ fn rendered(document: &Document) -> (Pdf, docrs::pdf::PdfReport) {
     (Pdf::parse(&bytes).unwrap(), report)
 }
 
-/// The body's lines, as layout records them.
 fn lines(document: &Document) -> Vec<LineRecord> {
     let txn = Txn::new(document);
     let main = document.package().main_part_name().to_string();
@@ -378,7 +355,6 @@ fn an_inline_picture_sits_on_its_line_baseline_at_its_extent() {
     );
     let second = &lines[1];
     let origins = &second.runs[0].origins;
-    // "Before " then the picture: the space after it starts 30 pt on.
     let x = origins[6] + (origins[8] - origins[7]);
     assert!((origins[7] - x - 30.0).abs() < 0.01, "{second:?}");
     assert_near(
@@ -437,7 +413,6 @@ fn crop_rotation_and_flips_follow_the_picture_properties() {
     let (_, cropped, clipped) = &drawn[0];
     assert!(clipped, "a crop clips to the extent");
     let line = &lines[0];
-    // The visible half of the width and 60% of the height fill 100 × 60.
     assert_near(
         bounds(*cropped, PAGE_HEIGHT),
         [
@@ -471,7 +446,6 @@ fn crop_rotation_and_flips_follow_the_picture_properties() {
         [boxes[2][2], boxes[2][1], 0.0, 0.0],
         "flipped horizontally",
     );
-    // A vertical flip turned half round is a horizontal flip.
     let turned = point(drawn[3].1, (0.0, 1.0), PAGE_HEIGHT);
     assert_near(
         [turned.0, turned.1, 0.0, 0.0],
@@ -482,7 +456,6 @@ fn crop_rotation_and_flips_follow_the_picture_properties() {
 
 #[test]
 fn anchored_pictures_are_placed_against_each_frame() {
-    // Letter 612 × 792; margins left 90, right 72, top 72, bottom 54.
     let (w, h) = (100.0, 50.0);
     let cases: Vec<(&str, String, String, [f64; 2])> = vec![
         (
@@ -623,10 +596,6 @@ fn an_anchor_is_drawn_with_the_line_that_holds_it() {
     );
 }
 
-/// `t2p05`, `mp04` (Word for Mac 16.115): the painter draws an object
-/// placed from the margin from where the header leaves the body. Eight
-/// exact 12 pt header lines from 36 pt end at 132 pt, below the 72 pt
-/// margin, so a picture 200 pt below the margin is drawn at 332 pt.
 #[test]
 fn a_picture_from_the_margin_is_drawn_below_a_long_header() {
     let line = r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>Header</w:t></w:r></w:p>"#;
@@ -1043,8 +1012,6 @@ fn a_chart_is_drawn_from_its_picture_fallback() {
     );
 }
 
-/// `source` converted into the bundled blank document, its images from
-/// `examples/markdown`.
 fn convert(source: &str, format: InputFormat) -> Document {
     let mut document = Document::new();
     let images: BTreeMap<String, Vec<u8>> = ["images/chart.png", "images/banner.jpg"]
@@ -1110,7 +1077,6 @@ fn open(path: &str) -> Document {
         .0
 }
 
-/// `source` converted into the template at `path`.
 fn into_template(path: &str, source: &str) -> Document {
     let mut document = open(path);
     let options = MarkdownOptions {
@@ -1128,7 +1094,6 @@ fn into_template(path: &str, source: &str) -> Document {
     document
 }
 
-/// Each page's images, as boxes from the top-left corner.
 fn page_images(pdf: &Pdf) -> Vec<Vec<(String, [f64; 4])>> {
     let heights: Vec<f64> = pdf.media_boxes().unwrap().iter().map(|b| b[3]).collect();
     marks(pdf)
@@ -1150,8 +1115,6 @@ fn the_letterhead_draws_its_first_page_logo_where_anchored_and_later_ones_in_the
     let pdf = painted(&document);
     let pages = page_images(&pdf);
     assert!(pages.len() >= 2, "{} pages", pages.len());
-    // The first-page header anchors a 6 × 2 cm logo 1.5 cm from the
-    // page's left edge and 1 cm from its top.
     let [(name, first)] = &pages[0][..] else {
         panic!("{:?}", pages[0]);
     };
@@ -1178,7 +1141,6 @@ fn the_letterhead_draws_its_first_page_logo_where_anchored_and_later_ones_in_the
     }
 }
 
-/// The lines of story `story` on page 2, as layout records them.
 fn lines_of(document: &Document, story: &str) -> Vec<LineRecord> {
     let txn = Txn::new(document);
     let main = document.package().main_part_name().to_string();
@@ -1213,7 +1175,6 @@ fn the_cover_page_draws_its_logo_centred_on_its_line() {
         .into_iter()
         .find(|l| l.page == 1 && (l.baseline - logo[3]).abs() < 0.01)
         .unwrap();
-    // 8 × 2.67 cm, centred between A4's 2.54 cm margins.
     let left = (595.3 - 226.77) / 2.0;
     assert_near(
         *logo,
@@ -1254,7 +1215,6 @@ fn a_title_page_background_covers_the_first_page_behind_its_text() {
 
 #[test]
 fn an_oversized_footer_picture_is_left_out_in_compatibility_mode() {
-    // As Word for Mac 16.115 does (`leftovers-f1` i): the logo alone.
     let document = open("markdown/templates/oversized-footer-picture.docx");
     let pages = page_images(&painted(&document));
     let [(_, logo)] = &pages[0][..] else {
@@ -1265,9 +1225,6 @@ fn an_oversized_footer_picture_is_left_out_in_compatibility_mode() {
 
 #[test]
 fn a_header_s_anchors_count_toward_the_content_cap() {
-    // 4,000 anchors in one header paragraph, about 200 KB of content a
-    // page that compresses to little: ten pages are past 16 times a
-    // 100 KB output cap, though the output stays under it.
     let place = (offset("H", "page", 36.0), offset("V", "page", 18.0));
     let one = anchor(10.0, 10.0, r#"relativeHeight="1""#, &place.0, &place.1);
     let header = para(&one.repeat(4_000));
@@ -1289,8 +1246,6 @@ fn a_header_s_anchors_count_toward_the_content_cap() {
 
 #[test]
 fn a_footer_paragraph_anchor_takes_the_footer_paragraph_s_top() {
-    // Header and footer both hold a field, so each page lays them out from
-    // a copy; the footer's picture must not take the header line's top.
     let field = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
     let header = para(&(text("Header ") + field));
     let footer = para(
@@ -1353,7 +1308,6 @@ fn a_footer_paragraph_anchor_takes_the_footer_paragraph_s_top() {
 
 #[test]
 fn a_crop_showing_almost_nothing_draws_nothing_and_fails_nothing() {
-    // A share of 1e-12 would stretch the image some 1e14 points wide.
     for crop in [
         r#"<a:srcRect l="99999.9999999"/>"#,
         r#"<a:srcRect l="99999999" r="-99999950"/>"#,
@@ -1371,7 +1325,6 @@ fn a_crop_showing_almost_nothing_draws_nothing_and_fails_nothing() {
 
 #[test]
 fn inside_and_outside_follow_the_number_the_page_shows() {
-    // The first page shows 2, an even page: its inside is on the right.
     let picture = anchor(
         40.0,
         20.0,
@@ -1388,7 +1341,6 @@ fn inside_and_outside_follow_the_number_the_page_shows() {
         media: vec![("logo.png", logo())],
     };
     let drawn = images(&marks(&painted(&package.document()))[0]);
-    // Letter 612 wide, margins left 90 and right 72.
     assert_near(
         bounds(drawn[0].1, PAGE_HEIGHT),
         [500.0, 100.0, 540.0, 120.0],
@@ -1408,9 +1360,6 @@ fn a_package_with_no_styles_part_is_kerned_as_word_kerns_it() {
     assert!(default < unkerned - 1.0, "{default} {unkerned}");
 }
 
-/// `w1-tables` and `w8-lines` (Word for Mac 16.115): a picture anchored by
-/// its column in a table cell starts at the cell's text, and one taller
-/// than a line of exact height is clipped to it.
 #[test]
 fn pictures_follow_their_cell_and_are_clipped_to_an_exact_line() {
     let anchored = anchor(
@@ -1449,7 +1398,6 @@ fn pictures_follow_their_cell_and_are_clipped_to_an_exact_line() {
     assert!(drawn.iter().any(|(.., clipped)| *clipped), "{drawn:?}");
 }
 
-/// Placements and settings Word was measured to treat otherwise.
 #[test]
 fn unmeasured_cell_placements_and_balanced_widths_are_warned_of() {
     let page = anchor(
@@ -1470,8 +1418,6 @@ fn unmeasured_cell_placements_and_balanced_widths_are_warned_of() {
 
 #[test]
 fn a_header_s_and_footer_s_wrapping_logos_take_room_from_the_body() {
-    // `hw12` and `hw22` (Word for Mac 16.115): the footer's logo, which
-    // would reach past the paper's edge, is moved up onto it.
     let wrapped = |height: f64| {
         anchor(
             100.0,
@@ -1518,9 +1464,6 @@ fn a_header_s_and_footer_s_wrapping_logos_take_room_from_the_body() {
 
 #[test]
 fn a_mode_15_footer_s_line_starts_below_its_logo_which_grows_it_up() {
-    // `yq04` (Word for Mac 16.115): the logo stays at its paragraph's top,
-    // the footer's line starts below it and its 6 pt distance, and the
-    // footer grows up from the footer distance.
     let wrapped = anchor(
         100.0,
         72.0,
@@ -1557,7 +1500,6 @@ fn a_mode_15_footer_s_line_starts_below_its_logo_which_grows_it_up() {
     let [(line, height)] = footer_lines[..] else {
         panic!("{footer_lines:?}");
     };
-    // The line and its 8 pt space after end at the footer distance.
     assert!(
         (line + height + 8.0 - 756.0).abs() < 0.01,
         "{footer_lines:?}"
@@ -1567,8 +1509,6 @@ fn a_mode_15_footer_s_line_starts_below_its_logo_which_grows_it_up() {
 
 #[test]
 fn a_mode_15_header_s_line_starts_below_its_logo_which_stays() {
-    // `ha01` (Word for Mac 16.115): the logo stays at its paragraph's top
-    // and the header's line starts below it and its 6 pt distance.
     let wrapped = anchor(
         100.0,
         72.0,
@@ -1611,8 +1551,6 @@ fn a_mode_15_header_s_line_starts_below_its_logo_which_stays() {
 
 #[test]
 fn a_header_s_object_is_moved_onto_the_page_only_when_it_takes_room() {
-    // `e02` and `e04` (Word for Mac 16.115): a top-and-bottom object taller
-    // than the page is moved to its top; one that does not wrap stays above.
     let drawn = |wrap: &str, height: f64, top: f64| {
         let object = anchor(
             100.0,
@@ -1640,9 +1578,6 @@ fn a_header_s_object_is_moved_onto_the_page_only_when_it_takes_room() {
     assert_near(tall, [390.0, 0.0, 490.0, 900.0], "taller than the page");
 }
 
-/// A text box anchored on the page at `x`, `y`, `width` × `height` points,
-/// with `shape` in its `wps:spPr` and `body` its `wps:bodyPr` attributes
-/// and children.
 fn text_box(
     x: f64,
     y: f64,
@@ -1663,9 +1598,6 @@ fn text_box(
 
 #[test]
 fn a_header_s_text_box_is_laid_out_in_its_frame() {
-    // `tb1-frame` and `tb2-autofit-layers` (Word for Mac 16.115): the text
-    // starts inside the insets and half the outline, a bottom or centre
-    // anchor counts the last space after, and `a:spAutoFit` fits the box.
     let outlined = r#"<a:solidFill><a:srgbClr val="D9E2F3"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill></a:ln>"#;
     let zero = r#"lIns="0" tIns="0" rIns="0" bIns="0""#;
     let header = para(
@@ -1773,8 +1705,6 @@ fn a_header_s_text_box_shows_each_page_s_number() {
     assert_eq!(shown, [(1, "1".to_string()), (2, "2".to_string())]);
 }
 
-/// A document `pages` pages long whose header (`hdr`) or footer (`ftr`)
-/// is `content`.
 fn furnished(root: &'static str, content: String, pages: usize) -> Document {
     let (name, reference) = match root {
         "hdr" => ("header1.xml", "headerReference"),
@@ -1792,8 +1722,6 @@ fn furnished(root: &'static str, content: String, pages: usize) -> Document {
     .document()
 }
 
-/// A box with no fill nor insets at the page's `x`, `y`, `width` ×
-/// `height` points, holding `paras`.
 fn bare_box(x: f64, y: f64, size: (f64, f64), anchor: &str, paras: &str) -> String {
     let zero = format!(r#"lIns="0" tIns="0" rIns="0" bIns="0" anchor="{anchor}""#);
     text_box(x, y, size, "<a:noFill/>", (&zero, "<a:noAutofit/>"), paras)
@@ -1856,9 +1784,6 @@ fn a_font_only_a_header_s_text_box_uses_must_be_given() {
 
 #[test]
 fn an_over_full_box_starts_at_its_top_as_word_draws_it() {
-    // `tb3-overfull-colour` (Word for Mac 16.115): a centre- or
-    // bottom-anchored box whose text, its last space after counted, does
-    // not fit starts it at the top inset.
     let six: String = (1..=6).map(|n| para(&text(&format!("Line {n}")))).collect();
     let spaced = para(&format!(
         r#"<w:pPr><w:spacing w:after="200"/></w:pPr>{}"#,
@@ -1886,8 +1811,6 @@ fn an_over_full_box_starts_at_its_top_as_word_draws_it() {
     assert_eq!(first("One", 300.0), Some(250.0));
 }
 
-/// Whether each text object on page 1 draws white, and whether it is
-/// clipped.
 fn texts(pdf: &Pdf) -> Vec<(bool, bool)> {
     let page = pdf.pages().unwrap()[0];
     let content = pdf.stream_data(pdf.get(page, "Contents")).unwrap();
@@ -1909,7 +1832,6 @@ fn texts(pdf: &Pdf) -> Vec<(bool, bool)> {
 
 #[test]
 fn automatic_text_on_a_dark_box_fill_is_white_as_word_draws_it() {
-    // `tb3-overfull-colour` (Word for Mac 16.115): fill 1F3864.
     let filled = |fill: &str| {
         text_box(
             300.0,
@@ -1930,8 +1852,6 @@ fn automatic_text_on_a_dark_box_fill_is_white_as_word_draws_it() {
 
 #[test]
 fn a_flipped_text_box_is_skipped() {
-    // `tb3-overfull-colour` (Word for Mac 16.115): `flipV` turns the text
-    // upside down, which layout does not draw.
     let flipped = bare_box(300.0, 20.0, (100.0, 30.0), "t", &para(&text("Flipped")))
         .replace("<a:xfrm>", r#"<a:xfrm flipV="1">"#);
     let document = furnished("hdr", para(&flipped), 1);
@@ -1956,9 +1876,6 @@ fn a_footer_s_text_box_is_drawn_in_its_frame() {
 
 #[test]
 fn a_text_box_clips_its_text_and_picture_and_sits_in_its_layer() {
-    // `tb1-frame` and `tb2-autofit-layers` (Word for Mac 16.115): lines
-    // past the box's bottom are hidden; a box behind the text is drawn
-    // under the header's text, one in front over it.
     let long: String = (1..=4).map(|n| para(&text(&format!("Line {n}")))).collect();
     let pictured = para(&inline(20.0, 10.0, "", ""));
     let behind = bare_box(300.0, 20.0, (150.0, 20.0), "t", &long)

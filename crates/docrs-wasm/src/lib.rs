@@ -1,14 +1,3 @@
-//! WebAssembly bindings of `docrs` for Node.js: Markdown, editor HTML or
-//! TipTap JSON to DOCX with a reference document, the same conversion as
-//! the CLI's `from-markdown`, `from-html` and `from-json`, and the reference
-//! document inspection of `markdown-inspect`.
-//!
-//! The conversion itself ([`convert`]) is plain Rust and tested natively;
-//! the `#[wasm_bindgen]` functions only translate JavaScript values. Bytes
-//! cross as `Uint8Array`; reports cross as plain objects shaped like the
-//! CLI's JSON. Nothing touches a file system: the reference document and
-//! images are passed in, and the time comes from JavaScript's clock.
-
 #[cfg(feature = "pdf")]
 mod fonts;
 #[cfg(feature = "pdf")]
@@ -38,97 +27,53 @@ pub use pdf::TYPINGS as PDF_TYPINGS;
 #[cfg(feature = "pdf")]
 use pdf::{Pdf, PdfChoice};
 
-/// The npm package this build is.
 const PACKAGE: &str = if cfg!(feature = "pdf") {
     "pdfrs-wasm"
 } else {
     "docrs-wasm"
 };
 
-/// Options of [`from_markdown`], camelCase in JavaScript. Every field is
-/// optional; the defaults match the CLI's.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Options {
-    /// Reference document (`.docx` bytes) supplying styles, lists, page
-    /// setup, headers and footers; the bundled blank document when absent.
     pub reference: Option<ByteBuf>,
-    /// Replace only the body paragraph reading exactly this text.
     pub placeholder: Option<String>,
-    /// Append after the reference document's body instead of replacing it.
     pub append: bool,
-    /// Role key → existing style name (`{ code_block: "My Code" }`).
     pub styles: BTreeMap<String, String>,
-    /// Refuse when the reference document lacks a style.
     pub strict_styles: bool,
-    /// Refuse instead of warning when something cannot be converted.
     pub strict: bool,
-    /// Table of contents (`None` follows the front matter).
     pub toc: Option<bool>,
     pub toc_depth: Option<i64>,
     pub toc_title: Option<String>,
-    /// Ask Word to update the table of contents on open (it prompts).
     pub toc_page_numbers: bool,
-    /// Computed page numbers in the table of contents (default true).
     pub toc_numbers: Option<bool>,
-    /// Added to every heading level (`-1` makes `##` a Heading 1).
     pub shift_heading_level: i8,
-    /// Typographic quotes, dashes and ellipses.
     pub smart: bool,
-    /// Render the front-matter title block (default true).
     pub title_block: Option<bool>,
-    /// Copy front matter into the document properties (default true).
     pub properties: Option<bool>,
-    /// Caption stand-alone images with their alt text (default true).
     pub captions: Option<bool>,
-    /// Use the reference's own list numbering (default true).
     pub template_lists: Option<bool>,
-    /// Add a page-number footer when the reference has none.
     pub page_numbers: bool,
-    /// Cover page handling (`None` detects one).
     pub cover_page: Option<bool>,
-    /// Image bytes by the path the Markdown writes.
     pub images: BTreeMap<String, ByteBuf>,
-    /// Refuse a reference with irregularities Word tolerates instead of
-    /// setting them aside.
     pub strict_package: bool,
-    /// Proceed despite Restrict Editing on the reference.
     pub acknowledge_protection: bool,
-    /// Time for any document property the conversion creates, in
-    /// milliseconds since the Unix epoch (default: now); finite, from 0 to
-    /// the end of the year 9999.
     pub now: Option<f64>,
-    /// Resource budgets: `default`, or `serverless` for a 512 MB function.
     pub limits: Option<String>,
-    /// Warnings and errors carry no text taken from the input.
     pub redact: bool,
-    /// `{{Name}}` merge fields to fill once converted: name → value. A
-    /// field is `{{`, the name (spaces around it allowed) and `}}`, or the
-    /// same in triple braces, in any story (body, headers, footers, text
-    /// boxes); fields not named here are left as they are (give `""` to
-    /// blank one). A value is text within one paragraph: no line breaks,
-    /// tabs or other control characters, and no `{{` or `}}`.
     pub fields: BTreeMap<String, String>,
-    /// Also draw the converted document as a PDF (experimental).
     #[cfg(feature = "pdf")]
     pub pdf: Option<PdfChoice>,
-    /// Return the `.docx` too (default true); `false` needs `pdf`.
     #[cfg(feature = "pdf")]
     pub docx: Option<bool>,
-    /// Fonts to measure and draw with, from the registry id JavaScript passes as
-    /// `fonts` (see `conversion_options`).
     #[cfg(feature = "pdf")]
     #[serde(skip)]
     pub fonts: LoadedFonts,
 }
 
-/// Budgets on what the caller passes in, beyond the package budgets.
 struct InputLimits {
-    /// Markdown, HTML or JSON source, in bytes.
     source: u64,
-    /// The reference document and all supplied images together, in bytes.
     input: u64,
-    /// Text the merge fields add, every occurrence counted, in bytes.
     fields: u64,
     #[cfg(feature = "pdf")]
     fonts: FontLimits,
@@ -156,9 +101,6 @@ fn profile(name: Option<&str>) -> Result<(Limits, InputLimits), Error> {
         )),
         Some("serverless") => Ok((
             Limits::serverless(),
-            // About 190 pages of editor HTML. Measured peaks in Node 24:
-            // 384 KiB of table-heavy HTML with 12 MiB of pictures, or with
-            // an 8 MiB template, about 190 MB of process memory.
             InputLimits {
                 source: 384 << 10,
                 input: 12 << 20,
@@ -176,12 +118,6 @@ fn profile(name: Option<&str>) -> Result<(Limits, InputLimits), Error> {
     }
 }
 
-/// Refuse inputs over budget by their sizes alone, before anything reads
-/// them: the source text, the reference document (also bounded by the
-/// package's `max_archive_bytes`, as opening it would be) and the reference
-/// and images together. The JavaScript entry points call this with the
-/// lengths of the JavaScript values, before copying them into WebAssembly
-/// memory; the Rust functions call it again with the exact sizes.
 fn check_sizes(
     limits: &Limits,
     input: &InputLimits,
@@ -206,12 +142,8 @@ fn check_sizes(
     Ok(())
 }
 
-/// The latest time `now` may give: the end of the year 9999, in
-/// milliseconds since the Unix epoch.
 const MAX_NOW_MILLIS: f64 = 253_402_300_799_999.0;
 
-/// The time of a conversion from JavaScript milliseconds since the Unix
-/// epoch: a finite number from 0 (1970) to the end of the year 9999.
 pub fn timestamp_from_millis(millis: f64) -> Result<Timestamp, Error> {
     if !millis.is_finite() || !(0.0..=MAX_NOW_MILLIS).contains(&millis) {
         return Err(Error::invalid_argument(
@@ -225,16 +157,12 @@ pub fn timestamp_from_millis(millis: f64) -> Result<Timestamp, Error> {
     Ok(Timestamp::from_unix((millis / 1000.0).floor() as i64))
 }
 
-/// A finished conversion.
 #[derive(Debug)]
 pub struct Converted {
-    /// The `.docx` package, unless `docx: false`.
     pub docx: Option<Vec<u8>>,
     #[cfg(feature = "pdf")]
     pub pdf: Option<Pdf>,
-    /// The conversion report (the CLI's `markdown` object).
     pub report: serde_json::Value,
-    /// What was set aside to read the reference document.
     pub reference_set_aside: Vec<String>,
 }
 
@@ -286,7 +214,6 @@ fn markdown_options(
         heading_offset: options.shift_heading_level,
         title_block: options.title_block.unwrap_or(true),
         set_properties: options.properties.unwrap_or(true),
-        // Editor HTML has no figure captions.
         figure_captions: options.captions.unwrap_or(format == InputFormat::Markdown),
         strict: options.strict,
         template_lists: options.template_lists.unwrap_or(true),
@@ -294,23 +221,18 @@ fn markdown_options(
         toc_numbers: options.toc_numbers.unwrap_or(true),
         page_numbers: options.page_numbers,
         cover_page: options.cover_page,
-        // Moved in by `convert`, not copied.
         images: BTreeMap::new(),
         now: Some(now),
     })
 }
 
-/// A converted document, before it is written.
 pub struct Built {
     pub document: Document,
     pub report: markdown::MarkdownReport,
-    /// What `fields` filled in (the report's `fields`).
     pub fields: Option<serde_json::Value>,
     pub reference_set_aside: Vec<String>,
 }
 
-/// Convert `source` into the reference document of `options`, filling its
-/// fields; takes the template and images out of `options`.
 pub fn build(
     source: &str,
     format: InputFormat,
@@ -382,15 +304,6 @@ pub fn build(
     })
 }
 
-/// Convert `source` (Markdown, editor HTML or TipTap JSON, by `format`) with `options`
-/// (see [`Options`]); `now` stamps any document property the conversion
-/// has to create. Atomic: a refusal returns the error and produces
-/// nothing.
-///
-/// Takes the options by value: the template and image bytes are moved, not
-/// copied, and each input is released once it is no longer needed, so a
-/// conversion holds as few copies of large inputs as it can (WebAssembly
-/// memory never shrinks, so the peak is what an instance keeps).
 pub fn convert(
     source: &str,
     format: InputFormat,
@@ -425,8 +338,6 @@ pub fn convert(
     })
 }
 
-/// The contents' page numbers did not settle after `fields` were filled:
-/// they keep the conversion's, and Word updates them.
 fn toc_page_numbers_skipped() -> markdown::MarkdownWarning {
     let code = "toc_page_numbers_skipped";
     let (_, message) = markdown::WARNING_CODES
@@ -440,8 +351,6 @@ fn toc_page_numbers_skipped() -> markdown::MarkdownWarning {
     }
 }
 
-/// Refuse a field value that would not fill as text within a paragraph,
-/// whether or not the document holds that field.
 fn check_fields(fields: &BTreeMap<String, String>) -> Result<(), Error> {
     for (name, value) in fields {
         if value
@@ -466,15 +375,12 @@ fn check_fields(fields: &BTreeMap<String, String>) -> Result<(), Error> {
     Ok(())
 }
 
-/// A distinct `{{Name}}` field text in the document.
 struct FieldToken {
     token: String,
     name: String,
     count: u64,
 }
 
-/// The `{{Name}}` and `{{{Name}}}` fields in the document's text, in
-/// document order.
 fn field_tokens(document: &Document) -> Result<Vec<FieldToken>, Error> {
     let mut tokens: Vec<FieldToken> = Vec::new();
     for block in docrs::story::iter_blocks(document, docrs::story::View::Current)? {
@@ -511,11 +417,6 @@ fn field_tokens(document: &Document) -> Result<Vec<FieldToken>, Error> {
     Ok(tokens)
 }
 
-/// Fill `fields` with the core's untracked replace-all; `None` when no
-/// fields were given. Refuses before filling when the text added would
-/// exceed `budget`. Reports how many replacements were made, the field
-/// names left in the document, and any a replacement refused (with the
-/// core's code).
 fn fill_fields(
     document: &mut Document,
     fields: &BTreeMap<String, String>,
@@ -558,8 +459,6 @@ fn fill_fields(
     })))
 }
 
-/// What a conversion with `options` will take from `reference` (see
-/// `markdown::inspect`).
 pub fn inspect(reference: &[u8], options: &Options) -> Result<serde_json::Value, Error> {
     let (limits, input) = limits_of(options)?;
     check_sizes(&limits, &input, 0, reference.len() as u64, 0)?;
@@ -571,8 +470,6 @@ pub fn inspect(reference: &[u8], options: &Options) -> Result<serde_json::Value,
     Ok(inspection)
 }
 
-/// `(role, candidates, style)` for every Markdown role in `reference`, with
-/// `options.styles` (`limits` and `strict_package` apply too).
 pub fn styles_of(reference: Option<&[u8]>, options: &Options) -> Result<serde_json::Value, Error> {
     let (limits, input) = limits_of(options)?;
     check_sizes(
@@ -598,9 +495,6 @@ pub fn styles_of(reference: Option<&[u8]>, options: &Options) -> Result<serde_js
     ))
 }
 
-/// The TypeScript declarations of both packages (`docrs.d.ts`); `pub`
-/// because the custom section below only reads it on wasm32. The `pdf`
-/// build adds `pdf::TYPINGS`, merging into these interfaces.
 pub const TYPINGS: &str = r#"
 /** Options of `fromMarkdown`; every field is optional. */
 export interface FromMarkdownOptions {
@@ -789,8 +683,6 @@ export interface DocumentCliError extends Error {
 }
 "#;
 
-/// The functions as `docrs-wasm` declares them; `pdf::TYPINGS` declares
-/// `pdfrs-wasm`'s.
 #[cfg(not(feature = "pdf"))]
 pub const DOCX_FUNCTIONS: &str = r#"
 /** Convert Markdown into a `.docx` styled by a reference document. */
@@ -842,7 +734,6 @@ const FUNCTIONS: &str = DOCX_FUNCTIONS;
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = TYPINGS;
 
-/// The members of a thrown error, from the error's JSON.
 const ERROR_KEYS: &[&str] = &[
     "code",
     "reason",
@@ -870,8 +761,6 @@ fn js_error_with(error: &Error, redact: bool) -> JsValue {
     js.into()
 }
 
-/// Option names, as JavaScript writes them (the fields of `T` in
-/// camelCase, read off its serialization).
 fn names_of<T: Serialize + Default>() -> Vec<String> {
     let fields = serde_json::to_value(T::default()).expect("options serialize");
     fields
@@ -906,12 +795,6 @@ fn js_length(value: &JsValue) -> u64 {
         .map_or(0, |length| length as u64)
 }
 
-/// Check the budgets of the `limits` option against the sizes of the source
-/// and of the `reference` and `images` options as JavaScript holds them,
-/// before any of them is copied into WebAssembly memory, and in the `pdf`
-/// build the `fonts` set by the sizes it was loaded with. A string's UTF-8
-/// size is at least its UTF-16 length, so the source check never refuses
-/// what fits; the exact size is checked again after the copy.
 fn check_js_sizes(
     source: Option<&JsValue>,
     reference: Option<&JsValue>,
@@ -934,8 +817,6 @@ fn check_js_sizes(
         })?),
     };
     let (limits, input) = profile(name.as_deref()).map_err(refuse)?;
-    // Both a positional reference and `options.reference` are copied in,
-    // so both count.
     let reference = reference
         .map_or(0, js_length)
         .saturating_add(get("reference").as_ref().map_or(0, js_length));
@@ -965,7 +846,6 @@ fn check_js_sizes(
     Ok(())
 }
 
-/// The source text, after its size was checked.
 fn source_from(source: &JsValue, redact: bool) -> Result<String, JsValue> {
     source.as_string().ok_or_else(|| {
         js_error_with(
@@ -975,7 +855,6 @@ fn source_from(source: &JsValue, redact: bool) -> Result<String, JsValue> {
     })
 }
 
-/// A `Uint8Array` argument, after its size was checked.
 fn bytes_from(value: &JsValue, what: &str) -> Result<Vec<u8>, JsValue> {
     value
         .dyn_ref::<js_sys::Uint8Array>()
@@ -988,8 +867,6 @@ fn bytes_from(value: &JsValue, what: &str) -> Result<Vec<u8>, JsValue> {
         })
 }
 
-/// The options `value` gives. `extra` names options serde does not read,
-/// which `take` removes from the fields given and returns.
 fn options_with<T: DeserializeOwned + Serialize + Default, X: Default>(
     value: Option<js_sys::Object>,
     extra: &[&str],
@@ -999,13 +876,7 @@ fn options_with<T: DeserializeOwned + Serialize + Default, X: Default>(
         return Ok((T::default(), X::default()));
     };
     let names = names_of::<T>();
-    // Option names and types are the caller's code, not input data, but a
-    // value echoed in a type error could be; honour `redact` early.
     let redact = redact_of(&value);
-    // serde-wasm-bindgen reads only the fields it knows, so a misspelt
-    // option would be ignored silently; refuse it instead. An option set to
-    // `undefined` or `null` counts as not set, as JavaScript callers
-    // forwarding optional values expect.
     for key in js_sys::Object::keys(&value).iter() {
         let name = key.as_string().unwrap_or_default();
         if !extra.contains(&name.as_str()) && !names.contains(&name) {
@@ -1031,7 +902,6 @@ fn conversion_options(value: Option<js_sys::Object>) -> Result<Options, JsValue>
     options_with(value, &[], |_, _| Ok(())).map(|(options, ())| options)
 }
 
-/// The conversion options `value` gives, with their font set.
 #[cfg(feature = "pdf")]
 fn conversion_options(value: Option<js_sys::Object>) -> Result<Options, JsValue> {
     let (options, fonts) = pdf::options_from::<Options>(value)?;
@@ -1041,9 +911,6 @@ fn conversion_options(value: Option<js_sys::Object>) -> Result<Options, JsValue>
     })
 }
 
-/// The options of `inspectReference` and `markdownStyles`: a conversion's,
-/// which in the `pdf` build may hold no `pdf` or `docx`, since neither draws
-/// nor writes.
 fn reference_options(value: Option<js_sys::Object>, name: &str) -> Result<Options, JsValue> {
     let options = conversion_options(value)?;
     #[cfg(feature = "pdf")]
@@ -1058,8 +925,6 @@ fn reference_options(value: Option<js_sys::Object>, name: &str) -> Result<Option
     Ok(options)
 }
 
-/// The fields of `options` not set to `undefined` or `null`, which count as
-/// not set.
 fn set_fields(options: &js_sys::Object) -> js_sys::Object {
     let given = js_sys::Object::new();
     for key in js_sys::Object::keys(options).iter() {
@@ -1122,7 +987,7 @@ pub fn from_markdown(
     run(markdown, InputFormat::Markdown, options)
 }
 
-/// Convert editor HTML (TipTap's `editor.getHTML()` and similar) into a
+/// Convert editor HTML (`editor.getHTML()` and similar) into a
 /// `.docx` styled by a reference document. Same options and result as
 /// `fromMarkdown`; pictures get no captions unless `captions: true`.
 #[wasm_bindgen(js_name = fromHtml, skip_typescript)]
@@ -1138,8 +1003,6 @@ pub fn from_json(document: JsValue, options: Option<js_sys::Object>) -> Result<J
     let source = if document.is_string() {
         document
     } else if document.is_object() {
-        // One JavaScript string, sized like any other source before it is
-        // copied into WebAssembly memory.
         js_sys::JSON::stringify(&document)
             .map(JsValue::from)
             .map_err(|_| {
@@ -1231,9 +1094,6 @@ extern "C" {
     fn console_error(message: &str);
 }
 
-/// The build aborts on a panic: the instance traps with `RuntimeError:
-/// unreachable` and the package's entry point (`js/index.js`) replaces it
-/// with a fresh one. Say what panicked on `console.error` first.
 #[wasm_bindgen(start)]
 fn start() {
     std::panic::set_hook(Box::new(|info| {
@@ -1388,7 +1248,6 @@ mod tests {
         };
         let (mut reference, _) =
             docrs::markdown::convert("{{Pad}}\n\n# Old\n", None, &markdown_options).unwrap();
-        // Moves "Old" to a later page while its contents still says 2.
         reference
             .replace_all("{{Pad}}", &"word ".repeat(1200), &Default::default())
             .unwrap();
@@ -1463,7 +1322,6 @@ mod tests {
             ("{{A}} and {{B}}\n", "{{B}} and bee"),
             ("{{B}} and {{A}}\n", "bee and {{B}}"),
         ] {
-            // Refusing such a value by name passes too.
             match fill_fields_in(source, &fields, None) {
                 Ok((_, text)) => assert_eq!(text, [literal], "{source:?}"),
                 Err(err) => assert!(err.message().contains("\"A\""), "{err}"),
@@ -1562,8 +1420,6 @@ mod tests {
         }
     }
 
-    /// The text between the braces of `export interface NAME { ... }` in
-    /// `typings`.
     fn interface_in<'a>(typings: &'a str, name: &str) -> &'a str {
         let start = typings
             .find(&format!("export interface {name} "))
@@ -1575,7 +1431,6 @@ mod tests {
         interface_in(TYPINGS, name)
     }
 
-    /// The text inside the first `{` of `text` and its matching `}`.
     fn brace_block(text: &str) -> &str {
         let open = text.find('{').expect("a brace block");
         let mut depth = 0usize;
@@ -1594,7 +1449,6 @@ mod tests {
         panic!("unbalanced braces in {text}");
     }
 
-    /// The object type of member `key` of a type body (`key: { ... }`).
     fn member_body<'a>(body: &'a str, key: &str) -> &'a str {
         let at = body
             .find(&format!("{key}: {{"))
@@ -1602,8 +1456,6 @@ mod tests {
         brace_block(&body[at..])
     }
 
-    /// The names of the members at the top level of a type body (nested
-    /// object types and comments skipped).
     fn member_names(body: &str) -> BTreeSet<String> {
         let mut text = String::new();
         let mut remaining = body;
@@ -1887,8 +1739,6 @@ mod tests {
         ] {
             assert_eq!(err.reason(), "max_archive_bytes", "{err}");
         }
-        // The default budgets read the same bytes and refuse them as a malformed
-        // package, not by size.
         assert!(
             styles_of(Some(&big), &Options::default())
                 .unwrap_err()
@@ -1907,7 +1757,6 @@ mod tests {
     }
 
     #[cfg(feature = "pdf")]
-    /// The page numbers the contents shows, in order.
     fn contents_numbers(docx: &[u8]) -> Vec<String> {
         let document = reopen(docx);
         let xml = String::from_utf8(docrs::xml::serialize(
@@ -1938,7 +1787,6 @@ mod tests {
                 .join("../../tests/fixtures/pdf/references/inter.docx"),
         )
         .unwrap();
-        // A filled field makes the contents numbers measured a second time.
         let convert_with = |fonts: LoadedFonts, client: Option<&str>| {
             let options = Options {
                 reference: Some(ByteBuf::from(reference.clone())),

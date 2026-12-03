@@ -1,6 +1,3 @@
-//! A strict PDF reader for tests: classic xref files only. Written apart from
-//! the library's writer so that a shared mistake cannot pass unnoticed.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
@@ -40,15 +37,12 @@ impl Value {
     }
 }
 
-/// One content stream operation. An inline image is `BI` with its
-/// parameters and data as the two operands.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Op {
     pub operator: String,
     pub operands: Vec<Value>,
 }
 
-/// An in-use xref entry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Entry {
     pub number: u32,
@@ -59,9 +53,7 @@ pub struct Entry {
 pub struct Pdf {
     pub bytes: Vec<u8>,
     pub version: String,
-    /// The `startxref` offset: the newest xref section.
     pub xref_at: usize,
-    /// Every in-use object, all sections merged, by number.
     pub xref: Vec<Entry>,
     pub trailer: Dict,
     pub objects: BTreeMap<u32, Value>,
@@ -186,7 +178,6 @@ impl Pdf {
             .map_or(&Value::Null, |value| self.resolve(value))
     }
 
-    /// A stream's dictionary and bytes as stored, whatever its filter.
     pub fn raw_stream<'a>(&'a self, value: &'a Value) -> Result<(&'a Dict, &'a [u8]), String> {
         match self.resolve(value) {
             Value::Stream(dict, raw) => Ok((dict, raw)),
@@ -194,7 +185,6 @@ impl Pdf {
         }
     }
 
-    /// A stream's data, inflated when its filter is `/FlateDecode`.
     pub fn stream_data(&self, value: &Value) -> Result<Vec<u8>, String> {
         let (dict, raw) = self.raw_stream(value)?;
         match self.get(dict, "Filter") {
@@ -216,7 +206,6 @@ impl Pdf {
             .ok_or_else(|| "/Root is not a dictionary".into())
     }
 
-    /// Leaf page dictionaries in document order; every `/Count` must match.
     pub fn pages(&self) -> Result<Vec<&Dict>, String> {
         let root = self
             .catalog()?
@@ -263,7 +252,6 @@ impl Pdf {
         Ok(())
     }
 
-    /// A page attribute, inherited through `/Parent` when the page lacks it.
     pub fn page_attr<'a>(&'a self, page: &'a Dict, key: &str) -> Result<&'a Value, String> {
         let mut node = page;
         let mut visited = BTreeSet::new();
@@ -301,7 +289,6 @@ impl Pdf {
             .collect()
     }
 
-    /// The page (from 0) a reference names.
     pub fn page_index(&self, page: &Value) -> Result<usize, String> {
         let Value::Ref(number, _) = page else {
             return Err(format!("page is not a reference: {page:?}"));
@@ -314,8 +301,6 @@ impl Pdf {
             .ok_or_else(|| format!("object {number} is not a page"))
     }
 
-    /// A name tree's entries in order. Keys must ascend across the whole
-    /// tree, and each kid's `/Limits` must hold its first and last key.
     pub fn name_tree<'a>(&'a self, root: &'a Value) -> Result<Vec<(Vec<u8>, &'a Value)>, String> {
         let mut out = Vec::new();
         self.collect_names(root, true, &mut BTreeSet::new(), &mut out)?;
@@ -376,7 +361,6 @@ impl Pdf {
         Ok(())
     }
 
-    /// `/Info` with every string value decoded as a text string.
     pub fn info(&self) -> Result<BTreeMap<String, String>, String> {
         let Some(info) = self.get(&self.trailer, "Info").dict() else {
             return Ok(BTreeMap::new());
@@ -390,8 +374,6 @@ impl Pdf {
     }
 }
 
-/// A text string: UTF-16BE after a BOM, otherwise PDFDocEncoding, of which
-/// only the part that agrees with ASCII is accepted.
 pub fn decode_text(bytes: &[u8]) -> Result<String, String> {
     if let [0xFE, 0xFF, rest @ ..] = bytes {
         if rest.len() % 2 == 1 {
@@ -412,9 +394,6 @@ pub fn decode_text(bytes: &[u8]) -> Result<String, String> {
         .collect()
 }
 
-/// Operand shapes (ISO 32000-1 Annex A): `n` number, `N` name, `s` string,
-/// `a` array, `p` name or dictionary; `*` one to four numbers, `+` numbers,
-/// a name, or numbers and then a name.
 const OPERATORS: &[(&str, &str)] = &[
     ("b", ""),
     ("B", ""),
@@ -517,8 +496,6 @@ fn operands_fit(shape: &str, operands: &[Value]) -> bool {
     }
 }
 
-/// Operations of a content stream. Unknown operators, wrong operands,
-/// references, exponents and unbalanced `q`/`Q` or `BT`/`ET` are errors.
 pub fn tokenize_content(data: &[u8]) -> Result<Vec<Op>, String> {
     let mut lexer = Lexer::new(data, 0);
     lexer.content = true;
@@ -585,7 +562,6 @@ fn header_version(bytes: &[u8]) -> Result<String, String> {
         .ok_or_else(|| format!("no %PDF- header: {line:?}"))
 }
 
-/// The offset in the file's last `startxref` line.
 fn last_startxref(bytes: &[u8]) -> Result<usize, String> {
     let at = bytes
         .windows(9)
@@ -601,8 +577,6 @@ struct Section {
     trailer: Dict,
 }
 
-/// One xref section, its trailer and the `startxref` line after it; a free
-/// entry is `None`. The newest section must end the file.
 fn xref_section(bytes: &[u8], at: usize, newest: bool) -> Result<Section, String> {
     let mut lexer = Lexer::new(bytes, at);
     lexer.expect_keyword("xref")?;
@@ -646,7 +620,6 @@ fn xref_section(bytes: &[u8], at: usize, newest: bool) -> Result<Section, String
     Ok(Section { entries, trailer })
 }
 
-/// `\d{10} \d{5} [nf]` and a two-byte end of line (7.5.4).
 fn xref_entry(entry: &[u8]) -> Option<(usize, u32, bool)> {
     let digits = |field: &[u8]| -> Option<usize> {
         if !field.iter().all(u8::is_ascii_digit) {
@@ -682,7 +655,6 @@ fn is_regular(byte: u8) -> bool {
 struct Lexer<'a> {
     bytes: &'a [u8],
     pos: usize,
-    /// Content stream syntax: no `N G R` references.
     content: bool,
 }
 
@@ -726,7 +698,6 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// `startxref`, an end of line, the offset, an end of line and `%%EOF`.
     fn startxref(&mut self) -> Result<usize, String> {
         let malformed = || "malformed startxref line".to_string();
         if !self.rest().starts_with(b"startxref") {
@@ -760,7 +731,6 @@ impl<'a> Lexer<'a> {
         Ok(slice)
     }
 
-    /// Consumes one end of line (CR LF, LF or CR).
     fn eol(&mut self) -> Option<()> {
         let len = match self.rest() {
             [b'\r', b'\n', ..] => 2,
@@ -869,8 +839,6 @@ impl<'a> Lexer<'a> {
         Ok(first)
     }
 
-    /// `[+-]?\d*\.?\d*` with a digit, ended by a space or a delimiter. An
-    /// integer must fit in i64.
     fn number(&mut self) -> Result<Value, String> {
         let start = self.pos;
         let token = self.word();
@@ -903,7 +871,6 @@ impl<'a> Lexer<'a> {
         Ok(Value::Dict(dict))
     }
 
-    /// Key/value pairs until `end` consumes the closing token.
     fn entries(&mut self, mut end: impl FnMut(&mut Self) -> bool) -> Result<Dict, String> {
         let mut dict = Dict::new();
         while !end(self) {
@@ -918,7 +885,6 @@ impl<'a> Lexer<'a> {
         Ok(dict)
     }
 
-    /// After `BI`: parameters, `ID`, one space, data, then `EI` (8.9.7).
     fn inline_image(&mut self) -> Result<Vec<Value>, String> {
         let params = self.entries(|lexer| {
             let end = lexer.peek_keyword("ID");

@@ -1,5 +1,3 @@
-//! The PDF preflight scan: one generated document per warning code.
-
 mod support;
 
 use docrs::markdown::{MarkdownOptions, insert_markdown};
@@ -26,8 +24,6 @@ const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relatio
 const PICTURE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const SHAPE_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 
-/// An extra part: name, content type, bytes and the relationship from the
-/// main part (id, type, target).
 struct Part {
     name: &'static str,
     content_type: &'static str,
@@ -35,8 +31,6 @@ struct Part {
     rel: (&'static str, &'static str),
 }
 
-/// A styles part without `w:docDefaults` gets one that gives nothing,
-/// where an absent or empty one would give Word's defaults.
 fn xml_part(name: &'static str, kind: &'static str, root: &str, content: &str) -> Part {
     let defaults = if root == "styles" && !content.contains("<w:docDefaults") {
         "<w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>"
@@ -79,8 +73,6 @@ fn image_part(name: &'static str, content_type: &'static str) -> Part {
     }
 }
 
-/// A package whose body is `body`; each extra part relates as `rId<n>`
-/// from 1, and `links` are external hyperlink relationships `(id, target)`.
 fn docx(body: &str, parts: &[Part], links: &[(&str, &str)]) -> Document {
     let mut types = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>"#,
@@ -144,8 +136,6 @@ fn picture(rel: &str) -> String {
     format!(r#"<pic:pic><pic:blipFill><a:blip r:embed="{rel}"/></pic:blipFill></pic:pic>"#)
 }
 
-/// A DrawingML shape in Word's `mc:AlternateContent`, with a VML fallback
-/// that must not count again.
 fn alternate_shape(inner: &str) -> String {
     run(&format!(
         r#"<mc:AlternateContent><mc:Choice Requires="wps">{}</mc:Choice><mc:Fallback><w:pict><v:rect style="width:10pt;height:10pt"/></w:pict></mc:Fallback></mc:AlternateContent>"#,
@@ -163,14 +153,11 @@ fn section(content: &str) -> String {
     format!("<w:sectPr>{content}</w:sectPr>")
 }
 
-/// A document showing `code` exactly `count` times under `subject`, and no
-/// other warning besides constructs not drawn yet.
 struct Case {
     code: &'static str,
     subject: &'static str,
     count: usize,
     document: Document,
-    /// Document-wide settings have no location.
     located: bool,
 }
 
@@ -317,7 +304,6 @@ fn cases() -> Vec<Case> {
                             r#"<w:pict><v:shape id="PowerPlusWaterMarkObject1" style="width:400pt;height:100pt"><v:textpath string="DRAFT"/></v:shape></w:pict>"#,
                         )),
                     ),
-                    // A first-page header without w:titlePg is never shown.
                     header(
                         "word/header2.xml",
                         &para(&run(
@@ -498,8 +484,6 @@ fn cases() -> Vec<Case> {
             ),
         )
         .unlocated(),
-        // A reference to a note the document does not have, and one in a
-        // header, are left out.
         case(
             "pdf_note_reference_dropped",
             "note reference",
@@ -535,7 +519,6 @@ fn cases() -> Vec<Case> {
 
 const FOOTNOTE_REF: &str = r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#;
 
-/// A footnotes part holding the note [`FOOTNOTE_REF`] cites.
 fn footnote_one() -> Part {
     xml_part(
         "word/footnotes.xml",
@@ -576,10 +559,6 @@ fn each_fixture_reports_its_code_and_count() {
     }
 }
 
-/// Raised when an image is read or the document laid out, not by
-/// preflight; `pdf_images.rs` and `pdf_text.rs` have their fixtures.
-/// Codes the painter's tests cover: images, drawing and what layout
-/// changes in the stories it draws.
 const LATER_CODES: [&str; 5] = [
     "pdf_image_profile_ignored",
     "pdf_image_animated",
@@ -604,7 +583,6 @@ fn every_code_has_a_fixture() {
     );
 }
 
-/// Codes the font chain reports while drawing, tested in `pdf_fonts.rs`.
 const DRAWING_CODES: &[&str] = &[
     "pdf_font_substituted",
     "pdf_glyph_missing",
@@ -837,7 +815,6 @@ fn errors_without_details_keep_their_json() {
     assert!(err.to_json()["error"].get("details").is_none());
 }
 
-/// The subjects of `code` in `report`, with their counts.
 fn subjects(report: &PdfReport, code: &str) -> Vec<(&'static str, usize)> {
     report
         .warnings
@@ -933,7 +910,6 @@ fn the_converters_own_styles_are_drawn() {
 
 #[test]
 fn many_pictures_and_links_scan_in_linear_time() {
-    // 8x the objects: linear work grows 8x plus a constant, quadratic 64x.
     for (small, large) in [
         (pictures(1_000), pictures(8_000)),
         (links(1_000), links(8_000)),
@@ -947,8 +923,6 @@ fn many_pictures_and_links_scan_in_linear_time() {
     }
 }
 
-/// A document of `count` objects, with the code and subject it reports
-/// them under.
 type Objects = (&'static str, &'static str, usize, Document);
 
 fn pictures(count: usize) -> Objects {
@@ -979,8 +953,6 @@ fn links(count: usize) -> Objects {
     )
 }
 
-/// The children listed and relationships read to scan `objects`, checking
-/// the scan reports them all.
 fn work((code, subject, count, document): &Objects) -> u64 {
     let (found, work) = preflight_work_for_tests(document).unwrap();
     assert_eq!(subjects(&found, code), [(*subject, *count)]);
@@ -1040,11 +1012,6 @@ fn soft_hyphens_section_breaks_and_header_text_are_drawn() {
     assert_eq!(subjects(&report, NOT_YET_DRAWN), []);
 }
 
-/// `ff01` to `ff03`: layout places a footer's frame from the text with no
-/// wrap as Word does; every other frame is still approximated: in the
-/// body, with another wrap, a written width (`fr08`), in a text box or a
-/// table cell, first before space (`fr04`), after a table, or beside a
-/// frame with another place.
 #[test]
 fn only_a_footer_frame_beside_its_lines_is_placed() {
     let frame = |attrs: &str| {
@@ -1101,9 +1068,6 @@ fn only_a_footer_frame_beside_its_lines_is_placed() {
     }
 }
 
-/// `--preflight` reads a footer's frames as layout does: space before
-/// counts under `w:doNotUseHTMLParagraphAutoSpacing` even when automatic,
-/// and the frames are named in document order.
 #[test]
 fn preflight_reads_footer_frames_as_layout_does() {
     let frame = |attrs: &str| {
@@ -1134,7 +1098,6 @@ fn preflight_reads_footer_frames_as_layout_does() {
     assert_eq!(frames("", &(frame("") + auto)), None);
     let first = frame("") + auto;
     assert_eq!(frames(html_off, &first), Some((1, 1)));
-    // The flowed frame comes first, the one with a written width after it.
     let later = first + &frame(r#"w:w="2000""#) + &text_para("Footer");
     assert_eq!(frames(html_off, &later), Some((2, 1)));
 }
@@ -1226,14 +1189,11 @@ fn fields_and_drawing_links_are_classified() {
     assert!(messages[0].starts_with("DATE (1): a date or time field"));
     assert!(messages[1].starts_with("MERGEFIELD (1): a merge field or a linked picture field"));
     assert!(messages[4].starts_with("field without an end (1): a field without an end"));
-    // A picture link is counted apart, so it cannot hide a text link that
-    // only navigation drops.
     assert_eq!(
         subjects(&report, "pdf_link_scheme_skipped"),
         [("link", 1), ("picture link", 1)]
     );
     assert_eq!(subjects(&report, "pdf_link_target_missing"), [("link", 1)]);
-    // The picture names no image: drawn as a placeholder.
     assert_eq!(
         subjects(&report, "pdf_image_unsupported"),
         [("missing image", 1)]
@@ -1352,7 +1312,6 @@ fn row_shading_vml_links_and_computed_hyperlinks_are_checked() {
         ))
         + &para(&complex(" HYPERLINK ", &nested));
     let found = report(&docx(&body, &[], &[]));
-    // Word draws no fill from a row exception's shading, nor does the PDF.
     assert!(
         found.warnings.iter().all(|w| w.subject != "shading"),
         "{:?}",
@@ -1422,7 +1381,6 @@ fn contents_fields_are_drawn_and_mirrored_indents_are_ignored() {
             + &run(r#"<w:fldChar w:fldCharType="end"/>"#)
     };
     let mirrored = r#"<w:pPr><w:mirrorIndents/><w:ind w:left="720"/></w:pPr>"#;
-    // A contents whose entry's number is a page reference.
     let contents = run(r#"<w:fldChar w:fldCharType="begin"/>"#)
         + &run(r#"<w:instrText> TOC \o "1-3" \h </w:instrText>"#)
         + &run(r#"<w:fldChar w:fldCharType="separate"/>"#)
@@ -1448,8 +1406,6 @@ fn contents_fields_are_drawn_and_mirrored_indents_are_ignored() {
         subjects(&found, "pdf_layout_feature_ignored"),
         [("mirrored indents", 2)]
     );
-    // One whose entries hold their numbers as text keeps them; one without
-    // numbers (`\n`, or the converter's placeholder) is drawn as it is.
     let plain = |instruction: &str, entry: &str| {
         report(&docx(
             &para(
@@ -1648,8 +1604,6 @@ fn table_layout_features_the_pdf_ignores_are_reported() {
 
 #[test]
 fn a_vml_picture_naming_no_part_is_not_yet_drawn() {
-    // VML pictures are not drawn at all, so a missing part is no
-    // placeholder: the picture is reported as not drawn.
     let body = para(&run(
         r#"<w:pict><v:shape style="width:20pt;height:20pt"><v:imagedata r:id="rIdNone"/></v:shape></w:pict>"#,
     ));
@@ -1710,8 +1664,6 @@ fn diagonal_cell_borders_and_patterned_cell_shading_are_reported() {
     }
 }
 
-/// Word allows no note in a header: layout leaves the reference out, and
-/// preflight says so, with the header's location.
 #[test]
 fn a_note_reference_in_a_header_is_reported() {
     let body = text_para("Body") + &section(r#"<w:headerReference w:type="default" r:id="rId1"/>"#);
@@ -1774,8 +1726,6 @@ fn paragraph_boxes_in_bands_and_the_last_row_are_reported() {
     }
 }
 
-/// `r2`-`r4` (Word for Mac 16.115): these take Word's defaults, as a
-/// package with neither part does, and are not reported.
 #[test]
 fn styles_without_document_defaults_and_a_theme_without_styles_are_not_reported() {
     let part = |name: &'static str, kind: &'static str, root: &str, content_type| Part {
@@ -1959,8 +1909,6 @@ fn a_header_s_text_box_layout_cannot_draw_as_word_does_is_skipped() {
     );
 }
 
-/// Word for Mac 16.115 prints such a document as booklet sheets of two pages
-/// (`mm09`); the PDF has a page per page.
 #[test]
 fn book_fold_printing_is_reported() {
     for setting in ["<w:bookFoldPrinting/>", "<w:bookFoldRevPrinting/>"] {

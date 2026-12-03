@@ -1,6 +1,3 @@
-// Node tests both packages pass: the conversions of the 1.0 line and panic
-// recovery. Run crates/docrs-wasm/build.sh first; DOCRS_WASM_PKG names the
-// package (default: docrs-wasm). test.sh tests both from their tarballs.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
@@ -64,8 +61,6 @@ test("images come from memory", () => {
     images: { "https://cdn.example/a/chart.png?v=2": PNG },
   }).report;
   assert.equal(byUrl.counts.images, 1);
-  // A key without an extension still gives the part one (Word refuses
-  // a media part without a content type).
   const { docx } = lib.fromMarkdown("![Chart](img-123)\n", { images: { "img-123": PNG } });
   assert.ok(Buffer.from(docx).includes("word/media/image1.png"));
   assert.ok(!Buffer.from(docx).includes("word/media/image1.\u0000"));
@@ -195,8 +190,6 @@ test("inspectReference reports the section, lifted branding and problems", () =>
   assert.ok(legacy.problems.some((p) => p.code === "old_compatibility_mode"));
 });
 
-// The page numbers and entries themselves are proved natively
-// (crates/docrs/tests/markdown.rs); here only the report crosses the boundary.
 test("the contents report shows computed page numbers unless tocNumbers is false", () => {
   const markdown = "# One\n\nText.\n\n\\newpage\n\n# Two\n\n\\newpage\n\n\\newpage\n\n# Three\n";
   const { report } = lib.fromMarkdown(markdown, { toc: true });
@@ -210,8 +203,6 @@ test("headings without text get no contents entry", () => {
 });
 
 test("oversized inputs are refused before they are copied in", () => {
-  // Zero-filled and untouched, so this costs no resident memory unless the
-  // module copies it into WebAssembly memory.
   const big = new Uint8Array(512 << 20);
   const before = process.memoryUsage().rss;
   const tooBig = (err) => err.code === "resource_limit" && err.limit.limit === "max_archive_bytes";
@@ -355,7 +346,6 @@ test("a few hundred traps leave memory flat and the replaced instances unreachab
     assert.equal(wasmOf(lib).memory.buffer.byteLength, freshSize, `trap ${i}`);
   }
   assert.deepEqual(sample(), baseline);
-  // A WeakRef keeps its target to the end of the job that made it.
   await timers.setImmediate();
   collect();
   await timers.setImmediate();

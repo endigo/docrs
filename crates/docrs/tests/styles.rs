@@ -1,8 +1,3 @@
-//! Style collection read API (python-docx `styles` package): the read-side
-//! scenarios of the inherited Behave features `sty-style-props`,
-//! `sty-access-latent-styles`, `sty-latent-props` and `doc-styles`, with
-//! values frozen from the pinned oracle.
-
 mod support;
 
 use docrs::package::zip_read::read_archive;
@@ -16,7 +11,6 @@ const HEAD: &str = "<?xml version='1.0' encoding='UTF-8' standalone='yes'?><w:st
 
 const BUILTINS: &str = "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style><w:style w:type=\"character\" w:default=\"1\" w:styleId=\"DefaultParagraphFont\"><w:name w:val=\"Default Paragraph Font\"/><w:uiPriority w:val=\"1\"/><w:semiHidden/><w:unhideWhenUsed/></w:style><w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/><w:uiPriority w:val=\"99\"/><w:semiHidden/><w:unhideWhenUsed/></w:style><w:style w:type=\"numbering\" w:default=\"1\" w:styleId=\"NoList\"><w:name w:val=\"No List\"/><w:uiPriority w:val=\"99\"/><w:semiHidden/><w:unhideWhenUsed/></w:style>";
 
-/// `minimal.docx` with `word/styles.xml` replaced.
 fn with_styles(styles_xml: &str) -> Document {
     let bytes = fixture(MINIMAL);
     let archive = read_archive(&bytes, &Limits::default()).unwrap();
@@ -34,7 +28,6 @@ fn with_styles(styles_xml: &str) -> Document {
     Document::open_bytes(&build_zip(&members), &Limits::default()).unwrap()
 }
 
-/// The styles of upstream's Behave `sty-behav-props.docx`.
 fn behav_props() -> Styles {
     with_styles(&format!(
         "{HEAD}<w:latentStyles w:defLockedState=\"0\" w:defUIPriority=\"99\" w:defSemiHidden=\"1\" w:defUnhideWhenUsed=\"1\" w:defQFormat=\"0\" w:count=\"276\"/>{BUILTINS}\
@@ -46,7 +39,6 @@ fn behav_props() -> Styles {
     .unwrap()
 }
 
-/// The styles of upstream's Behave `sty-known-styles.docx` (trimmed).
 fn known_styles() -> Styles {
     with_styles(&format!(
         "{HEAD}<w:latentStyles w:defLockedState=\"0\" w:defUIPriority=\"99\" w:defSemiHidden=\"1\" w:defUnhideWhenUsed=\"1\" w:defQFormat=\"0\" w:count=\"276\">\
@@ -203,7 +195,6 @@ fn latent_styles_defaults_and_exceptions() {
 
 #[test]
 fn template_styles_match_the_oracle() {
-    // Frozen from the oracle over the upstream minimal fixture.
     let styles = Document::open_bytes(&fixture(MINIMAL), &Limits::default())
         .unwrap()
         .styles()
@@ -222,7 +213,6 @@ fn no_styles_part_reads_the_bundled_default() {
     let bytes = minimal_package_with(DOCUMENT_XML);
     let doc = Document::open_bytes(&bytes, &Limits::default()).unwrap();
     let styles = doc.styles().unwrap();
-    // Behave doc-styles: a document with no styles part has 4 styles.
     assert_eq!(styles.len(), 4);
     assert_eq!(styles.part, None);
     assert_eq!(styles.latent_styles().unwrap().len(), 137);

@@ -1,7 +1,3 @@
-//! Drawings and VML shapes: an inline one takes its place in a line, an
-//! anchored (absolutely positioned) one is placed by its position; only a
-//! header's or footer's wrapping one takes room from the body.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -14,25 +10,17 @@ use crate::xml::{NodeId, XmlTree};
 const PICTURE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const WP14: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing";
 const W10: &str = "urn:schemas-microsoft-com:office:word";
-/// Word names its watermark shapes with these prefixes.
 pub(crate) const WATERMARK_PREFIXES: &[&str] =
     &["PowerPlusWaterMarkObject", "WordPictureWatermark"];
 
-/// `a:srcRect` and `wp14:pctPos*Offset` count in thousandths of a percent.
 const PERCENT_UNIT: f64 = 100_000.0;
-/// `wp:wrapPolygon` counts in 21,600ths of the extent.
 const POLYGON_UNIT: f64 = 21_600.0;
-/// `a:xfrm rot` counts in 60,000ths of a degree.
 const ROTATION_UNIT: f64 = 60_000.0;
 
-/// What a drawing draws, at its `wp:extent` in points.
 #[derive(Debug, Clone)]
 pub struct Object {
     pub width: f64,
     pub height: f64,
-    /// `wp:effectExtent` (left, top, right, bottom): the room past the
-    /// extent for effects and rotation, which an inline box takes and a
-    /// header's or footer's wrapping object keeps text out of.
     pub effect: [f64; 4],
     pub kind: ObjectKind,
 }
@@ -44,61 +32,40 @@ pub enum ObjectKind {
         expect(dead_code, reason = "only the PDF painter draws a picture")
     )]
     Picture(Picture),
-    /// A header's or footer's text box with no wrapping.
     TextBox(TextBox),
-    /// A VML horizontal rule.
     Rule,
-    /// A chart, SmartArt, shape, text box layout does not draw, or
-    /// watermark, which preflight reports: blank space.
     Unsupported,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picture {
-    /// The media part; `None` when the blip's relationship names none in
-    /// the package (a linked picture).
     pub part: Option<Arc<str>>,
-    /// `a:srcRect` (left, top, right, bottom): the share of the image cut
-    /// off each side; negative adds space.
     pub crop: [f64; 4],
-    /// Degrees clockwise about the centre.
     pub rotation: f64,
     pub flip_h: bool,
     pub flip_v: bool,
 }
 
-/// An anchored drawing (`wp:anchor`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Anchor {
-    /// Into `Model.objects`.
     pub object: u32,
-    /// `wp:docPr id`.
     pub id: Option<u32>,
-    /// The pieces before it in its paragraph.
     pub piece: u32,
     pub x: Position,
     pub y: Position,
-    /// `behindDoc`: under the text.
     pub behind: bool,
-    /// `relativeHeight`: a higher one is drawn over a lower one.
     pub order: u32,
     pub wrap: Wrap,
-    /// `wrapText`: `bothSides`, `left`, `right` or `largest`.
     pub wrap_text: Option<&'static str>,
-    /// `wp:wrapPolygon`'s points, as shares of the object's extent.
     pub polygon: Vec<(f64, f64)>,
-    /// `distT`, `distB`, `distL` and `distR`.
     pub distance: [f64; 4],
 }
 
-/// How text wraps around an anchored object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wrap {
-    /// `wp:wrapNone`, or no wrap given.
     None,
     TopAndBottom,
     Square,
-    /// `wp:wrapTight` or `wp:wrapThrough`: around its wrap polygon.
     Contour,
 }
 
@@ -113,14 +80,12 @@ impl Wrap {
     }
 }
 
-/// `wp:positionH` or `wp:positionV`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Position {
     pub from: Relative,
     pub place: Place,
 }
 
-/// `relativeFrom`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Relative {
     Page,
@@ -138,7 +103,6 @@ pub enum Relative {
 }
 
 impl Relative {
-    /// Its `relativeFrom` value.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Relative::Page => "page",
@@ -159,20 +123,15 @@ impl Relative {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Place {
-    /// Points from the frame's start.
     Offset(f64),
-    /// A share of the frame's size from its start.
     Share(f64),
-    /// Left or top.
     Start,
     Center,
-    /// Right or bottom.
     End,
     Inside,
     Outside,
 }
 
-/// A `w:drawing`'s object, and where it is placed when it is anchored.
 pub(super) struct Drawing {
     pub object: Object,
     pub anchor: Option<Placement>,
@@ -190,8 +149,6 @@ pub(super) struct Placement {
     pub distance: [f64; 4],
 }
 
-/// Reads `drawing` (`w:drawing`); `parts` maps its story's relationship
-/// ids to the parts they name.
 pub(super) fn read(
     tree: &XmlTree,
     drawing: NodeId,
@@ -333,7 +290,6 @@ fn placement(tree: &XmlTree, anchor: NodeId) -> Placement {
     }
 }
 
-/// `wrap`'s `wp:wrapPolygon` points, as shares of the extent.
 fn wrap_polygon(tree: &XmlTree, wrap: NodeId) -> Vec<(f64, f64)> {
     let Some(polygon) = tree.first_child_named(wrap, WP, "wrapPolygon") else {
         return Vec::new();
@@ -407,7 +363,6 @@ fn align(value: &str) -> Place {
     }
 }
 
-/// A VML shape's `style` declarations (`key:value;...`).
 fn vml_declarations(style: &str) -> impl Iterator<Item = (&str, &str)> {
     style.split(';').filter_map(|decl| {
         let (key, value) = decl.split_once(':')?;
@@ -415,7 +370,6 @@ fn vml_declarations(style: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-/// A VML shape's `width` and `height` in points.
 pub(super) fn vml_size(style: &str) -> (f64, f64) {
     let mut size = (0.0, 0.0);
     for (key, value) in vml_declarations(style) {
@@ -428,7 +382,6 @@ pub(super) fn vml_size(style: &str) -> (f64, f64) {
     size
 }
 
-/// A VML length in points: `pt`, `in`, `cm`, `mm` or `px`; a bare number is points.
 fn vml_length(value: &str) -> f64 {
     let number = number(value.trim_end_matches(|c: char| c.is_ascii_alphabetic())).unwrap_or(0.0);
     let points = match value.get(value.len().saturating_sub(2)..) {
@@ -441,11 +394,6 @@ fn vml_length(value: &str) -> f64 {
     length(points)
 }
 
-/// Where an absolutely positioned VML shape is placed, as an anchored
-/// drawing; `None` for one in the line. Without a `w10:wrap` type it takes
-/// no room (`hl20` to `hl22`, `hl26`), with `topAndBottom` it does (`hv01`,
-/// `hv07`); `tight` and `through` wrap as `square` (`hv04`). Its sides keep
-/// 9 pt from text by default (`hl27`).
 pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Option<Placement> {
     let get = |name: &str| {
         vml_declarations(style)
@@ -523,7 +471,6 @@ pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Optio
         x,
         y,
         behind: z < 0,
-        // z-index shifted to unsigned, so a higher one still draws above a lower one.
         order: u32::try_from(z - i64::from(i32::MIN)).unwrap_or(u32::MAX),
         wrap,
         wrap_text,
@@ -545,8 +492,6 @@ mod tests {
         vml_placement(&tree, tree.root(), style)
     }
 
-    /// The production headers `rb2-P23` and `hl27` (Word for Mac 16.115):
-    /// what VML's `style` and `w10:wrap` give an anchored picture.
     #[test]
     fn a_vml_shape_s_style_places_it() {
         let first = placement(
@@ -578,7 +523,6 @@ mod tests {
             (centred.x.place, centred.y.place),
             (Place::Center, Place::Center)
         );
-        // hl27: 9 pt beside the picture, as Word wraps the lines at 72 + 200 + 9.
         let square = placement(
             "position:absolute;margin-left:0;margin-top:0;width:200pt;height:100pt;z-index:251658240;mso-position-horizontal-relative:text;mso-position-vertical-relative:text",
             r#" type="square""#,
@@ -597,8 +541,6 @@ mod tests {
         assert!(placement("width:100pt;height:50pt", "").is_none());
     }
 
-    /// `hv01` to `hv07` (Word for Mac 16.115): wrap types, frames, alignment,
-    /// distances and units.
     #[test]
     fn a_vml_shape_s_wrap_and_frames_are_read() {
         let absolute = "position:absolute;width:20px;height:10pt";
@@ -626,14 +568,12 @@ mod tests {
             (offsets.x.place, offsets.y.place),
             (Place::Offset(22.5), Place::Offset(144.0))
         );
-        // Without the style's frames, w10:wrap's anchors give them.
         let anchored =
             placement("position:absolute", r#" anchorx="page" anchory="margin""#).unwrap();
         assert_eq!(
             (anchored.x.from, anchored.y.from),
             (Relative::Page, Relative::Margin)
         );
-        // A later declaration wins.
         let later = placement("position:absolute;margin-left:1pt;margin-left:2pt", "").unwrap();
         assert_eq!(later.x.place, Place::Offset(2.0));
         let order = |z: &str| {

@@ -1,10 +1,3 @@
-//! Independent-loader smoke: LibreOffice headless PDF conversion.
-//!
-//! The check passes only when a LibreOffice binary actually starts and
-//! produces a non-empty PDF for every input. A launcher that exists but
-//! cannot run (e.g. pointing at a removed application bundle) is reported as
-//! an environment failure, never as a pass.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -29,7 +22,6 @@ fn candidates() -> Vec<PathBuf> {
     out
 }
 
-/// The LibreOffice binary the gate would use, or why none works.
 pub fn working_soffice() -> Result<PathBuf, String> {
     let mut problems = Vec::new();
     for candidate in candidates() {
@@ -97,7 +89,6 @@ pub fn smoke(require: bool, files: &[PathBuf]) -> Result<bool, String> {
     Ok(ok)
 }
 
-/// One output of every shipped workflow on frozen fixtures.
 fn representative_outputs(dir: &Path) -> Result<Vec<PathBuf>, String> {
     use docrs::composition::AppendOptions;
     use docrs::{Document, FindOptions, Limits, ReplaceOptions};

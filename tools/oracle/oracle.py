@@ -313,8 +313,6 @@ def op_ops(request: dict) -> dict:
         try:
             module, _, name = step["op"].rpartition(".")
             if module == "ext":
-                # Helper functions from tools/oracle/ext_*.py (FUNCTIONS dict);
-                # they always receive the document first.
                 target = next(
                     m.FUNCTIONS[name] for m in _ext() if name in getattr(m, "FUNCTIONS", {})
                 )

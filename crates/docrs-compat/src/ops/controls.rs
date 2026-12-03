@@ -1,6 +1,3 @@
-//! Ops adapters for upstream `docx.controls` (plus the p1 `ext.*` helpers
-//! that drive `Control` methods).
-
 use docrs::clock::Timestamp;
 use docrs::controls::{Control, ControlValue};
 use docrs::{Document, Result};
@@ -8,8 +5,6 @@ use serde_json::{Value, json};
 
 use super::{OpFn, Step, bad};
 
-/// Decode a control value: string, bool, `{"$date": iso}` (aware
-/// datetime) or `{"$day": "YYYY-MM-DD"}` (date).
 pub fn control_value(value: &Value) -> Result<ControlValue> {
     match value {
         Value::String(text) => Ok(ControlValue::Text(text.clone())),
@@ -69,7 +64,6 @@ fn select(doc: &Document, step: &Step<'_>) -> Result<Control> {
     }
 }
 
-/// `ext.p1_control_state`: every `Control` read property plus `info()`.
 fn control_state(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     let control = select(doc, step)?;
     let value = match control.value(doc)? {
@@ -95,8 +89,6 @@ fn control_set_value(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(Value::Null)
 }
 
-/// `ext.p1_control_set_twice`: one handle, two writes (handle freshness
-/// across a commit).
 fn control_set_twice(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     let control = select(doc, step)?;
     control.set_value(doc, control_value(step.arg(0))?)?;
@@ -104,7 +96,6 @@ fn control_set_twice(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(Value::Null)
 }
 
-/// Adapter for an upstream `controls.*` name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "controls.list_controls" => Some(list_controls),

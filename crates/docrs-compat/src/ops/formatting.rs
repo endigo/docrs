@@ -1,6 +1,3 @@
-//! Ops adapters for upstream `docx.formatting` and the python-docx `styles`
-//! read API (reported through `ext.p3_*` helpers in `tools/oracle/ext_p3.py`).
-
 use docrs::anchor::BlockTarget;
 use docrs::formatting::FormatTarget;
 use docrs::styles::{LatentStyle, Style, StyleType, Styles, internal_to_ui, ui_to_internal};
@@ -13,7 +10,6 @@ fn format_of(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     format_of_target(doc, step.param("target", 0))
 }
 
-/// `formatting.format_of` of a `$paragraph`, `$run` or `$span` target.
 fn format_of_target(doc: &Document, value: &Value) -> Result<Value> {
     if let Some(text) = value.get("$paragraph").and_then(Value::as_str) {
         let mut spec = value.clone();
@@ -33,8 +29,6 @@ fn format_of_target(doc: &Document, value: &Value) -> Result<Value> {
         let found = span(doc, value)?;
         return Ok(doc.format_of(FormatTarget::Span(&found))?.to_json());
     }
-    // Upstream raises TypeError for anything that is not a Run, Paragraph
-    // or Span; the Rust API cannot express such a target at all.
     Err(Error::invalid_argument(
         "unsupported_format_target",
         format!("format_of resolves Run, Paragraph or Span targets, not {value}"),
@@ -241,7 +235,6 @@ fn p3_format_spans(doc: &mut Document, _step: &Step<'_>) -> Result<Value> {
     Ok(Value::Array(out))
 }
 
-/// Adapter for an upstream `formatting.*` name or a p3 style helper.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "formatting.format_of" => Some(format_of),

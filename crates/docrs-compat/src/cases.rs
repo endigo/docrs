@@ -1,13 +1,3 @@
-//! Shared JSON operation cases (`tests/cases/*.json`, see `docs/cases.md`).
-//!
-//! Each file: `{"schema_version": 1, "id", "fixture", "upstream": [...],
-//! "cases": [{"needle", "with", "all"?, "match"?, "nth"?, "again"?,
-//! "expect": {"outcome": "ok"|"error", "category"?, "changed_parts"?,
-//! "reopen_contains"?, "reopen_absent"?}, "deviation"?}]}`. Every case runs on
-//! a fresh document in Rust (checked against `expect`) and in the oracle
-//! (checked against Rust), and refusals must leave an existing output
-//! file untouched.
-
 use std::path::{Path, PathBuf};
 
 use docrs::{Document, FindOptions};
@@ -78,7 +68,6 @@ fn check_expect(case: &Value, rust: &Value, out: &Path, sentinel: &[u8]) -> Vec<
     problems
 }
 
-/// (id, cases, rust results, rust outputs) for one case file.
 type CaseRun = (String, Vec<Value>, Vec<Value>, Vec<PathBuf>);
 
 pub fn run(dir: &Path, python: Option<&Path>, report_path: Option<&Path>) -> Result<bool, String> {

@@ -1,6 +1,3 @@
-//! M6 parity: difflib port, text diffs and pending changes (compare cases
-//! join here as compare lands).
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -52,7 +49,6 @@ pub fn run(python: &Path) -> Result<bool, String> {
         };
         let alphabet = [2, 5, 20, 300][round % 4];
         let a = sequence(&mut rng, len, alphabet);
-        // b: a with random edits so matches are plentiful.
         let mut b = a.clone();
         for _ in 0..rng.below(1 + len as u64 / 4 + 3) {
             let op = rng.below(3);
@@ -362,8 +358,6 @@ pub fn run_compare(python: &Path) -> Result<bool, String> {
                         Some("reject") => Some(docrs::compare::Materialize::Reject),
                         _ => None,
                     },
-                    // Upstream redlines protected originals unasked (and
-                    // reports `document_protection_present`).
                     acknowledge_protection: true,
                 };
                 let revised_bytes = std::fs::read(&revised_path).map_err(|e| e.to_string())?;

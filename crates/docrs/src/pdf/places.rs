@@ -1,6 +1,3 @@
-//! Where the painted lines put links, bookmarks and headings, for
-//! [`Navigation`].
-
 use std::collections::{HashMap, HashSet};
 
 use super::nav::{LinkId, Navigation, Rect};
@@ -8,29 +5,19 @@ use crate::layout::flow::{Line, Point};
 use crate::layout::model::{Align, Model, Para, Piece, SOFT_HYPHEN, StoryId};
 use crate::xml::NodeId;
 
-/// Word's link rectangles reach this far, in points, past the text's ends
-/// (measured in Word for Mac's PDFs).
 const LINK_MARGIN: f64 = 2.16;
 
-/// The navigation of the pages painted so far.
 #[derive(Default)]
 pub(super) struct Places {
     links: bool,
     outline: bool,
     pub(super) navigation: Navigation,
-    /// Each hyperlink's id by its paragraph and its order among the
-    /// paragraph's links, so a repeated header row's links and a page
-    /// header's keep theirs whatever a page number before them shows.
     occurrences: HashMap<(ParaKey, u32), LinkId>,
-    /// Where each paragraph's painting reached in counting its links.
     counts: HashMap<ParaKey, LinkCount>,
     lines: usize,
-    /// A repeated header row paints its paragraphs again.
     outlined: HashSet<*const Para>,
 }
 
-/// The hyperlinks a paragraph starts before `piece`, each a run of
-/// consecutive pieces with the same link, and the link of the piece before.
 #[derive(Clone, Copy, Default)]
 struct LinkCount {
     piece: u32,
@@ -48,12 +35,8 @@ impl LinkCount {
     }
 }
 
-/// A paragraph by its story and its node in the story's part: a header or
-/// footer with a field is painted from a copy laid out for each page.
 type ParaKey = (StoryId, Option<NodeId>);
 
-/// A line painted on `page`, `at` its column's left and its top from the
-/// top of a page `height` tall.
 pub(super) struct Painted<'a> {
     pub page: usize,
     pub height: f64,
@@ -71,7 +54,6 @@ impl Places {
         }
     }
 
-    /// Page 1's text area, where `_top` goes.
     pub(super) fn first_page(&mut self, left: f64, top: f64) {
         if self.links {
             self.navigation.text_area(left, top);
@@ -89,12 +71,6 @@ impl Places {
         self.lines += 1;
     }
 
-    /// One rectangle per hyperlink on the line, from its first piece to
-    /// the end of its last drawn one, the spaces between its words and
-    /// their justified gaps included. As Word's, it reaches
-    /// [`LINK_MARGIN`] past each end, to the right edge of the text when
-    /// the link goes on onto the next line, and on the paragraph's last
-    /// line down through its space after.
     fn links(&mut self, model: &Model, painted: &Painted) {
         let Painted { para, line, .. } = *painted;
         let (origins, _) = line.origins(para);
@@ -160,8 +136,6 @@ impl Places {
         }
     }
 
-    /// The links `para` starts before `piece`, counted on from where its
-    /// last painted line ended unless this line is a new copy's.
     fn count_to(&self, model: &Model, para: &Para, piece: u32) -> LinkCount {
         let mut count = self
             .counts
@@ -176,8 +150,6 @@ impl Places {
         count
     }
 
-    /// The bookmarks before a piece of the line, and on its last line those
-    /// after the paragraph's text, at the line's top where its text starts.
     fn bookmarks(&mut self, painted: &Painted) {
         let Painted { para, line, .. } = *painted;
         let last = line.pieces.end as usize >= para.pieces.len();
@@ -192,7 +164,6 @@ impl Places {
         }
     }
 
-    /// A body paragraph with an outline level, at its first line's top.
     fn heading(&mut self, painted: &Painted) {
         let Painted { para, line, .. } = *painted;
         let Some(level) = para.outline else {
@@ -210,7 +181,6 @@ impl Places {
     }
 }
 
-/// The link that runs from the end of `line` onto the next line.
 fn continued_link(model: &Model, para: &Para, line: &Line) -> Option<u32> {
     let end = line.pieces.end as usize;
     let last = link_of(model, para.pieces.get(end.checked_sub(1)?)?)?;
@@ -218,8 +188,6 @@ fn continued_link(model: &Model, para: &Para, line: &Line) -> Option<u32> {
     (last == next).then_some(last)
 }
 
-/// The x, from the column's left, where `line`'s text area ends: past its
-/// content by the slack its alignment did not put before it.
 fn text_right(para: &Para, line: &Line) -> f64 {
     let before = match para.align {
         Align::Center => line.slack / 2.0,
@@ -229,7 +197,6 @@ fn text_right(para: &Para, line: &Line) -> f64 {
     line.start + line.width + line.slack - before
 }
 
-/// The link of a piece that can be part of one.
 fn link_of(model: &Model, piece: &Piece) -> Option<u32> {
     match piece {
         Piece::Char { look, .. }
@@ -241,7 +208,6 @@ fn link_of(model: &Model, piece: &Piece) -> Option<u32> {
     }
 }
 
-/// Where a character or tab ends.
 fn piece_end(line: &Line, origins: &[f64], first: u32, at: usize, piece: &Piece) -> Option<f64> {
     Some(match piece {
         Piece::Char { width, .. } | Piece::NoteRef { width, .. } => origins[at] + width,
@@ -254,8 +220,6 @@ fn piece_end(line: &Line, origins: &[f64], first: u32, at: usize, piece: &Piece)
     })
 }
 
-/// A heading's text with its list label, as the outline shows it; its note
-/// references are left out.
 fn title(para: &Para) -> String {
     let text = |pieces: &[Piece]| -> String {
         pieces

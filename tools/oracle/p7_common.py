@@ -58,7 +58,7 @@ def length(value):
 
 def container(document, key):
     if key is None or key == "body":
-        return document._body  # the body BlockItemContainer (`Document._body`)
+        return document._body
     if "section" in key:
         return getattr(document.sections[key["section"]], key["part"])
     if "cell" in key:

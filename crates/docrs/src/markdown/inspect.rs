@@ -1,13 +1,3 @@
-//! What a conversion will take from a reference document, read before any
-//! conversion runs: the style each role resolves to, the branding lifted
-//! from sample content, the section whose page setup, headers and footers
-//! the output keeps, cover page, compatibility mode and lists, with the
-//! problems a practice can fix in Word, in plain language.
-//!
-//! The roles, lists, lifting, cover page and page-number outcome come from a
-//! trial conversion of a small probe document inside a transaction that is
-//! discarded, so they are exactly what a real conversion would do.
-
 use serde_json::{Value, json};
 
 use super::ast;
@@ -22,12 +12,10 @@ use crate::wml::{W, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Document, Result};
 
-/// Every block role a conversion uses, once.
 const PROBE: &str = "# Heading 1\n\n## Heading 2\n\n### Heading 3\n\nFirst paragraph.\n\nBody text.\n\n\
 - Bullet\n  - Nested bullet\n\n1. Number\n   1. Nested number\n\n> Quote\n\n\
 | Column | Column |\n| --- | --- |\n| Cell | Cell |\n";
 
-/// Word versions by `w:compatSetting compatibilityMode`.
 fn word_version(mode: i64) -> &'static str {
     match mode {
         11 => "Word 2003",
@@ -81,8 +69,6 @@ fn story_summary(tree: &XmlTree) -> Value {
     })
 }
 
-/// The header and footer of each type the output's section shows (the
-/// template's page 1 on page 1, its body pages' after), summarised.
 fn headers_footers(txn: &Txn<'_>, main: &str) -> Result<Value> {
     let mut out = json!({ "header": {}, "footer": {} });
     for story in stories(txn, main)? {
@@ -169,7 +155,6 @@ pub fn inspect(document: &Document, options: &MarkdownOptions) -> Result<Value> 
     if let Some(settings) = txn.part_related_by(&main, rt::SETTINGS)? {
         let settings = txn.tree(&settings)?;
         even_and_odd = w_child(settings, settings.root(), "evenAndOddHeaders").is_some();
-        // Word lays out a document that names no mode as Word 2007 did.
         let mode = crate::wml::compatibility_mode(settings).unwrap_or(12);
         if mode < 15 {
             let version = word_version(mode);

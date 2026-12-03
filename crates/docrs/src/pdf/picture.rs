@@ -1,6 +1,3 @@
-//! Pictures on the page: an inline one where layout put its box, an
-//! anchored one where its position puts it, behind or in front of the text.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -14,7 +11,6 @@ use crate::layout::model::{Object, ObjectKind, Picture};
 use crate::txn::Txn;
 use crate::{Error, Result};
 
-/// An anchored object drawn on the open page.
 struct Layer {
     furniture: bool,
     behind: bool,
@@ -25,16 +21,13 @@ struct Layer {
 pub(super) struct Pictures {
     images: ImageResources,
     limits: PdfLimits,
-    /// Parts already counted in a warning.
     warned: HashSet<Arc<str>>,
     layers: Vec<Layer>,
-    /// The bytes of `layers`' content.
     layered: usize,
     pub(super) tally: Tally,
     pub(super) notes: Tally,
 }
 
-/// A row-vector affine matrix, as `cm` takes it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Matrix([f64; 6]);
 
@@ -47,13 +40,11 @@ impl Matrix {
         Matrix([x, 0.0, 0.0, y, 0.0, 0.0])
     }
 
-    /// Clockwise as seen on the page; PDF's y axis points up.
     fn clockwise(degrees: f64) -> Matrix {
         let (sin, cos) = (-degrees.to_radians()).sin_cos();
         Matrix([cos, sin, -sin, cos, 0.0, 0.0])
     }
 
-    /// `self`, then `next`.
     fn then(self, next: Matrix) -> Matrix {
         let [a, b, c, d, e, f] = self.0;
         let [a2, b2, c2, d2, e2, f2] = next.0;
@@ -90,7 +81,6 @@ impl Pictures {
         }
     }
 
-    /// An anchored object, into its layer on the open page.
     pub(super) fn anchored(
         &mut self,
         writer: &mut Writer,
@@ -114,7 +104,6 @@ impl Pictures {
         Ok(())
     }
 
-    /// A header's or footer's text box, drawn in its own layer.
     pub(super) fn text_box(&mut self, behind: bool, order: u32, content: Vec<u8>) {
         self.layered += content.len();
         self.layers.push(Layer {
@@ -125,14 +114,10 @@ impl Pictures {
         });
     }
 
-    /// The bytes of the open page's layers.
     pub(super) fn layered(&self) -> usize {
         self.layered
     }
 
-    /// The page's content stream: the headers' and footers' layer under
-    /// the body's, each its behind-text objects, its text, then its
-    /// in-front objects, by `relativeHeight`.
     pub(super) fn page_stream(&mut self, furniture: &[u8], body: &[u8]) -> Vec<u8> {
         let mut layers = std::mem::take(&mut self.layers);
         self.layered = 0;
@@ -154,13 +139,11 @@ impl Pictures {
         stream
     }
 
-    /// The `/XObject` resources, when there are images.
     pub(super) fn resources(&self) -> Option<Dict> {
         let dict = self.images.resources();
         (!dict.is_empty()).then_some(dict)
     }
 
-    /// `object` at `rect` into `out`, on a page `page_height` tall.
     pub(super) fn draw(
         &mut self,
         writer: &mut Writer,
@@ -183,8 +166,6 @@ impl Pictures {
         }
     }
 
-    /// The XObject name of the picture's part, written the first time it
-    /// is used; `None` when it cannot be drawn.
     fn xobject(
         &mut self,
         writer: &mut Writer,
@@ -217,7 +198,6 @@ impl Pictures {
             }
             Err(err) if undrawable(&err) => {
                 let content_type = txn.content_type(part).unwrap_or_default();
-                // Preflight already counts the formats it knows by type.
                 if unsupported_image(&content_type, part).is_none()
                     && self.warned.insert(part.clone())
                 {
@@ -235,8 +215,6 @@ impl Pictures {
     }
 }
 
-/// An inline object's extent in its box, whose bottom-left corner is at
-/// `x`, `baseline`.
 pub(super) fn inline_rect(object: &Object, x: f64, baseline: f64) -> Rect {
     let [left, _, _, bottom] = object.effect;
     Rect {
@@ -247,14 +225,10 @@ pub(super) fn inline_rect(object: &Object, x: f64, baseline: f64) -> Rect {
     }
 }
 
-/// A picture the PDF shows as a placeholder; every other error refuses.
 fn undrawable(err: &Error) -> bool {
     matches!(err.reason(), image::UNSUPPORTED | image::MALFORMED)
 }
 
-/// The matrix from the picture's own space, `rect`'s size with its
-/// origin at the bottom-left, to the page: flipped, then rotated
-/// clockwise about the centre.
 fn frame(picture: &Picture, rect: Rect, page_height: f64) -> Matrix {
     let centre = (
         rect.x + rect.width / 2.0,
@@ -267,16 +241,10 @@ fn frame(picture: &Picture, rect: Rect, page_height: f64) -> Matrix {
         .then(Matrix::translate(centre.0, centre.1))
 }
 
-/// A crop side's bounds: all of the image cut off, or ten times its size
-/// added.
 const CROP_SIDE: (f64, f64) = (-10.0, 1.0);
 
-/// The least share of the image a crop shows and still draws: one in ten
-/// thousand. Less, and the image stretched over the picture would be
-/// beyond what a content stream writes.
 const MIN_SHOWN: f64 = 1e-4;
 
-/// The image stretched over the uncropped picture and clipped to `rect`.
 fn drawn(
     out: &mut Vec<u8>,
     frame: Matrix,
@@ -304,7 +272,6 @@ fn drawn(
     Ok(())
 }
 
-/// A grey box with a cross, where a picture cannot be drawn.
 fn placeholder(out: &mut Vec<u8>, frame: Matrix, rect: Rect) -> Result<()> {
     out.extend_from_slice(b"q\n");
     frame.write(out)?;
@@ -323,7 +290,6 @@ fn placeholder(out: &mut Vec<u8>, frame: Matrix, rect: Rect) -> Result<()> {
     Ok(())
 }
 
-/// `0 0 width height re`.
 fn rectangle(out: &mut Vec<u8>, rect: Rect) -> Result<()> {
     out.extend_from_slice(b"0 0 ");
     for value in [rect.width, rect.height] {
@@ -334,7 +300,6 @@ fn rectangle(out: &mut Vec<u8>, rect: Rect) -> Result<()> {
     Ok(())
 }
 
-/// Clips what follows to `band`, given from the top of a page `page` tall.
 pub(super) fn clip_to(out: &mut Vec<u8>, band: Rect, page: f64) -> Result<()> {
     for value in [band.x, page - band.y - band.height, band.width, band.height] {
         write_number(out, value)?;

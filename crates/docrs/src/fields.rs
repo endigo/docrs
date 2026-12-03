@@ -1,10 +1,4 @@
-//! Field authoring — formulas, never values (upstream `fields.py` and
-//! `_fieldcode.py`, MIT; see `NOTICE.md`).
-//!
-//! Authors PAGE/NUMPAGES/DATE simple fields, REF/PAGEREF cross-references,
-//! SEQ captions and the TOC complex field. Every inserted field carries
-//! placeholder result text and arms `w:updateFields`: this crate never
-//! computes a field's value.
+//! Field authoring: field codes, never computed values.
 
 use crate::anchor::{BlockTarget, resolve_anchor_paragraph, resolve_anchor_paragraph_for};
 use crate::blocks::{insert_after, refuse_paragraph_in_open_field};
@@ -22,8 +16,6 @@ use crate::{Document, Error, RefusalKind, Result};
 /// Reference kinds for [`add_reference_field`].
 pub const REFERENCE_KINDS: &[&str] = &["number", "page", "text"];
 
-/// Upstream `_set_update_fields_on_open` (creates the settings part if
-/// needed).
 pub(crate) fn set_update_fields_on_open(txn: &mut Txn<'_>) -> Result<()> {
     let settings = crate::parts::ensure_settings_part(txn)?;
     let tree = txn.tree_mut(&settings)?;
@@ -36,7 +28,6 @@ pub(crate) fn set_update_fields_on_open(txn: &mut Txn<'_>) -> Result<()> {
     insert_settings_child(tree, root, element, "updateFields")
 }
 
-/// Upstream `_simple_field`.
 fn simple_field(
     tree: &mut XmlTree,
     scope: NodeId,
@@ -108,9 +99,6 @@ pub fn add_date_field(
     append_simple_field(document, paragraph, &instr, "(date)")
 }
 
-/// Bookmark names as upstream `list_bookmarks` reports them (every
-/// `w:bookmarkStart` in every story; a malformed id is upstream's raw
-/// `ValueError`).
 fn bookmark_names(document: &Document) -> Result<Vec<String>> {
     let mut names = Vec::new();
     for story in story::stories(document) {
@@ -228,7 +216,6 @@ pub(crate) fn fld_char_run(
     Ok(run)
 }
 
-/// A detached run holding `instruction` as `w:instrText`, spaces preserved.
 pub(crate) fn instr_text_run(
     tree: &mut XmlTree,
     scope: NodeId,
@@ -657,7 +644,6 @@ pub mod fieldcode {
 
     fn lookup<'a>(renames: &'a [(&str, &str)], value: &str) -> Option<&'a str> {
         let folded = casefold(value);
-        // Python dict semantics: a later key with the same fold wins.
         renames
             .iter()
             .rev()

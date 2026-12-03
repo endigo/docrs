@@ -1,5 +1,3 @@
-//! M2 read/locate parity: outlines and searches against the oracle.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

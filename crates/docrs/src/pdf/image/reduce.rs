@@ -1,12 +1,6 @@
-//! Decoded pixels in display order, kept whole or reduced by area
-//! averaging as the rows arrive. A reduced picture holds its output, two
-//! output rows of sums, one output row and a share per source column.
-
 use super::{Image, Space, grow, too_large};
 use crate::{Error, Result};
 
-/// The planes of a decoded image. Each pixel arrives as its colour
-/// samples followed by one opacity.
 pub(super) struct Canvas {
     source: [u32; 2],
     planes: Planes,
@@ -14,19 +8,15 @@ pub(super) struct Canvas {
     next: u32,
 }
 
-/// The output's colour and opacity, rows from the top.
 struct Planes {
     size: [u32; 2],
     components: usize,
     color: Vec<u8>,
     alpha: Vec<u8>,
-    /// Rows a reducer has delivered.
     filled: u32,
 }
 
 impl Canvas {
-    /// A `source`-sized image of `components` colour samples per pixel,
-    /// drawn at `size`: smaller reduces it.
     pub(super) fn new(source: [u32; 2], size: [u32; 2], components: usize) -> Result<Canvas> {
         let reducer = if size == source {
             None
@@ -51,7 +41,6 @@ impl Canvas {
         self.reducer.is_some()
     }
 
-    /// Row `y`; a reduced canvas takes its rows from the top, in order.
     pub(super) fn row(&mut self, y: u32, pixels: &[u8]) -> Result<()> {
         let stride = self.planes.components + 1;
         if pixels.len() != self.source[0] as usize * stride {
@@ -75,19 +64,14 @@ impl Canvas {
         reducer.add(y, pixels, &mut |row| planes.push(row))
     }
 
-    /// One pixel of a canvas kept whole, whose rows down to `y` are
-    /// covered.
     pub(super) fn put(&mut self, x: u32, y: u32, pixel: &[u8]) -> Result<()> {
         self.planes.put(x, y, pixel)
     }
 
-    /// Grows the planes to hold the first `rows` rows, so that memory
-    /// follows the data read and not the size the header claims.
     pub(super) fn cover(&mut self, rows: u32) -> Result<()> {
         self.planes.cover(rows)
     }
 
-    /// The image, every row not delivered left transparent.
     pub(super) fn finish(mut self, space: Space) -> Result<Image> {
         let planes = &mut self.planes;
         if let Some(reducer) = &mut self.reducer {
@@ -134,7 +118,6 @@ impl Planes {
         grow(&mut self.color, scale(len)?, scale(full)?)
     }
 
-    /// The next row from the top.
     fn push(&mut self, row: &[u8]) -> Result<()> {
         let y = self.filled;
         self.cover(y + 1)?;
@@ -154,16 +137,12 @@ fn outside() -> Error {
     )
 }
 
-/// Where one source column or row falls in the output: the output index
-/// it starts in and the share of it there; the rest falls in the next.
 #[derive(Clone, Copy)]
 struct Share {
     at: usize,
     first: f32,
 }
 
-/// The share of source pixel `i` along a side of `from` pixels reduced to
-/// `to`: each output pixel averages the source area it covers.
 fn share(i: u32, from: u32, to: u32) -> Share {
     let scale = f64::from(from) / f64::from(to);
     let at = ((f64::from(i) / scale) as usize).min(to as usize - 1);
@@ -176,7 +155,6 @@ fn share(i: u32, from: u32, to: u32) -> Share {
     Share { at, first }
 }
 
-/// `len` copies of `value`, or `out_of_memory`.
 fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
     let mut out = Vec::new();
     out.try_reserve_exact(len)
@@ -185,15 +163,10 @@ fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
     Ok(out)
 }
 
-/// Area averaging over two output rows of sums: for each output pixel, the
-/// covered area, the opacity times area, and each colour times opacity
-/// times area, so that transparent pixels lend no colour.
 struct Reducer {
     columns: Vec<Share>,
-    /// Source and output rows.
     heights: [u32; 2],
     components: usize,
-    /// The output row `sums[0]` adds up.
     top: usize,
     sums: [Vec<f32>; 2],
     row: Vec<u8>,
@@ -217,7 +190,6 @@ impl Reducer {
         })
     }
 
-    /// Adds source row `y`, passing each output row it completes to `emit`.
     fn add(
         &mut self,
         y: u32,
@@ -278,8 +250,6 @@ impl Reducer {
         }
     }
 
-    /// Emits the finished top row and clears its sums for the row after
-    /// the next.
     fn shift(&mut self, emit: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
         let slot = self.components + 2;
         let mut out = self.row.iter_mut();
@@ -349,7 +319,6 @@ mod tests {
         assert_eq!(image.alpha.as_deref(), Some(&[128][..]));
     }
 
-    /// The bytes a canvas's buffers hold.
     fn held(canvas: &Canvas) -> usize {
         let planes = canvas.planes.color.capacity() + canvas.planes.alpha.capacity();
         planes

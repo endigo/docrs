@@ -1,9 +1,4 @@
 #!/bin/sh
-# Everything a release needs, short of publishing:
-#   tools/release/check.sh [--allow-dirty]
-# Ends with what is still open (TODO(release) markers, npm "private",
-# an undated CHANGELOG section);
-# publishing itself is in RELEASING.md.
 set -e
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"

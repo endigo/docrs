@@ -1,4 +1,4 @@
-//! Part-by-part package comparison (upstream `diff_package`).
+//! Part-by-part comparison of two packages.
 
 use std::collections::BTreeMap;
 

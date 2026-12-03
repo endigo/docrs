@@ -88,40 +88,27 @@ CODEPOINTS = (
     + [0x20AC, 0x2122, 0x2190, 0x2191, 0x2192, 0x2193, 0x2212, 0x25A0, 0x25AA, 0x25CF, 0x2610, 0x2612, 0x2713]
 )
 
-# Symbols a run's font may lack that Word draws from the next face of its
-# cascade (layout/fonts.rs, FALLBACK_SYMBOLS); every text face records them.
 FALLBACK_SYMBOLS = "\u2713\u2714\u2715\u2716\u2717\u2718\u2190\u2191\u2192\u2193\u2194\u21d2\u25a0\u25a1\u25aa\u25ab\u25b2\u25b3\u25b6\u25ba\u25bc\u25bd\u25c0\u25c6\u25c7\u25cb\u25cf\u25e6\u2605\u2606\u2610\u2611\u2612"
 CODEPOINTS = sorted(set(CODEPOINTS) | {ord(c) for c in FALLBACK_SYMBOLS})
 
 SYMBOL_CODEPOINTS = list(range(0xF020, 0xF100))
 
-# Kerning is kept between these (printable ASCII and the typographic
-# quotes and dashes): nearly all of running text, at a tenth of the size.
 KERN_CODEPOINTS = list(range(0x20, 0x7F)) + [0xA0, 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026]
 SYMBOL_FAMILIES = ("Symbol", "Wingdings", "Wingdings 2", "Wingdings 3", "Webdings")
 
-# Converted ballot boxes are set in it, so it is kept despite SKIP_FAMILIES.
 BALLOT_BOX_FAMILIES = ("MS Gothic",)
 
-# Word for Mac draws a fallback symbol from these when the run's font and
-# the faces before them lack it; they are kept despite the skips, and only
-# that cascade measures them.
 CASCADE_FAMILIES = ("Apple Color Emoji", "Cambria Math", "Segoe UI Symbol")
 KEPT_FAMILIES = BALLOT_BOX_FAMILIES + CASCADE_FAMILIES
 
 VERSION = 5
 SAME_PAIRS = 0xFFFF
 MISSING = 0xFFFF
-# An advance a face's font was not at hand to measure.
 UNKNOWN = 0xFFFE
 
-# System fonts that are user-interface, emoji or non-Latin script fonts;
-# their Latin glyphs are not what a document using them is about.
 SKIP_PREFIXES = (".", "Apple Color Emoji", "LastResort", "Noto Sans", "Noto Serif", "STIX", "Zapf Dingbats", "Bodoni Ornaments", "Segoe UI Emoji", "Marlett", "MT Extra", "Bookshelf Symbol", "MS Reference Specialty", "Monotype Sorts")
 
 
-# CJK, Indic, Thai and other script fonts: documents name them for that
-# script, not for Latin text.
 SKIP_FAMILIES = re.compile(
     r"^(Hiragino|Songti|Heiti|ST[A-Z]|PingFang|MS (P?Gothic|P?Mincho|UI Gothic)|Yu (Gothic|Mincho)|Meiryo"
     r"|Malgun|Gulim|Dotum|Batang|Gungsuh|P?MingLiU|N?SimSun|SimHei|KaiTi|FangSong|DengXian|Microsoft "
@@ -283,7 +270,6 @@ def measured_entries():
     }
     substituted.add("times")
     entries = [e for e in choose(faces(), measured) if e[0].lower() not in substituted]
-    # The family's regular face decides whether its line height deviates.
     regular = {name.lower(): face for name, bold, italic, face, _ in entries if not bold and not italic}
     records = []
     adjusted = 0
@@ -468,8 +454,6 @@ def patch(families=()):
 
 
 def main():
-    # Extra directories (e.g. Liberation, a common leftover of another office suite)
-    # are searched after Word's own.
     args = sys.argv[1:]
     if "--patch" in args:
         args.remove("--patch")

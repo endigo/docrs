@@ -1,21 +1,4 @@
-//! Safe untracked replacement (upstream `search.py` write side, M3 subset).
-//!
-//! Every replacement is *validate fully, then stage, then commit*:
-//!
-//! 1. argument, protection and freshness checks run against the live tree;
-//! 2. the edit is planned completely (unique affix localization, writable
-//!    segments, destination evidence, positional-marker, bookmark, control,
-//!    placeholder and revision checks) without touching anything;
-//! 3. the plan is applied to a clone of the story tree (node IDs retained);
-//! 4. the clone replaces the live tree and the span's consumption token is
-//!    recorded — together, after nothing else can fail.
-//!
-//! A refusal or failure at any earlier step leaves the document, every
-//! handle and every file exactly as they were. Identical-text replacement is
-//! an explicit unchanged report that consumes nothing.
-//!
-//! Supported (M3): untracked edits inside plain base-text runs of one owner.
-//! Tracked replacement is planned for M5 and refuses explicitly.
+//! Untracked text replacement.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -369,7 +352,6 @@ pub(crate) fn validate_fresh(
     Ok(())
 }
 
-/// Upstream `_validate_writable_text`.
 pub(crate) fn validate_writable_text(value: &str, argument: &str) -> Result<()> {
     validate_xml_characters(value, argument)?;
     let mut found: Vec<char> = value
@@ -398,7 +380,6 @@ fn collect(chars: &[char]) -> String {
     chars.iter().collect()
 }
 
-/// Canonical form of an element subtree (stands in for lxml `c14n`).
 pub(crate) fn canonical(tree: &XmlTree, node: NodeId) -> String {
     let mut out = String::new();
     let mut scope: Vec<(Option<String>, Option<String>)> = tree
@@ -417,8 +398,6 @@ pub(crate) fn canonical(tree: &XmlTree, node: NodeId) -> String {
     out
 }
 
-/// Pre-order with an explicit stack (`None` closes an element), so subtree
-/// depth costs no call stack.
 fn canonical_rec(tree: &XmlTree, node: NodeId, out: &mut String) {
     let mut stack = vec![Some(node)];
     while let Some(step) = stack.pop() {
@@ -608,8 +587,6 @@ pub(crate) fn refuse_intervening_positional_nodes(tree: &XmlTree, atoms: &[&Atom
     Ok(())
 }
 
-/// Destination evidence of every atom, refused when the atoms sit under
-/// different inline wrapper owners.
 fn inline_ancestry_evidence(tree: &XmlTree, atoms: &[&Atom]) -> Result<Vec<Evidence>> {
     let evidence: Vec<Evidence> = atoms
         .iter()
@@ -920,15 +897,12 @@ impl Plan {
     }
 }
 
-/// Upstream `_tracked_layering_context`: the enclosing insertion of each
-/// atom and whether the span extends the author's own insertion.
 #[derive(Debug, Clone)]
 pub(crate) struct Layering {
     enclosing: Vec<Option<NodeId>>,
     extends_own_insertion: bool,
 }
 
-/// A fully validated tracked replacement, applied mechanically.
 #[derive(Debug, Clone)]
 struct TrackedPlan {
     first_element: NodeId,
@@ -956,9 +930,6 @@ fn piece_lengths(pieces: &[(Option<usize>, String)]) -> Vec<(Option<usize>, usiz
         .collect()
 }
 
-/// Each piece as `(atom index, its interval in the span text, base)`, where
-/// `base` is the interval start's offset inside the atom's own text
-/// (`span_start` for the first atom, 0 otherwise).
 fn piece_ranges(
     pieces: &[(Option<usize>, usize)],
     span_start: usize,
@@ -980,7 +951,6 @@ fn piece_ranges(
 pub(crate) struct Outcome {
     pub(crate) replacement: String,
     pub(crate) segments: Vec<(usize, usize, usize)>,
-    /// Scalar offsets of the changed interval in the span text.
     pub(crate) changed_start: usize,
     pub(crate) changed_end: usize,
 }
@@ -1226,7 +1196,6 @@ fn synthetic_positions(span: &Span, pieces: &[(Option<usize>, usize)]) -> HashSe
         .collect()
 }
 
-/// Upstream `Span._narrow_to_change`.
 pub(crate) fn narrow_to_change(
     tree: &XmlTree,
     span: &Span,
@@ -1363,7 +1332,6 @@ pub(crate) fn narrow_to_change(
     Ok(Some((sub, changed_new)))
 }
 
-/// Upstream `Span._replace` (untracked), as a pure plan.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_replace(
     document: &Document,
@@ -1534,7 +1502,6 @@ fn hollows_bookmark_error(hollowed: &[String]) -> Error {
     )
 }
 
-/// Upstream `_tracked_layering_context`.
 fn tracked_layering_context(tree: &XmlTree, span: &Span, author: &str) -> Result<Layering> {
     let enclosing: Vec<Option<NodeId>> = span
         .atoms
@@ -1575,7 +1542,6 @@ fn tracked_layering_context(tree: &XmlTree, span: &Span, author: &str) -> Result
     })
 }
 
-/// Upstream `Span._tracked_replace`, as a plan.
 #[allow(clippy::too_many_arguments)]
 fn plan_tracked(
     tree: &XmlTree,
@@ -1825,7 +1791,6 @@ fn require_owner(document: &Document, span: &Span) -> Result<()> {
     Ok(())
 }
 
-/// Replace one span (see [`Document::replace`]).
 pub(crate) fn replace(
     document: &mut Document,
     span: &Span,
@@ -1855,7 +1820,6 @@ pub(crate) fn replace(
     Ok(plan.report)
 }
 
-/// The staged tree must serialize to XML this crate re-reads identically.
 fn validate_staged(staged: &XmlTree, part: &str) -> Result<()> {
     let bytes = xml::serialize(staged);
     let reparsed = xml::parse(&bytes, &crate::Limits::trusted()).map_err(|err| {
@@ -1897,7 +1861,6 @@ impl Default for ReplaceAllOptions {
     }
 }
 
-/// Replace every match in one atomic pass (see [`Document::replace_all`]).
 pub(crate) fn replace_all(
     document: &mut Document,
     needle: &str,

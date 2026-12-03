@@ -9,9 +9,6 @@ runs:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: "22"
-    # Built from crates.io rather than downloaded prebuilt: Cargo verifies
-    # every crate's checksum, and the version follows Cargo.lock with nothing
-    # else to update.
     - name: wasm-bindgen-cli at the version Cargo.lock pins
       shell: bash
       run: |
@@ -19,11 +16,8 @@ runs:
         cargo install wasm-bindgen-cli --locked --version "$v"
     - shell: bash
       run: crates/docrs-wasm/build.sh --pack
-    # The tests check pdfrs-wasm's PDF with qpdf, and fail without it on CI.
     - name: Install qpdf
       shell: bash
       run: sudo apt-get update && sudo apt-get install -y qpdf
-    # Each package is tested as npm installs it from its tarball, and a
-    # TypeScript consumer compiles against its typings.
     - shell: bash
       run: crates/docrs-wasm/test.sh

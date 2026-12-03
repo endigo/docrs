@@ -1,6 +1,3 @@
-//! Compare as a writer: Restrict Editing on the original, `author`
-//! validation and the transactional commit of the redline.
-
 use docrs::clock::Timestamp;
 use docrs::compare::{CompareOptions, Granularity, MAX_AUTHOR_CHARS, compare};
 use docrs::{Document, ErrorKind, Limits, RefusalKind};
@@ -15,8 +12,6 @@ fn options(author: &str) -> CompareOptions {
     }
 }
 
-/// An original and a revision of it (one word changed), both under `edit`
-/// protection when given.
 fn pair(edit: Option<&str>) -> (Vec<u8>, Vec<u8>) {
     let mut doc = Document::new();
     doc.add_paragraph("the quick brown fox", None).unwrap();

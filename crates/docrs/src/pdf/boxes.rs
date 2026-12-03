@@ -1,19 +1,13 @@
-//! Paragraph borders and shading. As in Word for Mac's PDFs, fills and
-//! solid lines are filled rectangles; broken lines are stroked with a dash.
-
 use super::writer::write_number;
 use crate::Result;
 use crate::layout::anchor::Framed;
 use crate::layout::flow::ParaBox;
 use crate::layout::model::{Border, BorderStyle, Colour, Rgb};
 
-/// Word for Mac draws a line in whole 1/300ths of an inch, rounded down,
-/// with its inner edge where the border's width puts it (measured).
 pub(super) const DEVICE: f64 = 0.24;
 
 const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
 
-/// Points from the page's top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Rect {
     pub left: f64,
@@ -22,8 +16,6 @@ pub(super) struct Rect {
     pub bottom: f64,
 }
 
-/// One edge of a box: the outer edge `at` (an x for a side, else a y),
-/// `inward` the sign toward the text, and the `span` it runs along.
 #[derive(Clone, Copy)]
 pub(super) struct Edge {
     pub side: bool,
@@ -33,7 +25,6 @@ pub(super) struct Edge {
 }
 
 impl Edge {
-    /// The band `from`..`to` points in from the outer edge.
     fn band(self, from: f64, to: f64) -> Rect {
         let (a, b) = (self.at + self.inward * from, self.at + self.inward * to);
         let (low, high) = (a.min(b), a.max(b));
@@ -55,7 +46,6 @@ impl Edge {
     }
 }
 
-/// The fill behind `boxed`'s text, below and above its lines.
 pub(super) fn fill(out: &mut Vec<u8>, boxed: &ParaBox, page_height: f64) -> Result<()> {
     let Some(fill) = boxed.fill else {
         return Ok(());
@@ -76,7 +66,6 @@ pub(super) fn fill(out: &mut Vec<u8>, boxed: &ParaBox, page_height: f64) -> Resu
     Ok(())
 }
 
-/// Clips what follows to `boxed`'s cell.
 fn clip(out: &mut Vec<u8>, boxed: &ParaBox, page_height: f64) -> Result<()> {
     if let Some((left, right)) = boxed.clip {
         let cell = Rect {
@@ -91,7 +80,6 @@ fn clip(out: &mut Vec<u8>, boxed: &ParaBox, page_height: f64) -> Result<()> {
     Ok(())
 }
 
-/// `boxed`'s border lines.
 pub(super) fn lines(out: &mut Vec<u8>, boxed: &ParaBox, page_height: f64) -> Result<()> {
     let across = (boxed.left, boxed.right);
     let edges = [
@@ -131,12 +119,10 @@ pub(super) fn lines(out: &mut Vec<u8>, boxed: &ParaBox, page_height: f64) -> Res
     Ok(())
 }
 
-/// The thickness Word draws a `width` line with.
 pub(super) fn drawn(width: f64) -> f64 {
     ((width / DEVICE + 1e-6).floor() * DEVICE).max(DEVICE)
 }
 
-/// Where each line of a solid style ends, in widths from the outer edge.
 pub(super) fn solid_lines(style: BorderStyle) -> &'static [f64] {
     match style {
         BorderStyle::Double => &[1.0, 3.0],
@@ -145,7 +131,6 @@ pub(super) fn solid_lines(style: BorderStyle) -> &'static [f64] {
     }
 }
 
-/// A broken style's dash pattern, in drawn widths (Word for Mac's PDFs).
 pub(super) fn dash(style: BorderStyle) -> Option<&'static [f64]> {
     Some(match style {
         BorderStyle::Dotted => &[1.0, 1.0],
@@ -157,8 +142,6 @@ pub(super) fn dash(style: BorderStyle) -> Option<&'static [f64]> {
     })
 }
 
-/// `border` along `edge`, its lines filling `bands` (from the outer edge);
-/// a broken style is stroked along the middle of the first band.
 pub(super) fn draw(
     out: &mut Vec<u8>,
     border: &Border,
@@ -202,9 +185,6 @@ pub(super) fn draw(
     Ok(())
 }
 
-/// Opens a text box's layer: its fill, its outline on its edge, then a
-/// clip to its frame, as Word for Mac hides the lines past a box's bottom
-/// (`tb1-frame`), and the text state a page starts with.
 pub(super) fn open_text_box(out: &mut Vec<u8>, framed: &Framed, page_height: f64) -> Result<()> {
     let rect = Rect {
         left: framed.rect.x,
@@ -264,7 +244,6 @@ mod tests {
 
     #[test]
     fn lines_are_drawn_in_whole_device_units_as_word_draws_them() {
-        // Word for Mac's PDFs: ¾, 1, 2¼ and 3 pt lines.
         for (width, word) in [(0.75, 0.72), (1.0, 0.96), (2.25, 2.16), (3.0, 2.88)] {
             assert!((drawn(width) - word).abs() < 1e-9, "{width}");
         }
@@ -273,7 +252,6 @@ mod tests {
 
     #[test]
     fn broken_lines_have_words_dashes() {
-        // Word for Mac's PDFs, 1 pt lines drawn 0.96 thick.
         for (style, word) in [
             (BorderStyle::Dotted, &[0.96, 0.96][..]),
             (BorderStyle::Dashed, &[3.84, 3.84]),

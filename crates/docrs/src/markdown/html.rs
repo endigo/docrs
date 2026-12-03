@@ -1,8 +1,3 @@
-//! Raw HTML blocks in Markdown, for the subset editors and HTML-to-Markdown
-//! tools emit: paragraphs, headings, lists, quotes, rules, line breaks,
-//! inline emphasis and links, and tables whose cells hold paragraphs or
-//! lists. Anything else is reported by tag name and its text is kept.
-
 use super::ast::{
     Align, Block, CellSpan, Inline, ListItem, MAX_NESTING_DEPTH, MAX_TABLE_COLUMNS, RunStyle, Slot,
     TableLayout, VAlign, note_once, paragraph, place, tight, too_deep,
@@ -112,7 +107,6 @@ fn tokenize(html: &str) -> Vec<Token> {
     tokens
 }
 
-/// A quote opens an attribute value only right after `=`.
 fn tag_end(tag: &str) -> Option<usize> {
     let mut quote: Option<char> = None;
     let mut value_next = false;
@@ -133,7 +127,6 @@ fn tag_end(tag: &str) -> Option<usize> {
     None
 }
 
-/// Elements whose content is text up to their end tag.
 const RAW_TEXT: &[&str] = &["script", "style", "title"];
 
 fn find_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
@@ -179,27 +172,21 @@ fn attributes(text: &str) -> Vec<(String, String)> {
     attrs
 }
 
-/// An open element: name, attributes, children so far.
 type OpenElement = (String, Vec<(String, String)>, Vec<Node>);
 
 const VOID: &[&str] = &[
     "br", "hr", "img", "col", "wbr", "meta", "link", "input", "base", "basefont", "param", "area",
 ];
 
-/// Whether `tag` is a void element (it has no content or end tag).
 pub(crate) fn is_void(tag: &str) -> bool {
     VOID.contains(&tag)
 }
 
-/// Elements browsers do not display (the HTML standard's rendering rules
-/// give them `display: none`, and `noscript` with scripting on): they are
-/// dropped with their content.
 const HIDDEN: &[&str] = &[
     "head", "title", "style", "script", "template", "noscript", "noembed", "noframes", "datalist",
     "rp", "meta", "link", "base", "basefont", "param", "area",
 ];
 
-/// `name` as listed in [`HIDDEN`], when browsers do not display it.
 pub(crate) fn hidden_tag(name: &str) -> Option<&'static str> {
     HIDDEN.iter().find(|hidden| **hidden == name).copied()
 }
@@ -214,8 +201,6 @@ enum Node {
     Text(String),
 }
 
-/// The element tree of `tokens`, nested inside `depth` levels of the
-/// surrounding document; refused past [`MAX_NESTING_DEPTH`].
 fn tree(tokens: Vec<Token>, depth: usize) -> Result<Vec<Node>> {
     let mut stack: Vec<OpenElement> = vec![(String::new(), Vec::new(), Vec::new())];
     for token in tokens {
@@ -233,8 +218,6 @@ fn tree(tokens: Vec<Token>, depth: usize) -> Result<Vec<Node>> {
                     while stack.len() > position {
                         close_top(&mut stack);
                     }
-                    // `<p><li>`, `<p><div>`: a block closes a paragraph that
-                    // never had content; browsers draw nothing for it.
                     let parent = &mut stack.last_mut().expect("root").2;
                     if name != "p"
                         && matches!(parent.last(), Some(Node::Element { name, attrs, children })
@@ -251,7 +234,6 @@ fn tree(tokens: Vec<Token>, depth: usize) -> Result<Vec<Node>> {
                         children: Vec::new(),
                     });
                 } else {
-                    // Every open element but the root is a level.
                     if depth + stack.len() > MAX_NESTING_DEPTH {
                         return Err(too_deep(depth + stack.len()));
                     }
@@ -286,12 +268,10 @@ fn names(list: &str, name: &str) -> bool {
 
 const TABLE_SCOPE: &str = "table template html";
 
-/// The HTML standard's "special" elements a list item does not close past.
 const LIST_ITEM_SCOPE: &str = "ul ol dl li dd dt table td th caption blockquote pre section \
      article aside nav header footer main figure figcaption details summary h1 h2 h3 h4 h5 h6 \
      template html";
 
-/// Start tags that close an open `<p>`, as the HTML standard lists them.
 const CLOSES_P: &str = "address article aside blockquote center details dialog dir div dl \
      fieldset figcaption figure footer header hgroup main menu nav ol p search section summary \
      ul h1 h2 h3 h4 h5 h6 pre listing form table hr xmp plaintext";
@@ -440,8 +420,6 @@ const NAMED_COLORS: &[(&str, &str)] = &[
     ("darkgrey", "A9A9A9"),
 ];
 
-/// A CSS colour as `RRGGBB`. `Some(None)` for values that set no colour of
-/// their own (`inherit`, `transparent`, …); `None` when unreadable.
 pub(crate) fn css_color(value: &str) -> Option<Option<String>> {
     let value = value.trim().to_ascii_lowercase();
     if matches!(
@@ -504,8 +482,6 @@ pub(crate) fn css_color(value: &str) -> Option<Option<String>> {
         .map(|(_, rgb)| Some((*rgb).to_string()))
 }
 
-/// The first family of a CSS `font-family` list; a generic family becomes a
-/// font every Word installation has.
 pub(crate) fn first_family(value: &str) -> Option<String> {
     let first = value
         .split(',')
@@ -524,8 +500,6 @@ pub(crate) fn first_family(value: &str) -> Option<String> {
     Some(generic.to_string())
 }
 
-/// A CSS length in pixels (`200`, `200px`, `150pt`, `2in`, `5cm`); `None`
-/// for relative units (`%`, `em`) and anything unreadable.
 pub(crate) fn css_pixels(value: &str) -> Option<f64> {
     let value = value.trim().to_ascii_lowercase();
     let (number, factor) = [
@@ -545,8 +519,6 @@ pub(crate) fn css_pixels(value: &str) -> Option<f64> {
         .map(|n| n * factor)
 }
 
-/// A column width: CSS pixels, or a percentage of the table's width
-/// (negative, so the two stay apart until the table's width is known).
 fn css_column_width(value: &str) -> Option<f64> {
     match value.trim().strip_suffix('%') {
         Some(percent) => percent
@@ -578,7 +550,6 @@ fn css_valign(value: &str) -> Option<VAlign> {
     }
 }
 
-/// `(before, after)`: the sides on which an element asks for a page break.
 fn page_break_sides(attrs: &[(String, String)]) -> (bool, bool) {
     let mut sides = (attr(attrs, "data-page-break").is_some(), false);
     for (property, value) in declarations(attrs) {
@@ -594,8 +565,6 @@ fn page_break_sides(attrs: &[(String, String)]) -> (bool, bool) {
     sides
 }
 
-/// The alignment a picture asks for: `text-align` on the `img`, as Tiptap's
-/// TextAlign extension writes it when configured for `image`.
 fn image_align(attrs: &[(String, String)]) -> Option<Align> {
     declarations(attrs)
         .iter()
@@ -630,7 +599,6 @@ fn is_blank(nodes: &[Node]) -> bool {
     })
 }
 
-/// `blocks` with `align` applied to each one that has text of its own.
 pub(crate) fn aligned(align: Option<Align>, blocks: Vec<Block>) -> Vec<Block> {
     let Some(align) = align else {
         return blocks;
@@ -649,8 +617,6 @@ pub(crate) fn aligned(align: Option<Align>, blocks: Vec<Block>) -> Vec<Block> {
         .collect()
 }
 
-/// Run formatting a span asks for through `style` (and `<font>` / `<mark>`
-/// attributes), with the declarations that have no Word equivalent.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SpanFormat {
     pub style: RunStyle,
@@ -661,7 +627,6 @@ pub(crate) struct SpanFormat {
     pub strike: bool,
     pub superscript: bool,
     pub subscript: bool,
-    /// `property on <tag>` for each declaration that was ignored.
     pub dropped: Vec<String>,
 }
 
@@ -669,7 +634,6 @@ pub(crate) struct SpanFormat {
 enum Highlight {
     #[default]
     Unset,
-    /// Word's yellow.
     Default,
     Background(Option<String>),
     Color(Option<String>),
@@ -686,7 +650,6 @@ impl Highlight {
     }
 }
 
-/// A font size in CSS pixels as Word's half-points.
 pub(crate) fn half_points(px: f64) -> u32 {
     ((px * 1.5).round() as u32).clamp(2, 3276)
 }
@@ -748,9 +711,6 @@ pub(crate) fn span_format(tag: &str, attrs: &[(String, String)]) -> SpanFormat {
 }
 
 impl SpanFormat {
-    /// A highlight colour given outright (`<mark data-color>`, Tiptap's
-    /// `highlight` mark), over any background. False when `value` is not a
-    /// colour, for the caller to report.
     pub(crate) fn highlight(&mut self, value: &str) -> bool {
         css_color(value)
             .map(|color| self.set_highlight(Highlight::Color(color)))
@@ -761,16 +721,12 @@ impl SpanFormat {
         self.set_highlight(Highlight::Default);
     }
 
-    /// The last of equal precedence wins, as the last CSS declaration does.
     fn set_highlight(&mut self, highlight: Highlight) {
         if highlight.precedence() >= self.highlight.precedence() {
             self.highlight = highlight;
         }
     }
 
-    /// Apply a `color`, `background(-color)`, `font-family` or `font-size`
-    /// declaration. False when the property is another or its value cannot
-    /// be read, for the caller to report.
     pub(crate) fn declare(&mut self, property: &str, value: &str) -> bool {
         match property {
             "color" => match css_color(value) {
@@ -799,7 +755,6 @@ impl SpanFormat {
         }
     }
 
-    /// `content` with this formatting applied.
     pub(crate) fn wrap(mut self, content: Vec<Inline>) -> Vec<Inline> {
         let mut content = content;
         match self.highlight {
@@ -826,8 +781,6 @@ impl SpanFormat {
     }
 }
 
-/// The formatting of an inline start tag written in Markdown
-/// (`<span style="color: red">`).
 pub(crate) fn tag_format(html: &str) -> Option<SpanFormat> {
     match tokenize(html).into_iter().next()? {
         Token::Open { name, attrs, .. } => Some(span_format(&name, &attrs)),
@@ -835,11 +788,9 @@ pub(crate) fn tag_format(html: &str) -> Option<SpanFormat> {
     }
 }
 
-/// A table cell as an editor wrote it: its blocks, spans and widths.
 pub(crate) struct HtmlCell {
     pub blocks: Vec<Block>,
     pub span: CellSpan,
-    /// TipTap's `colwidth` (one width per spanned column).
     pub colwidth: Vec<Option<f64>>,
 }
 
@@ -925,9 +876,7 @@ impl Converter {
                         None => self.note_style("img", &property),
                     }
                 }
-                // Pictures never exceed the text width anyway.
                 "max-width" | "max-height" | "display" => {}
-                // Read by the block holding the picture (`picture_align`).
                 "text-align" => {}
                 _ => self.note_style("img", &property),
             }
@@ -947,7 +896,6 @@ impl Converter {
         for node in nodes {
             match node {
                 Node::Text(text) => {
-                    // HTML collapses whitespace runs.
                     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
                     let lead = text.starts_with(char::is_whitespace) && !collapsed.is_empty();
                     let trail = text.ends_with(char::is_whitespace) && !collapsed.is_empty();
@@ -1039,8 +987,6 @@ impl Converter {
         };
         for node in nodes {
             if is_inline(node) {
-                // A picture with an alignment of its own (Tiptap's block
-                // image) is a paragraph of its own.
                 if let Node::Element { name, attrs, .. } = node
                     && name == "img"
                     && let Some(align) = image_align(attrs)
@@ -1076,8 +1022,6 @@ impl Converter {
             match name.as_str() {
                 "p" | "div" | "section" | "article" | "header" | "footer" | "main" | "figure"
                 | "figcaption" | "center" => {
-                    // The editor wraps each picture in a `div` carrying its
-                    // alignment.
                     let align = attr(attrs, "data-image-align")
                         .and_then(css_align)
                         .or(self.block_align(name, attrs, &[]))
@@ -1125,8 +1069,6 @@ impl Converter {
                     let list = self.list(name == "ol", attrs, children);
                     out.extend(aligned(align, vec![list]));
                 }
-                // An item outside any list (`<p><li>…</li></p>`) is drawn as
-                // a bullet; consecutive ones form one list.
                 "li" => {
                     let Block::List { items, .. } =
                         self.list(false, &[], std::slice::from_ref(node))
@@ -1178,7 +1120,6 @@ impl Converter {
     }
 
     fn list(&mut self, ordered: bool, attrs: &[(String, String)], children: &[Node]) -> Block {
-        // TipTap task lists: `<li data-checked="true">`.
         let tasks = attr(attrs, "data-type") == Some("taskList");
         let mut items = Vec::new();
         for child in children {
@@ -1192,7 +1133,6 @@ impl Converter {
                 let align = self.block_align(name, attrs, &[]);
                 let task = (tasks || attr(attrs, "data-checked").is_some())
                     .then(|| attr(attrs, "data-checked") == Some("true"));
-                // A task item's checkbox `label` holds no text.
                 let children: Vec<Node> = if task.is_some() {
                     children
                         .iter()
@@ -1280,7 +1220,6 @@ impl Converter {
                     for (property, value) in declarations(attrs) {
                         match property.as_str() {
                             "width" => width = css_column_width(&value).or(width),
-                            // TipTap's floor for columns the user never sized.
                             "min-width" => {}
                             _ => self.note_style("col", &property),
                         }
@@ -1380,11 +1319,6 @@ impl Converter {
     }
 }
 
-/// The table block of `rows` as an editor wrote them: leading header rows
-/// repeat, spans are placed on the grid (narrowed to Word's 63 columns),
-/// each cell's `colwidth` fills the grid columns `widths` (from `colgroup`)
-/// left open, and percentage widths are of `table_width` when the table
-/// has one. Also whether the table was narrowed.
 pub(crate) fn assemble_table(
     mut rows: Vec<HtmlRow>,
     mut widths: Vec<Option<f64>>,
@@ -1435,14 +1369,8 @@ pub(crate) fn assemble_table(
     (table, narrowed)
 }
 
-/// Fit a table into Word's 63 columns: a cell starting past the last column
-/// moves its content into the cell before it, or into the cell covering that
-/// column from a row above. Returns whether anything changed.
 fn narrow(rows: &mut [HtmlRow]) -> bool {
     let mut changed = false;
-    // Cells past the 63rd start past the last column whatever the spans
-    // before them do; moving them first keeps the grid at rows × 63 slots,
-    // not rows × cells.
     for row in rows.iter_mut() {
         if row.cells.len() > MAX_TABLE_COLUMNS {
             let overflow: Vec<Block> = row
@@ -1494,15 +1422,12 @@ fn narrow(rows: &mut [HtmlRow]) -> bool {
         let blocks = std::mem::take(&mut rows[row].cells[index].blocks);
         rows[to_row].cells[to_index].blocks.extend(blocks);
     }
-    // Remove the emptied cells, last first so the indexes stay valid.
     for &((row, index), _) in moves.iter().rev() {
         rows[row].cells.remove(index);
     }
     true
 }
 
-/// Leading and trailing whitespace of a paragraph is not content, nor is a
-/// final line break (browsers draw `<p>a<br></p>` as one line).
 fn trim_inlines(mut inlines: Vec<Inline>) -> Vec<Inline> {
     if matches!(inlines.last(), Some(Inline::HardBreak)) {
         inlines.pop();
@@ -1517,10 +1442,6 @@ fn trim_inlines(mut inlines: Vec<Inline>) -> Vec<Inline> {
     inlines
 }
 
-/// What an HTML conversion could not map: tag names (their text is kept),
-/// CSS declarations (`property on <tag>`), elements browsers do not display
-/// (dropped with their content) and whether a table was narrowed to Word's
-/// column limit.
 #[derive(Debug, Default)]
 pub(crate) struct Unmapped {
     pub tags: Vec<String>,
@@ -1529,9 +1450,6 @@ pub(crate) struct Unmapped {
     pub narrowed_table: bool,
 }
 
-/// Blocks for an HTML fragment starting on source `line`, nested inside
-/// `depth` levels of Markdown, and what had no mapping. Refuses elements
-/// nested past [`MAX_NESTING_DEPTH`].
 pub(crate) fn convert(html: &str, line: usize, depth: usize) -> Result<(Vec<Block>, Unmapped)> {
     let mut converter = Converter {
         line,
@@ -1550,8 +1468,6 @@ pub(crate) fn convert(html: &str, line: usize, depth: usize) -> Result<(Vec<Bloc
     ))
 }
 
-/// Whether `html` is one empty paragraph (`<p></p>`, `<p><br></p>`):
-/// an intentional blank line.
 pub(crate) fn is_empty_paragraph(html: &str) -> bool {
     let Ok(nodes) = tree(tokenize(html.trim()), 0) else {
         return false;
@@ -1563,8 +1479,6 @@ pub(crate) fn is_empty_paragraph(html: &str) -> bool {
     }))
 }
 
-/// Whether `html` is nothing but one empty element asking for a page break
-/// (`<div data-page-break="">`, `<div style="page-break-after: always">`).
 pub(crate) fn is_page_break_element(html: &str) -> bool {
     let Ok(nodes) = tree(tokenize(html.trim()), 0) else {
         return false;

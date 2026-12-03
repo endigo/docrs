@@ -11,10 +11,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [features]
-# On by default so that workspace tests and lints cover the PDF code;
-# build.sh builds docrs-wasm without it.
 default = ["pdf"]
-# PDF output and font sets: the pdfrs-wasm package.
 pdf = ["docrs/pdf"]
 
 [dependencies]
@@ -29,8 +26,6 @@ serde_bytes.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
-# Not `[lints] workspace = true`: the workspace forbids unsafe code, and the
-# `#[wasm_bindgen]` glue is generated unsafe code. This crate writes none.
 [lints.rust]
 unsafe_code = "deny"
 

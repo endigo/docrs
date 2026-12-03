@@ -1,6 +1,3 @@
-//! Embedded fonts, read back by the test reader: subsets, instances,
-//! permissions and text extraction.
-
 #[allow(dead_code)]
 #[path = "support/pdf.rs"]
 mod reader;
@@ -61,7 +58,6 @@ fn document(lines: &[SampleLine]) -> docrs::Result<Vec<u8>> {
     text_document_for_tests(lines, &info, PRODUCER, &Limits::default())
 }
 
-/// The fonts of the single page, by resource name.
 fn fonts(pdf: &Pdf) -> BTreeMap<String, Dict> {
     let page = pdf.pages().unwrap()[0];
     let resources = pdf.page_attr(page, "Resources").unwrap();
@@ -94,7 +90,6 @@ fn name_of<'a>(pdf: &'a Pdf, dict: &'a Dict, key: &str) -> &'a str {
     }
 }
 
-/// The embedded program and the key it is under.
 fn program(pdf: &Pdf, font: &Dict) -> (String, Vec<u8>) {
     let descriptor = descriptor(pdf, font);
     let key = ["FontFile2", "FontFile3"]
@@ -104,7 +99,6 @@ fn program(pdf: &Pdf, font: &Dict) -> (String, Vec<u8>) {
     (key.into(), pdf.stream_data(&descriptor[key]).unwrap())
 }
 
-/// CID to text, from a `ToUnicode` CMap's `bfchar` entries.
 fn to_unicode(pdf: &Pdf, font: &Dict) -> BTreeMap<u16, String> {
     let cmap = pdf.stream_data(pdf.get(font, "ToUnicode")).unwrap();
     let cmap = String::from_utf8(cmap).unwrap();
@@ -131,8 +125,6 @@ fn to_unicode(pdf: &Pdf, font: &Dict) -> BTreeMap<u16, String> {
     out
 }
 
-/// A `TJ` line: its font's resource name, its text read through the font's
-/// `ToUnicode`, and the CIDs it draws.
 struct Line {
     font: String,
     text: String,
@@ -191,7 +183,6 @@ fn be32(data: &[u8], at: usize) -> usize {
     u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize
 }
 
-/// The tables of face `index` of a font file, by tag.
 fn tables(font: &[u8], index: usize) -> BTreeMap<String, Vec<u8>> {
     let view = if &font[..4] == b"ttcf" {
         be32(font, 12 + 4 * index)
@@ -217,7 +208,6 @@ fn advance(tables: &BTreeMap<String, Vec<u8>>, glyph: u16) -> u16 {
     be16(&tables["hmtx"], 4 * usize::from(glyph.min(metrics - 1)))
 }
 
-/// The glyphs `glyphs` are built from, themselves included, and `.notdef`.
 fn closure(tables: &BTreeMap<String, Vec<u8>>, glyphs: &[u16]) -> BTreeSet<u16> {
     let long = be16(&tables["head"], 50) == 1;
     let loca = |glyph: u16| {
@@ -259,7 +249,6 @@ fn closure(tables: &BTreeMap<String, Vec<u8>>, glyphs: &[u16]) -> BTreeSet<u16> 
     seen
 }
 
-/// The directory record of table `tag` in a font file (not a collection).
 fn record(font: &[u8], tag: &[u8; 4]) -> usize {
     (0..usize::from(be16(font, 4)))
         .map(|table| 12 + 16 * table)
@@ -267,7 +256,6 @@ fn record(font: &[u8], tag: &[u8; 4]) -> usize {
         .unwrap()
 }
 
-/// A copy of `font` with `fsType` (OS/2 offset 8) set.
 fn with_fs_type(font: &[u8], fs_type: u16) -> Vec<u8> {
     let mut font = font.to_vec();
     let os2 = be32(&font, record(&font, b"OS/2") + 8);
@@ -275,7 +263,6 @@ fn with_fs_type(font: &[u8], fs_type: u16) -> Vec<u8> {
     font
 }
 
-/// A font file of `tables`, their checksums left 0.
 fn sfnt(version: &[u8; 4], tables: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
     let mut out = version.to_vec();
     out.extend((tables.len() as u16).to_be_bytes());
@@ -295,7 +282,6 @@ fn sfnt(version: &[u8; 4], tables: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
     out
 }
 
-/// The OpenType checksum: big-endian words summed, the last zero-padded.
 fn checksum(data: &[u8]) -> u32 {
     data.chunks(4).fold(0_u32, |sum, chunk| {
         let mut word = [0; 4];
@@ -304,7 +290,6 @@ fn checksum(data: &[u8]) -> u32 {
     })
 }
 
-/// A collection of whole font files, their tables shared by none.
 fn collection(faces: &[&[u8]]) -> Vec<u8> {
     let header = 12 + 4 * faces.len();
     let mut out = b"ttcf\x00\x01\x00\x00".to_vec();
@@ -597,9 +582,6 @@ fn a_glyph_the_face_lacks_is_refused() {
     assert_eq!(err.reason(), "pdf_glyph_out_of_range");
 }
 
-/// After an intended change to the output, regenerate the file with
-/// `DOCRS_BLESS=1 cargo test -p docrs --test pdf_fonts output_matches_the_golden_file`,
-/// then run `qpdf --check` on it and review the diff.
 #[test]
 fn output_matches_the_golden_file() {
     let source = liberation();
@@ -647,7 +629,6 @@ fn overlapping_tables_in_a_whole_collection_face_are_refused() {
     document(&[in_face(&subsettable, 0, Style::REGULAR, "a")]).unwrap();
 }
 
-/// A collection of `whole` whose directory adds 300 records naming its `glyf`.
 fn overlapping_collection(whole: &[u8]) -> Vec<u8> {
     let real: Vec<(Vec<u8>, usize, usize)> = (0..usize::from(be16(whole, 4)))
         .map(|table| 12 + 16 * table)

@@ -1,0 +1,11 @@
+[package]
+name = "comment-lint"
+description = "Counts comment lines the repository does not allow and holds them to a baseline."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

@@ -1,6 +1,3 @@
-//! `max_xml_units` weighs what a part's tree holds and is charged across
-//! the package, so many parts each under `max_xml_nodes` are still bounded.
-
 mod support;
 
 use docrs::layout::{FontSet, layout_with};
@@ -34,8 +31,6 @@ fn a_node_eight_attributes_and_sixteen_bytes_of_text_are_a_unit_each() {
     parses_within(&format!("<r><!--{}--></r>", "c".repeat(16)), 2 + 1);
 }
 
-/// A document of `sections` sections, each with its own header part of
-/// `paragraphs` empty paragraphs.
 fn headers(sections: usize, paragraphs: usize) -> Vec<u8> {
     let header = format!(
         "<w:hdr xmlns:w=\"{W}\">{}</w:hdr>",
@@ -44,8 +39,6 @@ fn headers(sections: usize, paragraphs: usize) -> Vec<u8> {
     build_zip(&header_members(sections, &header))
 }
 
-/// The members of a document of `sections` sections, each with its own
-/// header part holding `header`.
 fn header_members(sections: usize, header: &str) -> Vec<RawMember> {
     let overrides: String = (0..sections)
         .map(|i| format!("<Override PartName=\"/word/header{i}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>"))
@@ -100,7 +93,6 @@ fn header_parts_each_under_the_node_cap_are_bounded_together() {
     assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{err}");
     assert!(err.to_string().contains("max_xml_units"), "{err}");
     assert!(err.to_string().contains("word/header"), "{err}");
-    // 1,800 header lines, each counting two lines of the budget.
     lay_out(&bytes, &units(4_000)).unwrap();
 }
 
@@ -126,12 +118,10 @@ fn a_part_read_again_from_new_bytes_is_charged_once() {
 
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
-/// A one-paragraph document whose theme part holds `filler` extra elements.
 fn with_theme(filler: usize) -> Vec<u8> {
     theme_package(&"<a:ext/>".repeat(filler))
 }
 
-/// A one-paragraph document whose theme part's `a:extLst` holds `extra`.
 fn theme_package(extra: &str) -> Vec<u8> {
     let theme = format!(
         "<a:theme xmlns:a=\"{A}\" name=\"T\"><a:themeElements><a:fontScheme name=\"F\"><a:majorFont><a:latin typeface=\"Major\"/></a:majorFont><a:minorFont><a:latin typeface=\"Minor\"/></a:minorFont></a:fontScheme></a:themeElements><a:extLst>{extra}</a:extLst></a:theme>"
@@ -150,8 +140,6 @@ fn theme_package(extra: &str) -> Vec<u8> {
     ])
 }
 
-/// The theme is parsed when layout first reads it; past the budget layout
-/// refuses rather than measure in other fonts.
 #[test]
 fn a_theme_over_the_budget_refuses_the_layout() {
     let bytes = with_theme(5_000);
@@ -162,7 +150,6 @@ fn a_theme_over_the_budget_refuses_the_layout() {
     lay_out(&bytes, &units(10_000)).unwrap();
 }
 
-/// Relationship and content-type parts are read under the caller's limits.
 #[test]
 fn relationship_and_content_type_parts_take_the_callers_limits() {
     let hyperlinks: String = (0..200)
@@ -206,8 +193,6 @@ fn relationship_and_content_type_parts_take_the_callers_limits() {
     }
 }
 
-/// Two sections, each with a header whose relationships part holds
-/// `links` hyperlinks, one of them used.
 fn headers_with_links(links: usize) -> Vec<u8> {
     let rel = |i: usize| {
         format!(
@@ -231,8 +216,6 @@ fn headers_with_links(links: usize) -> Vec<u8> {
     build_zip(&members)
 }
 
-/// Each header's relationships part fits on its own when the package
-/// opens; read for layout, they are charged together and refuse it.
 #[test]
 fn a_header_relationships_part_over_the_budget_refuses_the_layout() {
     let bytes = headers_with_links(60);
@@ -243,8 +226,6 @@ fn a_header_relationships_part_over_the_budget_refuses_the_layout() {
     lay_out(&bytes, &units(10_000)).unwrap();
 }
 
-/// A reference part layout reads only for the contents page that passes
-/// any XML budget leaves the page numbers to Word.
 #[test]
 fn a_contents_page_left_to_word_by_a_deep_theme() {
     let deep = format!("{}{}", "<a:ext>".repeat(300), "</a:ext>".repeat(300));
@@ -265,8 +246,6 @@ fn a_contents_page_left_to_word_by_a_deep_theme() {
     );
 }
 
-/// A conversion whose layout builds more lines than the reference's
-/// `max_xml_units` leaves the contents page numbers to Word.
 #[test]
 fn a_contents_page_left_to_word_past_the_line_budget() {
     let options = docrs::markdown::MarkdownOptions {

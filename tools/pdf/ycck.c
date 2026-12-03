@@ -1,10 +1,3 @@
-// Re-encodes a four-component JPEG as YCCK (Adobe APP14 transform 2),
-// keeping its stored CMYK values (tests/fixtures/pdf/images/PROVENANCE.md).
-//
-//   clang tools/pdf/ycck.c -I"$(brew --prefix jpeg-turbo)/include" \
-//     -L"$(brew --prefix jpeg-turbo)/lib" -ljpeg -o ycck
-//   ./ycck IN.jpg OUT.jpg
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <jpeglib.h>

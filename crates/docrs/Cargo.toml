@@ -10,20 +10,15 @@ repository.workspace = true
 keywords.workspace = true
 categories = ["text-processing", "parser-implementations", "encoding"]
 readme = "README.md"
-# The test suite needs the fixture corpus at the repository root.
 exclude = ["tests/"]
 
 [package.metadata.docs.rs]
 features = ["markdown"]
 
 [features]
-# Enables deterministic failure-injection points used by the test suite.
 fault-injection = []
-# Test-only escape hatches (raw package mutation). Never enable in releases.
 test-support = ["fault-injection"]
-# Markdown → DOCX conversion (`docrs::markdown`).
 markdown = ["dep:pulldown-cmark"]
-# Experimental PDF export (`docrs::pdf`).
 pdf = ["dep:subsetter"]
 
 [dependencies]

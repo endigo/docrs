@@ -1,6 +1,3 @@
-//! `ext.p7_*` adapters: sections, headers, footers, settings and block
-//! containers (oracle helpers in `tools/oracle/p7_sections.py`).
-
 use docrs::authoring::SectionStart;
 use docrs::sections::{Orientation, SectionChange, SectionSetup};
 use docrs::{Document, Result};
@@ -127,7 +124,6 @@ fn container_add_table(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     let cols = step.param("cols", 2).as_u64().ok_or_else(|| bad("cols"))? as usize;
     let width = step.param("width", 3);
     let table = if width.is_null() {
-        // `_Cell.add_table(rows, cols)`
         let cell = key["cell"]
             .as_array()
             .ok_or_else(|| bad("width-less add_table needs a cell"))?;
@@ -182,7 +178,6 @@ fn set_odd_even(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(json!(doc.odd_and_even_pages_header_footer()?))
 }
 
-/// Adapter for an `ext.p7_*` sections name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     Some(match name {
         "ext.p7_sections" => sections,

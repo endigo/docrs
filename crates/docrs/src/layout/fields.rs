@@ -1,7 +1,3 @@
-//! Fields layout shows with their current value: page numbers, page counts,
-//! page references and document properties. Every other field shows the
-//! result stored in the document; nothing is fetched or evaluated.
-
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -20,36 +16,21 @@ use crate::xml::{NodeId, XmlTree};
 const CUSTOM_PROPERTIES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties";
 
-/// A field keeps its saved result where Word would compute it.
 pub(crate) const FIELD_CACHED: &str = "pdf_field_cached";
-/// A field switch layout does not apply.
 pub(crate) const FIELD_SWITCH_IGNORED: &str = "pdf_field_switch_ignored";
-/// A number written as Word was not measured writing it.
 pub(crate) const FIELD_FORMAT_APPROXIMATED: &str = "pdf_field_format_approximated";
 
-/// The most times a letter or note symbol is repeated (zz…z, 780).
 pub(crate) const MAX_REPEATS: i64 = 30;
-/// The subject of a page number past roman 3999 or letters 780.
 pub(crate) const PAGE_NUMBER_PAST_FORMAT: &str = "page number past its format";
-/// The subject of a page reference to a page numbered 0 in letters or roman
-/// numerals.
 pub(crate) const PAGE_ZERO_REFERENCE: &str = "page reference to page 0";
-/// What Word for Mac writes for a number past its letters or roman
-/// numerals (measured on `=` fields, modes 12 and 15), whatever the case
-/// switch (unmeasured).
 pub(crate) const PAST_FORMAT_TEXT: &str =
     "Error! Number cannot be represented in specified format.";
 const MAX_LETTERS: i64 = 26 * MAX_REPEATS;
-/// Word for Mac writes a roman numeral up to here, repeating M (measured).
 pub(crate) const MAX_ROMAN: i64 = i16::MAX as i64;
-/// Past this, and past letters, page numbers are written as Word writes `=`
-/// fields: Word for Mac exports no PDF with pages numbered from past 780.
 const MAX_PAGE_ROMAN_CLASSICAL: i64 = 3999;
 
-/// How a page number is written (`\*` switches, `w:pgNumType w:fmt`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum NumberFormat {
-    /// The section's format for a page number, else arabic.
     #[default]
     Section,
     Arabic,
@@ -57,15 +38,11 @@ pub(crate) enum NumberFormat {
     UpperRoman,
     LowerLetter,
     UpperLetter,
-    /// `- 1 -`.
     NumberInDash,
-    /// At least two digits: `01`.
     DecimalZero,
 }
 
 impl NumberFormat {
-    /// `w:pgNumType w:fmt`; `None` for a format layout does not write
-    /// (words, ordinals, other scripts), which it writes in arabic.
     pub(crate) fn of_section(fmt: Option<&str>) -> Option<NumberFormat> {
         Some(match fmt {
             None | Some("decimal") => NumberFormat::Arabic,
@@ -79,8 +56,6 @@ impl NumberFormat {
         })
     }
 
-    /// A `\*` switch's format; `Err` for a number format layout does not
-    /// write, `Ok(None)` for a text one (case, `MERGEFORMAT`).
     fn of_switch(value: &str) -> Result<Option<NumberFormat>, ()> {
         Ok(Some(match value {
             "roman" => NumberFormat::LowerRoman,
@@ -106,7 +81,6 @@ impl NumberFormat {
         }
     }
 
-    /// Whether Word was not measured writing page number `n` in this format.
     fn is_past(self, n: i64) -> bool {
         match self {
             NumberFormat::LowerRoman | NumberFormat::UpperRoman => n > MAX_PAGE_ROMAN_CLASSICAL,
@@ -125,8 +99,6 @@ impl NumberFormat {
         )
     }
 
-    /// Letters and numerals write 0 as a space and numbers past them as
-    /// [`PAST_FORMAT_TEXT`], as Word does; negative numbers in arabic.
     pub(crate) fn write(self, n: i64) -> String {
         match self {
             _ if n == 0 && self.is_letters_or_roman() => " ".to_string(),
@@ -136,7 +108,6 @@ impl NumberFormat {
             NumberFormat::LowerLetter | NumberFormat::UpperLetter if n > MAX_LETTERS => {
                 PAST_FORMAT_TEXT.to_string()
             }
-            // Past 3999, Word repeats m: 4000 is mmmm.
             NumberFormat::LowerRoman | NumberFormat::UpperRoman if n > 0 => {
                 let roman = roman(n);
                 if self == NumberFormat::UpperRoman {
@@ -151,7 +122,6 @@ impl NumberFormat {
                 } else {
                     b'a'
                 };
-                // Word repeats the letter: y, z, aa, bb.
                 let letter = char::from(base + ((n - 1) % 26) as u8);
                 std::iter::repeat_n(letter, ((n - 1) / 26 + 1) as usize).collect()
             }
@@ -162,16 +132,13 @@ impl NumberFormat {
     }
 }
 
-/// A `\\*` case switch, applied to the value as written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Case {
     #[default]
     AsIs,
     Upper,
     Lower,
-    /// The first word's first letter.
     FirstCap,
-    /// Title case, as [`Case::apply`] has it.
     Caps,
 }
 
@@ -202,8 +169,6 @@ impl Case {
                 let first = chars.next().into_iter().flat_map(char::to_uppercase);
                 space.chars().chain(first).chain(chars).collect()
             }
-            // Word title-cases an all-capitals value; in any other it does
-            // so only to the words starting in lower case.
             Case::Caps => {
                 let shouted = all_capitals(&text);
                 text.split_inclusive(char::is_whitespace)
@@ -213,10 +178,6 @@ impl Case {
         }
     }
 
-    /// Whether Word may write `text` otherwise than [`Case::apply`] does:
-    /// a character whose other case is several (`ß`), a word starting with
-    /// punctuation or a digit and holding letters, or for `Caps` a word
-    /// [`unmeasured_caps`] names.
     fn uncertain(self, text: &str) -> bool {
         match self {
             Case::AsIs => false,
@@ -245,7 +206,6 @@ fn all_capitals(text: &str) -> bool {
     !text.chars().any(char::is_lowercase)
 }
 
-/// `word` as `Caps` writes it in a value that is all capitals or not.
 fn title_case(word: &str, shouted: bool) -> String {
     let mut chars = word.chars();
     match chars.next() {
@@ -257,11 +217,6 @@ fn title_case(word: &str, shouted: bool) -> String {
     }
 }
 
-/// Whether Word was not measured on `Caps` for `word`: it starts with
-/// punctuation or a digit and holds letters, changes length in the other
-/// case, or has a letter `Caps` may or may not capitalise after a hyphen
-/// or the like. Measured are `o'neil` (`O'neil`) and, left as written,
-/// `JEAN-PAUL`.
 fn unmeasured_caps(word: &str, shouted: bool) -> bool {
     let mut chars = word.chars();
     let Some(first) = chars.next() else {
@@ -316,7 +271,6 @@ pub(crate) fn roman(mut n: i64) -> String {
     out
 }
 
-/// A field whose value layout computes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FieldKind {
     Page(NumberFormat),
@@ -326,12 +280,9 @@ pub(crate) enum FieldKind {
         bookmark: String,
         format: NumberFormat,
     },
-    /// A document property, read when the model is built.
     Text(Arc<str>),
 }
 
-/// A field instruction read: its kind when layout computes it, the case
-/// its value is written in, and the warnings it gives with their subjects.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Instruction {
     pub kind: Option<FieldKind>,
@@ -339,8 +290,6 @@ pub(crate) struct Instruction {
     pub warnings: Vec<(&'static str, &'static str)>,
 }
 
-/// An instruction's words: quoted operands as written, and unquoted ones
-/// split before each switch, so `PAGE\\*roman` reads as `PAGE \\* roman`.
 fn words(code: &str) -> Option<Vec<(String, bool)>> {
     let mut out = Vec::new();
     for token in fieldcode::tokens(code).ok()? {
@@ -361,7 +310,6 @@ fn words(code: &str) -> Option<Vec<(String, bool)>> {
     Some(out)
 }
 
-/// Whether `code` has a `\* MERGEFORMAT` switch.
 pub(crate) fn merge_format(code: &str) -> bool {
     words(code).is_some_and(|words| {
         words.windows(2).any(|pair| {
@@ -370,7 +318,6 @@ pub(crate) fn merge_format(code: &str) -> bool {
     })
 }
 
-/// The command of `code`, upper-cased, when its first word is one.
 fn command(words: &[(String, bool)]) -> Option<String> {
     words
         .first()
@@ -378,8 +325,6 @@ fn command(words: &[(String, bool)]) -> Option<String> {
         .map(|(word, _)| word.to_ascii_uppercase())
 }
 
-/// Reads `instruction` (a `w:instrText` run's text or `w:fldSimple`'s
-/// `w:instr`).
 pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
     let Some(words) = words(code) else {
         return Instruction::default();
@@ -391,8 +336,6 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
     let mut case = Case::AsIs;
     let mut operands = Vec::new();
     let mut warnings = Vec::new();
-    // What a document property's text is not formatted by: a number format
-    // or picture, a date picture, a second case, or another switch.
     let (mut unformatted, mut unread) = (false, false);
     let mut rest = words[1..].iter();
     while let Some((word, quoted)) = rest.next() {
@@ -454,7 +397,6 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
                 ..Instruction::default()
             };
         }
-        // With an operand, these set the property instead.
         ("TITLE" | "AUTHOR" | "SUBJECT" | "KEYWORDS", []) => {
             match properties.get(&command.to_ascii_lowercase()) {
                 Some(value) => FieldKind::Text(value.clone()),
@@ -467,12 +409,10 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
         },
         _ => return Instruction::default(),
     };
-    // Word lowering a page number's capitals is unmeasured.
     if case == Case::Caps && !matches!(kind, FieldKind::Text(_)) {
         case = Case::FirstCap;
     }
     if let FieldKind::Text(value) = &kind {
-        // The switches above are read as a page number's.
         warnings.clear();
         if unformatted || case.uncertain(value) {
             warnings.push((FIELD_FORMAT_APPROXIMATED, PROPERTY));
@@ -488,8 +428,6 @@ pub(crate) fn instruction(code: &str, properties: &Properties) -> Instruction {
     }
 }
 
-/// The page, date, merge and picture fields a PDF shows as saved when
-/// layout does not compute them, as subjects.
 fn cached(command: &str) -> Option<&'static str> {
     [
         "PAGE",
@@ -506,15 +444,10 @@ fn cached(command: &str) -> Option<&'static str> {
     .find(|known| *known == command)
 }
 
-/// Whether the field begun by `node` (`w:fldChar` or `w:fldSimple`) is
-/// locked; [`lock_holds`] says whether that keeps its result.
 pub(crate) fn locked(tree: &crate::xml::XmlTree, node: NodeId) -> bool {
     crate::wml::w_attr(tree, node, "fldLock").is_some_and(crate::styles::on_off)
 }
 
-/// Whether a locked field of `code` in a `story` ([`StoryId::kind`]) keeps
-/// its result. Word for Mac updates only PAGE and NUMPAGES in headers and
-/// footers though locked.
 pub(crate) fn lock_holds(code: &str, story: &str) -> bool {
     let updated = matches!(
         instruction(code, &Properties::new()).kind,
@@ -523,15 +456,8 @@ pub(crate) fn lock_holds(code: &str, story: &str) -> bool {
     !(updated && matches!(story, "header" | "footer"))
 }
 
-/// The property fields Word for Mac's PDF export leaves as saved in the body
-/// and in footnotes, showing nothing for one with no saved result, while it
-/// updates them in headers and footers. The fields [`Unmeasured`] names show
-/// the current property, with a warning; endnotes follow footnotes,
-/// unmeasured.
 const SAVED_IN_BODY: [&str; 5] = ["TITLE", "SUBJECT", "AUTHOR", "KEYWORDS", "DOCPROPERTY"];
 
-/// Whether a PDF shows the saved result of the field of `code` in a `story`
-/// though layout reads its property.
 pub(crate) fn saved_in_body(code: &str, story: &str, properties: &Properties) -> bool {
     matches!(story, "body" | "footnotes" | "endnotes")
         && words(code)
@@ -540,18 +466,11 @@ pub(crate) fn saved_in_body(code: &str, story: &str, properties: &Properties) ->
         && matches!(instruction(code, properties).kind, Some(FieldKind::Text(_)))
 }
 
-/// The subject of a body property field that shows the current property
-/// because Word's result for it was not measured.
 pub(crate) const UNMEASURED_PROPERTY: &str = "unmeasured document property";
 
-/// Which of the body's fields Word was not measured on: one marked
-/// `w:dirty`, any in a document with `w:updateFields`, and one whose saved
-/// result is empty.
 #[derive(Debug, Default)]
 pub(crate) struct Unmeasured {
     update_all: bool,
-    /// Found reading on from the field's beginning: an empty result, or
-    /// `w:dirty` on a later mark.
     marked: HashSet<NodeId>,
 }
 
@@ -566,8 +485,6 @@ impl Unmeasured {
         Unmeasured { update_all, marked }
     }
 
-    /// Of the field begun by `node` (`w:fldChar` or `w:fldSimple`); `body`:
-    /// in the tree read, else the marks found reading on are not known.
     pub(crate) fn holds(&self, tree: &XmlTree, node: NodeId, body: bool) -> bool {
         self.update_all || body && self.marked.contains(&node) || dirty(tree, node)
     }
@@ -577,22 +494,18 @@ fn dirty(tree: &XmlTree, mark: NodeId) -> bool {
     w_attr(tree, mark, "dirty").is_some_and(crate::styles::on_off)
 }
 
-/// A complex field open in [`mark_fields`].
 struct Open {
     begin: NodeId,
     separated: bool,
     shown: bool,
 }
 
-/// Something a result can show: it is in every field whose result is open.
 fn shows_something(open: &mut [Open]) {
     for field in open.iter_mut().filter(|f| f.separated) {
         field.shown = true;
     }
 }
 
-/// Adds to `marked` the fields under `node` whose saved result shows nothing
-/// (a field without a `separate` has none), and those dirty on a later mark.
 fn mark_fields(tree: &XmlTree, node: NodeId, open: &mut Vec<Open>, marked: &mut HashSet<NodeId>) {
     for child in first_choice_children(tree, node) {
         if tree.is(child, M, "t") {
@@ -656,21 +569,14 @@ fn mark_fields(tree: &XmlTree, node: NodeId, open: &mut Vec<Open>, marked: &mut 
     }
 }
 
-/// How a PDF shows a field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Shown {
-    /// Computed from the PDF's pages (a page reference once its bookmark
-    /// is placed).
     Computed,
-    /// A document property's current value.
     Property(Arc<str>),
-    /// Its saved result, though Word would compute it: the subject.
     Cached(&'static str),
-    /// Its saved result; the PDF engine does not draw it yet.
     Other,
 }
 
-/// How a PDF shows the field with instruction `code`, as layout reads it.
 #[cfg_attr(
     not(feature = "pdf"),
     allow(dead_code, reason = "the PDF preflight asks")
@@ -694,14 +600,10 @@ pub(crate) fn shown(code: &str, properties: &Properties) -> Shown {
         .map_or(Shown::Other, Shown::Cached)
 }
 
-/// The subject of a property field layout cannot compute: a property the
-/// document lacks or not written as text, or a field that sets one.
 pub(crate) const PROPERTY: &str = "document property";
 
 const PROPERTY_FIELDS: [&str; 5] = ["TITLE", "AUTHOR", "SUBJECT", "KEYWORDS", "DOCPROPERTY"];
 
-/// The names `DOCPROPERTY` reads a built-in property by, which a custom
-/// property of the same name does not stand for.
 const BUILT_IN: [&str; 26] = [
     "author",
     "bytes",
@@ -731,11 +633,8 @@ const BUILT_IN: [&str; 26] = [
     "words",
 ];
 
-/// Document properties by lower-cased name: the core properties under
-/// their field names, then the custom ones not named as a built-in one.
 pub(crate) type Properties = HashMap<String, Arc<str>>;
 
-/// A longer property is not read, so its fields keep their saved results.
 const MAX_PROPERTY_BYTES: usize = 4096;
 
 pub(crate) fn properties(txn: &Txn<'_>) -> crate::Result<Properties> {
@@ -755,8 +654,6 @@ pub(crate) fn properties(txn: &Txn<'_>) -> crate::Result<Properties> {
         }
     }
     if let Some(tree) = related(txn, CUSTOM_PROPERTIES)? {
-        // Word formats dates, booleans and the like; only text and numbers
-        // are shown as written.
         const PLAIN: &[&str] = &[
             "lpwstr", "lpstr", "bstr", "i1", "i2", "i4", "i8", "int", "ui1", "ui2", "ui4", "ui8",
             "uint", "r4", "r8", "decimal",
@@ -778,8 +675,6 @@ pub(crate) fn properties(txn: &Txn<'_>) -> crate::Result<Properties> {
     Ok(out)
 }
 
-/// A property's value as a field shows it: no line breaks or other
-/// controls.
 fn on_one_line(value: &str) -> String {
     value
         .chars()
@@ -795,7 +690,6 @@ fn related<'t>(txn: &'t Txn<'_>, rel: &str) -> crate::Result<Option<&'t crate::x
     readable(txn.tree(&part))
 }
 
-/// A live field's result in its paragraph, and the pen that writes it.
 #[derive(Debug, Clone)]
 pub(crate) struct FieldSpan {
     pub kind: FieldKind,
@@ -805,9 +699,6 @@ pub(crate) struct FieldSpan {
 }
 
 impl FieldSpan {
-    /// Every character the value can show, as its case writes it; a page
-    /// number in its section's format may show any of `sections`'. A
-    /// property's value is shown already, so it has none here.
     #[cfg(feature = "pdf")]
     pub(crate) fn value_chars(&self, sections: &[NumberFormat]) -> Vec<char> {
         let format = match &self.kind {
@@ -822,11 +713,8 @@ impl FieldSpan {
         } else {
             vec![format]
         };
-        // Arabic digits for every format: each writes some numbers in arabic.
         let mut chars: Vec<char> = ('0'..='9').collect();
         for format in formats {
-            // 0 is written as a space. Word's error text past the format is
-            // decided where it is drawn.
             if format.is_letters_or_roman() {
                 chars.push(' ');
             }
@@ -854,8 +742,6 @@ impl FieldSpan {
     }
 }
 
-/// The page a value is computed for: its shown number, its section's
-/// format and its section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Number {
     pub shown: i64,
@@ -869,31 +755,22 @@ impl Number {
     }
 }
 
-/// What the previous pass found; empty before the first.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Values {
     pub pages: Option<u32>,
     pub section_pages: Vec<u32>,
     pub bookmarks: HashMap<String, Number>,
-    /// The pages of each body paragraph holding a page field: each line's
-    /// first piece and its page, in order.
     pub paragraphs: HashMap<NodeId, Vec<(u32, Number)>>,
 }
 
-/// The page of each line of the body's paragraphs: the line's first piece
-/// and its physical page, in order.
 pub(crate) type LinePages = HashMap<NodeId, Vec<(u32, u32)>>;
 
-/// The entry of the line holding piece `at`: the last starting at or
-/// before it, else the first.
 pub(crate) fn line_at<T: Copy>(lines: &[(u32, T)], at: u32) -> Option<T> {
     let holding = lines.partition_point(|(start, _)| *start <= at);
     lines.get(holding.saturating_sub(1)).map(|(_, page)| *page)
 }
 
 impl Values {
-    /// What a pass gave: its page count and numbers, each bookmark's page
-    /// and the page of each line of the body paragraphs in `page_fields`.
     pub(crate) fn of(
         pages: &Pages,
         bookmarks: &HashMap<String, u32>,
@@ -940,9 +817,6 @@ impl Values {
     }
 }
 
-/// Whether one pass's values can change the next: any computed field but
-/// a document property, and a page number outside the body (its page is
-/// known as it is laid out).
 pub(crate) fn feeds_back(model: &Model) -> bool {
     let feeds = |blocks: &[Block], body: bool| {
         spans(blocks).any(|span| match span.kind {
@@ -956,7 +830,6 @@ pub(crate) fn feeds_back(model: &Model) -> bool {
         .any(|(story, blocks)| feeds(blocks, story == StoryId::Body))
 }
 
-/// The body paragraphs holding a page number field.
 pub(crate) fn page_field_nodes(blocks: &[Block]) -> HashSet<NodeId> {
     let mut out = HashSet::new();
     each_para(blocks, &mut |para| {
@@ -993,17 +866,12 @@ fn each_para(blocks: &[Block], f: &mut dyn FnMut(&Para)) {
     }
 }
 
-/// Values for one story: `page` for a header or footer, else each body
-/// paragraph's own from the previous pass.
 pub(crate) struct Context<'v> {
     pub values: &'v Values,
     pub page: Option<Number>,
 }
 
 impl Context<'_> {
-    /// The value of a field at piece `at` of its paragraph `node`, as the
-    /// previous pass laid it out, and what is unmeasured about it; `None`
-    /// keeps the stored result.
     fn value(&self, kind: &FieldKind, node: Option<NodeId>, at: u32) -> Option<(String, Doubts)> {
         let values = self.values;
         let page = || {
@@ -1038,17 +906,13 @@ impl Context<'_> {
     }
 }
 
-/// What the values shown have that Word was not measured on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Doubts {
-    /// A page number past roman 3999 or letters 780.
     pub past_format: bool,
-    /// A page reference to page 0 in letters or roman numerals.
     pub zero_reference: bool,
 }
 
 impl Doubts {
-    /// The warnings for `story`, on `page` if it is a header or footer.
     pub(crate) fn warnings(
         self,
         story: StoryId,
@@ -1076,8 +940,6 @@ impl std::ops::BitOrAssign for Doubts {
     }
 }
 
-/// Write each live field's value in place of its result; what is
-/// unmeasured about any.
 pub(crate) fn show(blocks: &mut [Block], context: &Context<'_>) -> Doubts {
     let mut doubts = Doubts::default();
     for block in blocks {
@@ -1095,8 +957,6 @@ pub(crate) fn show(blocks: &mut [Block], context: &Context<'_>) -> Doubts {
     doubts
 }
 
-/// Rebuilds the paragraph's pieces in one forward pass and gives how many
-/// pieces it took or made doing so, and what is unmeasured about any value.
 pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubts) {
     let mut doubts = Doubts::default();
     if para.fields.is_empty() {
@@ -1107,13 +967,10 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubt
     let count = |_: &Piece| moved.set(moved.get() + 1);
     let mut stored = std::mem::take(&mut para.pieces).into_iter().inspect(count);
     let mut pieces = Vec::with_capacity(length);
-    // Of the stored pieces, how many are moved or replaced.
     let mut done = 0;
-    // Each replaced result's stored end, and how far what follows it moved.
     let mut shifts: Vec<(usize, i64)> = Vec::new();
     for span in &mut para.fields {
         let (start, end) = (span.pieces.start as usize, span.pieces.end as usize);
-        // Spans are in order and apart; one that is not keeps its result.
         if start < done || end < start || end > length {
             continue;
         }
@@ -1121,7 +978,6 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubt
         done = end;
         let at = pieces.len() as u32;
         let result = stored.by_ref().take(end - start);
-        // The span's start is where the previous pass laid the field out.
         match context.value(&span.kind, para.node, span.pieces.start) {
             Some((text, doubt)) => {
                 doubts |= doubt;
@@ -1144,7 +1000,6 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubt
     (moved.get(), doubts)
 }
 
-/// Moves the equations, bookmarks and anchors after each replaced result.
 fn shift_marks(para: &mut Para, shifts: &[(usize, i64)]) {
     let moved = |at: usize| {
         let passed = shifts.partition_point(|&(end, _)| end <= at);
@@ -1161,12 +1016,10 @@ fn shift_marks(para: &mut Para, shifts: &[(usize, i64)]) {
     }
 }
 
-/// Whether any of `blocks` has a field whose value depends on the page.
 pub(crate) fn per_page(blocks: &[Block]) -> bool {
     spans(blocks).any(|span| !matches!(span.kind, FieldKind::Text(_)))
 }
 
-/// A warning layout gives, what it is about, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LayoutWarning {
     pub code: &'static str,
@@ -1175,8 +1028,6 @@ pub(crate) struct LayoutWarning {
     pub page: Option<u32>,
 }
 
-/// Whether a page field of `blocks` writes its number in its section's
-/// format.
 pub(crate) fn takes_section_format(blocks: &[Block]) -> bool {
     spans(blocks).any(|span| {
         matches!(
@@ -1190,14 +1041,10 @@ pub(crate) fn takes_section_format(blocks: &[Block]) -> bool {
     })
 }
 
-/// Whether `blocks` have a page number or page reference field, in any
-/// format.
 pub(crate) fn takes_page_number(blocks: &[Block]) -> bool {
     spans(blocks).any(|span| matches!(span.kind, FieldKind::Page(_) | FieldKind::PageRef { .. }))
 }
 
-/// A page reference whose bookmark `values` do not place keeps its saved
-/// result: one warning per story of `stories` holding one.
 pub(crate) fn unplaced_references<'b>(
     stories: impl IntoIterator<Item = (StoryId, &'b [Block])>,
     values: &Values,
@@ -1356,7 +1203,6 @@ mod tests {
         assert!(kind("PAGE \\* Upper").warnings.is_empty());
     }
 
-    /// Word for Mac's PDF export of header property fields.
     #[test]
     fn caps_and_first_cap_write_what_word_was_measured_to() {
         for (value, caps, first) in [
@@ -1422,8 +1268,6 @@ mod tests {
         }
     }
 
-    /// The preflight and layout read a field alike: each probe of the
-    /// PR 73 review.
     #[test]
     fn a_pdf_shows_a_field_computed_only_where_layout_computes_it() {
         for (code, want) in [

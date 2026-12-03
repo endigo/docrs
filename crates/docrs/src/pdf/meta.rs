@@ -1,12 +1,9 @@
-//! The `/Info` dictionary and the file identifier.
-
 use sha2::{Digest, Sha256};
 
 use super::writer::{Dict, Object, text};
 use crate::clock::Timestamp;
 use crate::{Error, Result};
 
-/// Document information. Dates come from the caller, never the clock.
 #[derive(Debug, Clone, Default)]
 pub struct Info {
     pub title: Option<String>,
@@ -41,7 +38,6 @@ impl Info {
     }
 }
 
-/// The trailer's `/ID`: both halves are the first 16 bytes of SHA-256 over the body.
 pub(crate) fn file_id(body: &[u8]) -> Object {
     let half = Sha256::digest(body)[..16].to_vec();
     Object::Array(vec![Object::Bytes(half.clone()), Object::Bytes(half)])

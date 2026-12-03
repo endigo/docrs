@@ -9,7 +9,6 @@ __pycache__/
 *.pyc
 /target/*/
 
-# Built npm packages (crates/docrs-wasm/build.sh)
 /crates/docrs-wasm/pkg/
 /crates/docrs-wasm/pkg-pdf/
 /crates/docrs-wasm/pack/

@@ -91,7 +91,7 @@ def main():
                             ("word", (lambda: word_pdf(path, directory, png)) if use_word else (lambda: None))):
             try:
                 entry[reader] = run()
-            except Exception as error:  # report every reader failure
+            except Exception as error:
                 entry[reader] = {"error": str(error)}
                 failed = True
         report[name] = entry

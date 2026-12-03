@@ -1,23 +1,15 @@
-//! The border lines a table row part draws.
-
 use super::flow::{EPSILON, Point, RowSlice, TopEdge};
 use super::model::{Border, BorderStyle, Table};
 
-/// A border line on a grid line, from `from` to `to` (left to right or top
-/// down).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Stroke {
     pub from: Point,
     pub to: Point,
     pub border: Border,
-    /// Inside the row above the line: the table's bottom, and the one a
-    /// page ends with.
     pub up: bool,
 }
 
 impl Stroke {
-    /// On the horizontal (else vertical) grid line at `at`, from `from` to
-    /// `to` along it.
     pub(crate) fn on(
         horizontal: bool,
         at: f64,
@@ -41,10 +33,6 @@ impl Stroke {
     }
 }
 
-/// The borders of row `row`'s part `slice` with its top-left at `origin`,
-/// on their grid lines: the edge above it and below it (the table's top and
-/// bottom where a page break falls), and the vertical edges beside its
-/// cells.
 pub(crate) fn row_strokes(
     origin: Point,
     table: &Table,
@@ -57,9 +45,6 @@ pub(crate) fn row_strokes(
     })
 }
 
-/// [`row_strokes`] where Word draws them: each vertical line centred half
-/// the left border right of its grid line, and the horizontal ones from the
-/// first's left side to the last's right side.
 #[cfg(feature = "pdf")]
 pub(crate) fn drawn_strokes(
     origin: Point,
@@ -73,11 +58,8 @@ pub(crate) fn drawn_strokes(
     })
 }
 
-/// Where row `row`'s side border at `x` from the table's left, on its grid,
-/// starts and ends; both the same where there is none.
 #[cfg(feature = "pdf")]
 pub(crate) fn drawn_side(table: &Table, row: usize, x: f64) -> (f64, f64) {
-    // Columns of no width put several grid lines on one place.
     let half = table
         .grid
         .iter()
@@ -90,7 +72,6 @@ pub(crate) fn drawn_side(table: &Table, row: usize, x: f64) -> (f64, f64) {
     (at - half, at + half)
 }
 
-/// `x`: where a vertical grid line's border starts and ends.
 fn strokes(
     origin: Point,
     table: &Table,
@@ -101,9 +82,6 @@ fn strokes(
     let columns = table.grid.len().saturating_sub(1);
     let mut out = Vec::new();
     let bottom = origin.y + slice.height;
-    // The table's top and bottom, and those a page break draws, cover the
-    // corners; a line between rows stops at the outer sides unless it is a
-    // double, which opens into them.
     let mut across = |y: f64, up: bool, outer: bool, edge: &dyn Fn(usize) -> Option<Border>| {
         let mut column = 0;
         while column < columns {
@@ -142,7 +120,6 @@ fn strokes(
         let last = row + 1 == table.rows.len();
         across(bottom, last, last, &|c| table.edges.horizontal(row + 1, c));
     }
-    // A part with no height has no sides; nor would they read as vertical.
     for line in (0..=columns).filter(|_| slice.height > EPSILON) {
         if let Some(border) = table.edges.vertical(row, line) {
             out.push(Stroke::on(

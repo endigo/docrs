@@ -1,12 +1,8 @@
 #!/bin/sh
-# Test each package as npm installs it from its tarball, typings included,
-# after crates/docrs-wasm/build.sh --pack:
-#   crates/docrs-wasm/test.sh
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../../Cargo.toml" | head -1)
 
-# check NAME TESTS: the shared tests and the package's own.
 check() {
   consumer=$(mktemp -d)/consumer
   mkdir "$consumer"

@@ -1,8 +1,3 @@
-//! Image XObjects read back by the test reader: every PNG colour type and
-//! depth, JPEG passed through, GIF and BMP decoded, budgets and hostile
-//! files. Set `DOCRS_IMAGE_CASES=DIR` to keep each case's PDF next to its
-//! source for `tools/pdf/image_check.swift`.
-
 #[allow(dead_code)]
 #[path = "support/pdf.rs"]
 mod reader;
@@ -46,7 +41,6 @@ fn read(data: &[u8]) -> docrs::Result<(Vec<u8>, Vec<&'static str>)> {
         .map(|(pdf, mut warnings)| (pdf, warnings.remove(0)))
 }
 
-/// A case's PDF, checked by qpdf and kept for the comparison with the system PDF renderer.
 fn case(name: &str, source: &[u8], extension: &str) -> (Pdf, Vec<&'static str>) {
     let (bytes, warnings) = read(source).unwrap_or_else(|err| panic!("{name}: {err}"));
     assert_eq!(bytes, read(source).unwrap().0, "{name}: not deterministic");
@@ -87,7 +81,6 @@ fn qpdf_check(name: &str, bytes: &[u8]) {
     );
 }
 
-/// The image the page draws, and its soft mask.
 fn xobject(pdf: &Pdf) -> (&Dict, Option<&Dict>) {
     let page = pdf.pages().unwrap()[0];
     let resources = pdf.page_attr(page, "Resources").unwrap().dict().unwrap();
@@ -119,8 +112,6 @@ fn name<'a>(pdf: &'a Pdf, dict: &'a Dict, key: &str) -> &'a str {
     }
 }
 
-/// The page's image as RGBA, decoding what the test reader cannot: PNG
-/// predictors and indexed colour.
 fn rgba(pdf: &Pdf) -> (u32, u32, Vec<[u8; 4]>) {
     let (image, mask) = xobject(pdf);
     let (width, height) = (
@@ -176,7 +167,6 @@ fn rgba(pdf: &Pdf) -> (u32, u32, Vec<[u8; 4]>) {
     (width, height, pixels)
 }
 
-/// PNG row filters undone, written apart from the library's decoder.
 fn unpredict(data: &[u8], row: usize, bpp: usize) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     for line in data.chunks(row + 1) {
@@ -222,8 +212,6 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-// PNG encoder.
-
 const GREY: u8 = 0;
 const RGB: u8 = 2;
 const PALETTE: u8 = 3;
@@ -237,11 +225,9 @@ struct Png {
     depth: u8,
     color: u8,
     interlaced: bool,
-    /// `channels` samples per pixel, at `depth` bits.
     samples: Vec<u16>,
     palette: Vec<u8>,
     transparency: Option<Vec<u8>>,
-    /// Chunks before the image data, and after it.
     extra: Vec<([u8; 4], Vec<u8>)>,
     after: Vec<([u8; 4], Vec<u8>)>,
 }
@@ -256,7 +242,6 @@ fn channels(color: u8) -> usize {
 }
 
 impl Png {
-    /// A pattern touching every sample value at `depth` bits.
     fn pattern(width: u32, height: u32, depth: u8, color: u8, interlaced: bool) -> Png {
         let max = (1u32 << depth) - 1;
         let channels = channels(color);
@@ -273,7 +258,6 @@ impl Png {
                     if color == PALETTE {
                         (value % entries) as u16
                     } else if (color == GREY_ALPHA && c == 1) || (color == RGBA && c == 3) {
-                        // Opaque, clear and in between.
                         [max, 0, max / 2, max / 3][((x + y) % 4) as usize] as u16
                     } else {
                         (value.wrapping_mul(2_654_435_761) % (max + 1)) as u16
@@ -310,7 +294,6 @@ impl Png {
         }
     }
 
-    /// What each pixel should look like, 8 bits per channel.
     fn expected(&self) -> Vec<[u8; 4]> {
         let key = |n: usize| -> Option<Vec<u16>> {
             self.transparency
@@ -357,7 +340,6 @@ impl Png {
         self.encode_with(&self.compressed())
     }
 
-    /// The file around `compressed` image data.
     fn encode_with(&self, compressed: &[u8]) -> Vec<u8> {
         let mut ihdr = Vec::new();
         ihdr.extend_from_slice(&self.width.to_be_bytes());
@@ -390,8 +372,6 @@ impl Png {
         z.finish().unwrap()
     }
 
-    /// The image data before compression, every row filtered, the filters
-    /// taken in turn.
     fn filtered(&self) -> Vec<u8> {
         let mut raw = Vec::new();
         let passes: &[(u32, u32, u32, u32)] = if self.interlaced {
@@ -492,7 +472,6 @@ fn assert_pixels(name: &str, pdf: &Pdf, width: u32, height: u32, expected: &[[u8
     let (w, h, pixels) = rgba(pdf);
     assert_eq!((w, h), (width, height), "{name}");
     for (i, (got, want)) in pixels.iter().zip(expected).enumerate() {
-        // A clear pixel's colour does not show.
         if want[3] == 0 && got[3] == 0 {
             continue;
         }
@@ -776,8 +755,6 @@ fn images_of<'a>(first: &'a [u8], second: &'a [u8]) -> [(&'static str, &'a [u8])
     [("word/media/a.png", first), ("word/media/b.png", second)]
 }
 
-// JPEG.
-
 #[test]
 fn grey_rgb_and_progressive_jpegs_pass_through() {
     for (photo, space) in [
@@ -862,13 +839,10 @@ fn jpegs_the_engine_does_not_draw_are_refused_as_unsupported() {
     assert!(malformed(&no_frame).contains("frame"));
 }
 
-// GIF encoder.
-
 struct Gif {
     width: u16,
     height: u16,
     palette: Vec<u8>,
-    /// Frame left, top, width, height.
     frame: (u16, u16, u16, u16),
     indices: Vec<u8>,
     transparent: Option<u8>,
@@ -976,7 +950,6 @@ fn gif(spec: &Gif) -> Vec<u8> {
     out
 }
 
-/// GIF's LZW, written apart from the library's decoder.
 fn lzw(indices: &[u8], min: u8) -> Vec<u8> {
     let clear = 1u16 << min;
     let mut out = Vec::new();
@@ -1078,8 +1051,6 @@ fn an_animated_gif_is_its_first_frame_with_a_warning() {
     assert_eq!(warnings, ["pdf_image_animated"]);
     let (width, height, pixels) = rgba(&pdf);
     assert_eq!((width, height), (48, 32));
-    // The system image decoder's first frame: a red square from x 4 to 19,
-    // rows 8 to 23 counted from the bottom.
     let at = |x: u32, y: u32| pixels[(y * width + x) as usize];
     assert!(
         at(10, 15)[0] > 200 && at(10, 15)[1] < 80,
@@ -1106,8 +1077,6 @@ fn a_damaged_gif_is_a_typed_error() {
     file[data] = 1;
     assert!(malformed(&file).contains("code size"));
 }
-
-// BMP encoder.
 
 struct Bmp {
     width: i32,
@@ -1165,8 +1134,6 @@ impl Bmp {
     }
 }
 
-/// A BMP with a 40-byte header, or a 124-byte one with bit fields when it
-/// has alpha.
 fn bmp(spec: &Bmp) -> Vec<u8> {
     let stride = (spec.width as usize * usize::from(spec.bits)).div_ceil(32) * 4;
     let header: u32 = if spec.alpha.is_some() { 124 } else { 40 };
@@ -1270,8 +1237,6 @@ fn compressed_and_16_bit_bmps_are_unsupported() {
     assert!(malformed(&bmp(&outside)).contains("outside its palette"));
 }
 
-/// A 1 × 1 GIF whose LZW data fills the table with KwKwK codes, then repeats
-/// the longest code for 4 MiB: each code would walk a 4,000-link chain.
 fn lzw_chain_bomb() -> Vec<u8> {
     let mut codes = Vec::new();
     let mut put = BitWriter::default();
@@ -1405,8 +1370,6 @@ fn a_gif_with_an_empty_logical_screen_takes_its_frame_size() {
 
 #[test]
 fn decoded_planes_grow_with_the_data_not_the_header() {
-    // 65,535 × 65,535 RGBA claims 17 GB of planes; the data holds one row,
-    // then enough junk to pass the deflate-ratio check.
     let side = 65_535u32;
     let mut png = Png::pattern(1, 1, 8, RGBA, false);
     png.width = side;
@@ -1472,9 +1435,6 @@ fn a_damaged_ancillary_chunk_is_skipped_and_a_critical_one_refused() {
     assert!(malformed(&file).contains("CRC"));
 }
 
-/// After an intended change to the output, regenerate the file with
-/// `DOCRS_BLESS=1 cargo test -p docrs --test pdf_images output_matches_the_golden_file`,
-/// then run `qpdf --check` on it and review the diff.
 #[test]
 fn output_matches_the_golden_file() {
     let (bytes, _) = read(&fixture("logo.png")).unwrap();
@@ -1511,7 +1471,6 @@ fn seeds() -> Vec<Vec<u8>> {
     ]
 }
 
-/// Each PNG chunk's CRC recomputed, so that edits reach what is inside.
 fn repair_crcs(file: &mut [u8]) {
     let mut at = 8;
     while at + 12 <= file.len() {
@@ -1549,8 +1508,6 @@ const COLOUR_DEPTHS: [(u8, u8); 15] = [
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
-    /// Damaged images never panic: they are drawn, or refused with a typed
-    /// error.
     #[test]
     fn damaged_images_never_panic(
         seed in 0usize..9,
@@ -1572,8 +1529,6 @@ proptest! {
         }
     }
 
-    /// PNGs damaged inside their compressed data, with valid chunks: rows,
-    /// filters, palettes and header fields that disagree with the data.
     #[test]
     fn damaged_png_rows_never_panic(
         kind in 0usize..15,
@@ -1605,7 +1560,6 @@ proptest! {
     }
 }
 
-/// A picture read with `max_image_pixels` set to `budget`.
 fn reduced(name: &str, source: &[u8], budget: u64) -> docrs::Result<(Pdf, Vec<&'static str>)> {
     let mut limits = PdfLimits::default();
     limits.max_image_pixels = budget;
@@ -1614,8 +1568,6 @@ fn reduced(name: &str, source: &[u8], budget: u64) -> docrs::Result<(Pdf, Vec<&'
     Ok((Pdf::parse(&bytes).unwrap(), warnings.remove(0)))
 }
 
-/// Each output pixel the average of the source area it covers, colour
-/// weighed by opacity, written apart from the library's reducer.
 fn area_average(pixels: &[[u8; 4]], from: (u32, u32), to: (u32, u32)) -> Vec<[u8; 4]> {
     let (sx, sy) = (
         f64::from(from.0) / f64::from(to.0),
@@ -1672,7 +1624,6 @@ fn assert_close(name: &str, got: &[[u8; 4]], want: &[[u8; 4]]) {
     }
 }
 
-/// A case's name, file, size and pixels.
 type Case = (&'static str, Vec<u8>, (u32, u32), Vec<[u8; 4]>);
 
 #[test]
@@ -1764,7 +1715,6 @@ fn pictures_past_four_times_the_budget_or_not_reducible_are_refused() {
     assert_eq!(refused(&progressive, 1000, cause), (1000, Some([38, 25])));
 }
 
-/// A PNG of `width` × `height` RGBA pixels with no image data.
 fn png_header(width: u32, height: u32) -> Vec<u8> {
     let mut png = b"\x89PNG\r\n\x1A\n".to_vec();
     let mut ihdr = width.to_be_bytes().to_vec();

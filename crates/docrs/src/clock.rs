@@ -1,11 +1,4 @@
-//! Timestamps for revision and comment stamping (upstream `_clock.py` and
-//! `ST_DateTime`).
-//!
-//! OOXML dates are written as UTC `YYYY-MM-DDTHH:MM:SSZ` with whole seconds,
-//! exactly as upstream serializes them. Operations take `Option<Timestamp>`;
-//! `None` means [`Timestamp::now`]. Upstream interprets *naive* Python
-//! datetimes in the local zone; this API has no naive form — callers supply
-//! an instant (deliberate, documented difference).
+//! Timestamps for revisions and comments.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -153,7 +146,6 @@ impl Timestamp {
         format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
     }
 
-    /// Year, month, day, hour, minute and second in UTC.
     pub(crate) fn utc_fields(self) -> [i64; 6] {
         let rem = self.secs.rem_euclid(86_400);
         let (year, month, day) = civil_from_days(self.secs.div_euclid(86_400));

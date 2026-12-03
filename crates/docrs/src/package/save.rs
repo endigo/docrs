@@ -1,18 +1,4 @@
-//! Atomic filesystem saves (upstream `_write_bytes_atomically`).
-//!
-//! The output bytes are computed and validated *before* the filesystem is
-//! touched. They are then written to a same-directory temporary file,
-//! flushed and `fsync`ed, given the destination's permission bits, and
-//! renamed over the destination (`rename(2)` on Unix, `MoveFileEx` with
-//! replace semantics on Windows). Any failure before the rename leaves an
-//! existing destination byte-for-byte intact and removes the temporary file.
-//!
-//! A destination symlink is followed: the link's target is replaced and the
-//! link itself is kept. If the link changes while the save runs, the save
-//! refuses before replacing anything.
-//!
-//! A failed save does not undo an earlier successful in-memory edit; the two
-//! are separate operations.
+//! Atomic saves to the filesystem.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -92,8 +78,6 @@ fn io(reason: &'static str, message: impl Into<String>, err: std::io::Error) -> 
     Error::io(reason, message, err)
 }
 
-/// Resolve a symlink chain without requiring the final target to exist
-/// (Python `os.path.realpath`, non-strict).
 fn resolve_link(path: &Path) -> std::io::Result<PathBuf> {
     let mut current = path.to_path_buf();
     for _ in 0..40 {
@@ -231,8 +215,6 @@ pub fn write_atomic(path: &Path, data: &[u8], new_file_mode: Option<u32>) -> Res
             apply_mode(&file, mode)
                 .map_err(|err| io("permissions", "setting output permissions", err))?;
         }
-        // Close before renaming. (On WebAssembly `File` is an inert stub
-        // with no `Drop`; saving to a path is unsupported there anyway.)
         #[allow(clippy::drop_non_drop)]
         drop(file);
         if let Some((identity, target)) = &link_state {

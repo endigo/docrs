@@ -1,9 +1,3 @@
-//! Synthetic documents for work package P6 (composition): destinations and
-//! sources mirroring the documents upstream's composition tests build with
-//! python-docx and raw `OxmlElement` edits. Every package starts from the
-//! compacted default template (python-docx `remove_blank_text` semantics)
-//! or the compact `minimal.docx` fixture; images are generated here.
-
 use crate::hostile::build::{RawMember, build_zip};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -21,7 +15,6 @@ fn hex(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// A 1×1 24-bit BMP of the given colour.
 fn bmp(r: u8, g: u8, b: u8) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"BM");
@@ -66,7 +59,6 @@ impl Pkg {
         Pkg { members }
     }
 
-    /// The default template (python-docx `docx.Document()`), compacted.
     fn blank() -> Pkg {
         let (bytes, _) = docrs::Document::new()
             .patch_bytes()
@@ -311,8 +303,6 @@ fn inline_picture(r_id: &str, id: u32) -> String {
     )
 }
 
-/// `ensure_decimal_definition` output appended to the default numbering
-/// (abstract 9, num 10), for sources that need it without ops steps.
 fn with_decimal(pkg: Pkg, extra_abstract: &str) -> Pkg {
     let abstract_num = format!(
         "<w:abstractNum w:abstractNumId=\"9\"><w:multiLevelType w:val=\"hybridMultilevel\"/><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl>{extra_abstract}</w:abstractNum>"
@@ -1141,8 +1131,6 @@ fn letterhead_sources() -> Vec<(String, Vec<u8>)> {
             m().hdrftr(true, 1, "rId20", "even", &header_p("Inherited even", ""))
                 .settings("<w:evenAndOddHeaders/>", "<w:characterSpacingControl")
                 .edit("word/document.xml", |doc| {
-                    // the referencing sectPr becomes the first section's; the
-                    // new final section has no references (add_section)
                     let sect = doc.rfind("<w:sectPr").expect("sectPr");
                     let end = doc.rfind("</w:sectPr>").expect("end") + "</w:sectPr>".len();
                     let first = doc[sect..end].to_string();
@@ -1264,7 +1252,6 @@ fn letterhead_sources() -> Vec<(String, Vec<u8>)> {
     ]
 }
 
-/// `(name, bytes)` documents usable as `synthetic:<name>` fixtures.
 pub fn documents() -> Vec<(String, Vec<u8>)> {
     let mut out = destinations();
     out.extend(sources());
