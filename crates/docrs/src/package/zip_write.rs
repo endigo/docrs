@@ -1,3 +1,5 @@
+//! Deterministic ZIP output.
+
 use std::io::Write;
 
 use flate2::Compression;

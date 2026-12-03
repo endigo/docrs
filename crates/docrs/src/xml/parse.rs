@@ -1,3 +1,5 @@
+//! A strict, namespace-aware XML 1.0 parser.
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 

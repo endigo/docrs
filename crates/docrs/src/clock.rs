@@ -1,3 +1,5 @@
+//! Timestamps for revisions and comments.
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{Error, Result};

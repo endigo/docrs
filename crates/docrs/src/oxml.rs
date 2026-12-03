@@ -1,3 +1,5 @@
+//! Schema-ordered construction of WordprocessingML elements.
+
 use crate::Result;
 use crate::unicode::py_strip;
 use crate::wml::{W, w_child};

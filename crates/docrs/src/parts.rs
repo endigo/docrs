@@ -1,3 +1,5 @@
+//! Standard parts created on demand when an operation needs one.
+
 use crate::package::ct;
 use crate::package::rels::rt;
 use crate::txn::{RelTarget, Txn};

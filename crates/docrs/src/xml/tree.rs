@@ -1,3 +1,5 @@
+//! The XML tree.
+
 use std::collections::HashMap;
 
 use super::{XML_NS, XMLNS_NS, XmlError, decode::SourceEncoding};

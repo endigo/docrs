@@ -1,3 +1,5 @@
+//! Anchors that locate the paragraph a block operation acts on.
+
 use crate::protection::{OperationClass, refuse_if_protected};
 use crate::replace::validate_fresh;
 use crate::story::{self, Block, BlockKind, View, container_elements, iter_block_elements};

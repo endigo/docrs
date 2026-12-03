@@ -1,3 +1,5 @@
+//! Relationship parts.
+
 use std::collections::HashMap;
 
 use crate::xml::chars::is_ncname;

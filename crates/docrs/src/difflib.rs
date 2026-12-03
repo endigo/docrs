@@ -1,3 +1,5 @@
+//! Sequence matching and unified diffs, as Python's `difflib` computes them.
+
 use std::collections::HashMap;
 use std::hash::Hash;
 

@@ -1,3 +1,5 @@
+//! Part-by-part comparison of two packages.
+
 use std::collections::BTreeMap;
 
 use serde::Serialize;

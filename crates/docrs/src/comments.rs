@@ -1,3 +1,5 @@
+//! Document comments and their parts.
+
 use serde::Serialize;
 
 use crate::anchor::{BlockTarget, require_current_view};

@@ -1,3 +1,5 @@
+//! Numbering: listing, applying and creating lists.
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 

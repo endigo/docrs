@@ -1,3 +1,5 @@
+//! Sections, page setup, headers and footers.
+
 use crate::authoring::{
     BlockContainer, BlockItem, ContainerKind, Handle, SECT_PR_SEQ, SectionStart, on_off_val,
     parse_signed_twips, parse_twips_measure, remove, remove_all, section_properties, set_on_off,

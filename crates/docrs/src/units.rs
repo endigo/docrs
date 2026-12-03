@@ -1,3 +1,5 @@
+//! Office measurement units.
+
 /// EMUs (English metric units) per twip, a twentieth of a point.
 pub const EMU_PER_TWIP: i64 = 635;
 /// EMUs per point.

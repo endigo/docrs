@@ -1,3 +1,5 @@
+//! Page layout estimation: where Word for Mac breaks lines and pages.
+
 pub(crate) mod anchor;
 mod beside;
 mod fields;

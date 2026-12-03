@@ -87,17 +87,20 @@ fn mismatches(baseline: &Counts, counts: &Counts) -> Vec<String> {
 }
 
 fn rewrite_baseline(root: &Path) -> Result<(), String> {
-    let baseline = read_baseline(root)?;
-    let counts = disallowed_counts(&scan_tree(root)?);
-    let raised = raised(&baseline, &counts);
-    if !raised.is_empty() {
-        return Err(format!(
+    let text = new_baseline(&read_baseline(root)?, &disallowed_counts(&scan_tree(root)?))?;
+    std::fs::write(root.join(BASELINE), text).map_err(|e| format!("{BASELINE}: {e}"))
+}
+
+fn new_baseline(baseline: &Counts, counts: &Counts) -> Result<String, String> {
+    let raised = raised(baseline, counts);
+    if raised.is_empty() {
+        Ok(baseline_text(counts))
+    } else {
+        Err(format!(
             "the baseline only goes down; delete these comments first:\n{}",
             raised.join("\n")
-        ));
+        ))
     }
-    std::fs::write(root.join(BASELINE), baseline_text(&counts))
-        .map_err(|e| format!("{BASELINE}: {e}"))
 }
 
 fn raised(baseline: &Counts, counts: &Counts) -> Vec<String> {
@@ -151,7 +154,11 @@ fn disallowed_counts(tree: &BTreeMap<String, Vec<Line>>) -> Counts {
 }
 
 fn read_baseline(root: &Path) -> Result<Counts, String> {
-    parse_baseline(&std::fs::read_to_string(root.join(BASELINE)).unwrap_or_default())
+    match std::fs::read_to_string(root.join(BASELINE)) {
+        Ok(text) => parse_baseline(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Counts::new()),
+        Err(e) => Err(format!("{BASELINE}: {e}")),
+    }
 }
 
 fn parse_baseline(text: &str) -> Result<Counts, String> {
@@ -186,7 +193,7 @@ fn tracked_files(root: &Path) -> Result<Vec<String>, String> {
     }
     let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .split('\0')
-        .filter(|f| !f.is_empty() && !f.contains("fixtures/") && root.join(f).is_file())
+        .filter(|f| !f.is_empty() && in_scope(f) && root.join(f).is_file())
         .map(str::to_string)
         .collect();
     files.sort();
@@ -214,14 +221,28 @@ fn language(path: &str) -> Option<Language> {
     }
 }
 
+fn in_scope(path: &str) -> bool {
+    !path.contains("fixtures/")
+}
+
 fn scan_tree(root: &Path) -> Result<BTreeMap<String, Vec<Line>>, String> {
+    let mut files = Vec::new();
+    for path in tracked_files(root)? {
+        if language(&path).is_some() {
+            let text = read(&root.join(&path))?;
+            files.push((path, text));
+        }
+    }
+    Ok(scan_files(files))
+}
+
+fn scan_files(files: Vec<(String, String)>) -> BTreeMap<String, Vec<Line>> {
     let mut tree = BTreeMap::new();
     let mut crates: Vec<Vec<rust::Source>> = CRATES.iter().map(|_| Vec::new()).collect();
-    for path in tracked_files(root)? {
+    for (path, text) in files {
         let Some(language) = language(&path) else {
             continue;
         };
-        let text = read(&root.join(&path))?;
         match language {
             Language::Rust => {
                 let source = rust::read(path.clone(), &text);
@@ -244,13 +265,8 @@ fn scan_tree(root: &Path) -> Result<BTreeMap<String, Vec<Line>>, String> {
             Language::Hash { python } => {
                 let comments = lex::hash(&text, python);
                 let source_lines: Vec<&str> = text.lines().collect();
-                let flags: Vec<bool> = comments
-                    .iter()
-                    .map(|c| {
-                        directive(c)
-                            || c.line == 1 && c.text.starts_with("#!")
-                            || c.trailing && version_pin(source_lines[c.line - 1])
-                    })
+                let flags: Vec<bool> = (0..comments.len())
+                    .map(|k| hash_allowed(&comments, k, &source_lines))
                     .collect();
                 tree.insert(path, lines(&comments, &flags));
             }
@@ -266,7 +282,23 @@ fn scan_tree(root: &Path) -> Result<BTreeMap<String, Vec<Line>>, String> {
         }
     }
     tree.retain(|_, lines: &mut Vec<Line>| !lines.is_empty());
-    Ok(tree)
+    tree
+}
+
+fn hash_allowed(comments: &[Comment], k: usize, source_lines: &[&str]) -> bool {
+    let c = &comments[k];
+    directive(c)
+        || c.line == 1 && c.text.starts_with("#!")
+        || c.trailing && source_lines.get(c.line - 1).is_some_and(|l| version_pin(l))
+}
+
+fn licence(comments: &[Comment], k: usize) -> bool {
+    let header = comments
+        .iter()
+        .enumerate()
+        .take_while(|(j, c)| c.line == j + 1 && !c.trailing)
+        .count();
+    k < header && comments[k].body().starts_with("SPDX-License-Identifier:")
 }
 
 fn read(path: &PathBuf) -> Result<String, String> {
@@ -293,7 +325,10 @@ fn version_pin(line: &str) -> bool {
         .trim_start_matches("- ")
         .starts_with("uses:")
         && line.split('@').nth(1).is_some_and(|rest| {
-            rest.len() > 40 && rest[..40].chars().all(|c| c.is_ascii_hexdigit())
+            rest.len() > 40
+                && rest
+                    .get(..40)
+                    .is_some_and(|h| h.chars().all(|c| c.is_ascii_hexdigit()))
         })
 }
 
@@ -301,7 +336,9 @@ fn lines(comments: &[Comment], flags: &[bool]) -> Vec<Line> {
     comments
         .iter()
         .zip(flags)
-        .flat_map(|(c, &allowed)| {
+        .enumerate()
+        .flat_map(|(k, (c, &allowed))| {
+            let allowed = allowed || licence(comments, k);
             (0..c.lines).map(move |k| Line {
                 line: c.line + k,
                 text: if k == 0 {

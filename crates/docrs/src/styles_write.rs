@@ -1,3 +1,5 @@
+//! Writing the style collection.
+
 use crate::authoring::{
     FontChange, FontValues, Handle, Host, ParagraphFormat, ParagraphFormatValues, STYLE_SEQ,
     apply_font, apply_format, read_font, read_format, remove, remove_all, set_on_off,

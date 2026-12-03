@@ -1,3 +1,5 @@
+//! Composing documents: copying content from one document into another.
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;

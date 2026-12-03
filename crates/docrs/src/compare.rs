@@ -1,3 +1,5 @@
+//! Compare two documents into a tracked-changes redline.
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;

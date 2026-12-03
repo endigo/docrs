@@ -1,3 +1,5 @@
+//! Unicode predicates and case folding as Python defines them.
+
 mod tables;
 
 pub use tables::UNICODE_VERSION;

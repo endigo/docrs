@@ -19,28 +19,3 @@ Any new mutation that can change image reachability must invalidate the walk. Ra
 ## Code
 
 - crates/docrs/src/txn.rs (RelIndex, ImageWalk, extend_image_walk).
-
-## Source comments
-
-The code comments this record replaces, as they read before they were deleted.
-
-`crates/docrs/src/txn.rs`
-
-```
-/// One relationships part's ids and first relationship per [`RelKey`], so
-/// adding a relationship does not rescan the part.
-```
-
-```
-/// What the reference implementation's `ImageParts` walk finds: a
-/// depth-first walk of the relationship graph from the package, listing the
-/// parts reached by `IMAGE` relationships. Only what picture reuse and
-/// numbering read is kept, so a new picture can be added without walking
-/// again.
-```
-
-```
-/// Keep the image walk after `relate_to` added `source → target`, when
-/// the new relationship cannot change what reuse and numbering read;
-/// otherwise drop it.
-```

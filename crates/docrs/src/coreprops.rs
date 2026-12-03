@@ -1,3 +1,5 @@
+//! Core document properties (`docProps/core.xml`).
+
 use crate::clock::Timestamp;
 use crate::package::ct;
 use crate::package::rels::rt;

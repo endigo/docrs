@@ -1,3 +1,5 @@
+//! Readable text diffs of two documents.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;

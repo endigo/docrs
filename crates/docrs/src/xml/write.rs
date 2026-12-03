@@ -1,3 +1,5 @@
+//! Serializing an XML tree to UTF-8.
+
 use super::tree::{NodeData, NodeId, XmlTree};
 
 /// Serialize the whole document.

@@ -1,3 +1,5 @@
+//! Patch saves: rewriting only the parts that changed.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;

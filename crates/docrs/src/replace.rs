@@ -1,3 +1,5 @@
+//! Untracked text replacement.
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 

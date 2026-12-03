@@ -1,3 +1,5 @@
+//! Effective formatting of text, with where each value comes from.
+
 use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;

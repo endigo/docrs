@@ -1,3 +1,5 @@
+//! Exact and normalized text search.
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 

@@ -1,3 +1,5 @@
+//! Reading the style collection.
+
 use serde::Serialize;
 
 use crate::package::rels::rt;

@@ -1,3 +1,5 @@
+//! Fonts for layout: faces, metrics and font sets.
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;

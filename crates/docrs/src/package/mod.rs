@@ -1,3 +1,5 @@
+//! The OPC package: reads, relationships, parts, saves and diffs.
+
 pub mod content_types;
 pub mod diagnose;
 pub mod diff;

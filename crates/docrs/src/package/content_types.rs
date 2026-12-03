@@ -1,3 +1,5 @@
+//! The `[Content_Types].xml` part: validation and lookup.
+
 use std::collections::{HashMap, HashSet};
 
 use crate::unicode::{casefold, py_strip};

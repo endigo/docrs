@@ -1,3 +1,5 @@
+//! Comment threads: anchored comments, replies, resolution and deletion.
+
 use serde::Serialize;
 
 use crate::clock::Timestamp;

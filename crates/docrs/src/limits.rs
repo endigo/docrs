@@ -1,3 +1,5 @@
+//! Resource budgets for reading and editing documents.
+
 /// Resource budgets applied while reading, editing and writing packages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {

@@ -183,7 +183,7 @@ fn string_end(s: &[char], from: usize, quote: char) -> usize {
 
 fn char_end(s: &[char], i: usize) -> Option<usize> {
     if s.get(i + 1) == Some(&'\\') {
-        let close = s[i + 3..].iter().position(|&c| c == '\'')?;
+        let close = s.get(i + 3..)?.iter().position(|&c| c == '\'')?;
         return Some(i + 3 + close + 1);
     }
     (s.get(i + 2) == Some(&'\'')).then_some(i + 3)
@@ -275,7 +275,9 @@ pub fn hash(src: &str, python: bool) -> Vec<Comment> {
             }
             if let Some(q) = quote {
                 if c == '\\' {
-                    j += 1;
+                    j += 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
+                    prev = c;
+                    continue;
                 } else if c == q {
                     quote = None;
                 }

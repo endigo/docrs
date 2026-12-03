@@ -1,3 +1,5 @@
+//! Content controls (structured document tags).
+
 use serde::Serialize;
 
 use crate::clock::Timestamp;

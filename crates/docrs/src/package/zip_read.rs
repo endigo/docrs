@@ -1,3 +1,5 @@
+//! Guarded ZIP reading for OPC packages.
+
 use std::collections::{HashMap, HashSet};
 
 use flate2::{Decompress, FlushDecompress, Status};

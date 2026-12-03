@@ -1,3 +1,5 @@
+//! Tracked revisions: listing, accepting and rejecting them.
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 

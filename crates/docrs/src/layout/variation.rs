@@ -6,7 +6,6 @@
 use super::fonts::be16;
 use super::fonts::be32;
 
-/// The weight and italic a run asks for; a static face ignores both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Style {
     pub weight: u16,

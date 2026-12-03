@@ -1,3 +1,5 @@
+//! Semantic XML equivalence.
+
 use std::borrow::Cow;
 
 use super::tree::{NodeData, NodeId, XmlTree};

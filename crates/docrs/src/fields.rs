@@ -1,3 +1,5 @@
+//! Field authoring: field codes, never computed values.
+
 use crate::anchor::{BlockTarget, resolve_anchor_paragraph, resolve_anchor_paragraph_for};
 use crate::blocks::{insert_after, refuse_paragraph_in_open_field};
 use crate::numbering::set_p_style;

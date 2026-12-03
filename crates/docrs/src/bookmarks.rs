@@ -1,3 +1,5 @@
+//! Bookmarks: listing, creating and deleting them.
+
 use serde::Serialize;
 
 use crate::fields::fieldcode;

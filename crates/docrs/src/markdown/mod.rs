@@ -1,3 +1,5 @@
+//! Markdown, HTML and editor JSON to DOCX, styled by a reference document.
+
 mod ast;
 mod frontmatter;
 mod html;

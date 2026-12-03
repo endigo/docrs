@@ -1,3 +1,5 @@
+//! Normalized search text, mapped back to the source.
+
 use sha2::{Digest, Sha256};
 
 use crate::unicode::{casefold_char_into, is_py_space};

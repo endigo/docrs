@@ -1,3 +1,5 @@
+//! Document protection (Restrict Editing) and the operations it permits.
+
 use serde::Serialize;
 
 use crate::package::rels::rt;

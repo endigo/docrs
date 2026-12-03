@@ -1,3 +1,5 @@
+//! Stories and their blocks, as a reader sees them.
+
 use std::collections::BTreeMap;
 
 use serde::Serialize;

@@ -1,3 +1,5 @@
+//! Footnotes and endnotes.
+
 use crate::controls::refuse_control_surface;
 use crate::links::{
     isolate_edge_runs, next_sibling, require_live_span, span_runs, validate_span_fresh,

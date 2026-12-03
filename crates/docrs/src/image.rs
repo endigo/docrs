@@ -1,3 +1,5 @@
+//! Image headers: format, pixel size and resolution.
+
 use serde::Serialize;
 
 use crate::{Error, Result};

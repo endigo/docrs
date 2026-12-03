@@ -1,3 +1,5 @@
+//! Part-name rules for ZIP members.
+
 use crate::unicode::{casefold, is_py_alpha};
 use crate::{Error, Result};
 

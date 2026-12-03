@@ -1,3 +1,5 @@
+//! Hyperlinks on existing text.
+
 use serde::Serialize;
 
 use crate::anchor::require_current_view;

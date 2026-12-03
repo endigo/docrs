@@ -1,3 +1,5 @@
+//! The error type and its stable codes.
+
 use std::fmt;
 
 use serde::Serialize;

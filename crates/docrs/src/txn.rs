@@ -1,3 +1,5 @@
+//! Transactions over several parts, committed together or not at all.
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::package::content_types::{CT_NS, extension};

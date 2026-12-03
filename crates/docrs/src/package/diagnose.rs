@@ -1,3 +1,5 @@
+//! Triage of a file before it is opened.
+
 use std::path::Path;
 
 use serde::Serialize;

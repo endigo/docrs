@@ -1,3 +1,5 @@
+//! DrawingML drawings: picture detection, the embedded image and picture replacement.
+
 use crate::authoring::{A, Handle, PIC, R, Run, WP, add_image_part};
 use crate::image::Image;
 use crate::package::rels::{base_uri, rt};

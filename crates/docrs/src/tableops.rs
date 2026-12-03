@@ -1,3 +1,5 @@
+//! Table operations: finding tables and editing rows and cells.
+
 use std::collections::{BTreeMap, HashSet};
 
 use crate::blocks::validate_xml_characters;

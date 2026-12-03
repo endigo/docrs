@@ -1,3 +1,5 @@
+//! Decoding XML part bytes to text.
+
 use std::borrow::Cow;
 
 use super::XmlError;

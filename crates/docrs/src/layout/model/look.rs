@@ -5,19 +5,13 @@ use super::props::number;
 use crate::wml::w_attr;
 use crate::xml::{NodeId, XmlTree};
 
-/// A run's appearance, shared by index (`look` on pieces). Experimental.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct Appearance {
     pub metric: u32,
-    /// Into `Model.faces`: the face of characters below U+0080, and of
-    /// the rest (`w:ascii` and `w:hAnsi`).
     pub ascii: u32,
     pub hansi: u32,
-    /// The drawn size in points: 2/3 of the font size for super- and
-    /// subscript.
     pub size: f64,
-    /// Points the baseline is raised (negative: lowered).
     pub rise: f64,
     pub colour: Colour,
     pub bold: bool,
@@ -26,20 +20,15 @@ pub struct Appearance {
     pub strike: Strike,
     pub highlight: Option<Rgb>,
     pub shade: Option<Rgb>,
-    /// The pieces keep their source characters; the painter applies caps.
     pub caps: Caps,
-    /// Extra advance after each character, in points.
     pub spacing: f64,
-    /// Horizontal scale, 1 for 100 %.
     pub scale: f64,
-    /// Index into `Model.links`.
     pub link: Option<u32>,
 }
 
 impl Eq for Appearance {}
 
 impl Appearance {
-    /// The face that measures and draws `ch`.
     pub fn face(&self, ch: char) -> u32 {
         if is_ascii_slot(ch) {
             self.ascii
@@ -79,21 +68,17 @@ impl Hash for Appearance {
     }
 }
 
-/// Experimental.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Underline {
     pub style: UnderlineStyle,
-    /// `Auto`: the text's colour.
     pub colour: Colour,
 }
 
-/// `w:u` values other than `none`. Experimental.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum UnderlineStyle {
     Single,
-    /// Under words only, not the spaces between them.
     Words,
     Double,
     Thick,
@@ -133,7 +118,6 @@ impl UnderlineStyle {
         ("wavyDouble", UnderlineStyle::WavyDouble),
     ];
 
-    /// The `w:u` value.
     pub fn name(self) -> &'static str {
         Self::NAMES
             .iter()
@@ -142,7 +126,6 @@ impl UnderlineStyle {
     }
 }
 
-/// Experimental.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Strike {
@@ -162,15 +145,12 @@ impl Strike {
     }
 }
 
-/// Experimental.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Caps {
     #[default]
     None,
     All,
-    /// Lower case drawn as capitals, and spaces set, at 80 % of the size
-    /// rounded to a half point.
     Small,
 }
 
@@ -185,7 +165,6 @@ impl Caps {
         }
     }
 
-    /// The character drawn for `ch` in a run of `size` points, and its size.
     pub fn apply(self, ch: char, size: f64) -> (char, f64) {
         let upper = || ch.to_uppercase().next().unwrap_or(ch);
         match self {
@@ -214,12 +193,10 @@ pub enum VertAlign {
     Subscript,
 }
 
-/// A hyperlink's target. Experimental.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Link {
     Uri(String),
-    /// A bookmark in this document.
     Anchor(String),
 }
 
@@ -232,14 +209,11 @@ impl Link {
     }
 }
 
-/// A paragraph or cell border line. Experimental.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct Border {
     pub style: BorderStyle,
-    /// Points.
     pub width: f64,
-    /// Points between the border and the text.
     pub space: f64,
     pub colour: Colour,
 }
@@ -259,7 +233,6 @@ impl Border {
     }
 }
 
-/// `ST_Border` line styles; the picture borders are `Art`. Experimental.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BorderStyle {
@@ -349,7 +322,6 @@ impl BorderStyle {
             .or_else(|| (!matches!(name, "none" | "nil")).then_some(BorderStyle::Art))
     }
 
-    /// The `ST_Border` value; `art` for the picture borders.
     pub fn name(self) -> &'static str {
         Self::NAMES
             .iter()

@@ -1,3 +1,5 @@
+//! PDF export.
+
 #![cfg_attr(not(feature = "test-support"), allow(dead_code))]
 
 mod boxes;

@@ -1,3 +1,5 @@
+//! Block operations relative to an anchor, and clause-level redlines.
+
 use std::collections::BTreeMap;
 
 use serde::Serialize;

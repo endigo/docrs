@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 
 use crate::lex::{self, Kind};
 use crate::rust::{self, Rule};
-use crate::{Counts, baseline_text, generated, mismatches, parse_baseline, raised, version_pin};
+use crate::{
+    Counts, baseline_text, directive, disallowed_counts, generated, hash_allowed, in_scope,
+    mismatches, new_baseline, parse_baseline, raised, scan_files, version_pin,
+};
 
 fn allowed(rule: Rule, files: &[(&str, &str)]) -> BTreeMap<String, Vec<(usize, bool)>> {
     let sources: Vec<rust::Source> = files
@@ -21,6 +24,10 @@ fn allowed(rule: Rule, files: &[(&str, &str)]) -> BTreeMap<String, Vec<(usize, b
             (s.path.clone(), lines.collect())
         })
         .collect()
+}
+
+fn flags(rule: Rule, files: &[(&str, &str)], path: &str) -> Vec<bool> {
+    allowed(rule, files)[path].iter().map(|&(_, a)| a).collect()
 }
 
 fn api(text: &str) -> Vec<(usize, bool)> {
@@ -183,4 +190,165 @@ fn the_baseline_never_rises_and_round_trips() {
         parse_baseline(&text),
         Ok(counts(&[("dir/a b.rs", 4), ("z.rs", 1)]))
     );
+}
+
+#[test]
+fn re_exports_resolve_by_path_and_skip_hidden_ones() {
+    let files = [
+        (
+            "src/lib.rs",
+            "pub mod layout;\npub mod styles;\nmod variation;\nmod a;\npub use a::X;\nmod m;\npub use m::{inner::{A as Z}, B};\n",
+        ),
+        (
+            "src/layout.rs",
+            "mod model;\n#[doc(hidden)]\npub use model::Look;\npub use model::Shown;\n",
+        ),
+        (
+            "src/layout/model.rs",
+            "/// Hidden.\npub struct Look;\n/// Shown.\npub struct Shown;\n",
+        ),
+        ("src/styles.rs", "/// Public.\npub struct Style;\n"),
+        (
+            "src/variation.rs",
+            "/// Private.\npub struct Style;\nimpl Style {\n    /// Method.\n    pub fn m(&self) {}\n}\n",
+        ),
+        ("src/a.rs", "mod b;\npub use b::X;\npub use b::Y;\n"),
+        (
+            "src/a/b.rs",
+            "/// X.\npub struct X;\n/// Y.\npub struct Y;\n",
+        ),
+        ("src/m.rs", "pub mod inner;\n/// B.\npub struct B;\n"),
+        (
+            "src/m/inner.rs",
+            "/// A.\npub struct A;\n/// C.\npub struct C;\n",
+        ),
+    ];
+    assert_eq!(
+        flags(Rule::PublicApi, &files, "src/layout/model.rs"),
+        [false, true]
+    );
+    assert_eq!(flags(Rule::PublicApi, &files, "src/styles.rs"), [true]);
+    assert_eq!(
+        flags(Rule::PublicApi, &files, "src/variation.rs"),
+        [false, false]
+    );
+    assert_eq!(flags(Rule::PublicApi, &files, "src/a/b.rs"), [true, false]);
+    assert_eq!(flags(Rule::PublicApi, &files, "src/m.rs"), [true]);
+    assert_eq!(
+        flags(Rule::PublicApi, &files, "src/m/inner.rs"),
+        [true, false]
+    );
+}
+
+#[test]
+fn a_public_module_may_have_one_summary_line() {
+    let files = [
+        (
+            "src/lib.rs",
+            "//! Crate.\n//! More.\npub mod a;\npub mod b;\nmod c;\n#[doc(hidden)]\npub mod d;\n",
+        ),
+        ("src/a.rs", "//! One line.\n"),
+        ("src/b.rs", "//! One line.\n//! Two lines.\n"),
+        ("src/c.rs", "//! Private.\n"),
+        ("src/d.rs", "//! Hidden.\n"),
+    ];
+    assert_eq!(flags(Rule::PublicApi, &files, "src/lib.rs"), [true, true]);
+    assert_eq!(flags(Rule::PublicApi, &files, "src/a.rs"), [true]);
+    assert_eq!(flags(Rule::PublicApi, &files, "src/b.rs"), [false, false]);
+    assert_eq!(flags(Rule::PublicApi, &files, "src/c.rs"), [false]);
+    assert_eq!(flags(Rule::PublicApi, &files, "src/d.rs"), [false]);
+    assert_eq!(flags(Rule::Clap, &files[1..2], "src/a.rs"), [false]);
+}
+
+#[test]
+fn crate_visibility_and_private_types_are_not_public() {
+    let text = "/// Crate.\npub(crate) fn f() {}\n\
+                struct P;\nimpl Clone for P {\n    /// Clone.\n    fn clone(&self) -> Self { P }\n}\n\
+                pub struct Q;\nimpl Clone for Q {\n    /// Clone.\n    fn clone(&self) -> Self { Q }\n}\n";
+    let flags: Vec<bool> = api(text).into_iter().map(|(_, a)| a).collect();
+    assert_eq!(flags, [false, false, true]);
+}
+
+#[test]
+fn wasm_structs_keep_docs_on_public_fields_only() {
+    let text = "#[wasm_bindgen]\npub struct W {\n    /// Public.\n    pub a: u8,\n    /// Private.\n    b: u8,\n}\n\
+                #[doc(hidden)]\n#[wasm_bindgen]\npub fn h() {}\n/// Hidden.\n#[doc(hidden)]\n#[wasm_bindgen]\npub fn g() {}\n";
+    assert_eq!(
+        flags(Rule::Wasm, &[("src/lib.rs", text)], "src/lib.rs"),
+        [true, false, false]
+    );
+}
+
+#[test]
+fn odd_input_does_not_panic() {
+    assert!(lex::rust("let c = '\\").comments.is_empty());
+    let python = lex::hash("x = \"\\\u{e9} # no\" # yes\n", true);
+    assert_eq!(
+        python.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+        ["# yes"]
+    );
+    let pin = format!("uses: a@{}\u{e9}b # v1", "a".repeat(39));
+    assert!(!version_pin(&pin));
+}
+
+#[test]
+fn shebangs_directives_and_generated_headers_are_narrow() {
+    let comments = lex::hash("#!/bin/sh\n#!/bin/sh\n# noqa: E501\n# note\n", false);
+    let lines = ["#!/bin/sh", "#!/bin/sh", "# noqa: E501", "# note"];
+    let flags: Vec<bool> = (0..comments.len())
+        .map(|k| hash_allowed(&comments, k, &lines))
+        .collect();
+    assert_eq!(flags, [true, false, true, false]);
+    assert!(directive(&comments[2]));
+    assert!(!directive(&comments[3]));
+    assert!(!generated(
+        &lex::rust("// generated by hand\nfn f() {}\n").comments
+    ));
+    assert!(!in_scope("tests/fixtures/a.py"));
+    assert!(in_scope("tools/a.py"));
+}
+
+#[test]
+fn the_tree_scan_counts_what_the_rules_disallow() {
+    let files = vec![
+        (
+            "crates/docrs/src/lib.rs".to_string(),
+            "//! Crate.\npub mod a;\n".to_string(),
+        ),
+        (
+            "crates/docrs/src/a.rs".to_string(),
+            "//! A.\n// note\npub fn f() {}\n".to_string(),
+        ),
+        (
+            "tools/x.sh".to_string(),
+            "#!/bin/sh\n# SPDX-License-Identifier: MIT\n# note\necho # trailing\n".to_string(),
+        ),
+        (
+            "tools/y.rs".to_string(),
+            "// SPDX-License-Identifier: MIT\nfn f() {}\n// SPDX-License-Identifier: MIT\n"
+                .to_string(),
+        ),
+        ("README.md".to_string(), "# Title\n".to_string()),
+    ];
+    let counts = disallowed_counts(&scan_files(files));
+    let expected: Counts = [
+        ("crates/docrs/src/a.rs", 1),
+        ("tools/x.sh", 2),
+        ("tools/y.rs", 1),
+    ]
+    .iter()
+    .map(|(p, n)| (p.to_string(), *n))
+    .collect();
+    assert_eq!(counts, expected);
+}
+
+#[test]
+fn the_baseline_command_refuses_to_raise() {
+    let baseline = counts(&[("a.rs", 2)]);
+    assert_eq!(
+        new_baseline(&baseline, &counts(&[("a.rs", 1)])),
+        Ok("a.rs 1\n".to_string())
+    );
+    assert!(new_baseline(&baseline, &counts(&[("a.rs", 3)])).is_err());
+    assert!(new_baseline(&baseline, &counts(&[("b.rs", 1)])).is_err());
 }

@@ -1,3 +1,5 @@
+//! WordprocessingML names and small tree helpers.
+
 use crate::xml::{NodeData, NodeId, XmlTree};
 
 /// `w:` namespace.

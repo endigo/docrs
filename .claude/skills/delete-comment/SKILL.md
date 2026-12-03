@@ -14,10 +14,10 @@ Sweep the comments under `[path]` (default: the whole tree) out of the code. Rea
 
 Kept, and allowed by the lint (still read them for decisions and excuses):
 
-- `///` on the public API of the published crates: what `docrs` exports from `lib.rs`. Items behind `#[doc(hidden)]`, `cfg(test)` or the `test-support` feature are not public API.
-- The crate-root `//!` of `crates/docrs/src/lib.rs`.
+- `///` on the public API of the published crates: what `docrs` exports from `lib.rs`, with re-exports resolved by path. Items behind `#[doc(hidden)]`, `cfg(test)` or the `test-support` feature are not public API.
+- The crate-root `//!` of `crates/docrs/src/lib.rs`, and exactly one `//!` line on each public module: a plain sentence saying what the module is for, with no decisions or history. A second line, or a `//!` on a module outside the public API, counts.
 - Functional docs: clap derive help in `docrs-cli` and `docrs-compat` (it becomes `--help`), `#[wasm_bindgen]` export docs in `docrs-wasm`.
-- Shebangs, licence headers, `// SAFETY:` comments a lint requires, lint directives (`# noqa`, `shellcheck`, `eslint`), version-pin comments after `uses:` in workflows, and generated files (a header saying generated, do not edit: change the generator, not the file).
+- Shebangs, `SPDX-License-Identifier:` lines in a file's leading comment header, `// SAFETY:` comments a lint requires, lint directives (`# noqa`, `shellcheck`, `eslint`), version-pin comments after `uses:` in workflows, and generated files (a header saying generated, do not edit: change the generator, not the file).
 
 A kept doc that names third-party software is reworded in place (the naming rule: Word, Adobe and pdf.js only; say "the upstream Python library", "another office suite", "a bundler"). File paths and identifiers stay.
 
@@ -33,12 +33,12 @@ A kept doc that names third-party software is reworded in place (the naming rule
 
 - Unsure between tautology and decision: decision.
 - A kept doc holding a decision or an excuse keeps only its API description; the rest moves to the ADR or issue (move-part).
-- An excuse with a measured half: the issue gets the gap, the ADR quotes the measured half.
+- An excuse with a measured half: the issue gets the gap, the ADR states the measured half.
 - Arithmetic in a test (how an expected number is derived) is a tautology unless it cites a Word measurement or a spec value.
 
 ## ADRs
 
-`docs/adr/NNNN-slug.md`, next free number, and a row in `docs/adr/README.md`. Prefer adding to the existing record of the same subject over a new one.
+`docs/adr/NNNN-slug.md`, next free number, and a row in `docs/adr/README.md`. Prefer adding to the existing record of the same subject over a new one. The record states the decision itself; it does not quote the deleted comments (git history and the ledger keep them). A mapping table is added only where the decision needs one.
 
 ```
 # NNNN. Title
@@ -50,7 +50,6 @@ A kept doc that names third-party software is reworded in place (the naming rule
 ## Decision
 ## Consequences
 ## Code            (paths and functions, no line numbers)
-## Source comments (each deleted comment verbatim, under its file path)
 ```
 
 ## Issues
@@ -76,6 +75,6 @@ Line numbers are against the commit you started from.
 ## Checks before the PR
 
 1. The diff is comment-only: strip comments and blank lines from the tree before and after and compare token streams; any other difference (rustfmt folding a block that held only a comment, a nested `if` clippy wants collapsed once its comment is gone) is listed in the PR.
-2. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, the tests of the touched crates, and `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings`.
+2. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, the tests of the touched crates, and `cargo doc --no-deps` with no new warnings.
 3. `docrs --help`, each subcommand's `--help` and `--version` are byte-identical to before, unless a kept help line was reworded (list it).
 4. `cargo run -p comment-lint -- baseline` to lower the baseline, then `cargo run -p comment-lint` passes. Commit the lowered `tools/lint/comment-baseline.txt` with the deletions: CI fails when a count drops and the baseline was not lowered in the same change, and the command refuses to raise a count.
