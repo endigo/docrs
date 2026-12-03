@@ -1089,6 +1089,9 @@ pub(super) struct Builder<'a> {
     objects: Vec<Object>,
     /// The link of the `w:hyperlink` or `w:fldSimple` being read.
     link: Option<u32>,
+    /// Where the result of the `w:fldSimple` being read starts, when layout
+    /// computes it.
+    simple_field: Option<u32>,
     /// Bookmarks read outside a paragraph, for the next one.
     loose: Vec<String>,
     sections_seen: usize,
@@ -1197,6 +1200,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         parts: HashMap::new(),
         objects: Vec::new(),
         link: None,
+        simple_field: None,
         sections_seen: 0,
         story: StoryId::Body,
         notes: notes::NoteState::read(txn, main, settings, section_notes.clone())?,

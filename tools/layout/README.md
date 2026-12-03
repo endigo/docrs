@@ -67,7 +67,7 @@ Each rule below was measured with synthetic documents (the measuring scripts are
 - **`w:hAnsi` line:** a character of the `w:hAnsi` slot takes that font's line.
 - **Contextual spacing in cells:** a cell's last paragraph drops its space after only before a paragraph of its style starting the cell to its right; the cell to the right drops its first paragraph's space before. A row's last cell keeps its space after. The paragraph to the right need not have contextual spacing.
 - **Table style order:** a table style with table properties of its own that is based on a style defined later in `styles.xml` inherits nothing from it, and its unset cell margins are 0.
-- **Kerning:** where `w:kern` turns it on at the run's size, kerning applies between neighbouring characters of a run in the same face.
+- **Kerning:** where `w:kern` turns it on at the run's size, kerning applies between neighbouring characters in the same face, of a run or of runs with the same formatting.
 - **Unknown fonts:** a font the font table declares roman, or doesn't list, is laid out in Cambria; any other declared font in Calibri.
 
 ## Ground truth

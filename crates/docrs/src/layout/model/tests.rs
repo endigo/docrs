@@ -368,6 +368,92 @@ fn widths(para: &Para) -> Vec<f64> {
         .collect()
 }
 
+#[test]
+fn kerning_runs_on_across_runs_of_the_same_look() {
+    // `g3b-k1` "kern2 split": Word for Mac 16.115 kerns a line set one
+    // character a run as the same line in one run.
+    let arial =
+        r#"<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:kern w:val="2"/><w:sz w:val="20"/>"#;
+    let run =
+        |rpr: &str, text: &str| format!(r#"<w:r><w:rPr>{rpr}</w:rPr><w:t>{text}</w:t></w:r>"#);
+    let bold = format!("{arial}<w:b/>");
+    let page_number = format!(r#"<w:r><w:rPr>{arial}</w:rPr><w:pgNum/></w:r>"#);
+    let cached_page = format!(
+        r#"<w:fldSimple w:instr=" PAGE ">{}</w:fldSimple>"#,
+        run(arial, "V")
+    );
+    let field_end = format!(
+        r#"<w:r><w:rPr>{arial}</w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr>{arial}</w:rPr><w:instrText> QUOTE "x" </w:instrText></w:r><w:r><w:rPr>{arial}</w:rPr><w:fldChar w:fldCharType="separate"/></w:r>{}<w:r><w:rPr>{arial}</w:rPr><w:fldChar w:fldCharType="end"/><w:t>V</w:t></w:r>"#,
+        run(arial, "A")
+    );
+    let body = [
+        format!("<w:p>{}</w:p>", run(arial, "AV")),
+        format!("<w:p>{}{}</w:p>", run(arial, "A"), run(arial, "V")),
+        format!("<w:p>{}{}</w:p>", run(arial, "A"), run(&bold, "V")),
+        format!(
+            "<w:p>{}{page_number}{}</w:p>",
+            run(arial, "A"),
+            run(arial, "V")
+        ),
+        format!("<w:p>{}{cached_page}</w:p>", run(arial, "A")),
+        format!("<w:p>{field_end}</w:p>"),
+        format!(
+            r#"<w:p>{}<w:r><w:rPr>{arial}</w:rPr><w:lastRenderedPageBreak/><w:t>V</w:t></w:r></w:p>"#,
+            run(arial, "A")
+        ),
+    ]
+    .concat();
+    let model = model(&body, "");
+    let [
+        one,
+        split,
+        bold,
+        page_number,
+        cached_page,
+        field_end,
+        rendered_break,
+    ] = paras(&model.blocks)[..]
+    else {
+        panic!()
+    };
+    let a = widths(one)[0];
+    let plain = 10.0 * 1366.0 / 2048.0;
+    assert!(a < plain - 0.5, "AV kerns");
+    assert_eq!(widths(split)[0], a);
+    assert_eq!(widths(bold)[0], plain, "not across a change of look");
+    // Nor across the edge of a field layout computes, nor after a field
+    // character in the run.
+    assert_eq!(widths(page_number)[0], plain, "a page number between");
+    assert_eq!(
+        widths(cached_page)[0],
+        plain,
+        "a PAGE field's cached result"
+    );
+    assert_eq!(widths(field_end)[0], plain, "after a field's end");
+    assert_eq!(
+        widths(rendered_break)[0],
+        a,
+        "a page break Word last rendered"
+    );
+}
+
+#[test]
+fn kerning_starts_at_the_size_w_kern_gives() {
+    // `g3b-k1` "kern28": 12 pt text under a 14 pt threshold is not kerned.
+    let para = |from: u32| {
+        format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:kern w:val="{from}"/><w:sz w:val="20"/></w:rPr><w:t>AV</w:t></w:r></w:p>"#
+        )
+    };
+    let model = model(&[para(20), para(21)].concat(), "");
+    let [at, above] = paras(&model.blocks)[..] else {
+        panic!()
+    };
+    let plain = 10.0 * 1366.0 / 2048.0;
+    assert!(widths(at)[0] < plain - 0.5);
+    assert_eq!(widths(above)[0], plain);
+}
+
 const SQUARE: &str = "<m:oMath><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath>";
 
 #[test]
