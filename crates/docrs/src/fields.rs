@@ -14,6 +14,7 @@ use crate::sections::insert_settings_child;
 use crate::story;
 use crate::styles::py_int;
 use crate::txn::Txn;
+use crate::unicode::is_py_alnum;
 use crate::wml::{W, w_attr, w_child};
 use crate::xml::{NodeId, XML_NS, XmlTree};
 use crate::{Document, Error, RefusalKind, Result};
@@ -171,12 +172,6 @@ pub fn add_reference_field(
     document.commit(staged)
 }
 
-/// Python `str.isalnum` for one character (approximated by Unicode
-/// alphabetic/numeric properties).
-fn py_isalnum(c: char) -> bool {
-    c.is_alphanumeric()
-}
-
 /// Append a SEQ caption (`Figure 1`) to `paragraph` and set its style id to
 /// `Caption` (not checked against the styles part, as upstream).
 pub fn add_caption(
@@ -192,7 +187,7 @@ pub fn add_caption(
         ));
     }
     let target = paragraph_target(document, paragraph, "insert a caption")?;
-    let seq: String = label.chars().filter(|c| py_isalnum(*c)).collect();
+    let seq: String = label.chars().filter(|c| is_py_alnum(*c)).collect();
     let seq_name = if seq.is_empty() {
         "Figure".to_string()
     } else {
@@ -353,7 +348,7 @@ impl Document {
 /// Minimal, position-preserving parser for bookmark-bearing Word field codes
 /// (upstream `_fieldcode.py`). Offsets are scalar positions.
 pub mod fieldcode {
-    use crate::unicode::{casefold, is_py_space};
+    use crate::unicode::{casefold, is_py_alnum, is_py_alpha, is_py_space};
     use crate::{Error, RefusalKind, Result};
 
     /// Field commands Word recognizes (an implicit bookmark reference is a
@@ -602,11 +597,11 @@ pub mod fieldcode {
     }
 
     fn is_identifier_start(c: char) -> bool {
-        c.is_alphabetic() || c == '_'
+        is_py_alpha(c) || c == '_'
     }
 
     fn is_identifier_char(c: char) -> bool {
-        c.is_alphanumeric() || c == '_'
+        is_py_alnum(c) || c == '_'
     }
 
     fn formula_bookmark_operands(instruction: &str, names: &[&str]) -> Vec<FieldOperand> {

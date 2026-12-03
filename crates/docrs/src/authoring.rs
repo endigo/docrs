@@ -25,6 +25,7 @@ use crate::oxml::{
 use crate::package::rels::rt;
 use crate::protection::{OperationClass, refuse_if_protected};
 use crate::txn::{RelTarget, Txn};
+use crate::unicode::py_decimal_value;
 use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeData, NodeId, XmlTree};
 use crate::{Document, DocumentId, Error, RefusalKind, Result};
@@ -778,6 +779,18 @@ fn next_id(tree: &XmlTree) -> u128 {
     next_id_in(tree, tree.root())
 }
 
+/// Python `int(value)` for a `str.isdigit()` id, saturating. Upstream's
+/// `int()` raises on digits that are not decimal (`²`); those are skipped.
+fn py_decimal_int(value: &str) -> Option<u128> {
+    if value.is_empty() {
+        return None;
+    }
+    value.chars().try_fold(0u128, |acc, c| {
+        let digit = py_decimal_value(c)?;
+        Some(acc.saturating_mul(10).saturating_add(u128::from(digit)))
+    })
+}
+
 /// [`next_id`] over the subtree at `top`.
 pub(crate) fn next_id_in(tree: &XmlTree, top: NodeId) -> u128 {
     let mut max: Option<u128> = None;
@@ -786,12 +799,11 @@ pub(crate) fn next_id_in(tree: &XmlTree, top: NodeId) -> u128 {
             continue;
         };
         for attr in &element.attrs {
-            if attr.ns.is_none() && &*attr.name.local == "id" {
-                let value = attr.value.as_str();
-                if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
-                    let parsed = value.parse::<u128>().unwrap_or(u128::MAX);
-                    max = Some(max.map_or(parsed, |m| m.max(parsed)));
-                }
+            if attr.ns.is_none()
+                && &*attr.name.local == "id"
+                && let Some(parsed) = py_decimal_int(attr.value.as_str())
+            {
+                max = Some(max.map_or(parsed, |m| m.max(parsed)));
             }
         }
     }
@@ -4993,5 +5005,27 @@ mod tests {
         assert_eq!(parse_twips_measure("1440").unwrap(), 914_400);
         assert_eq!(parse_twips_measure("1in").unwrap(), 914_400);
         assert_eq!(parse_twips_measure("2.5cm").unwrap(), 900_000);
+    }
+
+    fn next_id_of(ids: &[&str]) -> u128 {
+        let attrs: String = ids.iter().map(|id| format!("<x id=\"{id}\"/>")).collect();
+        next_id(&crate::xml::parse_str(&format!("<r>{attrs}</r>")).unwrap())
+    }
+
+    #[test]
+    fn next_id_reads_ids_as_python_isdigit_and_int() {
+        let ids = [
+            "7",
+            "\u{661}\u{662}",
+            "\u{1d7cf}\u{1d7ce}\u{1d7ce}",
+            "x1",
+            "-3",
+            "",
+            " 9",
+            "1\u{669}",
+        ];
+        assert_eq!(next_id_of(&ids), 101);
+        assert_eq!(next_id_of(&["\u{669}\u{669}\u{669}", "5"]), 1000);
+        assert_eq!(next_id_of(&["\u{b2}", "4"]), 5);
     }
 }

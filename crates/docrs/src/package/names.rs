@@ -1,7 +1,7 @@
 //! OPC part-name legality for ZIP member names (upstream
 //! `_zipguard._validate_member_name`).
 
-use crate::unicode::casefold;
+use crate::unicode::{casefold, is_py_alpha};
 use crate::{Error, Result};
 
 const URI_UNRESERVED: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
@@ -45,14 +45,12 @@ pub fn validate_member_name(name: &str) -> Result<()> {
         )));
     }
     let mut first = segments[0].chars();
-    if let (Some(drive), Some(':')) = (first.next(), first.next()) {
-        // Python `str.isalpha()`; for the single leading char this is the
-        // Unicode letter test, approximated by Rust's alphabetic property.
-        if drive.is_alphabetic() {
-            return Err(malformed(format!(
-                "ZIP member name {name:?} has a drive-qualified path"
-            )));
-        }
+    if let (Some(drive), Some(':')) = (first.next(), first.next())
+        && is_py_alpha(drive)
+    {
+        return Err(malformed(format!(
+            "ZIP member name {name:?} has a drive-qualified path"
+        )));
     }
     if casefold(name) == "[content_types].xml" {
         // Reserved package item (case variants reach their own diagnosis).
@@ -152,6 +150,21 @@ mod tests {
             "word/%00.xml",
         ] {
             assert!(check(name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn drive_letter_is_a_python_letter() {
+        for (name, reason) in [
+            ("\u{e9}:/x", "has a drive-qualified path"),
+            ("\u{2b0}:/x", "has a drive-qualified path"),
+            ("\u{24b6}:/x", "contains the non-ASCII character"),
+            ("\u{b2}:/x", "contains the non-ASCII character"),
+            ("\u{345}:/x", "contains the non-ASCII character"),
+            ("\u{2160}:/x", "contains the non-ASCII character"),
+        ] {
+            let message = check(name).unwrap_err().message().to_string();
+            assert!(message.contains(reason), "{name:?}: {message}");
         }
     }
 }

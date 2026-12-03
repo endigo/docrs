@@ -960,7 +960,7 @@ fn format_declared_date(tree: &XmlTree, date_pr: NodeId, stamp: &Stamp) -> Resul
             index += 2;
             continue;
         }
-        if !crate::bookmarks::pyclass::is_py_alpha(c) {
+        if !crate::unicode::is_py_alpha(c) {
             pieces.push(c);
             index += 1;
             continue;
@@ -1245,7 +1245,7 @@ fn set_text(tree: &mut XmlTree, sdt: NodeId, text: &str, font: Option<&str>) -> 
 
 /// `[\w.-]` of a Python `str` regex.
 fn is_name_tail(c: char) -> bool {
-    crate::bookmarks::pyclass::is_py_word(c) || c == '.' || c == '-'
+    crate::unicode::is_py_word(c) || c == '.' || c == '-'
 }
 
 fn is_name_head(c: char) -> bool {

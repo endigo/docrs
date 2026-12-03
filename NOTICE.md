@@ -17,8 +17,7 @@ The full license text is reproduced in `LICENSE`.
 | `crates/docrs/assets/default.docx` | `src/docx/templates/default.docx` | Upstream's blank document with docrs's 9-level bullet list (• ◦ ▪) in `numbering.xml`, `styles.xml` and `stylesWithEffects.xml` (sha256 `e2beadd4…16bd59`); the blank-document package used by `Document::new()` |
 | `crates/docrs/assets/default-{settings,styles,header,footer,comments}.xml` | `src/docx/templates/` | Verbatim copies; parsed like python-docx (`remove_blank_text`) when a missing part is created |
 | `crates/docrs/src/difflib.rs` | CPython 3.13 `Lib/difflib.py` (PSF License) | Algorithm port of `SequenceMatcher`/`unified_diff` so outputs match the oracle |
-| `crates/docrs/src/unicode/tables.rs` | CPython 3.13 Unicode database (Unicode 15.1) | Generated data tables (`tools/gen_unicode_tables.py`) |
-| `crates/docrs/src/p1_pyclass.rs` | CPython 3.13 `str` character classes (Unicode 15.1) | Generated data tables, taken from the pinned oracle |
+| `crates/docrs/src/unicode/tables.rs` | CPython 3.13 Unicode database and `str` character classes (Unicode 15.1) | Generated data tables (`tools/gen_unicode_tables.py`) |
 | `crates/docrs/src/clock.rs` | `src/docx/_clock.py` | Behavior re-implemented in Rust |
 | `crates/docrs/src/package/{zip_read,names}.rs` | `src/docx/_zipguard.py` | Validation rules re-implemented in Rust |
 | `crates/docrs/src/package/{mod,rels,content_types}.rs` | `src/docx/opc/pkgreader.py`, `_rels.py`, `_contenttypes.py` | Validation rules re-implemented in Rust |
