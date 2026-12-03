@@ -3054,13 +3054,12 @@ impl<'p> Renderer<'_, '_, 'p> {
                 None,
             );
         }
-        self.report.toc = Some(super::TocReport {
+        let mut toc = super::TocReport {
             entries: self.toc.numbers.len(),
-            pages: layout.pages,
-            missing_fonts: layout.missing_fonts.clone(),
-            missing_font_candidates: layout.missing_font_candidates.clone(),
-            embedded_fonts: layout.embedded_fonts.clone(),
-        });
+            ..super::TocReport::default()
+        };
+        toc.set_layout(layout);
+        self.report.toc = Some(toc);
         Ok(())
     }
 

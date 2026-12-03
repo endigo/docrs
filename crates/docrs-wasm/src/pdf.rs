@@ -1,6 +1,6 @@
 use docrs::layout::FontSet;
 use docrs::pdf::{PdfLimits, PdfOptions};
-use docrs::{Document, Error};
+use docrs::{Document, Error, MissingFont};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -202,11 +202,8 @@ pub fn to_pdf(docx: Vec<u8>, options: ToPdfOptions) -> Result<ToPdf, Error> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UsedFont {
-    pub family: String,
-    pub bold: bool,
-    pub italic: bool,
-    pub resolved: String,
-    pub candidates: Vec<String>,
+    #[serde(flatten)]
+    pub font: MissingFont,
     pub possible: bool,
 }
 
@@ -215,15 +212,14 @@ pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>, Error> {
         .into_iter()
         .filter(|used| !used.embedded && !used.optional)
         .map(|used| UsedFont {
-            family: used.family,
-            bold: used.bold,
-            italic: used.italic,
-            resolved: used.resolved,
-            candidates: used.candidates,
             possible: used.possible,
+            font: used.missing(),
         })
         .collect();
-    needed.sort_by(|a, b| (&a.family, a.bold, a.italic).cmp(&(&b.family, b.bold, b.italic)));
+    needed.sort_by(|a, b| {
+        let (a, b) = (&a.font, &b.font);
+        (&a.family, a.bold, a.italic).cmp(&(&b.family, b.bold, b.italic))
+    });
     Ok(needed)
 }
 

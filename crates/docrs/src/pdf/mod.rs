@@ -465,6 +465,19 @@ pub struct UsedFont {
     pub possible: bool,
 }
 
+impl UsedFont {
+    /// The font as a PDF refusal names it when it has no program.
+    pub fn missing(self) -> crate::MissingFont {
+        crate::MissingFont {
+            family: self.family,
+            bold: self.bold,
+            italic: self.italic,
+            resolved: self.resolved,
+            candidates: self.candidates,
+        }
+    }
+}
+
 /// How to export.
 #[derive(Debug, Clone)]
 #[non_exhaustive]

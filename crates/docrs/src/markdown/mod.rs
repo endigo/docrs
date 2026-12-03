@@ -223,6 +223,16 @@ pub struct TocReport {
     pub embedded_fonts: Vec<String>,
 }
 
+impl TocReport {
+    /// Takes the page count and the fonts of `layout`.
+    pub fn set_layout(&mut self, layout: crate::layout::Layout) {
+        self.pages = layout.pages;
+        self.missing_fonts = layout.missing_fonts;
+        self.missing_font_candidates = layout.missing_font_candidates;
+        self.embedded_fonts = layout.embedded_fonts;
+    }
+}
+
 const TOC_PAGE_NUMBERS_SKIPPED: &str = "the document is too long or complex to estimate its pages, or its page numbers do not settle; Word is asked to update the contents page numbers when it opens the document";
 
 /// Every warning code, with a fixed description that quotes nothing from
