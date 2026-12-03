@@ -53,8 +53,10 @@ pub struct Face {
     widths: Arc<[u16]>,
     /// Each code point's glyph; empty for the bundled table.
     glyphs: Arc<[u16]>,
-    /// Pair kerning between `KERN_CODEPOINTS`, in font units, sorted.
-    kerning: Arc<[KernPair]>,
+    /// Pair kerning between `KERN_CODEPOINTS`, in font units, sorted:
+    /// compatibility mode 15's, then the `kern` table's alone (the same
+    /// list when the face has no `GPOS` `kern` feature).
+    kerning: [Arc<[KernPair]>; 2],
     /// `post`'s underline and `OS/2`'s strikeout; `None` when the face
     /// gives none.
     underline: Option<Stroke>,
@@ -278,6 +280,18 @@ pub(crate) type Parsed<T> = std::result::Result<T, FontError>;
 
 type KernPair = ((u32, u32), i16);
 
+/// The pairs Word for Mac 16.115 kerns by: in compatibility mode 15, the
+/// `GPOS` `kern` feature where the font has one, else its `kern` table;
+/// below mode 15 the `kern` table alone (`rp-lato-m12`, `rp-kern-both`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kerning {
+    /// The `GPOS` `kern` feature's pairs where the font has one, else its
+    /// `kern` table's.
+    Mode15 = 0,
+    /// The `kern` table's pairs alone.
+    KernTable = 1,
+}
+
 /// At most one mapping per Unicode code point.
 const MAX_MAPPINGS: usize = 0x11_0000;
 
@@ -429,14 +443,18 @@ impl Face {
         self.codepoints.binary_search(&code).ok()
     }
 
-    /// Kerning between `left` and `right` in ems (0 when the face has no
-    /// pair for them).
+    /// Kerning between `left` and `right` in ems by compatibility mode 15's
+    /// pairs (0 when the face has no pair for them).
     pub fn kern(&self, left: char, right: char) -> f64 {
-        match self
-            .kerning
-            .binary_search_by_key(&(left as u32, right as u32), |(key, _)| *key)
-        {
-            Ok(index) => f64::from(self.kerning[index].1) / self.units_per_em,
+        self.kern_in(left, right, Kerning::Mode15)
+    }
+
+    /// Kerning between `left` and `right` in ems by `source`'s pairs (0
+    /// when the face has no pair for them).
+    pub fn kern_in(&self, left: char, right: char, source: Kerning) -> f64 {
+        let pairs = &self.kerning[source as usize];
+        match pairs.binary_search_by_key(&(left as u32, right as u32), |(key, _)| *key) {
+            Ok(index) => f64::from(pairs[index].1) / self.units_per_em,
             Err(_) => 0.0,
         }
     }
@@ -684,7 +702,7 @@ impl Face {
             codepoints: mapping.iter().map(|(c, _)| *c).collect(),
             widths: mapping.iter().map(|(_, glyph)| advance(*glyph)).collect(),
             glyphs: mapping.iter().map(|(_, glyph)| *glyph).collect(),
-            kerning: kerning.into(),
+            kerning,
             underline: post.and_then(|post| {
                 Stroke::read(be16(post, 8), be16(post, 10), units_per_em, -0.5..=0.0)
             }),
@@ -700,12 +718,15 @@ impl Face {
     }
 }
 
-/// Pair kerning between `KERN_CODEPOINTS`: the `GPOS` table's `kern`
-/// feature, else the classic `kern` table. Word for Mac 16.115 takes `GPOS`
-/// alone where it has the feature: Aptos's pairs its `kern` table lacks
-/// (`g3b-k1`), none of Palatino Linotype's `kern`-only ones
-/// (`rv179-k-palatino`).
-fn kerning(ttf: &Ttf<'_>, mapping: &[(u32, u16)], budget: &mut usize) -> Parsed<Vec<KernPair>> {
+/// Pair kerning between `KERN_CODEPOINTS`, as [`Kerning`] orders it. In
+/// mode 15 Word for Mac 16.115 takes `GPOS` alone where it has the feature:
+/// Aptos's pairs its `kern` table lacks (`g3b-k1`), none of Palatino
+/// Linotype's `kern`-only ones (`rv179-k-palatino`).
+fn kerning(
+    ttf: &Ttf<'_>,
+    mapping: &[(u32, u16)],
+    budget: &mut usize,
+) -> Parsed<[Arc<[KernPair]>; 2]> {
     let mut by_glyph: HashMap<u16, Vec<u32>> = HashMap::new();
     for (c, glyph) in mapping {
         if KERN_CODEPOINTS.contains(c) {
@@ -718,11 +739,26 @@ fn kerning(ttf: &Ttf<'_>, mapping: &[(u32, u16)], budget: &mut usize) -> Parsed<
         Some(table) => gpos::kerning(table, &glyphs, budget)?,
         None => None,
     };
-    let by_pair = match (gpos, ttf.table(b"kern")) {
-        (Some(pairs), _) => pairs,
-        (None, Some(table)) => kern_table_pairs(table, &by_glyph, budget)?,
-        (None, None) => HashMap::new(),
+    let table = match ttf.table(b"kern") {
+        Some(table) => kern_table_pairs(table, &by_glyph, budget)?,
+        None => HashMap::new(),
     };
+    let table: Arc<[KernPair]> = by_code_point(table, &by_glyph, budget)?.into();
+    let mode_15 = match gpos {
+        Some(pairs) => by_code_point(pairs, &by_glyph, budget)?,
+        None => return Ok([table.clone(), table]),
+    };
+    if *mode_15 == *table {
+        return Ok([table.clone(), table]);
+    }
+    Ok([mode_15.into(), table])
+}
+
+fn by_code_point(
+    by_pair: HashMap<(u16, u16), i16>,
+    by_glyph: &HashMap<u16, Vec<u32>>,
+    budget: &mut usize,
+) -> Parsed<Vec<KernPair>> {
     let pairs: usize = by_pair
         .keys()
         .map(|(left, right)| by_glyph[left].len() * by_glyph[right].len())
@@ -1231,13 +1267,35 @@ fn builtin() -> &'static [Arc<Face>] {
     &table().faces
 }
 
+/// A bundled face's `kern`-table pair count saying its pairs are its mode
+/// 15 ones.
+const SAME_PAIRS: u16 = 0xFFFF;
+
+fn kern_pairs_at(
+    data: &[u8],
+    codepoints: &[u32],
+    at: &mut usize,
+    count: usize,
+) -> Option<Arc<[KernPair]>> {
+    let mut pairs = Vec::with_capacity(count);
+    for _ in 0..count {
+        let left = *codepoints.get(usize::from(*data.get(*at)?))?;
+        let right = *codepoints.get(usize::from(*data.get(*at + 1)?))?;
+        let value = i16::from_le_bytes([*data.get(*at + 2)?, *data.get(*at + 3)?]);
+        pairs.push(((left, right), value));
+        *at += 4;
+    }
+    pairs.sort_unstable_by_key(|(key, _)| *key);
+    Some(pairs.into())
+}
+
 fn read_table(packed: &[u8]) -> Option<Table> {
     let mut data = Vec::new();
     flate2::read::ZlibDecoder::new(packed)
         .read_to_end(&mut data)
         .ok()?;
     let le16 = |at: usize| Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]));
-    if data.get(..4)? != b"DCFM" || le16(4)? != 4 {
+    if data.get(..4)? != b"DCFM" || le16(4)? != 5 {
         return None;
     }
     let set_count = usize::from(le16(6)?);
@@ -1289,16 +1347,16 @@ fn read_table(packed: &[u8]) -> Option<Table> {
             widths.push(le16(at)?);
             at += 2;
         }
-        let pairs = usize::from(le16(at)?);
+        let count = usize::from(le16(at)?);
         at += 2;
-        let mut kerning = Vec::with_capacity(pairs);
-        for _ in 0..pairs {
-            let left = *kern_codepoints.get(usize::from(*data.get(at)?))?;
-            let right = *kern_codepoints.get(usize::from(*data.get(at + 1)?))?;
-            kerning.push(((left, right), le16(at + 2)? as i16));
-            at += 4;
-        }
-        kerning.sort_unstable_by_key(|(key, _)| *key);
+        let mode_15 = kern_pairs_at(&data, &kern_codepoints, &mut at, count)?;
+        let count = le16(at)?;
+        at += 2;
+        let table = if count == SAME_PAIRS {
+            mode_15.clone()
+        } else {
+            kern_pairs_at(&data, &kern_codepoints, &mut at, usize::from(count))?
+        };
         let face = Arc::new(Face {
             east_asian: EastAsian::of_builtin(&family),
             family,
@@ -1325,7 +1383,7 @@ fn read_table(packed: &[u8]) -> Option<Table> {
             codepoints,
             widths: widths.into(),
             glyphs: Arc::new([]),
-            kerning: kerning.into(),
+            kerning: [mode_15, table],
             underline: None,
             strikeout: None,
             math: None,
@@ -2275,13 +2333,22 @@ mod tests {
         assert!(book.missing.is_empty());
         book.face("No Such Font", true, false, FontKind::Serif);
         assert_eq!(book.missing, ["No Such Font"]);
-        // Arial kerns "AV" by -152/2048 em; "ab" not at all.
-        assert!((arial.kern('A', 'V') + 152.0 / 2048.0).abs() < 1e-9);
-        assert_eq!(arial.kern('a', 'b'), 0.0);
-        // Aptos kerns "ll" and "sa" by GPOS pairs its kern table lacks.
+        // Arial kerns "AV" by -152/2048 em in either mode; "ab" not at all.
+        for source in [Kerning::Mode15, Kerning::KernTable] {
+            assert!((arial.kern_in('A', 'V', source) + 152.0 / 2048.0).abs() < 1e-9);
+            assert_eq!(arial.kern_in('a', 'b', source), 0.0);
+        }
+        // Aptos kerns "ll" and "sa" by GPOS pairs its kern table lacks, in
+        // mode 15 only.
         let aptos = book.face("Aptos", false, false, FontKind::Sans);
-        assert!((aptos.kern('l', 'l') + 18.0 / 2048.0).abs() < 1e-9);
-        assert!((aptos.kern('s', 'a') + 20.0 / 2048.0).abs() < 1e-9);
+        assert!((aptos.kern_in('l', 'l', Kerning::Mode15) + 18.0 / 2048.0).abs() < 1e-9);
+        assert!((aptos.kern_in('s', 'a', Kerning::Mode15) + 20.0 / 2048.0).abs() < 1e-9);
+        assert_eq!(aptos.kern_in('l', 'l', Kerning::KernTable), 0.0);
+        assert_eq!(aptos.kern_in('s', 'a', Kerning::KernTable), 0.0);
+        assert_eq!(
+            aptos.kern('l', 'l'),
+            aptos.kern_in('l', 'l', Kerning::Mode15)
+        );
     }
 
     #[test]
@@ -2790,7 +2857,7 @@ mod hostile {
         let face = Face::try_parse(&valid(), "Test", false, false).unwrap();
         assert!((face.advance('A') - 0.6).abs() < 1e-9);
         assert!((face.advance('B') - 0.7).abs() < 1e-9);
-        assert!((face.kern('A', 'B') + 0.05).abs() < 1e-9);
+        assert!((face.kern_in('A', 'B', Kerning::KernTable) + 0.05).abs() < 1e-9);
         assert!((face.line_height() - 1.0).abs() < 1e-9);
         let faces = Face::parse_file(&valid());
         assert_eq!(faces.len(), 1);
@@ -2995,14 +3062,19 @@ mod hostile {
         // The `kern` table: (A, B) -50 and (B, B) -40.
         let mut kern = be(&[0, 1, 0, 6 + 8 + 12, 1, 2, 0, 0, 0]);
         kern.extend(be(&[1, 2, n(-50), 2, 2, n(-40)]));
-        let face = |gpos: Option<Vec<u8>>| {
+        let face_of = |gpos: Option<Vec<u8>>, kern: Option<Vec<u8>>| {
             let mut tables = base_tables(3, ab_cmap(), 3);
             tables.push((*b"name", name_table(&[(1, "Test"), (2, "Regular")])));
-            tables.push((*b"kern", kern.clone()));
+            tables.extend(kern.map(|kern| (*b"kern", kern)));
             tables.extend(gpos.map(|gpos| (*b"GPOS", gpos)));
             let face = read(&sfnt(&tables), &mut FILE_BUDGET.clone()).unwrap();
-            [('A', 'B'), ('B', 'B'), ('B', 'A')].map(|(l, r)| (face.kern(l, r) * 1000.0).round())
+            [Kerning::Mode15, Kerning::KernTable].map(|source| {
+                [('A', 'B'), ('B', 'B'), ('B', 'A')]
+                    .map(|(l, r)| (face.kern_in(l, r, source) * 1000.0).round())
+            })
         };
+        let face = |gpos: Option<Vec<u8>>| face_of(gpos, Some(kern.clone()));
+        let table_only = [-50.0, -40.0, 0.0];
         let pairs = pair_list(
             (4, 0),
             &[(1, &[(2, &[-80], &[])]), (2, &[(1, &[-30], &[])])],
@@ -3012,16 +3084,23 @@ mod hostile {
             &[(b"kern", &[0])],
             &[(2, std::slice::from_ref(&pairs))],
         );
-        // `rv179-k-palatino`: Word for Mac applies none of the `kern` table's
-        // pairs when GPOS has the feature.
-        assert_eq!(face(Some(kerned)), [-80.0, 0.0, -30.0]);
+        // `rv179-k-palatino`: in mode 15 Word for Mac applies none of the
+        // `kern` table's pairs when GPOS has the feature; below it, only them
+        // (`rp-kern-both-m12`).
+        assert_eq!(
+            face(Some(kerned.clone())),
+            [[-80.0, 0.0, -30.0], table_only]
+        );
+        // `rp-lato-m12`: a font with `GPOS` pairs and no `kern` table is not
+        // kerned below mode 15.
+        assert_eq!(face_of(Some(kerned), None), [[-80.0, 0.0, -30.0], [0.0; 3]]);
         let unkerned = table(
             &[(b"latn", Some(&[0]))],
             &[(b"liga", &[0])],
             &[(2, &[pairs])],
         );
-        assert_eq!(face(Some(unkerned)), [-50.0, -40.0, 0.0]);
-        assert_eq!(face(None), [-50.0, -40.0, 0.0]);
+        assert_eq!(face(Some(unkerned)), [table_only; 2]);
+        assert_eq!(face(None), [table_only; 2]);
     }
 
     #[test]
@@ -3030,7 +3109,7 @@ mod hostile {
         kern.extend(be(&[1, 2, (-50i16) as u16, 1, 2, (-30i16) as u16]));
         let mut budget = FILE_BUDGET;
         let face = read(&face_tables(3, ab_cmap(), Some(kern)), &mut budget).unwrap();
-        assert!((face.kern('A', 'B') + 0.05).abs() < 1e-9);
+        assert!((face.kern_in('A', 'B', Kerning::KernTable) + 0.05).abs() < 1e-9);
     }
 
     #[test]
@@ -3042,7 +3121,7 @@ mod hostile {
         let font = face_tables(3, ab_cmap(), Some(kern));
         let mut budget = FILE_BUDGET;
         let face = quickly(|| read(&font, &mut budget)).unwrap();
-        assert_eq!(face.kern('A', 'B'), 0.0);
+        assert_eq!(face.kern_in('A', 'B', Kerning::Mode15), 0.0);
     }
 
     proptest! {

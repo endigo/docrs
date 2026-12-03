@@ -11,9 +11,9 @@
 - **average character width**;
 - **advance widths** for 390 code points: Basic Latin, Latin-1, Latin Extended-A, general punctuation, and the check marks, crosses, arrows, geometric shapes and ballot boxes of `FALLBACK_SYMBOLS`, which Word draws from another face when a run's font lacks them. Symbol fonts (Symbol, Wingdings 1–3, Webdings) get U+F020–F0FF instead, where bullet characters land. MS Gothic, the font converted ballot boxes are set in, is kept though it is otherwise skipped with the other East Asian fonts, and so are the faces of Word's cascade for those symbols (the macOS emoji font, Cambria Math, Segoe UI Symbol), which only that cascade measures;
 - **PANOSE serif style** (serif or sans, when the font gives one), which picks Times New Roman or Arial in that cascade;
-- **kerning pairs** from the `GPOS` table's `kern` feature (Latin script), else from the font's `kern` table, between printable ASCII, the no-break space, the typographic quotes and dashes, and the ellipsis (text faces only).
+- **kerning pairs**, twice: for compatibility mode 15, from the `GPOS` table's `kern` feature (Latin script), else from the font's `kern` table; and from the `kern` table alone, which Word for Mac uses below mode 15 (stored only where the two differ). Both between printable ASCII, the no-break space, the typographic quotes and dashes, and the ellipsis (text faces only).
 
-It contains numbers only. No font file, outline or glyph data is shipped. This follows the maintainer's decision of 2026-10-20: tables measured from the fonts references actually name, Microsoft fonts included, may be shipped; the fonts themselves may not. The table holds 418 faces of 210 families: 417 KB compressed.
+It contains numbers only. No font file, outline or glyph data is shipped. This follows the maintainer's decision of 2026-10-20: tables measured from the fonts references actually name, Microsoft fonts included, may be shipped; the fonts themselves may not. The table holds 418 faces of 210 families: 439 KB compressed.
 
 Faces are read in Word for Mac's order of precedence:
 
@@ -67,7 +67,7 @@ Each rule below was measured with synthetic documents (the measuring scripts are
 - **`w:hAnsi` line:** a character of the `w:hAnsi` slot takes that font's line.
 - **Contextual spacing in cells:** a cell's last paragraph drops its space after only before a paragraph of its style starting the cell to its right; the cell to the right drops its first paragraph's space before. A row's last cell keeps its space after. The paragraph to the right need not have contextual spacing.
 - **Table style order:** a table style with table properties of its own that is based on a style defined later in `styles.xml` inherits nothing from it, and its unset cell margins are 0.
-- **Kerning:** where `w:kern` turns it on at the run's size, kerning applies between neighbouring characters in the same face, of a run or of runs with the same formatting.
+- **Kerning:** where `w:kern` turns it on at the run's size, kerning applies between neighbouring characters in the same face, of a run or of runs with the same formatting; by the `GPOS` pairs in compatibility mode 15, by the `kern` table's below it.
 - **Unknown fonts:** a font the font table declares roman, or doesn't list, is laid out in Cambria; any other declared font in Calibri.
 
 ## Ground truth

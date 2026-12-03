@@ -30,10 +30,11 @@ styles as bold/italic flags.
 Symbol fonts (Symbol, Wingdings, Webdings) are measured over their
 private-use range U+F020-F0FF, where documents' bullet characters land.
 
-Pair kerning (the GPOS table's 'kern' feature, else the classic 'kern'
-table) is kept for text faces between the code points of KERN_CODEPOINTS:
-documents written by recent Word turn kerning on (`w:kern`), and it moves
-line breaks.
+Pair kerning is kept for text faces between the code points of
+KERN_CODEPOINTS, twice: compatibility mode 15's (the GPOS table's 'kern'
+feature, else the classic 'kern' table) and the 'kern' table's alone, which
+Word for Mac uses below mode 15. Documents written by recent Word turn
+kerning on (`w:kern`), and it moves line breaks.
 
     python3 tools/layout/make_font_metrics.py --patch [--family NAME...] [font directories...]
 
@@ -41,7 +42,7 @@ extends the committed table instead (see patch()): a full run drops the
 faces this machine lacks. A row of line_heights.tsv with a style in its
 fourth column ("Bold") is that face's own measurement.
 
-Format (little-endian, zlib-compressed): b"DCFM", u16 version (4), u16
+Format (little-endian, zlib-compressed): b"DCFM", u16 version (5), u16
 code point set count, per set a u16 count and the code points (u32 each),
 the kerning code points (u8 count, u32 each),
 u16 face count, then per face a u8 name length and UTF-8 family name, u8
@@ -51,7 +52,9 @@ u16 units per em, i16 ascender, i16 descender (positive), i16 line gap,
 u16 average width, one u16 advance per
 code point of its set (0xFFFF when missing, 0xFFFE when unknown), then a
 u16 kerning pair count and per pair the u8 indices of the left and right
-code points among the kerning code points and the i16 adjustment, sorted.
+code points among the kerning code points and the i16 adjustment, sorted
+(mode 15's pairs), then the 'kern' table's pairs the same way, or a count
+of 0xFFFF alone when they are mode 15's.
 """
 
 import glob
@@ -106,7 +109,8 @@ BALLOT_BOX_FAMILIES = ("MS Gothic",)
 CASCADE_FAMILIES = ("Apple Color Emoji", "Cambria Math", "Segoe UI Symbol")
 KEPT_FAMILIES = BALLOT_BOX_FAMILIES + CASCADE_FAMILIES
 
-VERSION = 4
+VERSION = 5
+SAME_PAIRS = 0xFFFF
 MISSING = 0xFFFF
 # An advance a face's font was not at hand to measure.
 UNKNOWN = 0xFFFE
@@ -177,12 +181,12 @@ def faces():
     return found
 
 
-def kerning_pairs(face, codepoints):
+def kerning_pairs(face, codepoints, table_only=False):
     """Kerning between code points of the set, as (left index, right
-    index, value), sorted."""
+    index, value), sorted: mode 15's, or the 'kern' table's alone."""
     glyphs = [face.cmap[c] for c in codepoints if face.cmap.get(c)]
     try:
-        kern = face.kerning(glyphs)
+        kern = face.kern_table() if table_only else face.kerning(glyphs)
     except Exception:  # noqa: BLE001 - a malformed table kerns nothing
         kern = {}
     if not kern:
@@ -311,6 +315,7 @@ def measured_entries():
                 ),
                 "advances": [MISSING if a is None else min(a, UNKNOWN - 1) for a in advances],
                 "pairs": [] if symbol else kerning_pairs(face, KERN_CODEPOINTS),
+                "table_pairs": [] if symbol else kerning_pairs(face, KERN_CODEPOINTS, True),
             }
         )
     return records, adjusted
@@ -347,9 +352,11 @@ def write(records):
         out += struct.pack("<BB", record["flags"], record["set"])
         out += struct.pack("<HhhhH", *record["metrics"])
         out += b"".join(struct.pack("<H", a) for a in record["advances"])
-        out += struct.pack("<H", len(record["pairs"]))
-        for left, right, value in record["pairs"]:
-            out += struct.pack("<BBh", left, right, value)
+        out += pack_pairs(record["pairs"])
+        if record["table_pairs"] == record["pairs"]:
+            out += struct.pack("<H", SAME_PAIRS)
+        else:
+            out += pack_pairs(record["table_pairs"])
     packed = zlib.compress(bytes(out), 9)
     with open(OUT, "wb") as handle:
         handle.write(packed)
@@ -358,11 +365,20 @@ def write(records):
     print(f"{os.path.normpath(OUT)}: {len(records)} faces, {len(families)} families, {kerned} kerning pairs, {len(out)} bytes, {len(packed)} compressed")
 
 
+def pack_pairs(pairs):
+    return struct.pack("<H", len(pairs)) + b"".join(struct.pack("<BBh", *pair) for pair in pairs)
+
+
+def read_pairs(data, at):
+    (count,) = struct.unpack_from("<H", data, at)
+    return [struct.unpack_from("<BBh", data, at + 2 + 4 * k) for k in range(count)], at + 2 + 4 * count
+
+
 def read():
     """The committed table's records, each advance keyed by code point."""
     data = zlib.decompress(open(OUT, "rb").read())
     at = 4
-    _version, set_count = struct.unpack_from("<HH", data, at)
+    version, set_count = struct.unpack_from("<HH", data, at)
     at += 4
     sets = []
     for _ in range(set_count):
@@ -383,10 +399,16 @@ def read():
         codepoints = sets[codepoint_set]
         advances = dict(zip(codepoints, struct.unpack_from(f"<{len(codepoints)}H", data, at)))
         at += 2 * len(codepoints)
-        (pairs,) = struct.unpack_from("<H", data, at)
-        pairs = [struct.unpack_from("<BBh", data, at + 2 + 4 * k) for k in range(pairs)]
-        at += 2 + 4 * len(pairs)
-        records.append({"name": name, "flags": flags, "metrics": metrics, "advances": advances, "pairs": pairs})
+        pairs, at = read_pairs(data, at)
+        table_pairs = pairs
+        if version >= 5:
+            if struct.unpack_from("<H", data, at)[0] == SAME_PAIRS:
+                at += 2
+            else:
+                table_pairs, at = read_pairs(data, at)
+        records.append(
+            {"name": name, "flags": flags, "metrics": metrics, "advances": advances, "pairs": pairs, "table_pairs": table_pairs}
+        )
     return records
 
 
@@ -423,9 +445,17 @@ def patch(families=()):
         units_per_em, ascender, descender, gap = metrics[:4]
         if own and abs(target - (ascender + descender + gap) / units_per_em) > 0.004:
             metrics = (*metrics[:3], measured_gap(metrics, target), metrics[4])
-        pairs = mine["pairs"] if reproduced else record["pairs"]
+        source = mine if reproduced else record
         out.append(
-            {**record, "flags": flags, "set": 1 if symbol else 0, "advances": advances, "metrics": metrics, "pairs": pairs}
+            {
+                **record,
+                "flags": flags,
+                "set": 1 if symbol else 0,
+                "advances": advances,
+                "metrics": metrics,
+                "pairs": source["pairs"],
+                "table_pairs": source["table_pairs"],
+            }
         )
     known = {key(record) for record in out}
     added = [
