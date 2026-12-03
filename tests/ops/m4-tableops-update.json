@@ -1969,6 +1969,7 @@
   },
   {
    "name": "tracked-edit-allowed-under-tracked-protection",
+   "deviation": "Rust's set_protection('trackedChanges') also writes w:trackRevisions, as Word does when it applies the protection (docs/adr/0001-document-protection-matrix.md); the oracle writes only w:documentProtection",
    "steps": [
     {
      "op": "protection.set_protection",

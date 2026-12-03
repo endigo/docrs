@@ -8,6 +8,7 @@
  "cases": [
   {
    "name": "form-field",
+   "deviation": "Word lets the user edit a content control under trackedChanges protection, so Rust permits a control value there (docs/adr/0001-document-protection-matrix.md); the oracle refuses it",
    "steps": [
     {
      "op": "ext.p1_control_set_value",
@@ -22,14 +23,14 @@
    "expect": {
     "steps": [
      {
-      "outcome": "error",
-      "category": "document_protected"
+      "outcome": "ok"
      }
     ]
    }
   },
   {
    "name": "form-field-by-tag",
+   "deviation": "Word lets the user edit a content control under trackedChanges protection, so Rust permits a control value there (docs/adr/0001-document-protection-matrix.md); the oracle refuses it",
    "steps": [
     {
      "op": "controls.set_control_value",
@@ -44,8 +45,7 @@
    "expect": {
     "steps": [
      {
-      "outcome": "error",
-      "category": "document_protected"
+      "outcome": "ok"
      }
     ]
    }

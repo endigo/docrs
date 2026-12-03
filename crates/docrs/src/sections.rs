@@ -506,9 +506,12 @@ impl Document {
     }
 }
 
-/// `CT_Settings` child order from `w:documentProtection` on (with
+/// `CT_Settings` child order from `w:trackRevisions` on (with
 /// namespaces; `m:mathPr` and `sl:schemaLibrary` are not `w:`).
 pub(crate) const SETTINGS_SEQ: &[(&str, &str)] = &[
+    (W, "trackRevisions"),
+    (W, "doNotTrackMoves"),
+    (W, "doNotTrackFormatting"),
     (W, "documentProtection"),
     (W, "autoFormatOverride"),
     (W, "styleLockTheme"),
