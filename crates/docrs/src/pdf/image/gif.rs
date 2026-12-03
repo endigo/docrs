@@ -1,7 +1,5 @@
 use super::reduce::Canvas;
-use super::{
-    ANIMATED, Budget, Image, Space, Unreduced, byte, bytes, le16, malformed, outside, zeroed,
-};
+use super::{ANIMATED, Budget, Image, Space, Unreduced, byte, bytes, le16, malformed, zeroed};
 use crate::{Error, Result};
 
 const MAX_CODES: usize = 4096;
@@ -287,7 +285,9 @@ fn color(frame: &Frame, indices: &[u8], line: &mut [u8]) -> Result<()> {
     let start = frame.left as usize * 4;
     let span = line
         .get_mut(start..start + indices.len() * 4)
-        .ok_or_else(outside)?;
+        .ok_or_else(|| {
+            Error::internal("pdf_image_pixel_outside", "a GIF frame outside its screen")
+        })?;
     for (pixel, &index) in span.as_chunks_mut::<4>().0.iter_mut().zip(indices) {
         if frame.transparent == Some(index) {
             continue;

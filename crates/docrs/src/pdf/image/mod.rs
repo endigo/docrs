@@ -441,23 +441,25 @@ fn fit(width: u32, height: u32, allowed: u64) -> [u32; 2] {
     [fit_width, within(side(height), fit_width)]
 }
 
+const REDUCED_ROW: &str = "a reduced image row";
+
+const ENCODED_JPEG: &str = "an encoded JPEG";
+
 fn zeroed(len: usize) -> Result<Vec<u8>> {
-    filled(len, 0)
+    filled(len, 0, format_args!("{len} bytes"))
 }
 
-fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
+fn filled<T: Clone>(len: usize, value: T, what: impl std::fmt::Display) -> Result<Vec<T>> {
     let mut out = Vec::new();
-    out.try_reserve_exact(len).map_err(|_| {
-        let bytes = len.saturating_mul(size_of::<T>());
-        Error::out_of_memory(format_args!("{bytes} bytes"))
-    })?;
+    out.try_reserve_exact(len)
+        .map_err(|_| Error::out_of_memory(what))?;
     out.resize(len, value);
     Ok(out)
 }
 
-fn extend(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
+fn extend(out: &mut Vec<u8>, bytes: &[u8], what: impl std::fmt::Display) -> Result<()> {
     out.try_reserve(bytes.len())
-        .map_err(|_| Error::out_of_memory(format_args!("{} bytes", bytes.len())))?;
+        .map_err(|_| Error::out_of_memory(what))?;
     out.extend_from_slice(bytes);
     Ok(())
 }
@@ -555,6 +557,23 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn out_of_memory_names_what_was_being_reserved() {
+        let message = |err: Error| err.message().to_string();
+        assert_eq!(
+            message(filled(usize::MAX, 0u8, REDUCED_ROW).unwrap_err()),
+            "could not reserve memory for a reduced image row"
+        );
+        assert_eq!(
+            message(Error::out_of_memory(ENCODED_JPEG)),
+            "could not reserve memory for an encoded JPEG"
+        );
+        assert_eq!(
+            message(zeroed(usize::MAX).unwrap_err()),
+            format!("could not reserve memory for {} bytes", usize::MAX)
+        );
+    }
 
     #[test]
     fn the_format_comes_from_the_bytes() {

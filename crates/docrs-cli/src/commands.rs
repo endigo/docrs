@@ -563,9 +563,6 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 "embedded_fonts": layout.embedded_fonts,
             });
             fonts.report_skipped(&mut head);
-            let Value::Object(head) = head else {
-                unreachable!("built as an object")
-            };
             let paragraphs = layout.placed.iter().map(|p| json!({
                 "page": p.page,
                 "y": (p.y * 100.0).round() / 100.0,
@@ -574,7 +571,7 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 "toc": p.node.is_some_and(|n| contents.contains(&n)),
                 "heading": p.node.filter(|_| !p.row_end).is_some_and(|n| tree.child_elements(n).any(|c| tree.local_name(c) == Some("bookmarkStart"))),
             }));
-            stream::print(json_mode, head, "paragraphs", paragraphs)?;
+            stream::print(json_mode, fields(head), "paragraphs", paragraphs)?;
             Ok(0)
         }
         Command::Fonts { files, font_dirs } => {
@@ -1450,11 +1447,15 @@ fn page_text(
         "lines": lines,
         "table_lines": table_lines,
     });
-    let Value::Object(head) = head else {
+    let objects = page.objects.iter().map(object_json);
+    serde_json::to_string(&stream::object(fields(head), "objects", objects)).unwrap_or_default()
+}
+
+fn fields(head: Value) -> serde_json::Map<String, Value> {
+    let Value::Object(fields) = head else {
         unreachable!("built as an object")
     };
-    let objects = page.objects.iter().map(object_json);
-    serde_json::to_string(&stream::object(head, "objects", objects)).unwrap_or_default()
+    fields
 }
 
 fn object_json(object: &docrs::layout::ObjectRecord) -> impl serde::Serialize {
@@ -1477,14 +1478,11 @@ fn object_json(object: &docrs::layout::ObjectRecord) -> impl serde::Serialize {
         "x": round(object.x),
         "y": round(object.y),
     });
-    let Value::Object(head) = head else {
-        unreachable!("built as an object")
-    };
     let polygon = object
         .polygon
         .iter()
         .map(move |&(x, y)| [round(x), round(y)]);
-    stream::object(head, "polygon", polygon)
+    stream::object(fields(head), "polygon", polygon)
 }
 
 fn prints(

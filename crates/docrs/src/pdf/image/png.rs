@@ -100,7 +100,7 @@ fn read_chunks<'a>(data: &'a [u8], budget: &Budget) -> Result<(Header, Chunks<'a
             b"PLTE" => chunks.palette = Some(body),
             b"tRNS" => chunks.transparency = Some(body),
             b"IDAT" => {
-                extend(&mut chunks.data, body)?;
+                extend(&mut chunks.data, body, format_args!("{} bytes", body.len()))?;
             }
             b"iCCP" => chunks.profile = true,
             b"acTL" => chunks.animated = true,

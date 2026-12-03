@@ -1,4 +1,4 @@
-use super::{Image, Space, filled, grow, outside, sample, too_large, zeroed};
+use super::{Image, REDUCED_ROW, Space, filled, grow, outside, sample, too_large, zeroed};
 use crate::{Error, Result};
 
 pub(super) struct Canvas {
@@ -173,7 +173,7 @@ impl Reducer {
     fn new(source: [u32; 2], size: [u32; 2], components: usize) -> Result<Reducer> {
         let width = size[0] as usize;
         let len = width.checked_mul(components + 2).ok_or_else(too_large)?;
-        let mut columns = filled(source[0] as usize, Share { at: 0, first: 1.0 })?;
+        let mut columns = filled(source[0] as usize, Share { at: 0, first: 1.0 }, REDUCED_ROW)?;
         for (i, column) in (0..source[0]).zip(&mut columns) {
             *column = share(i, source[0], size[0]);
         }
@@ -182,8 +182,11 @@ impl Reducer {
             heights: [source[1], size[1]],
             components,
             top: 0,
-            sums: [filled(len, 0.0)?, filled(len, 0.0)?],
-            row: filled(width * (components + 1), 0)?,
+            sums: [
+                filled(len, 0.0, REDUCED_ROW)?,
+                filled(len, 0.0, REDUCED_ROW)?,
+            ],
+            row: filled(width * (components + 1), 0, REDUCED_ROW)?,
         })
     }
 

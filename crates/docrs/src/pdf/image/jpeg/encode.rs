@@ -1,4 +1,4 @@
-use super::super::extend;
+use super::super::{ENCODED_JPEG, extend};
 use super::{IDCT, ZIGZAG};
 use crate::{Error, Result};
 
@@ -105,7 +105,7 @@ pub(super) fn encode(
     let luma = scaled(&LUMA_QUANT);
     let chroma = scaled(&CHROMA_QUANT);
     let mut out = Vec::new();
-    extend(&mut out, &[0xFF, 0xD8])?;
+    extend(&mut out, &[0xFF, 0xD8], ENCODED_JPEG)?;
     segment(&mut out, 0xDB, &[&[0], &luma, &[1], &chroma])?;
     let mut frame = vec![8];
     frame.extend_from_slice(&(height as u16).to_be_bytes());
@@ -161,15 +161,17 @@ pub(super) fn encode(
         }
     }
     let mut out = bits.finish()?;
-    extend(&mut out, &[0xFF, 0xD9])?;
+    extend(&mut out, &[0xFF, 0xD9], ENCODED_JPEG)?;
     Ok(out)
 }
 
 fn segment(out: &mut Vec<u8>, marker: u8, parts: &[&[u8]]) -> Result<()> {
     let length: usize = parts.iter().map(|p| p.len()).sum::<usize>() + 2;
-    extend(out, &[0xFF, marker])?;
-    extend(out, &(length as u16).to_be_bytes())?;
-    parts.iter().try_for_each(|part| extend(out, part))
+    extend(out, &[0xFF, marker], ENCODED_JPEG)?;
+    extend(out, &(length as u16).to_be_bytes(), ENCODED_JPEG)?;
+    parts
+        .iter()
+        .try_for_each(|part| extend(out, part, ENCODED_JPEG))
 }
 
 fn gather(
@@ -261,7 +263,7 @@ impl Writer {
         while self.count >= 8 {
             let byte = (self.held >> (self.count - 8)) as u8;
             let stuffed: &[u8] = if byte == 0xFF { &[0xFF, 0] } else { &[byte] };
-            extend(&mut self.out, stuffed)?;
+            extend(&mut self.out, stuffed, ENCODED_JPEG)?;
             self.count -= 8;
         }
         self.held &= (1 << self.count) - 1;
