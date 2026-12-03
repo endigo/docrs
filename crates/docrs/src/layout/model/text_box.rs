@@ -2,10 +2,8 @@ use super::colour::{Palette, Rgb};
 use super::props::{length, number};
 use super::{Block, Formatting};
 use crate::units::EMU_PER_PT;
-use crate::wml::{A, W, WP};
+use crate::wml::{A, W, WP, WPS};
 use crate::xml::{NodeId, XmlTree};
-
-const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 
 const DEFAULT_INSETS: [f64; 4] = [7.2, 3.6, 7.2, 3.6];
 

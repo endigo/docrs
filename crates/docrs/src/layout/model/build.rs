@@ -23,11 +23,8 @@ use crate::layout::fonts::{
 };
 use crate::layout::variation::Style;
 use crate::units::TWIPS_PER_PT;
-use crate::wml::{M, R, W, first_choice_children, w_attr, w_child};
+use crate::wml::{M, OFFICE, R, VML, W, first_choice_children, w_attr, w_child};
 use crate::xml::{NodeData, NodeId, XmlTree};
-
-const VML: &str = "urn:schemas-microsoft-com:vml";
-const OFFICE: &str = "urn:schemas-microsoft-com:office:office";
 
 const MAX_TABLE_DEPTH: usize = 32;
 

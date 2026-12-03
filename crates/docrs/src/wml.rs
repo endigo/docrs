@@ -18,6 +18,11 @@ pub const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relat
 pub const MC: &str = crate::xml::MC_NS;
 /// Word 2010 (`w14`).
 pub const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+pub(crate) const WP14: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing";
+pub(crate) const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+pub(crate) const VML: &str = "urn:schemas-microsoft-com:vml";
+pub(crate) const OFFICE: &str = "urn:schemas-microsoft-com:office:office";
+pub(crate) const W10: &str = "urn:schemas-microsoft-com:office:word";
 
 /// Namespaces whose `mc:Choice` branches story traversal understands
 /// (upstream `_SUPPORTED_MC_NAMESPACES`).

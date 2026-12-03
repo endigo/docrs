@@ -20,16 +20,13 @@ use crate::layout::{
 use crate::package::rels::{Relationship, base_uri, rt, source_part_name};
 use crate::txn::Txn;
 use crate::wml::{
-    A, Compat, M, MC, PIC, R, W, WP, chosen_alternative, first_choice_children, paragraph_text,
-    setting_on, w_attr, w_child,
+    A, Compat, M, MC, OFFICE, PIC, R, VML, W, WP, WPS, chosen_alternative, first_choice_children,
+    paragraph_text, setting_on, w_attr, w_child,
 };
 use crate::xml::{NodeData, NodeId, XmlTree};
 use crate::{Document, Result};
 
-const VML: &str = "urn:schemas-microsoft-com:vml";
 const W15: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
-const OFFICE: &str = "urn:schemas-microsoft-com:office:office";
-const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 const WPG: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
 const WPC: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas";
 const PICTURE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";

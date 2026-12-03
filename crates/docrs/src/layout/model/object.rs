@@ -5,12 +5,10 @@ use super::TextBox;
 use super::props::{length, number};
 use crate::layout::beside::Side;
 use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH};
-use crate::wml::{A, PIC, R, WP, first_choice_children};
+use crate::wml::{A, PIC, R, W10, WP, WP14, first_choice_children};
 use crate::xml::{NodeId, XmlTree};
 
 const PICTURE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
-const WP14: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing";
-const W10: &str = "urn:schemas-microsoft-com:office:word";
 pub(crate) const WATERMARK_PREFIXES: &[&str] =
     &["PowerPlusWaterMarkObject", "WordPictureWatermark"];
 
