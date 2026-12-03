@@ -290,28 +290,79 @@ fn roman_front_matter_then_arabic_from_one() {
 }
 
 #[test]
-fn a_page_number_past_its_numerals_is_arabic_and_refused_under_strict() {
-    let footer = r#"<w:footerReference w:type="default" r:id="number"/>"#;
-    let roman = format!(r#"{footer}<w:pgNumType w:fmt="lowerRoman" w:start="4000"/>"#);
-    let body = paragraph(&run("a")) + &section(6000, 8000, &roman);
-    let parts = Parts {
-        stories: vec![("number", "footer", paragraph(&field("PAGE")))],
-        ..Parts::default()
-    };
-    let document = document(&body, &parts);
-    let (drawn, warnings) = rendered(&document);
-    assert!(drawn.contains("4000"), "{drawn}");
-    assert_eq!(
-        warnings,
-        [
-            ("pdf_field_format_approximated", "page number start"),
-            (
-                "pdf_field_format_approximated",
-                "page number past its format"
-            ),
-        ]
+fn a_page_number_past_its_letters_or_numerals_is_written_as_word_writes_it() {
+    const PAST: &str = "Error! Number cannot be represented in specified format.";
+    const START: (&str, &str) = ("pdf_field_format_approximated", "page number start");
+    const UNMEASURED: (&str, &str) = (
+        "pdf_field_format_approximated",
+        "page number past its format",
     );
-    assert!(refused_under_strict(&document));
+    let numbered = |fmt: &str, start: u32, instruction: &str, pages: usize| {
+        let numbering = format!(
+            r#"<w:footerReference w:type="default" r:id="number"/><w:pgNumType w:fmt="{fmt}" w:start="{start}"/>"#
+        );
+        let page_break = r#"<w:r><w:br w:type="page"/></w:r>"#;
+        let body = vec![paragraph(&run("|")); pages].join(&paragraph(page_break))
+            + &section(16000, 8000, &numbering);
+        let parts = Parts {
+            stories: vec![("number", "footer", paragraph(&field(instruction)))],
+            ..Parts::default()
+        };
+        document(&body, &parts)
+    };
+    let shown = |document: &Document| {
+        let (drawn, warnings) = rendered(document);
+        let numbers: Vec<String> = drawn
+            .replace(' ', "")
+            .split('|')
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .collect();
+        (numbers, warnings, refused_under_strict(document))
+    };
+    let past = PAST.replace(' ', "");
+    let ms = |count| "M".repeat(count);
+    let cases = [
+        (
+            numbered("upperLetter", 780, "PAGE", 1),
+            vec!["Z".repeat(30)],
+            vec![],
+        ),
+        (
+            numbered("lowerLetter", 780, "PAGE", 2),
+            vec!["z".repeat(30), past.clone()],
+            vec![UNMEASURED],
+        ),
+        (
+            numbered("decimal", 780, "PAGE \\* ALPHABETIC", 2),
+            vec!["Z".repeat(30), past.clone()],
+            vec![UNMEASURED],
+        ),
+        (
+            numbered("upperRoman", 3999, "PAGE", 1),
+            vec!["MMMCMXCIX".to_string()],
+            vec![START],
+        ),
+        (
+            numbered("upperRoman", 3999, "PAGE", 2),
+            vec!["MMMCMXCIX".to_string(), ms(4)],
+            vec![START, UNMEASURED],
+        ),
+        (
+            numbered("decimal", 4999, "PAGE \\* roman", 2),
+            vec!["mmmmcmxcix".to_string(), "mmmmm".to_string()],
+            vec![START, UNMEASURED],
+        ),
+        (
+            numbered("upperRoman", 32767, "PAGE", 2),
+            vec![ms(32) + "DCCLXVII", past.clone()],
+            vec![START, UNMEASURED],
+        ),
+    ];
+    for (document, numbers, warnings) in cases {
+        let refused = !warnings.is_empty();
+        assert_eq!(shown(&document), (numbers, warnings, refused));
+    }
 }
 
 #[test]

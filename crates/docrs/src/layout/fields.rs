@@ -34,8 +34,15 @@ pub(crate) const PAGE_NUMBER_PAST_FORMAT: &str = "page number past its format";
 /// The subject of a page reference to a page numbered 0 in letters or roman
 /// numerals.
 pub(crate) const PAGE_ZERO_REFERENCE: &str = "page reference to page 0";
-const MAX_PAGE_LETTERS: i64 = 26 * MAX_REPEATS;
-const MAX_PAGE_ROMAN: i64 = 3999;
+/// What Word for Mac writes for a number past its letters or roman
+/// numerals (measured on `=` fields, modes 12 and 15).
+pub(crate) const PAST_FORMAT_TEXT: &str =
+    "Error! Number cannot be represented in specified format.";
+const MAX_LETTERS: i64 = 26 * MAX_REPEATS;
+const MAX_ROMAN: i64 = 32767;
+/// Past this, and past letters, page numbers are written as Word writes `=`
+/// fields: Word for Mac exports no PDF with pages numbered from past 780.
+const MAX_PAGE_ROMAN_CLASSICAL: i64 = 3999;
 
 /// How a page number is written (`\*` switches, `w:pgNumType w:fmt`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -97,12 +104,12 @@ impl NumberFormat {
         }
     }
 
-    /// Whether `n` is past these letters or numerals. Word for Mac exports
-    /// no document numbering pages so high, so arabic stands in (unmeasured).
+    /// Whether page number `n` is written as Word was not measured writing a
+    /// page number.
     fn is_past(self, n: i64) -> bool {
         match self {
-            NumberFormat::LowerRoman | NumberFormat::UpperRoman => n > MAX_PAGE_ROMAN,
-            NumberFormat::LowerLetter | NumberFormat::UpperLetter => n > MAX_PAGE_LETTERS,
+            NumberFormat::LowerRoman | NumberFormat::UpperRoman => n > MAX_PAGE_ROMAN_CLASSICAL,
+            NumberFormat::LowerLetter | NumberFormat::UpperLetter => n > MAX_LETTERS,
             _ => false,
         }
     }
@@ -117,14 +124,19 @@ impl NumberFormat {
         )
     }
 
-    /// Letters and numerals write 0 as a space, as Word does. Numbers they do
-    /// not reach and negative numbers are written in arabic.
+    /// Letters and numerals write 0 as a space and numbers past them as
+    /// [`PAST_FORMAT_TEXT`], as Word does; negative numbers in arabic.
     pub(crate) fn write(self, n: i64) -> String {
         match self {
             _ if n == 0 && self.is_letters_or_roman() => " ".to_string(),
-            NumberFormat::LowerRoman | NumberFormat::UpperRoman
-                if (1..=MAX_PAGE_ROMAN).contains(&n) =>
-            {
+            NumberFormat::LowerRoman | NumberFormat::UpperRoman if n > MAX_ROMAN => {
+                PAST_FORMAT_TEXT.to_string()
+            }
+            NumberFormat::LowerLetter | NumberFormat::UpperLetter if n > MAX_LETTERS => {
+                PAST_FORMAT_TEXT.to_string()
+            }
+            // Past 3999, Word repeats m: 4000 is mmmm.
+            NumberFormat::LowerRoman | NumberFormat::UpperRoman if n > 0 => {
                 let roman = roman(n);
                 if self == NumberFormat::UpperRoman {
                     roman.to_uppercase()
@@ -132,9 +144,7 @@ impl NumberFormat {
                     roman
                 }
             }
-            NumberFormat::LowerLetter | NumberFormat::UpperLetter
-                if (1..=MAX_PAGE_LETTERS).contains(&n) =>
-            {
+            NumberFormat::LowerLetter | NumberFormat::UpperLetter if n > 0 => {
                 let base = if self == NumberFormat::UpperLetter {
                     b'A'
                 } else {
@@ -814,9 +824,9 @@ impl FieldSpan {
         // Arabic digits for every format: each writes some numbers in arabic.
         let mut chars: Vec<char> = ('0'..='9').collect();
         for format in formats {
-            // 0 is written as a space.
+            // 0 is a space, a number past the format Word's error text.
             if format.is_letters_or_roman() {
-                chars.push(' ');
+                chars.extend(PAST_FORMAT_TEXT.chars());
             }
             match format {
                 NumberFormat::LowerRoman => chars.extend("ivxlcdm".chars()),
@@ -1243,7 +1253,6 @@ mod tests {
         assert_eq!(write(NumberFormat::Arabic, 12), "12");
         assert_eq!(write(NumberFormat::LowerRoman, 1994), "mcmxciv");
         assert_eq!(write(NumberFormat::UpperRoman, 9), "IX");
-        assert_eq!(write(NumberFormat::UpperRoman, 4000), "4000");
         assert_eq!(write(NumberFormat::LowerLetter, 1), "a");
         assert_eq!(write(NumberFormat::LowerLetter, 28), "bb");
         assert_eq!(write(NumberFormat::UpperLetter, 26), "Z");
@@ -1256,6 +1265,29 @@ mod tests {
             assert_eq!(write(format, 0), " ", "{format:?}");
         }
         assert_eq!(write(NumberFormat::Arabic, 0), "0");
+    }
+
+    #[test]
+    fn numbers_past_letters_and_roman_numerals_are_written_as_word_writes_them() {
+        let write = |format: NumberFormat, n| format.write(n);
+        let ms = |count| "M".repeat(count);
+        assert_eq!(write(NumberFormat::UpperRoman, 3999), "MMMCMXCIX");
+        assert_eq!(write(NumberFormat::UpperRoman, 4000), ms(4));
+        assert_eq!(write(NumberFormat::UpperRoman, 4999), ms(4) + "CMXCIX");
+        assert_eq!(write(NumberFormat::LowerRoman, 5000), "mmmmm");
+        assert_eq!(write(NumberFormat::UpperRoman, 10000), ms(10));
+        assert_eq!(write(NumberFormat::UpperRoman, 32767), ms(32) + "DCCLXVII");
+        assert_eq!(write(NumberFormat::LowerLetter, 780), "z".repeat(30));
+        assert_eq!(write(NumberFormat::UpperLetter, 780), "Z".repeat(30));
+        for (format, n) in [
+            (NumberFormat::UpperRoman, 32768),
+            (NumberFormat::LowerRoman, 100_000),
+            (NumberFormat::UpperLetter, 781),
+            (NumberFormat::LowerLetter, 1000),
+            (NumberFormat::LowerLetter, 32767),
+        ] {
+            assert_eq!(write(format, n), PAST_FORMAT_TEXT, "{format:?} {n}");
+        }
     }
 
     #[test]
@@ -1274,7 +1306,10 @@ mod tests {
         for format in formats {
             for n in extremes {
                 let written = format.write(n);
-                assert!(written.chars().count() <= 32, "{format:?} {n}: {written}");
+                assert!(
+                    written.len() <= PAST_FORMAT_TEXT.len(),
+                    "{format:?} {n}: {written}"
+                );
             }
         }
     }
