@@ -1,6 +1,8 @@
 //! Effective paragraph, run and table formatting, resolved once for layout
 //! and the PDF preflight alike.
 
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::Align;
@@ -27,6 +29,8 @@ pub(crate) struct Formatting {
     /// its own. Without the setting Word for Mac 16.115 groups them in mode
     /// 15, not in mode 12.
     pub(super) grouped_heads: bool,
+    /// [`Formatting::numbered_chain`] by style.
+    numbered_chains: HashMap<String, Rc<PPr>>,
 }
 
 /// A paragraph's style, its direct properties, and its effective paragraph
@@ -63,6 +67,7 @@ impl Formatting {
                     |v| matches!(v, "1" | "true" | "on"),
                 )
             }),
+            numbered_chains: HashMap::new(),
         }
     }
 
@@ -111,27 +116,68 @@ impl Formatting {
             ppr.merge(table_ppr);
             rpr.layer(table_rpr);
         }
-        ppr.merge(&chain.0);
+        let numbered = is_numbered(direct, &chain.0);
+        if numbered {
+            ppr.merge(&self.numbered_chain(style));
+        } else {
+            ppr.merge(&chain.0);
+        }
         rpr.layer(&chain.1);
         if let Some((table_ppr, table_rpr)) = &table
             && !self.table_style_order
         {
             self.normal_gives_way(style, table_ppr, table_rpr, &mut ppr, &mut rpr);
         }
-        // Numbering's indents sit between the style and direct formatting.
-        let num = direct.num.clone().or_else(|| ppr.num.clone());
-        if let Some((id, ilvl)) = num {
-            let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
-            if let Some((level_ppr, _)) = self
-                .numbering
-                .level(&id, ilvl)
-                .and_then(|level| level.look.as_deref())
-            {
-                ppr.merge(level_ppr);
-            }
+        if numbered {
+            self.merge_own_level(&mut ppr, direct);
         }
         ppr.merge(direct);
         (ppr, rpr)
+    }
+
+    /// The style chain with each style's list level beneath that style; a style
+    /// adds one once some style names a num (`p31-restart-indent`, `rv185-chain`).
+    fn numbered_chain(&mut self, style: &str) -> Rc<PPr> {
+        if let Some(found) = self.numbered_chains.get(style) {
+            return found.clone();
+        }
+        let mut ppr = PPr::default();
+        let mut num = None;
+        let mut ilvl = None;
+        for own in self.styles.lineage_pprs(style) {
+            if own.num.is_some() || own.ilvl.is_some() {
+                num = own.num.as_ref().map(|(id, _)| id.clone()).or(num);
+                ilvl = own.ilvl.or(ilvl);
+                if let Some(id) = &num {
+                    self.merge_level(&mut ppr, id, ilvl.unwrap_or(0));
+                }
+            }
+            ppr.merge(own);
+        }
+        let out = Rc::new(ppr);
+        self.numbered_chains.insert(style.to_string(), out.clone());
+        out
+    }
+
+    /// A direct `w:numPr`'s level, above the style.
+    fn merge_own_level(&self, ppr: &mut PPr, direct: &PPr) {
+        if direct.num.is_none() && direct.ilvl.is_none() {
+            return;
+        }
+        if let Some((id, ilvl)) = direct.num.clone().or_else(|| ppr.num.clone()) {
+            let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
+            self.merge_level(ppr, &id, ilvl);
+        }
+    }
+
+    fn merge_level(&self, ppr: &mut PPr, num: &str, ilvl: u8) {
+        if let Some((level_ppr, _)) = self
+            .numbering
+            .level(num, ilvl)
+            .and_then(|level| level.look.as_deref())
+        {
+            ppr.merge(level_ppr);
+        }
     }
 
     /// Word 2007's exception: an 11 or 12 point size, or left alignment,
@@ -207,4 +253,12 @@ impl Formatting {
             look: TableLook::read(tree, tbl_pr.and_then(|p| w_child(tree, p, "tblLook"))),
         }
     }
+}
+
+fn is_numbered(direct: &PPr, style: &PPr) -> bool {
+    direct
+        .num
+        .as_ref()
+        .or(style.num.as_ref())
+        .is_some_and(|(id, _)| &**id != "0")
 }
