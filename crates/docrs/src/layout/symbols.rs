@@ -1,11 +1,17 @@
 use super::fonts::{symbol_encoded, symbol_font};
 
+fn low_byte(ch: char) -> Option<u32> {
+    match ch as u32 {
+        code @ 0x20..=0xFF => Some(code),
+        code @ 0xF020..=0xF0FF => Some(code & 0xFF),
+        _ => None,
+    }
+}
+
 pub(crate) fn meaning(family: &str, ch: char) -> Option<char> {
     let code = ch as u32;
-    let low = match code {
-        0x20..=0xFF => code,
-        0xF020..=0xF0FF => code & 0xFF,
-        _ => return Some(ch),
+    let Some(low) = low_byte(ch) else {
+        return Some(ch);
     };
     let at = (low - 0x20) as usize;
     let mapped = match family.trim().to_lowercase().as_str() {
@@ -27,10 +33,8 @@ pub(crate) fn pdf_text(family: &str, ch: char) -> char {
 }
 
 pub(crate) fn word_pdf_text(family: &str, ch: char) -> char {
-    let low = match ch as u32 {
-        code @ 0x20..=0xFF => code,
-        code @ 0xF020..=0xF0FF => code & 0xFF,
-        _ => return ch,
+    let Some(low) = low_byte(ch) else {
+        return ch;
     };
     match (
         symbol_encoded(family),

@@ -107,7 +107,7 @@ impl Places {
         self.counts.insert(key, count);
         let continued = continued_link(model, para, line);
         let top = painted.height - painted.at.y;
-        let after = if line.pieces.end as usize >= para.pieces.len() {
+        let after = if line.ends(para) {
             para.after_spacing()
         } else {
             0.0
@@ -152,7 +152,7 @@ impl Places {
 
     fn bookmarks(&mut self, painted: &Painted) {
         let Painted { para, line, .. } = *painted;
-        let last = line.pieces.end as usize >= para.pieces.len();
+        let last = line.ends(para);
         let left = painted.at.x + line.label.unwrap_or(line.start);
         let top = painted.height - painted.at.y;
         for bookmark in &para.bookmarks {

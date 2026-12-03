@@ -395,7 +395,7 @@ fn note_bottom(refs: &[NoteId], para: &Para, line: &Line, top: f64) -> f64 {
 }
 
 fn citing_bottom(para: &Para, line: &Line, top: f64) -> f64 {
-    let ends = line.pieces.end as usize >= para.pieces.len();
+    let ends = line.ends(para);
     let after = if ends { para.after_spacing() } else { 0.0 };
     top + line.height + after
 }
@@ -598,7 +598,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if self.model.compat.mode_15 || area.is_empty() || !self.model.notes.footnotes.listed {
             return;
         }
-        let ends = line.pieces.end as usize >= para.pieces.len();
+        let ends = line.ends(para);
         let spaced = ends && para.after_spacing() > 0.0;
         let edge = self.notes.page_bottom - area.height + EPSILON;
         if (area.continued || spaced) && bottom <= edge && citing_bottom(para, line, top) > edge {

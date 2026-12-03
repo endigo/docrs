@@ -12,6 +12,7 @@ use super::{
     Object, ObjectKind, Para, Piece, Positional, RunFace, SOFT_HYPHEN, StoryId, TabStop, TextBox,
 };
 use crate::fields::fieldcode;
+use crate::layout::anchor::is_furniture;
 use crate::layout::fields::{
     Case, FIELD_CACHED, FieldKind, FieldSpan, LayoutWarning, PAST_FORMAT_TEXT, UNMEASURED_PROPERTY,
     instruction, lock_holds, locked, merge_format, saved_in_body,
@@ -44,7 +45,6 @@ struct Field {
     unmeasured: bool,
     code_rpr: Option<RPr>,
     result_rpr: Option<RPr>,
-    merge_format: bool,
 }
 
 struct LiveField {
@@ -66,10 +66,7 @@ impl LiveField {
         }
     }
 
-    fn close(self, para: &mut Para) {
-        let Some(pen) = self.pen else {
-            return;
-        };
+    fn close(self, para: &mut Para, pen: FieldPen) {
         para.fields.truncate(self.span);
         if para
             .fields
@@ -850,13 +847,13 @@ impl Builder<'_> {
                             None => para_rpr.clone(),
                         };
                         let pen = self.field_pen(&kind, &rpr, self.link);
-                        LiveField::new(kind, para, Some(pen))
+                        (LiveField::new(kind, para, None), pen)
                     });
                     let outer_field = self.simple_field;
-                    self.simple_field = live.as_ref().map(|live| live.piece).or(outer_field);
+                    self.simple_field = live.as_ref().map(|(live, _)| live.piece).or(outer_field);
                     self.inline(tree, child, para_rpr, para, fields);
-                    if let Some(live) = live {
-                        live.close(para);
+                    if let Some((live, pen)) = live {
+                        live.close(para, pen);
                     }
                     self.simple_field = outer_field;
                     self.link = outer;
@@ -918,7 +915,6 @@ impl Builder<'_> {
                         unmeasured: self.unmeasured_field(tree, child),
                         code_rpr: None,
                         result_rpr: None,
-                        merge_format: false,
                     }),
                     Some("separate") => {
                         let Some((last, outer)) = fields.split_last_mut() else {
@@ -933,9 +929,9 @@ impl Builder<'_> {
                             continue;
                         }
                         let code = std::mem::take(&mut last.code);
-                        last.merge_format = merge_format(&code);
+                        let merge_format = merge_format(&code);
                         if let Some(kind) = self.field_kind(&code) {
-                            let pen = (!last.merge_format).then(|| {
+                            let pen = (!merge_format).then(|| {
                                 self.field_pen(&kind, last.code_rpr.as_ref().unwrap_or(&rpr), link)
                             });
                             last.live = Some(LiveField::new(kind, para, pen));
@@ -957,24 +953,24 @@ impl Builder<'_> {
                                 kind.flatten().map(|kind| {
                                     let format = field.code_rpr.as_ref().unwrap_or(&rpr);
                                     let pen = self.field_pen(&kind, format, link);
-                                    LiveField::new(kind, para, Some(pen))
+                                    (LiveField::new(kind, para, None), pen)
                                 })
                             }
                             _ => field.live.map(|mut live| {
-                                if live.pen.is_none() {
+                                let pen = live.pen.take().unwrap_or_else(|| {
                                     let format = field
                                         .result_rpr
                                         .as_ref()
                                         .or(field.code_rpr.as_ref())
                                         .unwrap_or(&rpr);
                                     let kind = (live.kind.clone(), live.case);
-                                    live.pen = Some(self.field_pen(&kind, format, link));
-                                }
-                                live
+                                    self.field_pen(&kind, format, link)
+                                });
+                                (live, pen)
                             }),
                         };
-                        if let Some(live) = live {
-                            live.close(para);
+                        if let Some((live, pen)) = live {
+                            live.close(para, pen);
                         }
                     }
                     _ => {}
@@ -1029,7 +1025,7 @@ impl Builder<'_> {
                 "pgNum" => {
                     let kind = (FieldKind::Page(Default::default()), Case::AsIs);
                     let pen = self.field_pen(&kind, &rpr, link);
-                    LiveField::new(kind, para, Some(pen)).close(para);
+                    LiveField::new(kind, para, None).close(para, pen);
                 }
                 name @ ("tab" | "ptab") => {
                     let pen = self.pen(&mut pen, &rpr, link);
@@ -1174,7 +1170,7 @@ impl Builder<'_> {
     }
 
     fn text_box(&mut self, tree: &XmlTree, drawing: NodeId) -> Option<TextBox> {
-        if !matches!(self.story, StoryId::Header(_) | StoryId::Footer(_)) || self.depth > 0 {
+        if !is_furniture(self.story) || self.depth > 0 {
             return None;
         }
         let wsp = tree

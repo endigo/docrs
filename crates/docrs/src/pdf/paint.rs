@@ -418,7 +418,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
 
     fn bars(&mut self, at: Point, para: &Para, line: &Line) -> Result<()> {
         let height = self.page_height()?;
-        let after = if line.pieces.end as usize >= para.pieces.len() {
+        let after = if line.ends(para) {
             para.after_spacing()
         } else {
             0.0

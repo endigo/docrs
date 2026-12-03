@@ -82,6 +82,10 @@ pub(crate) struct Line {
 }
 
 impl Line {
+    pub(crate) fn ends(&self, para: &Para) -> bool {
+        self.pieces.end as usize >= para.pieces.len()
+    }
+
     pub(crate) fn drawn<'p>(&self, para: &'p Para) -> Cow<'p, [Piece]> {
         let pieces = para
             .pieces

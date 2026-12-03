@@ -33,7 +33,7 @@ pub(crate) struct Spot<'a> {
 
 pub(crate) fn on_line<'p>(para: &'p Para, line: &Line) -> impl Iterator<Item = &'p Anchor> {
     let (start, end) = (line.pieces.start, line.pieces.end);
-    let last = end as usize >= para.pieces.len();
+    let last = line.ends(para);
     para.anchors
         .iter()
         .filter(move |anchor| anchor.piece >= start && (anchor.piece < end || last))

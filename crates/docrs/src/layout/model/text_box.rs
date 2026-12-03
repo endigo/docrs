@@ -45,58 +45,51 @@ impl BoxFrame {
 
 impl Formatting {
     pub(crate) fn drawn_text_box(&self, tree: &XmlTree, wsp: NodeId) -> Option<(NodeId, BoxFrame)> {
-        drawn_text_box(tree, wsp, &self.theme.palette)
+        let palette = &self.theme.palette;
+        let in_graphic = tree
+            .parent(wsp)
+            .is_some_and(|p| tree.is(p, A, "graphicData"));
+        if !tree.is(wsp, WPS, "wsp") || !in_graphic || !unwrapped_anchor(tree, wsp) {
+            return None;
+        }
+        let child = |name: &str| tree.first_child_named(wsp, WPS, name);
+        let txbx = child("txbx").filter(|&t| tree.attr(t, None, "id").is_none())?;
+        let content = tree.first_child_named(txbx, W, "txbxContent")?;
+        let nested = tree
+            .descendants(content)
+            .any(|n| tree.is(n, W, "tbl") || tree.is(n, WP, "anchor") || tree.is(n, WPS, "txbx"));
+        if nested {
+            return None;
+        }
+        let shape = child("spPr")?;
+        let style = child("style");
+        if !plain_shape(tree, shape) || style.is_some_and(|s| styled(tree, s, "effectRef")) {
+            return None;
+        }
+        let styled_part = |name: &str| style.is_some_and(|s| styled(tree, s, name));
+        let fill = match fill_of(tree, shape, palette)? {
+            Paint::Unset if styled_part("fillRef") => return None,
+            Paint::Unset | Paint::None => None,
+            Paint::Solid(rgb) => Some(rgb),
+        };
+        if style.is_some_and(|s| !auto_text(tree, s, fill, palette)) {
+            return None;
+        }
+        let outline = match tree.first_child_named(shape, A, "ln") {
+            Some(ln) => outline(tree, ln, palette)?,
+            None if styled_part("lnRef") => return None,
+            None => None,
+        };
+        let (insets, align, fits) = body(tree, child("bodyPr")?)?;
+        let frame = BoxFrame {
+            insets,
+            align,
+            fits,
+            fill,
+            outline,
+        };
+        Some((content, frame))
     }
-}
-
-pub(super) fn drawn_text_box(
-    tree: &XmlTree,
-    wsp: NodeId,
-    palette: &Palette,
-) -> Option<(NodeId, BoxFrame)> {
-    let in_graphic = tree
-        .parent(wsp)
-        .is_some_and(|p| tree.is(p, A, "graphicData"));
-    if !tree.is(wsp, WPS, "wsp") || !in_graphic || !unwrapped_anchor(tree, wsp) {
-        return None;
-    }
-    let child = |name: &str| tree.first_child_named(wsp, WPS, name);
-    let txbx = child("txbx").filter(|&t| tree.attr(t, None, "id").is_none())?;
-    let content = tree.first_child_named(txbx, W, "txbxContent")?;
-    let nested = tree
-        .descendants(content)
-        .any(|n| tree.is(n, W, "tbl") || tree.is(n, WP, "anchor") || tree.is(n, WPS, "txbx"));
-    if nested {
-        return None;
-    }
-    let shape = child("spPr")?;
-    let style = child("style");
-    if !plain_shape(tree, shape) || style.is_some_and(|s| styled(tree, s, "effectRef")) {
-        return None;
-    }
-    let styled_part = |name: &str| style.is_some_and(|s| styled(tree, s, name));
-    let fill = match fill_of(tree, shape, palette)? {
-        Paint::Unset if styled_part("fillRef") => return None,
-        Paint::Unset | Paint::None => None,
-        Paint::Solid(rgb) => Some(rgb),
-    };
-    if style.is_some_and(|s| !auto_text(tree, s, fill, palette)) {
-        return None;
-    }
-    let outline = match tree.first_child_named(shape, A, "ln") {
-        Some(ln) => outline(tree, ln, palette)?,
-        None if styled_part("lnRef") => return None,
-        None => None,
-    };
-    let (insets, align, fits) = body(tree, child("bodyPr")?)?;
-    let frame = BoxFrame {
-        insets,
-        align,
-        fits,
-        fill,
-        outline,
-    };
-    Some((content, frame))
 }
 
 fn unwrapped_anchor(tree: &XmlTree, wsp: NodeId) -> bool {
@@ -181,12 +174,8 @@ fn solid(tree: &XmlTree, fill: NodeId, palette: &Palette) -> Option<Rgb> {
         "srgbClr" => Rgb::hex(val),
         "schemeClr" => palette.scheme(val),
         "sysClr" => tree.attr(colour, None, "lastClr").and_then(Rgb::hex),
-        "prstClr" if val == "black" => Some(Rgb { r: 0, g: 0, b: 0 }),
-        "prstClr" if val == "white" => Some(Rgb {
-            r: 255,
-            g: 255,
-            b: 255,
-        }),
+        "prstClr" if val == "black" => Some(Rgb::BLACK),
+        "prstClr" if val == "white" => Some(Rgb::WHITE),
         _ => None,
     }
 }
