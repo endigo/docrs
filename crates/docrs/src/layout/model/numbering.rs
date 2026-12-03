@@ -3,12 +3,9 @@ use std::collections::{HashMap, HashSet};
 use super::Align;
 use super::colour::Palette;
 use super::props::{PPr, RPr, read_ppr, read_rpr};
-use crate::layout::fields::{MAX_REPEATS, roman};
+use crate::layout::fields::{MAX_REPEATS, MAX_ROMAN, roman};
 use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
-
-/// Word for Mac writes a roman numeral in full up to here (measured).
-const MAX_ROMAN: i64 = i16::MAX as i64;
 
 /// Word keeps `w:start` and `w:startOverride` at 0 or more; the schema's
 /// type is a 32-bit integer.

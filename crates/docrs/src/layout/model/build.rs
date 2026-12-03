@@ -14,8 +14,8 @@ use super::{
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
-    Case, FIELD_CACHED, FieldKind, FieldSpan, LayoutWarning, UNMEASURED_PROPERTY, instruction,
-    lock_holds, locked, merge_format, saved_in_body,
+    Case, FIELD_CACHED, FieldKind, FieldSpan, LayoutWarning, PAST_FORMAT_TEXT, UNMEASURED_PROPERTY,
+    instruction, lock_holds, locked, merge_format, saved_in_body,
 };
 use crate::layout::fonts::{
     Face, FaceSource, FontKind, Resolved, SYNTHETIC_BOLD_SYMBOL_ADVANCE, blank_in_symbol_font,
@@ -416,6 +416,7 @@ impl Builder<'_> {
             .chain(['-'])
             .chain('a'..='z')
             .chain('A'..='Z')
+            .chain(PAST_FORMAT_TEXT.chars())
             .collect();
         if let FieldKind::Text(text) = kind {
             shown.extend(case.apply(text.to_string()).chars());

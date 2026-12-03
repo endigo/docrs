@@ -24,22 +24,24 @@ const CUSTOM_PROPERTIES: &str =
 pub(crate) const FIELD_CACHED: &str = "pdf_field_cached";
 /// A field switch layout does not apply.
 pub(crate) const FIELD_SWITCH_IGNORED: &str = "pdf_field_switch_ignored";
-/// A number format layout does not write is written in arabic.
+/// A number written as Word was not measured writing it.
 pub(crate) const FIELD_FORMAT_APPROXIMATED: &str = "pdf_field_format_approximated";
 
 /// The most times a letter or note symbol is repeated (zz…z, 780).
 pub(crate) const MAX_REPEATS: i64 = 30;
-/// The subject of a page number past what its letters or numerals write.
+/// The subject of a page number past roman 3999 or letters 780.
 pub(crate) const PAGE_NUMBER_PAST_FORMAT: &str = "page number past its format";
 /// The subject of a page reference to a page numbered 0 in letters or roman
 /// numerals.
 pub(crate) const PAGE_ZERO_REFERENCE: &str = "page reference to page 0";
 /// What Word for Mac writes for a number past its letters or roman
-/// numerals (measured on `=` fields, modes 12 and 15).
+/// numerals (measured on `=` fields, modes 12 and 15), whatever the case
+/// switch (unmeasured).
 pub(crate) const PAST_FORMAT_TEXT: &str =
     "Error! Number cannot be represented in specified format.";
 const MAX_LETTERS: i64 = 26 * MAX_REPEATS;
-const MAX_ROMAN: i64 = 32767;
+/// Word for Mac writes a roman numeral up to here, repeating M (measured).
+pub(crate) const MAX_ROMAN: i64 = i16::MAX as i64;
 /// Past this, and past letters, page numbers are written as Word writes `=`
 /// fields: Word for Mac exports no PDF with pages numbered from past 780.
 const MAX_PAGE_ROMAN_CLASSICAL: i64 = 3999;
@@ -104,8 +106,7 @@ impl NumberFormat {
         }
     }
 
-    /// Whether page number `n` is written as Word was not measured writing a
-    /// page number.
+    /// Whether Word was not measured writing page number `n` in this format.
     fn is_past(self, n: i64) -> bool {
         match self {
             NumberFormat::LowerRoman | NumberFormat::UpperRoman => n > MAX_PAGE_ROMAN_CLASSICAL,
@@ -824,9 +825,10 @@ impl FieldSpan {
         // Arabic digits for every format: each writes some numbers in arabic.
         let mut chars: Vec<char> = ('0'..='9').collect();
         for format in formats {
-            // 0 is a space, a number past the format Word's error text.
+            // 0 is written as a space. Word's error text past the format is
+            // decided where it is drawn.
             if format.is_letters_or_roman() {
-                chars.extend(PAST_FORMAT_TEXT.chars());
+                chars.push(' ');
             }
             match format {
                 NumberFormat::LowerRoman => chars.extend("ivxlcdm".chars()),
@@ -1039,7 +1041,7 @@ impl Context<'_> {
 /// What the values shown have that Word was not measured on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Doubts {
-    /// A page number past what its letters or numerals write.
+    /// A page number past roman 3999 or letters 780.
     pub past_format: bool,
     /// A page reference to page 0 in letters or roman numerals.
     pub zero_reference: bool,
@@ -1124,7 +1126,11 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubt
             Some((text, doubt)) => {
                 doubts |= doubt;
                 result.for_each(drop);
-                let text = span.case.apply(text);
+                let text = if text == PAST_FORMAT_TEXT {
+                    text
+                } else {
+                    span.case.apply(text)
+                };
                 pieces.extend(text.chars().map(|ch| span.pen.piece(ch)).inspect(count));
                 shifts.push((end, pieces.len() as i64 - end as i64));
             }
