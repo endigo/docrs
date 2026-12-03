@@ -55,9 +55,13 @@ impl XmlError {
                 xml_reason(reason),
                 format!("XML part {part:?} is not well-formed: {message}"),
             ),
-            XmlError::Limit(error) => error.context(format!("parsing XML part {part:?}")),
+            XmlError::Limit(error) => error.context(part_context(part)),
         }
     }
+}
+
+pub(crate) fn part_context(part: &str) -> String {
+    format!("parsing XML part {part:?}")
 }
 
 fn xml_reason(reason: &'static str) -> &'static str {
