@@ -299,16 +299,25 @@ pub struct Source {
     pub path: String,
     pub comments: Vec<Comment>,
     scan: Scan,
+    first_code_line: usize,
 }
 
 pub fn read(path: String, text: &str) -> Source {
     let lexed = lex::rust(text);
     let source: Vec<char> = text.chars().collect();
     let scan = scan(&source, &lexed.code, &lexed.comments);
+    let first_code_line = lexed
+        .code
+        .iter()
+        .position(|c| !c.is_whitespace())
+        .map_or(usize::MAX, |k| {
+            1 + lexed.code[..k].iter().filter(|&&c| c == '\n').count()
+        });
     Source {
         path,
         comments: lexed.comments,
         scan,
+        first_code_line,
     }
 }
 
@@ -378,6 +387,10 @@ pub fn allowed_lines(rule: Rule, root: &str, sources: &[Source]) -> BTreeMap<Str
             (src.path.clone(), flags)
         })
         .collect()
+}
+
+fn module_summary(src: &Source, c: &Comment) -> bool {
+    c.lines == 1 && c.text.starts_with("//!") && c.line < src.first_code_line
 }
 
 pub fn allowed_alone(src: &Source) -> Vec<bool> {
@@ -469,7 +482,7 @@ impl Crate<'_> {
             Kind::InnerDoc => {
                 self.rule == Rule::PublicApi
                     && (src.path == self.root
-                        || inner_docs == 1 && {
+                        || inner_docs == 1 && module_summary(src, c) && {
                             let module = self.module(&src.path);
                             module.public && !module.test
                         })

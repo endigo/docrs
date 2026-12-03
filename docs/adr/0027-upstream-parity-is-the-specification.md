@@ -5,7 +5,7 @@
 
 ## Context
 
-docrs is a function-by-function port of the upstream Python library (MIT), which builds on the upstream Python library, the upstream XML library and Python. Upstream reports, refusals and XML effects are the compatibility contract, including quirks of Python (`int()`, `round()`, `repr`, `str.casefold`, `strptime`, `posixpath`, `difflib`), of the upstream XML library (`.text`/`.tail`, `addnext`, `remove`, `deepcopy`) and of the schema order the upstream Python library's `xmlchemy` uses. More than 400 comments named the upstream function, quirk or schema rule each Rust function reproduces.
+docrs is a function-by-function port of the upstream Python editing library (MIT), which builds on an upstream Python DOCX library, the upstream XML library and Python. Upstream reports, refusals and XML effects are the compatibility contract, including quirks of Python (`int()`, `round()`, `repr`, `str.casefold`, `strptime`, `posixpath`, `difflib`), of the upstream XML library (`.text`/`.tail`, `addnext`, `remove`, `deepcopy`) and of the schema order the DOCX library's `xmlchemy` uses. More than 400 comments named the upstream function, quirk or schema rule each Rust function reproduces.
 
 docrs ports the editing contracts of an upstream Python library. Each contract test file states which upstream module or test it mirrors and that its expected values were frozen from the pinned oracle checkout; the live comparison runs in docrs-compat.
 

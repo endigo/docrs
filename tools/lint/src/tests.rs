@@ -261,6 +261,42 @@ fn a_public_module_may_have_one_summary_line() {
 }
 
 #[test]
+fn a_module_summary_is_one_line_comment_at_the_top() {
+    let files = [
+        (
+            "src/lib.rs",
+            "pub mod a;\npub mod b;\npub mod c;\npub mod d;\n",
+        ),
+        ("src/a.rs", "/*! One\n two\n three */\n"),
+        ("src/b.rs", "pub fn f() {\n    //! Inside.\n}\n"),
+        ("src/c.rs", "use x::y;\n//! Late.\n"),
+        ("src/d.rs", "//! Top.\n#![allow(dead_code)]\nuse x::y;\n"),
+    ];
+    assert_eq!(flags(Rule::PublicApi, &files, "src/a.rs"), [false]);
+    assert_eq!(flags(Rule::PublicApi, &files, "src/b.rs"), [false]);
+    assert_eq!(flags(Rule::PublicApi, &files, "src/c.rs"), [false]);
+    assert_eq!(flags(Rule::PublicApi, &files, "src/d.rs"), [true]);
+}
+
+#[test]
+fn an_alias_names_what_a_re_export_shows() {
+    let files = [
+        (
+            "src/lib.rs",
+            "mod a;\npub use a::{X as Y};\nmod b;\npub use b::Z;\n",
+        ),
+        ("src/a.rs", "/// X.\npub struct X;\n"),
+        ("src/b.rs", "mod c;\npub use c::{W as Z};\npub use c::V;\n"),
+        (
+            "src/b/c.rs",
+            "/// W.\npub struct W;\n/// V.\npub struct V;\n",
+        ),
+    ];
+    assert_eq!(flags(Rule::PublicApi, &files, "src/a.rs"), [true]);
+    assert_eq!(flags(Rule::PublicApi, &files, "src/b/c.rs"), [true, false]);
+}
+
+#[test]
 fn crate_visibility_and_private_types_are_not_public() {
     let text = "/// Crate.\npub(crate) fn f() {}\n\
                 struct P;\nimpl Clone for P {\n    /// Clone.\n    fn clone(&self) -> Self { P }\n}\n\

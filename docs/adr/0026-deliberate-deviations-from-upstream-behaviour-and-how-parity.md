@@ -73,7 +73,7 @@ A broken install cannot silently green the gate.
 - crates/docrs/src/sections.rs (drop_rel)
 - crates/docrs/src/image.rs (Image::layout_dimensions).
 - `crates/docrs-compat/src/main.rs`: `DEVIATIONS`
-- `crates/docrs/src/span*`, `crates/docrs/src/authoring/*`, `crates/docrs/src/xml/*` (behaviour under test)
+- `crates/docrs/src/search.rs`, `crates/docrs/src/authoring.rs`, `crates/docrs/src/xml/*` (behaviour under test)
 - tests: `authoring.rs`, `authoring_more.rs`, `comments.rs`, `coreprops.rs`, `kernel.rs`, `sections.rs`, `styles_write.rs`, `xml_preservation.rs`, `xml_deep.rs`, `part_revival.rs`, `replace.rs`, `search.rs`, `zip_guard.rs`
 - `crates/docrs-compat/src/main.rs`: `DEVIATIONS`, `kernel_parity`
 - `crates/docrs-compat/src/oracle.rs`: `check_revision`, `run`

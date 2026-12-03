@@ -7,7 +7,7 @@
 
 Layout estimates where Word breaks lines and pages without rendering, first for table-of-contents page numbers and now for PDF export. Many behaviours were settled by probing Word for Mac 16.115 with fixture documents; others were never measured.
 
-Many tests encode values measured in Word for Mac 16.115 PDFs. Comments name the probe documents (`bw01`, `g3b-j1`, `lh14`, `mm03`, ...) and the measured numbers.
+Many tests encode values measured in Word for Mac 16.115 PDFs. Comments named the probe documents (`bw01`, `g3b-j1`, `lh14`, `mm03`, ...) and the measured numbers until #229 removed them.
 
 Layout and PDF tests assert positions, page breaks, line heights, borders and fills. The numbers come from Word for Mac 16.115(.2) PDFs of named probe documents (e.g. `bl01`-`bl15`, `kn01`-`kn34`, `q1`-`q7`, `r1`-`r7`, `tb1`-`tb3`, `hw12`, `yq04`, `pr-proof/pr68/word`) or are derived from page geometry (lines per page, body height). Comments next to the assertions carried the probe id, the measured value, Word's 0.24 pt device grid and the arithmetic.
 
@@ -20,13 +20,13 @@ Layout and PDF tests assert positions, page breaks, line heights, borders and fi
 ### Test provenance: fixture ids and Word measurements
 
 - Expected values in layout and PDF tests come from Word for Mac 16.115 output for named fixtures.
-- The fixture id travels with the test: in the test name, an assertion message, or a fixture table, instead of a comment.
+- The probes behind each test file are listed in this ADR's fixture index; the per-test mapping is in git history before #229 and in the sweep ledger. Comments do not carry them.
 - A test that changes a measured expectation must cite a new measurement.
 
 ### Layout and PDF expectations are Word for Mac 16.115 measurements, cited by probe
 
 - Word for Mac 16.115 is the reference; a test's expected value is either a measured Word value or derived from page geometry.
-- The probe id and measured value travel with the assertion: in the test name, a `const` table, or the assertion message (`assert_eq!(x, 101.28, "Word 16.115 page-top probe m15")`), not a comment.
+- A new or changed measured expectation names its probe in the fixture index, and may also name it in the test name or the assertion message, not in a comment.
 - Word's 0.24 pt (1/300 inch) grid is the tolerance unit; known residuals (e.g. 0.07 pt on first lines, side bearing in text x) are stated as tolerances.
 - Spec quirks the tests pin (MS-OI29500 toggle reset, `numStart` read as unsignedShort, list start clamped at 0, absent `docDefaults` halves taking Word defaults, Word 2007 as the default compatibility mode, page size clamped to 22 inches) are part of the layout ADRs of `crates/docrs/src/layout` and only cited here.
 - Fixture regeneration uses `DOCRS_UPDATE_SNAPSHOTS=1`.

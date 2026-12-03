@@ -14,7 +14,7 @@ Tools under `tools/` generate the bundled font metrics and compare docrs' PDFs w
 - Sources in order: fonts embedded in the document, the caller's FontSet (own, alias, PDF fallback), then the bundled metrics table built by `tools/layout/make_font_metrics.py`; else Word's substitute (Cambria for roman or undeclared, Calibri otherwise).
 - Name resolution: name, `w:altName`, then the family Word reads it as (Arial/Courier New/Times New Roman before `;`, `,`, `-`); class-picked lists are missing; later list members never tried.
 - Single line height is hhea ascender + descender + line gap, gap above the text; East Asian faces drop the gap and add 0.3; Word's own copies' measured lines override files (Helvetica, Times New Roman, Abadi).
-- Kerning: GPOS `kern` alone when present, else `kern`; across same-format runs; Latin script.
+- Kerning: in compatibility mode 15 a font's GPOS `kern` feature pairs alone when it has them, else its `kern` table; below mode 15, and with no mode set, the `kern` table alone (probes `rp-lato-m12`, `rp-kern-both`; #183). Pairs kern across runs of the same look; Latin script only.
 - Symbol fonts read U+0020-00FF from U+F020-F0FF; fallback symbols follow Word's cascade (emoji font, Times New Roman/Arial by serif, Cambria Math, Segoe UI Symbol); a literal U+00AD draws as hyphen-minus.
 - Synthetic bold adds 0.018 em per glyph (0.02 for fallback symbols); script sizes and shifts round to half points, with measured Arial shifts.
 - Variable fonts: weight 700/400 and ital/slnt select the instance; opsz stays at default; family names get the STAT optical label.

@@ -33,5 +33,5 @@ Security properties are explicit and tested; comments in tests no longer carry t
 ## Code
 
 - crates/docrs/src/markdown/render.rs (safe_link_target, load_image, resolve_in).
-- `crates/docrs/src/markdown/*`, `crates/docrs/src/package/*`, `crates/docrs/src/image/*`, `crates/docrs/src/xml/*`
+- `crates/docrs/src/markdown/*`, `crates/docrs/src/package/*`, `crates/docrs/src/image.rs`, `crates/docrs/src/xml/*`
 - tests: `markdown_parse.rs`, `markdown.rs`, `zip_guard.rs`, `xml_deep.rs`, `pdf_images.rs`, `pdf_pictures.rs`, `tiptap.rs`, `links.rs`

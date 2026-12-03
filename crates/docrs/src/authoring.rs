@@ -1,4 +1,4 @@
-//! The inherited authoring API: paragraphs, runs, tables, pictures and their formatting.
+//! Authoring: paragraphs, runs, tables, pictures and their formatting.
 
 use crate::image::Image;
 use crate::links::append_moving;

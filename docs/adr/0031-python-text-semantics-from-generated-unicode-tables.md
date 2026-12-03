@@ -23,6 +23,5 @@ Upgrading Python or Unicode means regenerating the tables and updating the versi
 
 - crates/docrs/src/unicode/mod.rs
 - crates/docrs/src/unicode/tables.rs (generated)
-- crates/docrs/src/unicode/tables.rs (generated)
 - crates/docrs/src/bookmarks.rs (decimal_value)
 - tools/gen_unicode_tables.py.
