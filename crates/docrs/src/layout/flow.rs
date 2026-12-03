@@ -327,8 +327,14 @@ const MIN_SKIP: f64 = 1.0;
 const WIDEST_LINE: f64 = 1584.0;
 
 /// How much of its width each space of a justified line may give up for
-/// the line to fit (Word for Mac, measured between 0.235 and 0.240).
-const JUSTIFIED_SHRINK: f64 = 0.2375;
+/// the line to fit (Word for Mac 16.115, `g3b-j1` to `j3`: between 0.240 and
+/// 0.260 in Arial, Calibri and Aptos, with 7 or 14 spaces).
+const JUSTIFIED_SHRINK: f64 = 0.25;
+
+/// The stretch a justified line's spaces are measured against when Word
+/// weighs it against shrinking them: twice [`JUSTIFIED_SHRINK`] (`g3b-j1`
+/// to `j3`, the series that move a two-letter word).
+const JUSTIFIED_STRETCH: f64 = 0.5;
 
 fn breaks_after(ch: char) -> bool {
     matches!(ch, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}')
@@ -518,6 +524,8 @@ fn fitting_width(pieces: &[Piece], room: f64) -> Option<f64> {
 struct End {
     content: f64,
     gaps: u32,
+    /// Width of the gaps.
+    spaces: f64,
     tabs: usize,
     rules: usize,
     /// Text other than spaces before the end.
@@ -562,6 +570,7 @@ struct Open {
     gaps: u32,
     /// Spaces after the last word, gaps once another word follows.
     pending: u32,
+    pending_spaces: f64,
     words: bool,
     tabs: Vec<TabPlace>,
     rules: Vec<RulePlace>,
@@ -586,6 +595,7 @@ impl Open {
             content: x,
             gaps: 0,
             pending: 0,
+            pending_spaces: 0.0,
             words: false,
             tabs: Vec::new(),
             rules: Vec::new(),
@@ -597,6 +607,7 @@ impl Open {
         End {
             content: self.content,
             gaps: self.gaps,
+            spaces: self.spaces - self.pending_spaces,
             tabs: self.tabs.len(),
             rules: self.rules.len(),
             ink: self.ink,
@@ -612,6 +623,7 @@ impl Open {
         if self.words {
             self.spaces += width;
             self.pending += 1;
+            self.pending_spaces += width;
         }
     }
 
@@ -622,6 +634,7 @@ impl Open {
             self.gaps += self.pending;
         }
         self.pending = 0;
+        self.pending_spaces = 0.0;
         self.words = true;
     }
 
@@ -638,6 +651,7 @@ impl Open {
         self.spaces = 0.0;
         self.gaps = 0;
         self.pending = 0;
+        self.pending_spaces = 0.0;
         self.words = false;
         self.mark_break(piece + 1);
     }
@@ -906,6 +920,41 @@ impl Breaker<'_> {
         self.line.x + width <= self.line.limit + TEXT_EPSILON + shrink
     }
 
+    /// The break before the last word when a justified line fits it only by
+    /// shrinking its spaces more than breaking there would stretch them,
+    /// each against its own allowance, or shrink them when that break is
+    /// over the line too (Word for Mac 16.115, `g3b-j1` to `j3`, whatever
+    /// follows, the end of the paragraph included; `rv179-j-both-over`).
+    fn earlier_break(&self) -> Option<(usize, End)> {
+        let line = &self.line;
+        let over = line.content - line.limit;
+        if !(self.para.align.justified() && self.para.mode_15) || over <= TEXT_EPSILON {
+            return None;
+        }
+        let (at, before) = line.last_break.filter(|(at, _)| *at > line.first_piece)?;
+        let shrink = over / (JUSTIFIED_SHRINK * line.spaces);
+        let room = line.limit - before.content;
+        // A break with no gaps before it can be neither stretched nor
+        // shrunk: it costs nothing only when it fits exactly.
+        let other = if room.abs() <= TEXT_EPSILON {
+            0.0
+        } else if before.spaces <= 0.0 {
+            f64::INFINITY
+        } else if room > 0.0 {
+            room / (JUSTIFIED_STRETCH * before.spaces)
+        } else {
+            -room / (JUSTIFIED_SHRINK * before.spaces)
+        };
+        (shrink > other).then_some((at, before))
+    }
+
+    /// Wraps at [`Breaker::earlier_break`]; the piece to go on with.
+    fn wrap_earlier(&mut self) -> Option<usize> {
+        let (at, end) = self.earlier_break()?;
+        self.close(Ending::Wrap, at, end);
+        Some(at)
+    }
+
     /// A break after a word, where its hyphen fits.
     fn soft_hyphen(&mut self, index: usize, width: f64) {
         let line = &self.line;
@@ -942,6 +991,13 @@ impl Breaker<'_> {
             self.close(Ending::Wrap, index, self.line.end());
             return index;
         }
+        let after_word = self.line.words && self.line.pending == 0;
+        if is_space
+            && after_word
+            && let Some(at) = self.wrap_earlier()
+        {
+            return at;
+        }
         let line = &self.line;
         if !is_space && !self.fits(width) && line.has_content {
             let (restart, end) = match line.last_break {
@@ -970,7 +1026,10 @@ impl Breaker<'_> {
             line.ink = true;
             line.word();
             if breaks_after(ch) {
-                line.mark_break(index + 1);
+                if let Some(at) = self.wrap_earlier() {
+                    return at;
+                }
+                self.line.mark_break(index + 1);
             }
         }
         index + 1
@@ -1198,30 +1257,33 @@ pub(super) fn lines_from<'a>(
                 b.separator(index, full, metric);
                 index + 1
             }
-            Piece::Object { width, height, .. } => {
+            Piece::Object { width, height, .. } => b.wrap_earlier().unwrap_or_else(|| {
                 b.object(index, width, height);
                 index + 1
-            }
+            }),
             Piece::Tab {
                 metric, positional, ..
-            } => {
+            } => b.wrap_earlier().unwrap_or_else(|| {
                 b.tab(index, metric, positional);
                 index + 1
-            }
-            Piece::LineBreak { metric, .. } => {
+            }),
+            Piece::LineBreak { metric, .. } => b.wrap_earlier().unwrap_or_else(|| {
                 b.line.text.add(metrics, metric, extra);
                 b.manual_break(index, Ending::LineBreak);
                 index + 1
-            }
-            Piece::PageBreak => {
+            }),
+            Piece::PageBreak => b.wrap_earlier().unwrap_or_else(|| {
                 b.manual_break(index, Ending::PageBreak);
                 index + 1
-            }
+            }),
             Piece::SoftHyphen { width, .. } => {
                 b.soft_hyphen(index, width);
                 index + 1
             }
         };
+        if index == pieces.len() {
+            index = b.wrap_earlier().unwrap_or(index);
+        }
     }
     // The last line carries the paragraph mark, unless the paragraph ends
     // with a page break (the mark then stays beside the break).
@@ -3959,7 +4021,7 @@ mod tests {
     #[test]
     fn justified_lines_let_their_spaces_shrink() {
         // Six 15-point words and five 2.2-point spaces: 101 points, one
-        // over the line; the spaces may give up 0.2375 of their 11 points.
+        // over the line; the spaces may give up a quarter of their 11 points.
         let mut p = para(6, 15.0);
         for piece in &mut p.pieces {
             if let Piece::Char { ch: ' ', width, .. } = piece {
@@ -3973,6 +4035,98 @@ mod tests {
         p.mode_15 = true;
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 1);
         assert_eq!(lines(&p, &METRICS, 98.0, 36.0).len(), 2);
+    }
+
+    #[test]
+    fn a_justified_line_keeps_a_word_that_shrinks_its_spaces_less_than_breaking_stretches_them() {
+        // `g3b-j1` (Arial 10, mode 15): fourteen words in 316.86 points with
+        // 2.78-point spaces, the last "in", then " of" or " budget"; the
+        // room is that line less `over`. Each row as Word for Mac 16.115
+        // breaks it.
+        let first_line = |last: f64, over: f64, tail: &str| {
+            let mut pieces = Vec::new();
+            for _ in 0..13 {
+                pieces.extend(text("x", 20.996));
+                pieces.extend(text(" ", 2.7783));
+            }
+            pieces.extend(text("x", 7.78));
+            pieces.extend(text(" ", 2.7783));
+            pieces.extend(text("x", last));
+            pieces.extend(text(tail, 5.0));
+            let p = Para {
+                pieces,
+                align: Align::Both,
+                mode_15: true,
+                ..Para::default()
+            };
+            let room = 316.846 + 2.7783 + last - over;
+            (lines(&p, &METRICS, room, 36.0)[0].width * 100.0).round() / 100.0
+        };
+        for tail in ["", " xx"] {
+            // "of": 3.87 over keeps it; at 4.67 breaking before it stretches
+            // the spaces less than keeping it shrinks them.
+            assert_eq!(first_line(8.34, 3.874, tail), 327.96, "of 3.87 {tail:?}");
+            assert_eq!(first_line(8.34, 4.674, tail), 316.85, "of 4.67 {tail:?}");
+            // "budget": the spaces give up at most a quarter (24% kept, 26% not).
+            assert_eq!(first_line(30.58, 9.32, tail), 350.2, "budget 9.32 {tail:?}");
+            assert_eq!(
+                first_line(30.58, 10.12, tail),
+                316.85,
+                "budget 10.12 {tail:?}"
+            );
+        }
+        // 15.56 over: keeping "in" would shrink the spaces more than moving
+        // it too stretches them (e0.40).
+        assert_eq!(first_line(8.34, 15.56, ""), 306.29);
+    }
+
+    #[test]
+    fn a_justified_lines_last_word_is_weighed_at_every_break_after_it() {
+        // Fourteen 20-point words and 3-point spaces (319 points), then
+        // `tail`; the room is 330 less `over`. With " of" (11 points) the
+        // stretch of breaking before it against the shrink of keeping it is
+        // 1.92 at 3.95 over (moved) and 2.10 at 3.75 (kept), either side of
+        // Word's 1.94 to 2.01.
+        let first_line = |tail: Vec<Piece>, over: f64| {
+            let mut pieces = Vec::new();
+            for word in 0..14 {
+                if word > 0 {
+                    pieces.extend(text(" ", 3.0));
+                }
+                pieces.extend(text("x", 20.0));
+            }
+            pieces.extend(tail);
+            let p = Para {
+                pieces,
+                align: Align::Both,
+                mode_15: true,
+                ..Para::default()
+            };
+            lines(&p, &METRICS, 330.0 - over, 1000.0)[0].width
+        };
+        let of = || [text(" ", 3.0), text("x", 8.0)].concat();
+        let then = |piece: Vec<Piece>| [of(), piece, text("xx", 5.0)].concat();
+        assert_eq!(first_line(of(), 3.75), 330.0);
+        assert_eq!(first_line(of(), 3.95), 319.0);
+        let line_break = vec![Piece::LineBreak { metric: 0, look: 0 }];
+        assert_eq!(first_line(then(line_break), 3.95), 319.0, "at a line break");
+        assert_eq!(
+            first_line(then(text("\t", 0.0)), 3.95),
+            319.0,
+            "before a tab"
+        );
+        let hyphen = [
+            text(" ", 3.0),
+            text("x", 6.0),
+            text("-", 2.0),
+            text("xx", 5.0),
+        ]
+        .concat();
+        assert_eq!(first_line(hyphen, 3.95), 319.0, "after a hyphen");
+        // `rv179-j-both-over`: " of" keeps 1 point over; " a" would fit by
+        // shrinking a fifth, more than breaking after "of" shrinks.
+        let a = [of(), text(" ", 3.0), text("x", 5.0)].concat();
+        assert_eq!(first_line(a, 1.0), 330.0);
     }
 
     #[test]
