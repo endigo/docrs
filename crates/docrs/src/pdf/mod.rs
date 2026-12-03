@@ -648,6 +648,7 @@ fn paint(
     report.add_navigation(navigation);
     report.warnings.extend(warnings);
     report.warnings.extend(chain.painted_only());
+    report.fonts = chain.report().1;
     Ok((bytes, pages))
 }
 

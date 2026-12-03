@@ -213,7 +213,7 @@ impl<'b> Chain<'b> {
         }
     }
 
-    fn refusal(&self, model: &Model) -> Option<Error> {
+    pub(super) fn refusal(&self, model: &Model) -> Option<Error> {
         if !self.missing.is_empty() {
             let mut faces: BTreeMap<(String, bool, bool), bool> = BTreeMap::new();
             for ((_, bold, italic), family) in &self.missing {

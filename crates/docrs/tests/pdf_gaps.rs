@@ -419,47 +419,51 @@ fn word_s_error_text_needs_its_characters_only_where_it_is_shown() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fonts");
     let serif = std::fs::read(dir.join("liberation/LiberationSerif-Regular.ttf")).unwrap();
     let inter = std::fs::read(dir.join("inter/Inter[opsz,wght].ttf")).unwrap();
-    let fonts = |fallback: bool| {
+    let ascii_but = |lacking: char| -> String { (' '..='~').filter(|&c| c != lacking).collect() };
+    let fonts = |keep: &str, fallback: bool| {
         let mut builder = FontSet::builder();
-        builder
-            .add(keeping(&serif, "0123456789 |ivxlcdmzsaved"))
-            .unwrap();
+        builder.add(keeping(&serif, keep)).unwrap();
         builder.add(inter.clone()).unwrap();
         if fallback {
             builder.fallback(FontKind::Serif, "Inter");
         }
         builder.build()
     };
-    let drawn = |document: &Document, fallback: bool| {
+    let drawn = |document: &Document, keep: &str, fallback: bool| {
         let mut options = PdfOptions::default();
-        options.fonts = fonts(fallback);
-        render(document, &options).map(|(bytes, _)| {
+        options.fonts = fonts(keep, fallback);
+        render(document, &options).map(|(bytes, report)| {
             let glyphs = glyphs(&Pdf::parse(&bytes).unwrap());
-            numbers_drawn(
-                &glyphs
-                    .concat()
-                    .iter()
-                    .map(|g| g.text.as_str())
-                    .collect::<String>(),
-            )
+            let text: String = glyphs.concat().iter().map(|g| g.text.as_str()).collect();
+            let faces: Vec<_> = report
+                .fonts
+                .iter()
+                .map(|f| (f.selected_family.clone().unwrap(), f.source))
+                .collect();
+            (numbers_drawn(&text), faces)
         })
     };
+    let own = || ("Liberation Serif".to_string(), "supplied");
+    let roman = numbered("lowerRoman", 3, "PAGE", 1);
     assert_eq!(
-        drawn(&numbered("lowerRoman", 3, "PAGE", 1), false).unwrap(),
-        ["iii"]
+        drawn(&roman, "0123456789 |ivxlcdmsaved", false).unwrap(),
+        (vec!["iii".to_string()], vec![own()])
     );
     let past = numbered("lowerLetter", 780, "PAGE", 2);
-    let refused = drawn(&past, false).unwrap_err();
-    assert_eq!(
-        refused.reason(),
-        "pdf_glyph_missing",
-        "{}",
-        refused.message()
-    );
-    assert_eq!(
-        drawn(&past, true).unwrap(),
-        ["z".repeat(30), PAST.to_string()]
-    );
+    for (lacking, code) in [('!', "U+0021"), ('E', "U+0045")] {
+        let keep = ascii_but(lacking);
+        let refused = drawn(&past, &keep, false).unwrap_err();
+        assert_eq!(refused.reason(), "pdf_glyph_missing", "{lacking}");
+        assert!(refused.message().contains(code), "{}", refused.message());
+        assert_eq!(
+            drawn(&past, &keep, true).unwrap(),
+            (
+                vec!["z".repeat(30), PAST.to_string()],
+                vec![own(), ("Inter".to_string(), "glyph_fallback")]
+            ),
+            "{lacking}"
+        );
+    }
 }
 
 #[test]
