@@ -256,7 +256,7 @@ fn with_effect(rect: Rect, object: &Object) -> Rect {
 /// effect extent.
 fn keeps(anchor: &Anchor, rect: Rect, bounds: Rect, page: &Page) -> Keeps {
     let left = page.left;
-    let right = left + page.text_width;
+    let right = left + page.column;
     let [_, _, before, after] = anchor.distance;
     let overlaps =
         bounds.x - before < right - EPSILON && bounds.x + bounds.width + after > left + EPSILON;
@@ -375,7 +375,7 @@ fn horizontal(from: Relative, odd: bool, spot: &Spot<'_>) -> (f64, f64) {
     match from {
         Relative::Page => (0.0, width),
         Relative::Character => (spot.character, 0.0),
-        Relative::Column => (spot.column, page.text_width),
+        Relative::Column => (spot.column, page.column),
         Relative::LeftMargin => left_margin,
         Relative::RightMargin => right_margin,
         Relative::InsideMargin if odd => left_margin,

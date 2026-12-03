@@ -482,6 +482,42 @@ fn space_in_lines_is_hundredths_of_twelve_points() {
     assert!((after("w:after=\"60\" w:afterLines=\"60\"") - 7.2).abs() < 0.01);
 }
 
+/// `cw00`-`cw05` (Word for Mac 16.115): a section's only column, listed
+/// with `w:equalWidth` off, sets the body's width from the left margin,
+/// past the right margin or short of it; listed otherwise it is ignored.
+#[test]
+fn a_lone_unequal_column_sets_the_body_width() {
+    let right_end = |cols: &str| {
+        let body = format!(
+            "{}<w:sectPr>{SECT_PR}{cols}</w:sectPr>",
+            para("right", "<w:jc w:val=\"right\"/>")
+        );
+        let doc = Document::open_bytes(&package_with(&body, "", None), &Limits::default()).unwrap();
+        let records = records_of(&doc);
+        let line = text_lines(&records).find(|l| l.text == "right").unwrap();
+        line.x + line.width
+    };
+    for (cols, expected) in [
+        ("", 540.0),
+        (
+            r#"<w:cols w:equalWidth="0"><w:col w:w="10080"/></w:cols>"#,
+            576.0,
+        ),
+        (
+            r#"<w:cols w:equalWidth="0"><w:col w:w="7200"/></w:cols>"#,
+            432.0,
+        ),
+        (r#"<w:cols><w:col w:w="10080"/></w:cols>"#, 540.0),
+        (
+            r#"<w:cols w:equalWidth="1"><w:col w:w="10080"/></w:cols>"#,
+            540.0,
+        ),
+    ] {
+        let found = right_end(cols);
+        assert!((found - expected).abs() < 0.01, "{cols}: {found}");
+    }
+}
+
 /// Twelve one-line rows in table style `style`, the cells in paragraph
 /// style `pstyle`; the row pitch.
 fn row_pitch(styles: &str, style: &str, pstyle: &str) -> f64 {

@@ -102,6 +102,9 @@ pub struct Page {
     pub even: (f64, f64),
     /// Text width between the margins.
     pub text_width: f64,
+    /// The body's column width: `text_width`, or the one column's own
+    /// width when the section lists it with `w:equalWidth` off.
+    pub column: f64,
 }
 
 impl Page {
@@ -1683,6 +1686,7 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
     } else {
         (top, beside(rtl), beside(rtl != binding.even_and_odd))
     };
+    let text_width = (width - odd.0 - odd.1).max(36.0);
     Page {
         width,
         height,
@@ -1695,8 +1699,27 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
         left: odd.0,
         right: odd.1,
         even,
-        text_width: (width - odd.0 - odd.1).max(36.0),
+        text_width,
+        column: sect
+            .and_then(|s| unequal_column(tree, s))
+            .unwrap_or(text_width),
     }
+}
+
+/// The width of a section's only column when its `w:cols` turns
+/// `w:equalWidth` off; Word ignores `w:col` otherwise (Word for Mac 16.115,
+/// `cw01` to `cw05`).
+fn unequal_column(tree: &XmlTree, sect: NodeId) -> Option<f64> {
+    let cols = w_child(tree, sect, "cols")?;
+    let unequal =
+        w_attr(tree, cols, "equalWidth").is_some_and(|v| matches!(v, "0" | "false" | "off"));
+    let mut listed = tree.child_elements(cols).filter(|&c| tree.is(c, W, "col"));
+    let only = listed
+        .next()
+        .filter(|_| unequal && listed.next().is_none())?;
+    twips(tree, only, "w")
+        .filter(|w| *w > 0.0)
+        .map(|w| w.max(36.0))
 }
 
 #[cfg(test)]
