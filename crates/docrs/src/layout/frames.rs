@@ -151,7 +151,7 @@ pub fn page_records(
     settled.paginate(&mut dump)?;
     dump.flush()?;
     Ok(DocumentRecord {
-        compatibility_mode: settled.model.compatibility_mode,
+        compatibility_mode: settled.model.compat.mode,
         missing_fonts: settled.layout.missing_fonts,
     })
 }
@@ -443,15 +443,9 @@ impl<F: FnMut(PageRecord) -> Result<()>> Sink for FrameDump<'_, F> {
             }
             None => self.lines.push(record),
         }
-        let placed = self.placer.line(
-            &page,
-            start.odd,
-            &self.model.objects,
-            at,
-            para,
-            line,
-            &origins,
-        );
+        let placed = self
+            .placer
+            .line(&page, start.odd, self.model, at, para, line, &origins);
         for placed in placed {
             let record = self.object(para.story, placed.anchor, placed.rect);
             if placed.furniture {

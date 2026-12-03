@@ -252,12 +252,7 @@ pub(crate) fn horizontal(value: Option<&str>) -> bool {
     matches!(value, None | Some("lrTb" | "tb" | "lrTbV" | "tbV"))
 }
 
-pub(crate) fn on_off(tree: &XmlTree, node: NodeId) -> bool {
-    !matches!(
-        w_attr(tree, node, "val"),
-        Some("0" | "false" | "off" | "none")
-    )
-}
+pub(crate) use crate::wml::on_off;
 
 pub(super) fn number(value: &str) -> Option<f64> {
     value.parse::<f64>().ok().filter(|v| v.is_finite())

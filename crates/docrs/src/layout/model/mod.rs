@@ -30,7 +30,7 @@ use super::variation::Style;
 use crate::authoring::SectionStart;
 use crate::package::rels::{Relationship, rt};
 use crate::txn::Txn;
-use crate::wml::{R, W, w_attr, w_child};
+use crate::wml::{Compat, R, W, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Error, Result};
 pub(crate) use build::Measurer;
@@ -125,9 +125,7 @@ struct Binding {
 
 impl Binding {
     fn read(settings: Option<&XmlTree>) -> Binding {
-        let set = |name: &str| {
-            settings.is_some_and(|s| w_child(s, s.root(), name).is_some_and(|n| on_off(s, n)))
-        };
+        let set = |name: &str| crate::wml::setting_on(settings, name);
         Binding {
             mirror: set("mirrorMargins"),
             gutter_at_top: set("gutterAtTop"),
@@ -455,9 +453,6 @@ pub struct Para {
     pub widow_control: bool,
     pub contextual: bool,
     pub align: Align,
-    pub spread_breaks: bool,
-    pub adds_spacing: bool,
-    pub mode_15: bool,
     pub style: Arc<str>,
     pub tabs: Arc<[TabStop]>,
     pub label: Option<Label>,
@@ -858,8 +853,7 @@ pub struct Model {
     pub objects: Vec<Object>,
     pub default_tab: f64,
     pub warnings: Vec<LayoutWarning>,
-    pub page_break_keeps_space: bool,
-    pub compatibility_mode: Option<i64>,
+    pub compat: Compat,
     pub notes: Notes,
     pub font_table: FontTable,
     pub background_header: Option<usize>,
@@ -906,9 +900,7 @@ pub(super) struct Builder<'a> {
     max_label_text: u64,
     max_link_text: u64,
     warnings: Vec<LayoutWarning>,
-    legacy: bool,
-    spread_breaks: bool,
-    html_spacing: bool,
+    compat: Compat,
     display: Option<equation::Display>,
 }
 
@@ -949,14 +941,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     if section_notes.is_empty() {
         section_notes.push(note_settings);
     }
-    let compatibility_mode = settings.and_then(crate::wml::compatibility_mode);
-    let compat = |name: &str| {
-        settings.is_some_and(|s| {
-            w_child(s, s.root(), "compat")
-                .and_then(|c| w_child(s, c, name))
-                .is_some_and(|n| on_off(s, n))
-        })
-    };
+    let compat = Compat::read(settings);
     let styles = part(txn, main, rt::STYLES)?;
     let mut table = FontTable::read(part(txn, main, rt::FONT_TABLE)?);
     if styles.is_none() {
@@ -969,6 +954,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             part(txn, main, rt::NUMBERING)?,
             part(txn, main, rt::THEME)?,
             settings,
+            &compat,
         ),
         table,
         fonts,
@@ -1001,9 +987,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         max_label_text: if trusted { u64::MAX } else { MAX_LABEL_TEXT },
         max_link_text: if trusted { u64::MAX } else { MAX_LINK_TEXT },
         warnings: Vec::new(),
-        legacy: compatibility_mode.is_none_or(|mode| mode < 15),
-        spread_breaks: !compat("doNotExpandShiftReturn"),
-        html_spacing: !compat("doNotUseHTMLParagraphAutoSpacing"),
+        compat,
         display: None,
     };
     let default_tab = settings
@@ -1193,8 +1177,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         objects: builder.objects,
         default_tab,
         warnings: builder.warnings,
-        page_break_keeps_space: builder.legacy,
-        compatibility_mode,
+        compat,
         notes,
         font_table: builder.table,
         background_header,

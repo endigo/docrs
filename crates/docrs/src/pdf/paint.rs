@@ -238,15 +238,9 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             return Err(no_page());
         };
         let geometry = self.geometry(&page);
-        let placed = self.placer.line(
-            &geometry,
-            page.odd,
-            &self.model.objects,
-            at,
-            para,
-            line,
-            origins,
-        );
+        let placed = self
+            .placer
+            .line(&geometry, page.odd, self.model, at, para, line, origins);
         for placed in &placed {
             let object = &self.model.objects[placed.anchor.object as usize];
             self.pictures

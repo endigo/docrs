@@ -258,7 +258,7 @@ impl ParaBox {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{METRICS, model, para};
+    use super::super::tests::{LEGACY, model, para, typeset};
     use super::super::{Column, Item, Line, PageStart, Point, Sink, Values, cell_layout, paginate};
     use super::*;
     use crate::Result;
@@ -602,7 +602,7 @@ mod tests {
             ..ParaBorders::default()
         };
         let blocks = [with(ruled, para(1, 20.0)), with(ruled, para(1, 20.0))].map(Block::Para);
-        let layout = cell_layout(&blocks, &METRICS, 100.0, 36.0, Column::Story, u64::MAX);
+        let layout = cell_layout(&blocks, typeset(LEGACY), 100.0, Column::Story, u64::MAX);
         assert_eq!(layout.content, 21.75);
         let boxes: Vec<_> = layout
             .drawn

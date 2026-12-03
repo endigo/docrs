@@ -560,10 +560,10 @@ impl Builder<'_> {
             kern: rpr
                 .kern
                 .is_some_and(|from| from > 0.0 && size >= from)
-                .then_some(if self.legacy {
-                    Kerning::KernTable
-                } else {
+                .then_some(if self.compat.mode_15 {
                     Kerning::Mode15
+                } else {
+                    Kerning::KernTable
                 }),
             metric,
             hansi_metric,
@@ -696,8 +696,8 @@ impl Builder<'_> {
             node: Some(p),
             before: ppr.space_before(),
             after: ppr.space_after(),
-            before_auto: self.html_spacing && ppr.before_auto.unwrap_or(false),
-            after_auto: self.html_spacing && ppr.after_auto.unwrap_or(false),
+            before_auto: self.compat.html_spacing && ppr.before_auto.unwrap_or(false),
+            after_auto: self.compat.html_spacing && ppr.after_auto.unwrap_or(false),
             line: match ppr.line {
                 None => LineSpacing::Multiple(1.0),
                 Some((line, LineRule::Auto)) => LineSpacing::Multiple(line / 240.0),
@@ -717,9 +717,6 @@ impl Builder<'_> {
             widow_control: ppr.widow_control.unwrap_or(true),
             contextual: ppr.contextual.unwrap_or(false),
             align: ppr.align.unwrap_or_default(),
-            spread_breaks: self.spread_breaks,
-            adds_spacing: !self.html_spacing,
-            mode_15: !self.legacy,
             style,
             tabs: self.shared_tabs(&ppr.tabs),
             mark: mark.metric,
@@ -1093,7 +1090,7 @@ impl Builder<'_> {
                     let pen = self.pen(&mut pen, &rpr, link);
                     para.pieces.push(Piece::Separator {
                         full: name == "continuationSeparator"
-                            && (self.legacy || self.story == StoryId::Endnotes),
+                            && (!self.compat.mode_15 || self.story == StoryId::Endnotes),
                         metric: pen.measurer.metric,
                         look: pen.look,
                     });

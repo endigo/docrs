@@ -1,6 +1,6 @@
 use super::flow::{EPSILON, Line, Point};
 use super::model::{
-    Anchor, BoxFrame, Object, Page, Para, Place, Position, Relative, StoryId, Wrap,
+    Anchor, BoxFrame, Model, Object, Page, Para, Place, Position, Relative, StoryId, Wrap,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,7 +28,6 @@ pub(crate) struct Spot<'a> {
     pub line_top: f64,
     pub line_height: f64,
     pub character: f64,
-    pub mode_15: bool,
     pub margin_top: f64,
 }
 
@@ -85,7 +84,7 @@ impl Placer {
         &mut self,
         page: &Page,
         odd: bool,
-        objects: &[Object],
+        model: &Model,
         at: Point,
         para: &'p Para,
         line: &Line,
@@ -128,12 +127,11 @@ impl Placer {
                     line_top,
                     line_height: line.height,
                     character: at.x + character,
-                    mode_15: para.mode_15,
                     margin_top: self.margin_top.unwrap_or(page.top),
                 };
-                let object = &objects[anchor.object as usize];
+                let object = &model.objects[anchor.object as usize];
                 let rect = if furniture {
-                    self::furniture(anchor, object, &spot).0
+                    self::furniture(anchor, object, &spot, model.compat.mode_15).0
                 } else {
                     place(anchor, object, &spot)
                 };
@@ -178,14 +176,19 @@ impl Keeps {
     }
 }
 
-pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (Rect, Rect, Keeps) {
+pub(crate) fn furniture(
+    anchor: &Anchor,
+    object: &Object,
+    spot: &Spot<'_>,
+    mode_15: bool,
+) -> (Rect, Rect, Keeps) {
     let rect = place(anchor, object, spot);
     let bounds = with_effect(rect, object);
     let keeps = keeps(anchor, rect, bounds, spot);
     if keeps != Keeps::Band {
         return (rect, bounds, keeps);
     }
-    let above_kept = spot.mode_15 && rect.height <= spot.page.height && rect.y < -EPSILON;
+    let above_kept = mode_15 && rect.height <= spot.page.height && rect.y < -EPSILON;
     let y = rect.y.min(spot.page.height - rect.height);
     let y = if above_kept { y } else { y.max(0.0) };
     let moved = |r: Rect| Rect {

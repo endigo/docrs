@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use super::{
-    CellLayout, CellLine, CellPart, Drawn, EPSILON, Item, ParaOffset, Table, Work, row_layout,
+    CellLayout, CellLine, CellPart, Drawn, EPSILON, Item, ParaOffset, Table, Typeset, Work,
+    row_layout,
 };
-use crate::layout::model::{Cell, Metric};
+use crate::layout::model::Cell;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FirstLine {
@@ -134,12 +135,7 @@ impl<'m> Merges<'m> {
         }
     }
 
-    pub(super) fn of(
-        table: &'m Table,
-        metrics: &[Metric],
-        default_tab: f64,
-        most: u64,
-    ) -> Merges<'m> {
+    pub(super) fn of(table: &'m Table, typeset: Typeset<'_>, most: u64) -> Merges<'m> {
         let aligns = table.rows.iter().enumerate().any(|(row, cells)| {
             cells.cells.iter().any(|cell| {
                 cell.vmerge == 1 && cell.valign.share() > 0.0 && continues(table, row, cell.column)
@@ -155,7 +151,7 @@ impl<'m> Merges<'m> {
                 break;
             }
             let room = most.saturating_sub(work.lines);
-            work += row_layout(table, row, metrics, default_tab, &mut measured, room).work;
+            work += row_layout(table, row, typeset, &mut measured, room).work;
         }
         Merges {
             shifts: measured.found,

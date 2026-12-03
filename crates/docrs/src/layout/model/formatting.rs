@@ -10,7 +10,7 @@ use super::props::{PPr, RPr, read_ppr, read_rpr};
 use super::styles::Styles;
 use super::table::{TableCtx, TableFormat};
 use super::theme::{Theme, read_theme};
-use crate::wml::{compat_setting, compatibility_mode, w_attr, w_child};
+use crate::wml::{Compat, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
 
 pub(crate) struct Formatting {
@@ -35,6 +35,7 @@ impl Formatting {
         numbering: Option<&XmlTree>,
         theme: Option<&XmlTree>,
         settings: Option<&XmlTree>,
+        compat: &Compat,
     ) -> Formatting {
         let theme = read_theme(theme);
         Formatting {
@@ -45,15 +46,8 @@ impl Formatting {
             ),
             numbering: Numbering::read(numbering, &theme.palette),
             theme,
-            table_style_order: settings
-                .and_then(|s| compat_setting(s, "overrideTableStyleFontSizeAndJustification"))
-                .is_some_and(|v| matches!(v, "1" | "true" | "on")),
-            grouped_heads: settings.is_some_and(|s| {
-                compat_setting(s, "differentiateMultirowTableHeaders").map_or_else(
-                    || compatibility_mode(s).is_some_and(|mode| mode >= 15),
-                    |v| matches!(v, "1" | "true" | "on"),
-                )
-            }),
+            table_style_order: compat.table_style_order,
+            grouped_heads: compat.grouped_heads,
             numbered_chains: HashMap::new(),
         }
     }

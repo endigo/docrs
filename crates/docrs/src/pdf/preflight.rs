@@ -20,8 +20,8 @@ use crate::layout::{
 use crate::package::rels::{Relationship, base_uri, rt, source_part_name};
 use crate::txn::Txn;
 use crate::wml::{
-    A, M, MC, PIC, R, W, WP, chosen_alternative, first_choice_children, paragraph_text, w_attr,
-    w_child,
+    A, Compat, M, MC, PIC, R, W, WP, chosen_alternative, first_choice_children, paragraph_text,
+    setting_on, w_attr, w_child,
 };
 use crate::xml::{NodeData, NodeId, XmlTree};
 use crate::{Document, Result};
@@ -79,16 +79,17 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
     let tree = txn.tree(main)?;
     let body = w_child(tree, tree.root(), "body");
     let settings = related(&txn, main, rt::SETTINGS)?;
+    let compat = Compat::read(settings);
     let formatting = Formatting::read(
         related(&txn, main, rt::STYLES)?,
         related(&txn, main, rt::NUMBERING)?,
         related(&txn, main, rt::THEME)?,
         settings,
+        &compat,
     );
     let mut scan = Scan::new(&txn, formatting)?;
-    scan.balances_byte_widths =
-        settings.is_some_and(|s| compat_on(s, "balanceSingleByteDoubleByteWidth"));
-    scan.html_spacing = !settings.is_some_and(|s| compat_on(s, "doNotUseHTMLParagraphAutoSpacing"));
+    scan.balances_byte_widths = compat.balance_byte_widths;
+    scan.html_spacing = compat.html_spacing;
     scan.unmeasured = Unmeasured::read(tree, settings);
     for (slot, rel) in [rt::FOOTNOTES, rt::ENDNOTES].into_iter().enumerate() {
         if let Some(notes) = related(&txn, main, rel)? {
@@ -96,9 +97,7 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
         }
     }
     scan.story(main, "body", tree, body.unwrap_or(tree.root()))?;
-    let setting = |name: &str| {
-        settings.is_some_and(|s| w_child(s, s.root(), name).is_some_and(|n| on_off(s, n)))
-    };
+    let setting = |name: &str| setting_on(settings, name);
     if let Some(body) = body {
         for (part, kind) in shown_stories(&txn, main, tree, body, setting("evenAndOddHeaders"))? {
             let story = txn.tree(&part)?;
@@ -1218,12 +1217,6 @@ fn char_formatted(instruction: &str) -> bool {
         .any(|word| word.eq_ignore_ascii_case("charformat"))
 }
 
-fn compat_on(settings: &XmlTree, name: &str) -> bool {
-    w_child(settings, settings.root(), "compat")
-        .and_then(|compat| w_child(settings, compat, name))
-        .is_some_and(|n| on_off(settings, n))
-}
-
 fn beside_text(tree: &XmlTree, node: NodeId) -> bool {
     std::iter::successors(tree.parent(node), |&node| tree.parent(node))
         .find(|&node| tree.is(node, W, "p"))
@@ -1364,7 +1357,11 @@ mod tests {
         ))
         .unwrap();
         let tree = txn.tree(&main).unwrap();
-        let mut scan = Scan::new(&txn, Formatting::read(None, None, None, None)).unwrap();
+        let mut scan = Scan::new(
+            &txn,
+            Formatting::read(None, None, None, None, &Compat::read(None)),
+        )
+        .unwrap();
         scan.story(&main, "body", tree, tree.root()).unwrap();
         let [a, b, c] = &scan.anchors[..] else {
             panic!("three links: {}", scan.anchors.len())

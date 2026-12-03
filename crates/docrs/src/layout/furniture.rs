@@ -496,7 +496,7 @@ impl<'m> Furniture<'m> {
             Item::Row(..) | Item::Box(_) => false,
         };
         let past_half = |drawn: &&Drawn<'_>| {
-            model.page_break_keeps_space && holds_object(drawn) && bottom(drawn, false) > half
+            !model.compat.mode_15 && holds_object(drawn) && bottom(drawn, false) > half
         };
         let end = layout
             .drawn
@@ -653,7 +653,7 @@ impl<'m> Furniture<'m> {
         }
         let unmodelled = unmeasured
             || text_beside(story.id, &floating, &lines, &moves, charge)?
-            || wraps_over(&lines, &bands, &moves);
+            || wraps_over(&lines, &bands, &moves, model.compat.mode_15);
         let text_boxes: Vec<_> = anchored
             .iter()
             .filter_map(|(anchor, spot, _)| {
@@ -849,7 +849,6 @@ fn anchored<'a>(
                 line_top: point.y,
                 line_height: line.height,
                 character: point.x + line.start,
-                mode_15: para.mode_15,
                 margin_top,
             };
             out.push((anchor, spot, para));
@@ -875,8 +874,7 @@ impl Wrapped<'_> {
     }
 
     fn has_line_moving_band(&self) -> bool {
-        self.bands.iter().any(|band| band.moves_lines)
-            && self.lines.iter().any(|line| line.para.mode_15)
+        self.bands.iter().any(|band| band.moves_lines) && !self.lines.is_empty()
     }
 }
 
@@ -925,7 +923,8 @@ fn lay_out_at<'a>(
         .iter()
         .map(|(anchor, spot, _)| {
             let object = &model.objects[anchor.object as usize];
-            let (rect, bounds, keeps) = anchor::furniture(anchor, object, spot);
+            let (rect, bounds, keeps) =
+                anchor::furniture(anchor, object, spot, model.compat.mode_15);
             Floating {
                 anchor: (*anchor).clone(),
                 rect,
@@ -935,7 +934,7 @@ fn lay_out_at<'a>(
             }
         })
         .collect();
-    let bands = bands(story, &floating);
+    let bands = bands(story, &floating, model.compat.mode_15);
     let walks = 3 + lines.len() as u64;
     for floating in floating.iter().filter(|f| f.anchor.wrap == Wrap::Contour) {
         charge(Work::steps(
@@ -953,12 +952,12 @@ fn lay_out_at<'a>(
     })
 }
 
-fn bands(story: StoryId, floating: &[Floating]) -> Vec<Band> {
+fn bands(story: StoryId, floating: &[Floating], mode_15: bool) -> Vec<Band> {
     floating
         .iter()
         .enumerate()
         .filter_map(|(index, floating)| {
-            let moves_lines = moves_lines(story, &floating.anchor);
+            let moves_lines = mode_15 && moves_lines(story, &floating.anchor);
             let (top, bottom, contour) = match floating.keeps {
                 Keeps::Band => {
                     let (top, bottom) = floating.reach();
@@ -1017,15 +1016,9 @@ fn below_bands(
     bands.sort_by(|a, b| a.top.total_cmp(&b.top));
     let mut moves = Moves::default();
     for StoryLine {
-        at,
-        para,
-        line,
-        above,
+        at, line, above, ..
     } in lines
     {
-        if !para.mode_15 {
-            continue;
-        }
         let shift = moves.at(at.y);
         let mut top = at.y + shift - above;
         for band in &bands {
@@ -1053,11 +1046,11 @@ fn below_bands(
     Ok(moves)
 }
 
-fn wraps_over(lines: &[StoryLine<'_>], bands: &[Band], moves: &Moves) -> bool {
-    lines.iter().any(|StoryLine { at, para, line, .. }| {
+fn wraps_over(lines: &[StoryLine<'_>], bands: &[Band], moves: &Moves, mode_15: bool) -> bool {
+    lines.iter().any(|StoryLine { at, line, .. }| {
         let top = at.y + moves.at(at.y);
         bands.iter().any(|band| match &band.contour {
-            None => para.mode_15 && band.crosses(top, line.height),
+            None => mode_15 && band.crosses(top, line.height),
             Some(contour) => {
                 line.width > EPSILON
                     && contour
