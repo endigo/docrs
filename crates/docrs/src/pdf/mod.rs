@@ -144,7 +144,7 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     ),
     (
         FIELD_FORMAT_APPROXIMATED,
-        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, or a page number past 780 in letters or 3999 in roman numerals, is shown in arabic digits; a document property is shown without such a format; a page reference or contents number to a page numbered 0 in letters or roman numerals is a space, as Word writes such a page number, measured for a header's reference only; a list or page number start out of range is drawn as the nearest number read; a field's \\* CHARFORMAT is ignored",
+        "a page number asked in words, as an ordinal or through a numeric picture, or a note number in a format the PDF engine does not write, is shown in arabic digits; a page number past 780 in letters or 3999 in roman numerals is written as Word writes a formula field (repeated M to 32767, past that and past 780 letters Word's error text, which Word draws bold), unmeasured on page numbers; a document property is shown without such a format; a page reference or contents number to a page numbered 0 in letters or roman numerals is a space, as Word writes such a page number, measured for a header's reference only; a list or page number start out of range is drawn as the nearest number read; a field's \\* CHARFORMAT is ignored",
     ),
     (
         STORY_OVERFLOW,
@@ -248,7 +248,7 @@ fn message(code: &str, subject: &str) -> &'static str {
             "a page field in a note or separator is not computed: the PDF shows the number saved in the document"
         }
         (FIELD_FORMAT_APPROXIMATED, PAGE_NUMBER_PAST_FORMAT) => {
-            "a page number past 780 in letters or 3999 in roman numerals is shown in arabic digits; how Word for Mac writes it is unmeasured"
+            "a page number past 780 in letters or 3999 in roman numerals is written as Word for Mac writes a formula field: roman numerals repeat M up to 32767, and past that or past 780 in letters Word's error text \"Error! Number cannot be represented in specified format.\" is shown (Word draws it bold, the PDF in the field's formatting); Word for Mac exports no PDF numbering pages from past 780, so a page number this high is unmeasured"
         }
         (FIELD_FORMAT_APPROXIMATED, PAGE_ZERO_REFERENCE) => {
             "a page reference or contents number to a page numbered 0 in letters or roman numerals is shown as a space; Word for Mac was measured on a header's page reference only"
@@ -648,6 +648,7 @@ fn paint(
     report.add_navigation(navigation);
     report.warnings.extend(warnings);
     report.warnings.extend(chain.painted_only());
+    report.fonts = chain.report().1;
     Ok((bytes, pages))
 }
 

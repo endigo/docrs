@@ -348,15 +348,18 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             self.chain.paint_again(last.warning);
             return Ok(last.glyphed);
         }
-        let drawn = self
-            .chain
-            .paint(self.model, look, ch, label)
-            .ok_or_else(|| {
-                Error::internal(
-                    "pdf_font_unchecked",
-                    "an undrawable character reached the painter",
-                )
-            })?;
+        // A header's or footer's page fields are first shown here.
+        let drawn = match self.chain.paint(model, look, ch, label) {
+            Some(drawn) => drawn,
+            None => {
+                return Err(self.chain.refusal(model).unwrap_or_else(|| {
+                    Error::internal(
+                        "pdf_font_unchecked",
+                        "an undrawable character reached the painter",
+                    )
+                }));
+            }
+        };
         let warning = drawn.warning();
         let glyphed = self.drawn_glyph(look, ch, drawn)?;
         self.last_glyph = Some(LastGlyph {

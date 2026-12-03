@@ -2109,9 +2109,9 @@ fn letter_page_numbers_and_huge_starts_stay_small() {
         footer_doc(para(&field("PAGE", "1")), &extra).story_text("footer")
     };
     assert_eq!(shown("780"), ["z".repeat(30)]);
-    assert_eq!(shown("781"), ["781"]);
-    assert_eq!(shown("200000000"), ["200000000"]);
-    assert_eq!(shown("9223372036854775807"), ["2147483647"]);
+    for start in ["781", "200000000", "9223372036854775807"] {
+        assert_eq!(shown(start), [fields::PAST_FORMAT_TEXT], "{start}");
+    }
     assert_eq!(shown("-5"), [" "]);
 }
 

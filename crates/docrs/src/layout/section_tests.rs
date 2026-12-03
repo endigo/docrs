@@ -415,6 +415,94 @@ fn contents_numbers_take_their_section_s_format_and_restart() {
 }
 
 #[test]
+fn contents_numbers_past_roman_and_letters_are_written_as_word_writes_them() {
+    let shown = |front_start: u32, body_start: u32| {
+        let doc = contents_doc();
+        let body = doc
+            .body
+            .replace(
+                r#"w:fmt="lowerRoman"/>"#,
+                &format!(r#"w:fmt="lowerRoman" w:start="{front_start}"/>"#),
+            )
+            .replace(
+                r#"w:start="1"/>"#,
+                &format!(r#"w:fmt="upperLetter" w:start="{body_start}"/>"#),
+            );
+        let mut document = Doc { body, ..doc }.document();
+        refresh_toc_page_numbers(&mut document, false).unwrap();
+        let again = refresh_toc_page_numbers(&mut document, false).unwrap();
+        assert_eq!(again.changed, 0);
+        let main = document.package().main_part_name().to_string();
+        let tree = document.package().xml(&main).unwrap();
+        toc_page_refs(tree)
+            .into_iter()
+            .map(|(t, _)| tree.text_content(t))
+            .collect::<Vec<_>>()
+    };
+    // The front heading is the section's third page.
+    assert_eq!(shown(3997, 780), ["mmmcmxcix", &"Z".repeat(30)]);
+    assert_eq!(shown(3998, 781), ["mmmm", fields::PAST_FORMAT_TEXT]);
+    assert_eq!(
+        shown(32765, 1),
+        [format!("{}dcclxvii", "m".repeat(32)), "A".to_string()]
+    );
+    assert_eq!(shown(32766, 1), [fields::PAST_FORMAT_TEXT, "A"]);
+}
+
+#[test]
+fn page_references_and_page_counts_past_their_format_are_written_as_word_writes_them() {
+    let target = format!(
+        r#"<w:bookmarkStart w:id="1" w:name="last"/>{}<w:bookmarkEnd w:id="1"/>"#,
+        run("Last")
+    );
+    let content: String = (1..=780)
+        .map(|n| para_with("<w:pageBreakBefore/>", &run(&n.to_string())))
+        .chain([para_with("<w:pageBreakBefore/>", &target)])
+        .collect();
+    let first = para(&field(r"PAGEREF last \* alphabetic", "9"));
+    let footer = para(
+        &[
+            field(r"NUMPAGES \* ALPHABETIC", "9"),
+            run("/"),
+            field(r"SECTIONPAGES \* ROMAN", "9"),
+        ]
+        .concat(),
+    );
+    let doc = Doc {
+        body: body(first + &content, sect(&["footer:default:f1"], "")),
+        stories: vec![("f1", footer)],
+        even_and_odd: false,
+    };
+    let past = fields::PAST_FORMAT_TEXT;
+    let lines = doc.lines();
+    let text = |story: &str, page: u32| {
+        lines
+            .iter()
+            .filter(|l| l.0 == page && l.1.starts_with(story))
+            .map(|l| l.3.as_str())
+            .collect::<Vec<_>>()
+            .join("")
+    };
+    assert_eq!(text("body", 1), past);
+    assert_eq!(text("footer", 782), format!("{past}/DCCLXXXII"));
+    let mut warned: Vec<_> = doc
+        .settle()
+        .unwrap()
+        .warnings
+        .iter()
+        .map(|w| (w.subject, w.story))
+        .collect();
+    warned.dedup();
+    assert_eq!(
+        warned,
+        [
+            (fields::PAGE_NUMBER_PAST_FORMAT, StoryId::Footer(1)),
+            (fields::PAGE_NUMBER_PAST_FORMAT, StoryId::Body),
+        ]
+    );
+}
+
+#[test]
 fn contents_entries_in_chapter_numbered_sections_keep_their_numbers() {
     let doc = contents_doc();
     let body = doc.body.replace(

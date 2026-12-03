@@ -289,29 +289,181 @@ fn roman_front_matter_then_arabic_from_one() {
     assert_eq!(pages(&document(&body, &parts)), ["ia", "iib", "1c"]);
 }
 
-#[test]
-fn a_page_number_past_its_numerals_is_arabic_and_refused_under_strict() {
-    let footer = r#"<w:footerReference w:type="default" r:id="number"/>"#;
-    let roman = format!(r#"{footer}<w:pgNumType w:fmt="lowerRoman" w:start="4000"/>"#);
-    let body = paragraph(&run("a")) + &section(6000, 8000, &roman);
+const PAST: &str = "Error! Number cannot be represented in specified format.";
+
+/// One section of `pages` pages, each holding `|`, numbered from `start` in
+/// `fmt`, with a footer showing `instruction`.
+fn numbered(fmt: &str, start: u32, instruction: &str, pages: usize) -> Document {
+    let numbering = format!(
+        r#"<w:footerReference w:type="default" r:id="number"/><w:pgNumType w:fmt="{fmt}" w:start="{start}"/>"#
+    );
+    let page_break = r#"<w:r><w:br w:type="page"/></w:r>"#;
+    let body = vec![paragraph(&run("|")); pages].join(&paragraph(page_break))
+        + &section(16000, 8000, &numbering);
     let parts = Parts {
-        stories: vec![("number", "footer", paragraph(&field("PAGE")))],
+        stories: vec![("number", "footer", paragraph(&field(instruction)))],
         ..Parts::default()
     };
-    let document = document(&body, &parts);
-    let (drawn, warnings) = rendered(&document);
-    assert!(drawn.contains("4000"), "{drawn}");
-    assert_eq!(
-        warnings,
-        [
-            ("pdf_field_format_approximated", "page number start"),
-            (
-                "pdf_field_format_approximated",
-                "page number past its format"
-            ),
-        ]
+    document(&body, &parts)
+}
+
+/// The numbers drawn between the `|` of each page.
+fn numbers_drawn(drawn: &str) -> Vec<String> {
+    drawn
+        .split('|')
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn a_page_number_past_its_letters_or_numerals_is_written_as_word_writes_it() {
+    const START: (&str, &str) = ("pdf_field_format_approximated", "page number start");
+    const UNMEASURED: (&str, &str) = (
+        "pdf_field_format_approximated",
+        "page number past its format",
     );
-    assert!(refused_under_strict(&document));
+    let shown = |document: &Document| {
+        let (drawn, warnings) = rendered(document);
+        (
+            numbers_drawn(&drawn),
+            warnings,
+            refused_under_strict(document),
+        )
+    };
+    let past = PAST.to_string();
+    let ms = |count| "M".repeat(count);
+    let cases = [
+        (
+            numbered("upperLetter", 780, "PAGE", 1),
+            vec!["Z".repeat(30)],
+            vec![],
+        ),
+        (
+            numbered("lowerLetter", 780, "PAGE", 2),
+            vec!["z".repeat(30), past.clone()],
+            vec![UNMEASURED],
+        ),
+        (
+            numbered("decimal", 780, "PAGE \\* ALPHABETIC", 2),
+            vec!["Z".repeat(30), past.clone()],
+            vec![UNMEASURED],
+        ),
+        (
+            numbered("lowerLetter", 780, "PAGE \\* Upper", 2),
+            vec!["Z".repeat(30), past.clone()],
+            vec![UNMEASURED],
+        ),
+        (
+            numbered("upperRoman", 3999, "PAGE", 1),
+            vec!["MMMCMXCIX".to_string()],
+            vec![START],
+        ),
+        (
+            numbered("upperRoman", 3999, "PAGE", 2),
+            vec!["MMMCMXCIX".to_string(), ms(4)],
+            vec![START, UNMEASURED],
+        ),
+        (
+            numbered("decimal", 4999, "PAGE \\* roman", 2),
+            vec!["mmmmcmxcix".to_string(), "mmmmm".to_string()],
+            vec![START, UNMEASURED],
+        ),
+        (
+            numbered("upperRoman", 32767, "PAGE", 2),
+            vec![ms(32) + "DCCLXVII", past.clone()],
+            vec![START, UNMEASURED],
+        ),
+    ];
+    for (document, numbers, warnings) in cases {
+        let refused = !warnings.is_empty();
+        assert_eq!(shown(&document), (numbers, warnings, refused));
+    }
+}
+
+/// `font` (TrueType) mapping only the characters of `keep`.
+fn keeping(font: &[u8], keep: &str) -> Vec<u8> {
+    let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);
+    let face = docrs::layout::Face::parse_file(font).remove(0);
+    let mut chars: Vec<char> = keep.chars().collect();
+    chars.sort_unstable();
+    chars.dedup();
+    let mut segments: Vec<(u16, u16)> = chars
+        .iter()
+        .map(|&ch| (ch as u16, face.glyph(ch).unwrap().wrapping_sub(ch as u16)))
+        .collect();
+    segments.push((0xFFFF, 1));
+    let count = segments.len() as u16;
+    let mut words = vec![0, 1, 3, 1, 0, 12, 4, 16 + 8 * count, 0, 2 * count, 0, 0, 0];
+    words.extend(segments.iter().map(|(ch, _)| ch));
+    words.push(0);
+    words.extend(segments.iter().map(|(ch, _)| ch));
+    words.extend(segments.iter().map(|(_, delta)| delta));
+    words.extend(vec![0; segments.len()]);
+    let cmap: Vec<u8> = words.into_iter().flat_map(u16::to_be_bytes).collect();
+    let record = (0..be(4, 2))
+        .map(|index| 12 + 16 * index)
+        .find(|record| &font[*record..record + 4] == b"cmap")
+        .unwrap();
+    let mut out = font.to_vec();
+    out.resize(out.len().next_multiple_of(4), 0);
+    let at = out.len() as u32;
+    out[record + 8..record + 12].copy_from_slice(&at.to_be_bytes());
+    out[record + 12..record + 16].copy_from_slice(&(cmap.len() as u32).to_be_bytes());
+    out.extend(cmap);
+    out
+}
+
+#[test]
+fn word_s_error_text_needs_its_characters_only_where_it_is_shown() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fonts");
+    let serif = std::fs::read(dir.join("liberation/LiberationSerif-Regular.ttf")).unwrap();
+    let inter = std::fs::read(dir.join("inter/Inter[opsz,wght].ttf")).unwrap();
+    let ascii_but = |lacking: char| -> String { (' '..='~').filter(|&c| c != lacking).collect() };
+    let fonts = |keep: &str, fallback: bool| {
+        let mut builder = FontSet::builder();
+        builder.add(keeping(&serif, keep)).unwrap();
+        builder.add(inter.clone()).unwrap();
+        if fallback {
+            builder.fallback(FontKind::Serif, "Inter");
+        }
+        builder.build()
+    };
+    let drawn = |document: &Document, keep: &str, fallback: bool| {
+        let mut options = PdfOptions::default();
+        options.fonts = fonts(keep, fallback);
+        render(document, &options).map(|(bytes, report)| {
+            let glyphs = glyphs(&Pdf::parse(&bytes).unwrap());
+            let text: String = glyphs.concat().iter().map(|g| g.text.as_str()).collect();
+            let faces: Vec<_> = report
+                .fonts
+                .iter()
+                .map(|f| (f.selected_family.clone().unwrap(), f.source))
+                .collect();
+            (numbers_drawn(&text), faces)
+        })
+    };
+    let own = || ("Liberation Serif".to_string(), "supplied");
+    let roman = numbered("lowerRoman", 3, "PAGE", 1);
+    assert_eq!(
+        drawn(&roman, "0123456789 |ivxlcdmsaved", false).unwrap(),
+        (vec!["iii".to_string()], vec![own()])
+    );
+    let past = numbered("lowerLetter", 780, "PAGE", 2);
+    for (lacking, code) in [('!', "U+0021"), ('E', "U+0045")] {
+        let keep = ascii_but(lacking);
+        let refused = drawn(&past, &keep, false).unwrap_err();
+        assert_eq!(refused.reason(), "pdf_glyph_missing", "{lacking}");
+        assert!(refused.message().contains(code), "{}", refused.message());
+        assert_eq!(
+            drawn(&past, &keep, true).unwrap(),
+            (
+                vec!["z".repeat(30), PAST.to_string()],
+                vec![own(), ("Inter".to_string(), "glyph_fallback")]
+            ),
+            "{lacking}"
+        );
+    }
 }
 
 #[test]

@@ -881,8 +881,11 @@ fn close_field(tree: &XmlTree, open: &mut Vec<OpenField>, out: &mut Vec<(NodeId,
 }
 
 /// Whether `text` reads as a page number: digits, roman numerals or one
-/// letter repeated, in one case.
+/// letter repeated, in one case, or Word's text for a number past them.
 fn shows_page_number(text: &str) -> bool {
+    if text == fields::PAST_FORMAT_TEXT {
+        return true;
+    }
     let one_case = text.chars().all(|c| c.is_ascii_lowercase())
         || text.chars().all(|c| c.is_ascii_uppercase());
     let roman = || {
