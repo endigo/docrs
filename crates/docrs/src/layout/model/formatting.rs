@@ -111,6 +111,18 @@ impl Formatting {
             ppr.merge(table_ppr);
             rpr.layer(table_rpr);
         }
+        // The style's own list level sits beneath the style, and the
+        // paragraph's beneath direct formatting (`p31-restart-indent`).
+        let style_num = chain.0.num.clone().or_else(|| ppr.num.clone());
+        let numbered = direct
+            .num
+            .as_ref()
+            .or(style_num.as_ref())
+            .is_some_and(|(id, _)| &**id != "0");
+        if numbered && let Some((id, ilvl)) = &style_num {
+            let ilvl = ilvl.or(chain.0.ilvl).or(ppr.ilvl).unwrap_or(0);
+            self.merge_level(&mut ppr, id, ilvl);
+        }
         ppr.merge(&chain.0);
         rpr.layer(&chain.1);
         if let Some((table_ppr, table_rpr)) = &table
@@ -118,20 +130,25 @@ impl Formatting {
         {
             self.normal_gives_way(style, table_ppr, table_rpr, &mut ppr, &mut rpr);
         }
-        // Numbering's indents sit between the style and direct formatting.
-        let num = direct.num.clone().or_else(|| ppr.num.clone());
-        if let Some((id, ilvl)) = num {
-            let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
-            if let Some((level_ppr, _)) = self
-                .numbering
-                .level(&id, ilvl)
-                .and_then(|level| level.look.as_deref())
-            {
-                ppr.merge(level_ppr);
+        if direct.num.is_some() || direct.ilvl.is_some() {
+            let num = direct.num.clone().or_else(|| ppr.num.clone());
+            if let Some((id, ilvl)) = num {
+                let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
+                self.merge_level(&mut ppr, &id, ilvl);
             }
         }
         ppr.merge(direct);
         (ppr, rpr)
+    }
+
+    fn merge_level(&self, ppr: &mut PPr, num: &str, ilvl: u8) {
+        if let Some((level_ppr, _)) = self
+            .numbering
+            .level(num, ilvl)
+            .and_then(|level| level.look.as_deref())
+        {
+            ppr.merge(level_ppr);
+        }
     }
 
     /// Word 2007's exception: an 11 or 12 point size, or left alignment,

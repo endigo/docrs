@@ -1241,6 +1241,11 @@ fn serverless_list(body: &str, numbering: &str) -> crate::Result<Model> {
 }
 
 fn limited_list(limits: &Limits, body: &str, numbering: &str) -> crate::Result<Model> {
+    styled_list(limits, body, "", numbering)
+}
+
+/// [`limited_list`] with these styles too, unless empty.
+fn styled_list(limits: &Limits, body: &str, styles: &str, numbering: &str) -> crate::Result<Model> {
     let bytes = Document::new().patch_bytes().unwrap().0;
     let doc = Document::open_bytes(&bytes, limits).unwrap();
     let mut txn = Txn::new(&doc);
@@ -1249,6 +1254,11 @@ fn limited_list(limits: &Limits, body: &str, numbering: &str) -> crate::Result<M
         "<w:document xmlns:w=\"{W}\"><w:body>{body}</w:body></w:document>"
     ))
     .unwrap();
+    if !styles.is_empty() {
+        let part = txn.part_related_by(&main, rt::STYLES).unwrap().unwrap();
+        *txn.tree_mut(&part).unwrap() =
+            parse_str(&format!("<w:styles xmlns:w=\"{W}\">{styles}</w:styles>")).unwrap();
+    }
     if !numbering.is_empty() {
         let part = txn.part_related_by(&main, rt::NUMBERING).unwrap().unwrap();
         *txn.tree_mut(&part).unwrap() = parse_str(&format!(
@@ -1644,4 +1654,86 @@ fn start_and_end_and_indent_characters_win_over_left_and_right() {
         .collect();
     let expected: Vec<_> = cases.iter().map(|(_, _, indent)| *indent).collect();
     assert_eq!(indents, expected);
+}
+
+#[test]
+fn a_paragraph_style_s_list_level_indents_beneath_the_style() {
+    // `p31-restart-indent`, modes 12 and 15 alike. Abstract 11: level 0
+    // 360/360, level 1 bare, level 2 1080/360; abstract 12: level 0 720/360.
+    let ind =
+        |left, hanging| format!(r#"<w:pPr><w:ind w:left="{left}" w:hanging="{hanging}"/></w:pPr>"#);
+    let lvl = |i, ppr: &str| {
+        format!(
+            r#"<w:lvl w:ilvl="{i}"><w:numFmt w:val="decimal"/><w:lvlText w:val=""/>{ppr}</w:lvl>"#
+        )
+    };
+    let numbering = format!(
+        r#"<w:abstractNum w:abstractNumId="11">{}{}{}</w:abstractNum><w:abstractNum w:abstractNumId="12">{}{}</w:abstractNum><w:num w:numId="11"><w:abstractNumId w:val="11"/></w:num><w:num w:numId="12"><w:abstractNumId w:val="12"/></w:num><w:num w:numId="37"><w:abstractNumId w:val="11"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num><w:num w:numId="38"><w:abstractNumId w:val="11"/><w:lvlOverride w:ilvl="0">{}</w:lvlOverride></w:num>"#,
+        lvl(0, &ind(360, 360)),
+        lvl(1, ""),
+        lvl(2, &ind(1080, 360)),
+        lvl(0, &ind(720, 360)),
+        lvl(1, ""),
+        lvl(0, &ind(720, 360)),
+    );
+    let style = |id: &str, ppr: &str| {
+        format!(r#"<w:style w:type="paragraph" w:styleId="{id}"><w:pPr>{ppr}</w:pPr></w:style>"#)
+    };
+    let styles = [
+        style("List", r#"<w:numPr><w:numId w:val="11"/></w:numPr>"#),
+        style(
+            "Indented",
+            r#"<w:numPr><w:numId w:val="11"/></w:numPr><w:ind w:left="1080" w:hanging="360"/>"#,
+        ),
+        style(
+            "Level2",
+            r#"<w:numPr><w:ilvl w:val="2"/><w:numId w:val="11"/></w:numPr>"#,
+        ),
+        style("Plain", ""),
+    ]
+    .concat();
+    let numpr = |num, ilvl| {
+        format!(r#"<w:numPr><w:ilvl w:val="{ilvl}"/><w:numId w:val="{num}"/></w:numPr>"#)
+    };
+    let cases = [
+        ("pb-p31", "List", numpr(11, 1), (18.0, -18.0)),
+        ("pb-restart", "List", numpr(37, 1), (18.0, -18.0)),
+        ("pb-otherabs", "List", numpr(12, 1), (18.0, -18.0)),
+        ("pb-otherabs", "List", numpr(12, 0), (36.0, -18.0)),
+        ("pb-override", "List", numpr(38, 1), (18.0, -18.0)),
+        ("pb-styleind", "Indented", numpr(11, 1), (54.0, -18.0)),
+        ("pb-styleind", "Indented", numpr(11, 0), (18.0, -18.0)),
+        ("pb-styleonly", "Indented", String::new(), (54.0, -18.0)),
+        ("pb-styleonly-noind", "List", String::new(), (18.0, -18.0)),
+        ("pb-styleilvl", "Level2", numpr(11, 1), (54.0, -18.0)),
+        ("pb-stylenonum", "Plain", numpr(11, 1), (0.0, 0.0)),
+        ("pb-nostyle", "", numpr(11, 1), (0.0, 0.0)),
+        (
+            "pb-numzero",
+            "List",
+            r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#.to_string(),
+            (0.0, 0.0),
+        ),
+        (
+            "pb-paraind",
+            "List",
+            numpr(11, 1) + r#"<w:ind w:left="1440"/>"#,
+            (72.0, -18.0),
+        ),
+    ];
+    let body: String = cases
+        .iter()
+        .map(|(_, style, ppr, _)| {
+            format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>{ppr}</w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#)
+        })
+        .collect::<String>()
+        .replace(r#"<w:pStyle w:val=""/>"#, "");
+    let model = styled_list(&Limits::default(), &body, &styles, &numbering).unwrap();
+    let indents: Vec<_> = paras(&model.blocks)
+        .iter()
+        .map(|p| (p.left, p.first))
+        .collect();
+    for ((probe, style, _, want), got) in cases.iter().zip(indents) {
+        assert_eq!(got, *want, "{probe} {style}");
+    }
 }

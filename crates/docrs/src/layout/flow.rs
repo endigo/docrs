@@ -1238,7 +1238,9 @@ pub(super) fn lines_from<'a>(
             line.text.add_label(metrics, metric);
         }
         line.x += label.width - label.lead() + label.space;
-        if label.tab {
+        // An empty label at the left indent takes no tab (`p31-restart-indent`).
+        let empty_at_indent = label.width == 0.0 && (line.x - para.left).abs() <= EPSILON;
+        if label.tab && !empty_at_indent {
             line.x = tab_stop(para, line.x, true, default_tab).pos;
         }
         line.has_content = true;
@@ -4628,6 +4630,34 @@ mod tests {
             geometry,
             [(0..10, 18.0, 45.0, 7.0), (10..14, 18.0, 20.0, 32.0)]
         );
+    }
+
+    #[test]
+    fn an_empty_label_at_the_left_indent_takes_no_tab() {
+        // `p31-restart-indent` pe-left, pe-first and pb-p31: an empty label
+        // tabs on from a first-line indent or to a hanging one.
+        let starts = [(36.0, 0.0, 36.0), (0.0, 18.0, 36.0), (18.0, -18.0, 18.0)].map(
+            |(left, first, start)| {
+                let p = Para {
+                    pieces: text("aaaa", 5.0),
+                    left,
+                    first,
+                    label: Some(Label {
+                        pieces: Vec::new(),
+                        width: 0.0,
+                        space: 0.0,
+                        tab: true,
+                        metric: Some(0),
+                        align: Align::Left,
+                    }),
+                    ..Para::default()
+                };
+                (lines(&p, &METRICS, 200.0, 36.0)[0].start, start)
+            },
+        );
+        for (got, want) in starts {
+            assert_eq!(got, want);
+        }
     }
 
     /// A list label beside an object starts in the room beside it, a
