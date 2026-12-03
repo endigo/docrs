@@ -72,6 +72,7 @@
     {"name": "section-tracked-changes-protection-allows", "steps": [
       {"op": "protection.set_protection", "kwargs": {"edit": "trackedChanges"}},
       {"op": "blocks.insert_section_after", "args": ["before"], "kwargs": {"heading": "X", "paragraphs": []}}],
+     "expect": {"steps": [{"outcome": "ok"}, {"outcome": "ok"}]},
      "deviation": "Rust's set_protection('trackedChanges') also writes w:trackRevisions, as Word does when it applies the protection (docs/adr/0001-document-protection-matrix.md); the oracle writes only w:documentProtection"},
     {"name": "section-cell-anchor", "steps": [
       {"op": "blocks.insert_section_after", "args": ["Cell para two"], "kwargs": {"heading": "X", "paragraphs": []}}],

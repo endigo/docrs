@@ -46,14 +46,14 @@ Unsupported operations never report success as a no-op.
 | Inherited python-docx member matrix | — | 263 shipped, 8 excluded (Python object-model back-references), 0 not done | ops `m7-inherited-*` |
 | Image characterization (BMP/GIF/JPEG/PNG/TIFF) | `image::Image::from_blob` | shipped (M4) | ops `m4-image-*`: 48 pass |
 | Picture replacement | `drawing.rs` | shipped (M4) | ops `m4-drawing-*`: 30 pass, 3 deviation |
-| Content controls (list/get/set value, all types, data binding) | `controls.rs` | shipped (M4) | ops `m4-controls-*`: 180 pass |
+| Content controls (list/get/set value, all types, data binding) | `controls.rs` | shipped (M4) | ops `m4-controls-*`: 178 pass, 2 deviation |
 | Bookmarks (list/create/delete) | `bookmarks.rs` | shipped (M4) | ops `m4-bookmarks-*`: 82 pass, 1 deviation |
 | Hyperlinks (add) | `links.rs` | shipped (M4); retargeting shipped in M7 (below) | ops `m4-links-*`: 38 pass, 1 deviation |
 | Footnotes / endnotes (add) | `notes.rs` | shipped (M4) | ops `m4-notes-*`: 30 pass, 1 deviation |
 | Fields (page, page count, date, REF, caption, TOC) | `fields.rs` | shipped (M4) | ops `m4-fields-*`: 53 pass |
 | Numbering (list/apply/ensure/restart) | `numbering.rs` | shipped (M4) | ops `m4-numbering-*`: 67 pass, 2 deviation |
-| Block insertion and tracked paragraph delete/replace | `blocks.rs` | shipped (M4/M5) | ops `m4-blocks-*`: 119 pass, 1 deviation |
-| Table ops (find, update cell incl. tracked, insert/delete row) | `tableops.rs` | shipped (M4) | ops `m4-tableops-*`: 179 pass |
+| Block insertion and tracked paragraph delete/replace | `blocks.rs` | shipped (M4/M5) | ops `m4-blocks-*`: 118 pass, 2 deviation |
+| Table ops (find, update cell incl. tracked, insert/delete row) | `tableops.rs` | shipped (M4) | ops `m4-tableops-*`: 178 pass, 1 deviation |
 | Tracked replacement | `ReplaceOptions::tracked` | shipped (M5) | m3-parity: 1,524 tracked successes identical |
 | Revisions enumerate/accept/reject (incl. moves, rows, paragraph marks) | `Document::revisions`, `revision::{Revisions, Revision}` | shipped (M5) | ops `m5-revision-*`: 425 pass, 1 deviation |
 | Comments (add, reply, resolve, thread, delete, Span::comment) | `comments.rs`, `commentops.rs` | shipped (M5) | ops `m5-comments-*`: 104 pass |
