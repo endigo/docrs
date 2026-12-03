@@ -802,6 +802,46 @@ fn notes_count_toward_the_work_budget() {
     assert_eq!(error.reason(), "max_layout_work");
 }
 
+/// The least work budget `doc` lays out within.
+fn least_work(doc: &Document) -> u64 {
+    let (mut low, mut high) = (0, 1 << 24);
+    while low + 1 < high {
+        let mid = (low + high) / 2;
+        TEST_LAYOUT_WORK.set(Some(mid));
+        let fits = paginate_into(doc, &mut Vec::new()).is_ok();
+        TEST_LAYOUT_WORK.set(None);
+        if fits { high = mid } else { low = mid }
+    }
+    high
+}
+
+#[test]
+fn a_note_split_over_many_pages_takes_work_by_its_lines() {
+    // Bordered paragraphs, alternating so that each draws a box of its own.
+    let split = |lines: usize| {
+        let paras: String = (0..lines)
+            .map(|line| {
+                let kind = if line % 2 == 0 { "single" } else { "double" };
+                format!(
+                    r#"<w:p><w:pPr><w:pStyle w:val="FootnoteText"/><w:pBdr><w:top w:val="{kind}" w:sz="4" w:space="1" w:color="000000"/></w:pBdr></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#
+                )
+            })
+            .collect();
+        let notes = format!(r#"<w:footnote w:id="1">{paras}</w:footnote>"#);
+        let doc = document(Parts {
+            body: &cited("Cited", &[1]),
+            footnotes: &notes,
+            ..NONE
+        });
+        assert!(estimate(&doc).pages as usize > lines / 20, "{lines}");
+        least_work(&doc)
+    };
+    let (once, twice) = (split(400), split(800));
+    assert!(twice < once * 21 / 10, "{once} {twice}");
+    // Each part's lines and boxes are charged: about three a line.
+    assert!(twice - once > 2_000, "{once} {twice}");
+}
+
 #[test]
 fn notes_sit_on_the_body_bottom_a_tall_footer_raises() {
     // Four footer lines (50.6 pt) pass the 36 pt margin: the body ends at
@@ -1275,4 +1315,114 @@ fn page_records_report_a_note_s_object_and_the_compatibility_mode() {
         ),
         ("footnotes", Some(9), None, 0.0, 0.0)
     );
+}
+
+/// The lines `doc` had counted when refused under a budget of `most`.
+fn lines_at_refusal(doc: &Document, most: u64) -> u64 {
+    let txn = Txn::new(doc);
+    let main = doc.package().main_part_name();
+    let (mut settled, _) = settle(&txn, main, &FontSet::default(), LayoutTarget::Word).unwrap();
+    settled.model.max_lines = most;
+    let error = settled.paginate(&mut Vec::new()).unwrap_err();
+    assert_eq!(error.reason(), "max_layout_lines");
+    error.limit_exceeded().unwrap().observed
+}
+
+#[test]
+fn every_layout_stops_breaking_lines_just_past_the_budget() {
+    // 2,000 hyphens with no width for text: a line each, two in a column.
+    let long = format!(
+        r#"<w:p><w:pPr><w:ind w:left="12000"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
+        "-".repeat(2_000)
+    );
+    let short = para("x");
+    let shorts = short.repeat(50);
+    let cell = |content: &str| {
+        format!("<w:tc><w:tcPr><w:tcW w:w=\"2000\" w:type=\"dxa\"/></w:tcPr>{content}</w:tc>")
+    };
+    let grid = "<w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid>";
+    let wide_row = format!(
+        "<w:tbl>{grid}<w:tr>{}{}</w:tr></w:tbl>",
+        cell(&long),
+        cell(&short).repeat(50)
+    );
+    let mut rows = vec![short.clone(); 50];
+    rows[0].clone_from(&long);
+    let nested = table(&[table(&rows) + &para("")]);
+    let centred = |row: usize| {
+        let merge = if row == 0 {
+            r#"<w:vMerge w:val="restart"/><w:vAlign w:val="center"/>"#
+        } else {
+            "<w:vMerge/>"
+        };
+        let text = if row == 0 { &long } else { &short };
+        format!(
+            "<w:tr><w:tc><w:tcPr><w:tcW w:w=\"2000\" w:type=\"dxa\"/>{merge}</w:tcPr>{short}</w:tc>{}</w:tr>",
+            cell(text)
+        )
+    };
+    let merged = format!(
+        "<w:tbl>{grid}{}</w:tbl>",
+        (0..50).map(centred).collect::<String>()
+    );
+    let cases = [
+        (
+            "body",
+            Parts {
+                body: &long,
+                ..NONE
+            },
+        ),
+        (
+            "note",
+            Parts {
+                body: &cited("Cited", &[1]),
+                footnotes: &format!(r#"<w:footnote w:id="1">{long}</w:footnote>"#),
+                ..NONE
+            },
+        ),
+        (
+            "footer",
+            Parts {
+                body: &short,
+                footer: &long,
+                ..NONE
+            },
+        ),
+        (
+            "cell",
+            Parts {
+                body: &(table(&[long.clone() + &shorts]) + &short),
+                ..NONE
+            },
+        ),
+        (
+            "row",
+            Parts {
+                body: &(wide_row + &short),
+                ..NONE
+            },
+        ),
+        (
+            "nested rows",
+            Parts {
+                body: &(nested + &short),
+                ..NONE
+            },
+        ),
+        (
+            "centred merge",
+            Parts {
+                body: &(merged + &short),
+                ..NONE
+            },
+        ),
+    ];
+    for (shape, parts) in cases {
+        let observed = lines_at_refusal(&document(parts), 1_000);
+        // A nested table's lines count once more copied up: half again.
+        let most = if shape == "nested rows" { 1_520 } else { 1_020 };
+        // Fifty more short paragraphs, cells or rows would pass it by 90.
+        assert!(observed < most, "{shape}: {observed}");
+    }
 }

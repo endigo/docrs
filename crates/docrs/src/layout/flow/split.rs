@@ -1,6 +1,9 @@
 //! Rows across pages: each cell continues from its own cut, page after
 //! page, and a nested table splits with the cell holding it.
 
+use std::ops::Range;
+
+use super::boxes::BoxIndex;
 use super::merge::continues;
 use super::{
     CellPart, EPSILON, Flow, HANGING_LINE, Headers, Item, MIN_SKIP, ParaOffset, Placed, Point,
@@ -38,6 +41,7 @@ struct Rest<'a, 'm> {
     /// Nested rows begun above `start` that end below it.
     open: Vec<usize>,
     done: bool,
+    boxes: BoxIndex,
 }
 
 impl<'a, 'm> Rest<'a, 'm> {
@@ -65,6 +69,7 @@ impl<'a, 'm> Rest<'a, 'm> {
             paras,
             open: Vec::new(),
             done: false,
+            boxes: BoxIndex::new(&part.layout.drawn),
         }
     }
 
@@ -187,9 +192,16 @@ impl<'a, 'm> Rest<'a, 'm> {
         moved != k || moved == self.line
     }
 
-    /// Whether a drawn item at `offset` is in this page's part up to `cut`.
-    fn holds(&self, offset: f64, cut: Option<usize>) -> bool {
-        !self.done && offset >= self.start - EPSILON && offset < self.end(cut) - EPSILON
+    /// The drawn items in this page's part up to `cut`, which the cell's
+    /// order by offset keeps together.
+    fn held(&self, cut: Option<usize>) -> Range<usize> {
+        if self.done {
+            return 0..0;
+        }
+        let drawn = &self.part.layout.drawn;
+        let from = drawn.partition_point(|d| d.offset < self.start - EPSILON);
+        let to = drawn.partition_point(|d| d.offset < self.end(cut) - EPSILON);
+        from..to.max(from)
     }
 
     fn end(&self, cut: Option<usize>) -> f64 {
@@ -330,7 +342,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             return Ok(false);
         }
         let mut rests = rests(layout, table, row_index, self.model.page_break_keeps_space);
-        self.charge(rests.iter().map(|rest| rest.paras.len() as u64).sum())?;
+        let paras: u64 = rests.iter().map(|rest| rest.paras.len() as u64).sum();
+        self.charge(paras)?;
         let mut first = true;
         loop {
             let available = self.bottom - self.y - row.border_close;
@@ -361,8 +374,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 // No line can move on, only padding: Word moves the row whole.
                 return Ok(false);
             }
-            let refs =
-                notes::row_refs(layout, |cell, offset| rests[cell].holds(offset, cuts[cell]));
+            let (refs, looked) = notes::row_refs(layout, |cell, _| rests[cell].held(cuts[cell]));
+            self.charge(looked)?;
             let kept = slice_bottom(layout, &rests, &cuts, first);
             self.reserve(&refs, self.y + kept)?;
             // An earlier row's merged line reaches below all this part
@@ -517,11 +530,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let mut cuts = Vec::with_capacity(rests.len());
             for rest in rests {
                 let (cut, looked) = rest.cut(rest.top(first), available);
-                self.charge(looked)?;
+                self.charge(1 + looked)?;
                 cuts.push(cut);
             }
-            let refs =
-                notes::row_refs(layout, |cell, offset| rests[cell].holds(offset, cuts[cell]));
+            let (refs, looked) = notes::row_refs(layout, |cell, _| rests[cell].held(cuts[cell]));
+            self.charge(looked)?;
             let Some(kept) = kept_bottom(rests, &cuts, first) else {
                 return Ok(cuts);
             };
@@ -554,12 +567,15 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     /// at `origin`: nested rows begun above first, as parts.
     fn draw_rest(&mut self, rest: &mut Rest<'_, 'm>, origin: Point, end: f64) -> Result<()> {
         let drawn = &rest.part.layout.drawn;
-        let from = if rest.start > 0.0 {
-            origin.y + rest.start
+        let start = if rest.start > 0.0 {
+            rest.start
         } else {
             f64::NEG_INFINITY
         };
-        for item in drawn {
+        let from = origin.y + start;
+        let (boxes, looked) = rest.boxes.between(start, end);
+        self.charge(looked)?;
+        for item in boxes.into_iter().map(|index| &drawn[index]) {
             if let Item::Box(boxed) = &item.item {
                 let at = Point {
                     x: origin.x + item.x,
@@ -657,10 +673,8 @@ fn citations(
 ) -> Vec<(f64, NoteId)> {
     let mut out = Vec::new();
     for ((rest, part), cut) in rests.iter().zip(&layout.cells).zip(cuts) {
-        for drawn in &part.layout.drawn {
-            if let Item::Line(para, line) = &drawn.item
-                && rest.holds(drawn.offset, *cut)
-            {
+        for drawn in &part.layout.drawn[rest.held(*cut)] {
+            if let Item::Line(para, line) = &drawn.item {
                 let top = rest.top(first) - rest.start + drawn.offset;
                 out.extend(notes::citations(para, line, top));
             }

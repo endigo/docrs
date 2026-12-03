@@ -1048,6 +1048,9 @@ pub struct Model {
     /// page with none of its own shows.
     pub background_header: Option<usize>,
     pub background_footer: Option<usize>,
+    /// Lines one pagination may build: the package's `max_xml_units`, as
+    /// text broken a character a line makes many lines of few units.
+    pub max_lines: u64,
 }
 
 /// Bytes of property text one document's fields show.
@@ -1404,6 +1407,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         font_table: builder.table,
         background_header,
         background_footer,
+        max_lines: txn.document().package().limits().max_xml_units,
     };
     model.warn_number_format();
     Ok(model)

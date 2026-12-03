@@ -936,6 +936,17 @@ fn other_symbols_warn_and_extract_as_what_they_stand_for() {
     );
 }
 
+#[test]
+fn one_character_running_on_in_another_look_is_drawn_in_that_look() {
+    let document = runs(&[("Inter", "<w:t>pp</w:t>"), ("Symbol", "<w:t>p</w:t>")]);
+    let fallback = set(vec![font(INTER)], |b| {
+        b.fallback(FontKind::Serif, "Inter");
+    });
+    let (_, _, drawn) = pdf(&document, &options(&fallback));
+    let texts: Vec<&str> = drawn.iter().map(|g| g.text.as_str()).collect();
+    assert_eq!(texts, ["p", "p", "\u{3C0}"]);
+}
+
 /// The glyphs' texts, each with whether a built-in font drew it.
 fn drawn_by(glyphs: &[Glyph]) -> Vec<(&str, bool)> {
     glyphs

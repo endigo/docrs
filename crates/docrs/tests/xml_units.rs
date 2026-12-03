@@ -100,7 +100,8 @@ fn header_parts_each_under_the_node_cap_are_bounded_together() {
     assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{err}");
     assert!(err.to_string().contains("max_xml_units"), "{err}");
     assert!(err.to_string().contains("word/header"), "{err}");
-    lay_out(&bytes, &units(2_100)).unwrap();
+    // 1,800 header lines, each counting two lines of the budget.
+    lay_out(&bytes, &units(4_000)).unwrap();
 }
 
 #[test]
@@ -262,4 +263,25 @@ fn a_contents_page_left_to_word_by_a_deep_theme() {
         "{:?}",
         report.warnings
     );
+}
+
+/// A conversion whose layout builds more lines than the reference's
+/// `max_xml_units` leaves the contents page numbers to Word.
+#[test]
+fn a_contents_page_left_to_word_past_the_line_budget() {
+    let options = docrs::markdown::MarkdownOptions {
+        toc: Some(true),
+        ..Default::default()
+    };
+    let text = format!("# One\n\n{}", "Text\n\n".repeat(3_000));
+    let skipped = |max_xml_units: u64| {
+        let reference = Document::open_bytes(&theme_package(""), &units(max_xml_units)).unwrap();
+        let (_, report) = docrs::markdown::convert(&text, Some(reference), &options).unwrap();
+        report
+            .warnings
+            .iter()
+            .any(|w| w.code == "toc_page_numbers_skipped")
+    };
+    assert!(skipped(2_000));
+    assert!(!skipped(4_000));
 }

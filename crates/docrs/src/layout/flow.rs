@@ -17,7 +17,8 @@ mod split;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
-use std::ops::Range;
+use std::iter::Sum;
+use std::ops::{Add, AddAssign, Range};
 
 use boxes::Joins;
 pub(crate) use boxes::ParaBox;
@@ -215,30 +216,48 @@ impl Line {
         self.tabs
             .iter()
             .filter_map(|tab| {
-                let ch = tab.leader.char()?;
-                let Some(Piece::Tab { look, .. }) = para.pieces.get(tab.piece as usize) else {
-                    return None;
-                };
-                let appearance = model.looks.get(*look as usize)?;
-                let face = &model.faces.get(appearance.face(ch) as usize)?.face;
-                let advance = face.advance(ch) * appearance.size * appearance.scale;
-                if advance < MIN_LEADER_ADVANCE {
-                    return None;
-                }
-                let first = ((left + tab.from) / advance - 1e-6).ceil();
-                let end = ((left + tab.to) / advance + 1e-6).floor();
-                let origins = (first as i64..end as i64)
-                    .map(|cell| cell as f64 * advance)
-                    .collect();
+                let (ch, look, advance, cells) = leader_cells(tab, para, model, left)?;
                 Some(LeaderRun {
                     piece: tab.piece,
                     ch,
-                    look: *look,
-                    origins,
+                    look,
+                    origins: cells.map(|cell| cell as f64 * advance).collect(),
                 })
             })
             .collect()
     }
+
+    /// The leader characters [`Self::leaders`] gives.
+    pub(super) fn leader_count(&self, para: &Para, model: &Model, left: f64) -> u64 {
+        self.tabs
+            .iter()
+            .filter_map(|tab| leader_cells(tab, para, model, left))
+            .map(|(.., cells)| u64::try_from(cells.end.saturating_sub(cells.start)).unwrap_or(0))
+            .sum()
+    }
+}
+
+/// A tab's leader character, look and advance, and the multiples of the
+/// advance it is set at.
+fn leader_cells(
+    tab: &TabPlace,
+    para: &Para,
+    model: &Model,
+    left: f64,
+) -> Option<(char, u32, f64, Range<i64>)> {
+    let ch = tab.leader.char()?;
+    let Some(Piece::Tab { look, .. }) = para.pieces.get(tab.piece as usize) else {
+        return None;
+    };
+    let appearance = model.looks.get(*look as usize)?;
+    let face = &model.faces.get(appearance.face(ch) as usize)?.face;
+    let advance = face.advance(ch) * appearance.size * appearance.scale;
+    if advance < MIN_LEADER_ADVANCE {
+        return None;
+    }
+    let first = ((left + tab.from) / advance - 1e-6).ceil();
+    let end = ((left + tab.to) / advance + 1e-6).floor();
+    Some((ch, *look, advance, first as i64..end as i64))
 }
 
 /// Each piece's x, from `start`; `next` gives the x after a piece.
@@ -799,8 +818,17 @@ impl Breaker<'_> {
         let indent = para.left + if self.first_line { para.first } else { 0.0 };
         let right = self.width - para.right;
         let label = para.label.as_ref().filter(|_| self.first_line);
-        let word = first_word(para.pieces.get(piece..).unwrap_or_default())
-            + label.map_or(0.0, |label| label.width + label.space);
+        // No stretch it is held against is wider than the widest left in the
+        // row or the line's room; `holds` allows EPSILON past it.
+        let widest = self
+            .row
+            .iter()
+            .map(|&(a, b)| b - a)
+            .fold(right - indent, f64::max);
+        let word = first_word(
+            para.pieces.get(piece..).unwrap_or_default(),
+            widest + EPSILON,
+        ) + label.map_or(0.0, |label| label.width + label.space);
         let beside = self
             .row
             .iter()
@@ -1090,18 +1118,32 @@ impl Breaker<'_> {
 }
 
 /// Break `para` into lines `width` points wide.
-pub(super) fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f64) -> Vec<Line> {
-    lines_from(para, metrics, (width, default_tab), 0, None).0
+#[cfg(test)]
+fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f64) -> Vec<Line> {
+    lines_within(para, metrics, width, default_tab, u64::MAX)
+}
+
+/// Break `para` into lines `width` points wide, stopping once there are
+/// more than `most`.
+fn lines_within(
+    para: &Para,
+    metrics: &[Metric],
+    width: f64,
+    default_tab: f64,
+    most: u64,
+) -> Vec<Line> {
+    lines_from(para, metrics, (width, default_tab), 0, None, most).0
 }
 
 /// Break `para` from piece `from` into lines `width` points wide, each in
-/// the room `lanes` leave it.
+/// the room `lanes` leave it, stopping once there are more than `most`.
 pub(super) fn lines_from<'a>(
     para: &'a Para,
     metrics: &'a [Metric],
     (width, default_tab): (f64, f64),
     from: usize,
     lanes: Option<Lanes<'a>>,
+    most: u64,
 ) -> (Vec<Line>, Option<Lanes<'a>>) {
     let extra = match para.line {
         LineSpacing::Multiple(multiple) => multiple - 1.0,
@@ -1146,7 +1188,7 @@ pub(super) fn lines_from<'a>(
     }
     let pieces = &para.pieces;
     let mut index = from;
-    while index < pieces.len() {
+    while index < pieces.len() && b.out.len() as u64 <= most {
         index = match pieces[index] {
             Piece::Char {
                 ch, width, metric, ..
@@ -1190,10 +1232,14 @@ pub(super) fn lines_from<'a>(
     (b.out, b.lanes)
 }
 
-/// The width of the first word in `pieces`, after any spaces.
-fn first_word(pieces: &[Piece]) -> f64 {
+/// The width of the first word in `pieces`, after any spaces, measured no
+/// further than past `most`: a word wider than that fits no stretch.
+fn first_word(pieces: &[Piece], most: f64) -> f64 {
     let mut width = 0.0;
     for piece in pieces {
+        if width > most {
+            break;
+        }
         match piece {
             Piece::Char { ch, .. } if is_space(*ch) && width == 0.0 => {}
             Piece::Char { ch, width: w, .. } if !is_space(*ch) => width += w,
@@ -1205,14 +1251,15 @@ fn first_word(pieces: &[Piece]) -> f64 {
     width
 }
 
-/// Blocks stacked in `width`: a header or footer.
+/// Blocks stacked in `width`: a header or footer, stopping past `most` lines.
 pub(super) fn story_layout<'m>(
     blocks: &'m [Block],
-    metrics: &[Metric],
+    model: &Model,
     width: f64,
-    default_tab: f64,
+    most: u64,
 ) -> CellLayout<'m> {
-    cell_layout(blocks, metrics, width, default_tab, Column::Story)
+    let (metrics, tab) = (&model.metrics, model.default_tab);
+    cell_layout(blocks, metrics, width, tab, Column::Story, most)
 }
 
 impl Para {
@@ -1391,7 +1438,7 @@ pub(super) struct CellLayout<'m> {
     /// Top down.
     pub drawn: Vec<Drawn<'m>>,
     pub content: f64,
-    pub work: u64,
+    pub work: Work,
     /// A nested table's row of exact height draws text below itself.
     pub overrun: bool,
 }
@@ -1410,13 +1457,21 @@ enum Column<'m> {
     },
 }
 
-/// Lay out blocks as one column.
+/// What a line laid out as a column counts against the line budget: it is
+/// kept twice, as a line a row or page can split before and as an item to
+/// draw, so it takes about twice a body line's memory. A nested table's line
+/// counts once more for each table it is copied up into.
+const KEPT_LINE: u64 = 2;
+
+/// Lay out blocks as one column, stopping once more than `most` lines are
+/// laid out, each counting [`KEPT_LINE`].
 fn cell_layout<'m>(
     blocks: &'m [Block],
     metrics: &[Metric],
     width: f64,
     default_tab: f64,
     column: Column<'m>,
+    most: u64,
 ) -> CellLayout<'m> {
     let cell = matches!(column, Column::Cell { .. });
     let mut out = CellLayout {
@@ -1424,13 +1479,16 @@ fn cell_layout<'m>(
         paras: Vec::new(),
         drawn: Vec::new(),
         content: 0.0,
-        work: 0,
+        work: Work::default(),
         overrun: false,
     };
     let mut y = 0.0;
     let mut previous: Option<&Para> = None;
     let mut open: Option<(ParaBox, bool)> = None;
     for (index, block) in blocks.iter().enumerate() {
+        if out.work.lines > most {
+            break;
+        }
         match block {
             Block::Para(para) if cell && closes_nested_table(blocks, index) => {
                 out.paras.push(ParaOffset {
@@ -1465,9 +1523,16 @@ fn cell_layout<'m>(
                     down: 0.0,
                     row_end: false,
                 });
-                let para_lines = lines(para, metrics, width, default_tab);
+                let room = most.saturating_sub(out.work.lines) / KEPT_LINE;
+                let para_lines = lines_within(para, metrics, width, default_tab, room);
                 let count = para_lines.len();
-                out.work += (para.pieces.len() + count) as u64;
+                let broken = Work::breaking(para.pieces.len(), count);
+                out.work += Work {
+                    lines: KEPT_LINE * broken.lines,
+                    ..broken
+                };
+                out.lines.reserve(count);
+                out.drawn.reserve(count);
                 let mut above = y;
                 let top = y;
                 for (index, line) in para_lines.into_iter().enumerate() {
@@ -1519,12 +1584,28 @@ fn cell_layout<'m>(
                     Column::Cell {
                         measuring: true, ..
                     } => Merges::measuring(),
-                    _ => Merges::of(table, metrics, default_tab),
+                    _ => {
+                        let room = most.saturating_sub(out.work.lines);
+                        Merges::of(table, metrics, default_tab, room)
+                    }
                 };
                 out.work += merges.work;
                 for (row_index, row) in table.rows.iter().enumerate() {
-                    let layout = row_layout(table, row_index, metrics, default_tab, &mut merges);
+                    if out.work.lines > most {
+                        break;
+                    }
+                    let room = most.saturating_sub(out.work.lines);
+                    let layout =
+                        row_layout(table, row_index, metrics, default_tab, &mut merges, room);
                     out.work += layout.work;
+                    // Copied up a level, a nested line counts once more:
+                    // counted before it is copied.
+                    let drawn = layout.cells.iter().flat_map(|part| &part.layout.drawn);
+                    out.work.lines +=
+                        drawn.filter(|d| matches!(d.item, Item::Line(..))).count() as u64;
+                    if out.work.lines > most {
+                        break;
+                    }
                     out.overrun |= layout.overrun;
                     out.paras
                         .extend(layout.paras.iter().map(|para| para.shifted(y)));
@@ -1595,9 +1676,20 @@ fn cell_layout<'m>(
     push_box(&mut out.drawn, open, (after, after), None);
     y += after;
     out.content = y;
-    // A nested row's cells put their lines side by side.
-    out.lines.sort_by(|a, b| a.offset.total_cmp(&b.offset));
-    out.drawn.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+    // A nested row's cells put their lines side by side. A sort takes
+    // room for half the items, so sorted ones are left as they are.
+    if !out
+        .lines
+        .is_sorted_by(|a, b| a.offset.total_cmp(&b.offset).is_le())
+    {
+        out.lines.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+    }
+    if !out
+        .drawn
+        .is_sorted_by(|a, b| a.offset.total_cmp(&b.offset).is_le())
+    {
+        out.drawn.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+    }
     out
 }
 
@@ -1684,7 +1776,7 @@ struct RowLayout<'m> {
     overrun: bool,
     paras: Vec<ParaOffset>,
     cells: Vec<CellPart<'m>>,
-    work: u64,
+    work: Work,
 }
 
 impl RowLayout<'_> {
@@ -1794,16 +1886,20 @@ fn row_layout<'m>(
     metrics: &[Metric],
     default_tab: f64,
     merges: &mut Merges<'m>,
+    most: u64,
 ) -> RowLayout<'m> {
     let lefts = table.cell_lefts(index);
     let row = &table.rows[index];
     let mut height = 0.0f64;
     let mut cells = Vec::new();
-    let mut work = 1;
+    let mut work = Work::steps(1);
     let mut left = None;
     let mut merged = Vec::new();
     let mut others: Option<f64> = None;
     for (index_in_row, (cell, x)) in row.cells.iter().zip(lefts).enumerate() {
+        if work.lines > most {
+            break;
+        }
         let width = (cell.width - cell.margins[2] - cell.margins[3]).max(1.0);
         let next = row.cells.get(index_in_row + 1);
         let column = Column::Cell {
@@ -1814,7 +1910,8 @@ fn row_layout<'m>(
             },
             measuring: merges.measuring,
         };
-        let mut layout = cell_layout(&cell.blocks, metrics, width, default_tab, column);
+        let room = most.saturating_sub(work.lines);
+        let mut layout = cell_layout(&cell.blocks, metrics, width, default_tab, column, room);
         let edges = (-cell.margins[2], cell.width - cell.margins[2]);
         for drawn in &mut layout.drawn {
             if let Item::Box(boxed) = &mut drawn.item {
@@ -2138,9 +2235,67 @@ thread_local! {
     pub(crate) static TEST_LAYOUT_WORK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
-pub(super) fn within(work: u64, budget: u64) -> Result<()> {
-    if work > budget {
-        return Err(Error::work_bound("max_layout_work", budget, work));
+/// What laying out takes: steps against `max_layout_work`, and the lines
+/// it builds against the model's `max_lines`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Work {
+    pub steps: u64,
+    pub lines: u64,
+}
+
+impl Work {
+    pub(super) const fn steps(steps: u64) -> Work {
+        Work { steps, lines: 0 }
+    }
+
+    /// Breaking `pieces` pieces into `lines` lines.
+    fn breaking(pieces: usize, lines: usize) -> Work {
+        Work {
+            steps: (pieces + lines) as u64,
+            lines: lines as u64,
+        }
+    }
+}
+
+impl From<u64> for Work {
+    fn from(steps: u64) -> Work {
+        Work::steps(steps)
+    }
+}
+
+impl Add for Work {
+    type Output = Work;
+
+    fn add(self, other: Work) -> Work {
+        Work {
+            steps: self.steps.saturating_add(other.steps),
+            lines: self.lines.saturating_add(other.lines),
+        }
+    }
+}
+
+impl AddAssign for Work {
+    fn add_assign(&mut self, other: Work) {
+        *self = *self + other;
+    }
+}
+
+impl Sum for Work {
+    fn sum<I: Iterator<Item = Work>>(iter: I) -> Work {
+        iter.fold(Work::default(), Add::add)
+    }
+}
+
+pub(super) fn within(work: Work, budget: Work) -> Result<()> {
+    if work.steps > budget.steps {
+        return Err(Error::work_bound(
+            "max_layout_work",
+            budget.steps,
+            work.steps,
+        ));
+    }
+    if work.lines > budget.lines {
+        return Err(Error::layout_lines(budget.lines, work.lines));
     }
     Ok(())
 }
@@ -2207,8 +2362,8 @@ struct Flow<'m, 's, S: Sink> {
     /// The last paragraph's box, until what follows it shows how far its
     /// lines and fill reach; and whether the next paragraph joins it.
     open_box: Option<(ParaBox, bool)>,
-    work: u64,
-    budget: u64,
+    work: Work,
+    budget: Work,
     notes: notes::Notes<'m>,
     /// How far the page's content is drawn below where it was laid out.
     shift: f64,
@@ -2222,19 +2377,25 @@ struct Flow<'m, 's, S: Sink> {
 }
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
-    fn charge(&mut self, work: u64) -> Result<()> {
-        self.work = self.work.saturating_add(work);
+    fn charge(&mut self, work: impl Into<Work>) -> Result<()> {
+        self.work += work.into();
         within(self.work, self.budget)
     }
 
+    /// The lines the line budget has room for.
+    fn lines_left(&self) -> u64 {
+        self.budget.lines.saturating_sub(self.work.lines)
+    }
+
     fn lines(&mut self, para: &Para) -> Result<Vec<Line>> {
-        let lines = lines(
+        let lines = lines_within(
             para,
             self.metrics(),
             self.text_width(),
             self.model.default_tab,
+            self.lines_left(),
         );
-        self.charge((para.pieces.len() + lines.len()) as u64)?;
+        self.charge(Work::breaking(para.pieces.len(), lines.len()))?;
         Ok(lines)
     }
 
@@ -2244,7 +2405,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         row: usize,
         merges: &mut Merges<'m>,
     ) -> Result<RowLayout<'m>> {
-        let layout = row_layout(table, row, self.metrics(), self.model.default_tab, merges);
+        let (metrics, tab, room) = (self.metrics(), self.model.default_tab, self.lines_left());
+        let layout = row_layout(table, row, metrics, tab, merges, room);
         self.charge(layout.work)?;
         Ok(layout)
     }
@@ -2309,8 +2471,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             ..
         } = self;
         let body = furniture.page(at, *sink, &mut |cost| {
-            *work = work.saturating_add(cost);
-            within(*work, *budget)
+            *work += cost;
+            within(*work, *budget)?;
+            Ok(budget.lines.saturating_sub(work.lines))
         })?;
         self.top = body.top;
         self.bottom = body.bottom;
@@ -2484,7 +2647,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     fn line(&mut self, at: Point, para: &'m Para, line: &Line) -> Result<()> {
-        self.charge(1)?;
+        self.charge(1 + line.leader_count(para, self.model, at.x))?;
         let at = at.moved_down(self.shift);
         if self.hold(|| HeldItem::Line(at, para, line.clone())) {
             return Ok(());
@@ -2493,7 +2656,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     fn row(&mut self, origin: Point, table: &'m Table, row: usize, slice: &RowSlice) -> Result<()> {
-        self.charge(1)?;
+        self.charge(1 + slice.cells.len() as u64)?;
         // A row is not stepped past a contour: unmeasured.
         if let Some(contour) = self.contour.filter(|c| origin.y < c.bottom - EPSILON) {
             self.furniture.warn_wrap(contour.story, self.page);
@@ -2642,7 +2805,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         layout: &RowLayout<'m>,
         y: f64,
     ) -> Result<bool> {
-        let refs = notes::row_refs(layout, |_, _| true);
+        let (refs, looked) = notes::row_refs(layout, |_, cell| 0..cell.drawn.len());
+        self.charge(looked)?;
         let reach = reach(table, row, layout, (y, self.hanging));
         let (whole, _) = self.row_admits(&refs, y + reach)?;
         Ok(whole
@@ -2750,14 +2914,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             (left, left + width),
             (top, self.bottom),
             (above, line.height),
-            self.budget.saturating_sub(self.work),
+            self.budget.steps.saturating_sub(self.work.steps),
         );
         let tab = self.model.default_tab;
-        let (lines, lanes) = lines_from(para, self.metrics(), (width, tab), from, Some(lanes));
+        let most = self.lines_left();
+        let (lines, lanes) =
+            lines_from(para, self.metrics(), (width, tab), from, Some(lanes), most);
         let (work, touched, unplaced) = lanes.map_or((0, false, false), |lanes| {
             (lanes.work, lanes.touched, lanes.unplaced)
         });
-        self.charge(work + (para.pieces.len() - from + lines.len()) as u64)?;
+        self.charge(Work::steps(work) + Work::breaking(para.pieces.len() - from, lines.len()))?;
         // A line with no room beside an object above the body's bottom stays
         // where it was, across it: unmeasured.
         if unplaced {
@@ -2783,7 +2949,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         while moved {
             moved = false;
             let mut crossed = false;
-            let cost = self
+            let cost: u64 = self
                 .furniture
                 .obstacles()
                 .iter()
@@ -3013,7 +3179,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.y += after;
         self.hanging = 0.0;
         let headers = leading_headers(table);
-        let mut merges = Merges::of(table, self.metrics(), self.model.default_tab);
+        let room = self.lines_left();
+        let mut merges = Merges::of(table, self.metrics(), self.model.default_tab, room);
         self.charge(merges.work)?;
         let mut header_merges = merges.repeated(headers);
         let header_layouts = (0..headers)
@@ -3051,7 +3218,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     top = self.break_before_row((table, row_index), &mut layout, repeated)?;
                 }
             }
-            let refs = notes::row_refs(&layout, |_, _| true);
+            let (refs, looked) = notes::row_refs(&layout, |_, cell| 0..cell.drawn.len());
+            self.charge(looked)?;
             let splittable = splittable(row, &layout);
             let needed = reach(table, row_index, &layout, (self.y, self.hanging));
             let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
@@ -3068,7 +3236,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 if !whole && !self.at_top {
                     top = self.break_before_row((table, row_index), &mut layout, repeated)?;
-                    let refs = notes::row_refs(&layout, |_, _| true);
+                    let (refs, looked) = notes::row_refs(&layout, |_, cell| 0..cell.drawn.len());
+                    self.charge(looked)?;
                     let needed = reach(table, row_index, &layout, (self.y, self.hanging));
                     let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
                     let own = layout.height + closing(table, row_index);
@@ -3321,7 +3490,7 @@ fn paginate_within<S: Sink>(
     model: &Model,
     values: &Values,
     sink: &mut S,
-    budget: u64,
+    steps: u64,
 ) -> Result<Pages> {
     let mut flow = Flow {
         model,
@@ -3347,8 +3516,11 @@ fn paginate_within<S: Sink>(
         merges: HashMap::new(),
         repeating: false,
         hanging: 0.0,
-        work: 0,
-        budget,
+        work: Work::default(),
+        budget: Work {
+            steps,
+            lines: model.max_lines,
+        },
         notes: notes::Notes::new(model),
         shift: 0.0,
     };
@@ -3604,6 +3776,7 @@ mod tests {
             font_table: Default::default(),
             background_header: None,
             background_footer: None,
+            max_lines: u64::MAX,
         }
     }
 
@@ -4329,7 +4502,7 @@ mod tests {
                 (0.0, 10.0),
                 u64::MAX,
             );
-            let (laid, _) = lines_from(&p, &METRICS, (200.0, 36.0), 0, Some(lanes));
+            let (laid, _) = lines_from(&p, &METRICS, (200.0, 36.0), 0, Some(lanes), u64::MAX);
             assert_eq!(laid[0].label, Some(50.0), "{align:?}");
             assert_eq!(laid[0].start, 60.0, "{align:?}");
         }
@@ -4353,7 +4526,7 @@ mod tests {
             (0.0, 10.0),
             u64::MAX,
         );
-        let (laid, _) = lines_from(&p, &METRICS, (200.0, 36.0), 0, Some(lanes));
+        let (laid, _) = lines_from(&p, &METRICS, (200.0, 36.0), 0, Some(lanes), u64::MAX);
         assert!(laid.iter().all(|l| l.start + l.width <= 100.0), "{laid:?}");
     }
 
@@ -4419,6 +4592,71 @@ mod tests {
         let error = paginate_within(&model, &Values::default(), &mut Vec::new(), 529).unwrap_err();
         assert_eq!(error.reason(), "max_layout_work");
         assert!(paginate_within(&model, &Values::default(), &mut Vec::new(), 530).is_ok());
+    }
+
+    #[test]
+    fn lines_have_a_budget() {
+        // Ten paragraphs of two lines each: twenty lines.
+        let blocks: Vec<Block> = (0..10).map(|_| Block::Para(para(10, 18.0))).collect();
+        let mut model = model(blocks, 120.0);
+        model.max_lines = 19;
+        let error =
+            paginate_within(&model, &Values::default(), &mut Vec::new(), 1_000).unwrap_err();
+        assert_eq!(error.reason(), "max_layout_lines");
+        model.max_lines = 20;
+        assert!(paginate_within(&model, &Values::default(), &mut Vec::new(), 1_000).is_ok());
+    }
+
+    #[test]
+    fn breaking_stops_one_line_past_the_most() {
+        // Forty characters, a line each.
+        let p = para(10, 18.0);
+        assert_eq!(lines(&p, &METRICS, 1.0, 36.0).len(), 40);
+        assert_eq!(lines_within(&p, &METRICS, 1.0, 36.0, 3).len(), 5);
+    }
+
+    #[test]
+    fn a_first_word_is_measured_no_further_than_past_the_most() {
+        // One word of four characters 100 points wide.
+        let p = para(1, 400.0);
+        assert_eq!(first_word(&p.pieces, f64::INFINITY), 400.0);
+        assert_eq!(first_word(&p.pieces, 150.0), 200.0);
+    }
+
+    #[test]
+    fn a_column_counts_its_lines_twice_and_stops_just_past_the_most() {
+        // Ten paragraphs of forty one-character lines.
+        let blocks: Vec<Block> = (0..10).map(|_| Block::Para(para(10, 18.0))).collect();
+        let column = |most| cell_layout(&blocks, &METRICS, 1.0, 36.0, Column::Story, most);
+        assert_eq!(column(u64::MAX).work.lines, 800);
+        // Room for three lines: the breaker stops at five.
+        assert_eq!(column(7).work.lines, 10);
+        let model = model(Vec::new(), 100.0);
+        assert_eq!(story_layout(&blocks, &model, 1.0, 7).work.lines, 10);
+    }
+
+    #[test]
+    fn a_nested_table_stops_its_rows_and_cells_just_past_the_most() {
+        let cell = super::super::model::Cell {
+            width: 1.0,
+            blocks: vec![Block::Para(para(10, 18.0))],
+            ..Default::default()
+        };
+        let row = Row {
+            cells: vec![cell; 10],
+            ..Row::default()
+        };
+        let table = Table {
+            rows: vec![row; 10],
+            ..Table::default()
+        };
+        let mut merges = Merges::default();
+        let layout = row_layout(&table, 0, &METRICS, 36.0, &mut merges, 7);
+        assert_eq!(layout.work.lines, 10);
+        let blocks = [Block::Table(table)];
+        // Nested, its five lines count once more copied up.
+        let layout = cell_layout(&blocks, &METRICS, 100.0, 36.0, Column::Story, 7);
+        assert_eq!(layout.work.lines, 15);
     }
 
     fn header_table(header_lines: usize, rows: usize) -> Table {

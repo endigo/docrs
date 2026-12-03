@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::chain::{Chain, Draw};
+use super::chain::{Chain, Draw, Drawn};
 use super::decorate::{self, Span};
 use super::font::{FaceRef, FontResources, PdfFont, Shape};
 use super::picture::{Pictures, Rect, clip_to, inline_rect};
@@ -76,7 +76,22 @@ pub(super) struct Painter<'m, 't, 'c, 'b> {
     /// Each note's mark, as pagination numbers it.
     note_marks: HashMap<NoteId, String>,
     text_box: Option<OpenTextBox>,
+    /// A leader draws one glyph thousands of times.
+    last_glyph: Option<LastGlyph>,
 }
+
+/// The glyph drawn last, by look, character and label, with the warning it
+/// counts.
+#[derive(Clone, Copy)]
+struct LastGlyph {
+    key: (u32, char, bool),
+    warning: Option<usize>,
+    glyphed: Glyphed,
+}
+
+/// The font, code and advance (in thousandths of an em) that draw a
+/// character, and whether its bold and italic are synthesized.
+type Glyphed = (PdfFont, u16, f64, (bool, bool));
 
 /// A text box whose lines are being drawn into its own layer.
 struct OpenTextBox {
@@ -181,6 +196,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             stand_in,
             note_marks: HashMap::new(),
             text_box: None,
+            last_glyph: None,
         })
     }
 
@@ -323,14 +339,15 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(resource)
     }
 
-    /// The font, code and advance (in thousandths of an em) that draw `ch`
-    /// in `look`, and whether its bold and italic are synthesized.
-    fn glyph(
-        &mut self,
-        look: &Appearance,
-        ch: char,
-        label: bool,
-    ) -> Result<(PdfFont, u16, f64, (bool, bool))> {
+    /// How `ch` in the model's look `index` is drawn.
+    fn glyph(&mut self, index: u32, ch: char, label: bool) -> Result<Glyphed> {
+        let model = self.model;
+        let look = &model.looks[index as usize];
+        let key = (index, ch, label);
+        if let Some(last) = self.last_glyph.filter(|last| last.key == key) {
+            self.chain.paint_again(last.warning);
+            return Ok(last.glyphed);
+        }
         let drawn = self
             .chain
             .paint(self.model, look, ch, label)
@@ -340,6 +357,17 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     "an undrawable character reached the painter",
                 )
             })?;
+        let warning = drawn.warning();
+        let glyphed = self.drawn_glyph(look, ch, drawn)?;
+        self.last_glyph = Some(LastGlyph {
+            key,
+            warning,
+            glyphed,
+        });
+        Ok(glyphed)
+    }
+
+    fn drawn_glyph(&mut self, look: &Appearance, ch: char, drawn: Drawn) -> Result<Glyphed> {
         let (face, shown) = match drawn.draw {
             Draw::Face(face, shown) => (face, shown),
             Draw::StandIn => {
@@ -419,8 +447,8 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 open = false;
                 continue;
             };
-            let look = &model.looks[look as usize];
             let (font, code, advance, synthetic) = self.glyph(look, ch, label)?;
+            let look = &model.looks[look as usize];
             let size = look.caps.apply(ch, look.size).1;
             let glyph = Glyph { code, x, advance };
             match runs.last_mut() {

@@ -42,6 +42,13 @@ pub(super) struct Drawn {
     warning: Option<Noted>,
 }
 
+impl Drawn {
+    /// Into the warnings, the one each character drawn so earns.
+    pub(super) fn warning(&self) -> Option<usize> {
+        self.warning.as_ref().map(|noted| noted.at)
+    }
+}
+
 /// A warning a character earns, and what its message quotes for it.
 #[derive(Clone)]
 struct Noted {
@@ -197,6 +204,13 @@ impl<'b> Chain<'b> {
             quote(&mut warning.painted_items, &noted.item);
         }
         drawn
+    }
+
+    /// Counts a glyph [`Self::paint`] gave, with `warning`, drawn again.
+    pub(super) fn paint_again(&mut self, warning: Option<usize>) {
+        if let Some(at) = warning {
+            self.warnings[at].painted += 1;
+        }
     }
 
     fn refusal(&self, model: &Model) -> Option<Error> {
