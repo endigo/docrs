@@ -19,29 +19,39 @@ pub fn is_py_space(c: char) -> bool {
     tables::ISSPACE.binary_search(&(c as u32)).is_ok()
 }
 
-fn in_ranges(table: &[(u32, u32)], c: char) -> bool {
+fn range_of(table: &[(u32, u32)], c: char) -> Option<(u32, u32)> {
     let cp = c as u32;
     let index = table.partition_point(|(_, hi)| *hi < cp);
-    table.get(index).is_some_and(|(lo, _)| *lo <= cp)
+    table.get(index).copied().filter(|(lo, _)| *lo <= cp)
+}
+
+fn in_ranges(table: &[(u32, u32)], c: char) -> bool {
+    range_of(table, c).is_some()
 }
 
 /// Python `str.isalpha()` for one character (categories Lu, Ll, Lt, Lm, Lo).
-pub fn is_py_alpha(c: char) -> bool {
+pub(crate) fn is_py_alpha(c: char) -> bool {
     in_ranges(tables::ISALPHA, c)
 }
 
 /// Python `str.isalnum()` for one character: `isalpha` or any Numeric_Type.
-pub fn is_py_alnum(c: char) -> bool {
+pub(crate) fn is_py_alnum(c: char) -> bool {
     in_ranges(tables::ISALNUM, c)
 }
 
 /// Python `str.isdecimal()` for one character (`re` `\d`).
-pub fn is_py_decimal(c: char) -> bool {
+pub(crate) fn is_py_decimal(c: char) -> bool {
     in_ranges(tables::ISDECIMAL, c)
 }
 
+/// The value Python's `int()` gives a `str.isdecimal()` character.
+pub(crate) fn py_decimal_value(c: char) -> Option<u32> {
+    // Unicode encodes each set of decimal digits as one run from 0 to 9.
+    range_of(tables::ISDECIMAL, c).map(|(lo, _)| (c as u32 - lo) % 10)
+}
+
 /// Python `re` `\w` on `str`.
-pub fn is_py_word(c: char) -> bool {
+pub(crate) fn is_py_word(c: char) -> bool {
     c == '_' || is_py_alnum(c)
 }
 
@@ -140,6 +150,11 @@ mod tests {
     fn python_alpha_and_alnum_predicates() {
         for (c, alpha, alnum) in [
             ('A', true, true),
+            ('z', true, true),
+            ('\u{aa}', true, true),
+            ('\u{1c5}', true, true),
+            ('\u{2c1}', true, true),
+            ('\u{2c2}', false, false),
             ('\u{e9}', true, true),
             ('\u{301}', false, false),
             ('\u{345}', false, false),
@@ -156,6 +171,27 @@ mod tests {
             ('_', false, false),
         ] {
             assert_eq!((is_py_alpha(c), is_py_alnum(c)), (alpha, alnum), "{c:?}");
+            assert_eq!(is_py_word(c), alnum || c == '_', "{c:?}");
+        }
+    }
+
+    #[test]
+    fn python_decimal_digits() {
+        for (c, value) in [
+            ('0', Some(0)),
+            ('9', Some(9)),
+            ('\u{661}', Some(1)),
+            ('\u{669}', Some(9)),
+            ('\u{1d7ce}', Some(0)),
+            ('\u{1d7ff}', Some(9)),
+            ('\u{b2}', None),
+            ('\u{bd}', None),
+            ('\u{2160}', None),
+            ('/', None),
+            (':', None),
+        ] {
+            assert_eq!(py_decimal_value(c), value, "{c:?}");
+            assert_eq!(is_py_decimal(c), value.is_some(), "{c:?}");
         }
     }
 

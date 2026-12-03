@@ -35,7 +35,14 @@ def range_table(name, method, out):
     out.extend(f"    (0x{lo:X}, 0x{hi:X})," for lo, hi in table)
     out.append("];")
     out.append("")
-    return len(table)
+    return table
+
+
+def check_digit_runs(table):
+    for lo, hi in table:
+        for cp in range(lo, hi + 1):
+            if unicodedata.decimal(chr(cp)) != (cp - lo) % 10:
+                sys.exit(f"U+{cp:04X} breaks the 0..9 digit runs the Rust side relies on")
 
 
 def main() -> None:
@@ -73,15 +80,16 @@ def main() -> None:
         lines.append(f"    0x{cp:X},")
     lines.append("];")
     lines.append("")
-    counts = [
+    tables = [
         range_table("ISALPHA", str.isalpha, lines),
         range_table("ISALNUM", str.isalnum, lines),
         range_table("ISDECIMAL", str.isdecimal, lines),
     ]
+    check_digit_runs(tables[2])
     with open(OUT, "w", encoding="utf-8") as handle:
         handle.write("\n".join(lines).rstrip("\n") + "\n")
     print(f"casefold entries: {len(fold)}, isspace entries: {len(space)}, "
-          f"isalpha/isalnum/isdecimal ranges: {counts}")
+          f"isalpha/isalnum/isdecimal ranges: {[len(t) for t in tables]}")
 
 
 if __name__ == "__main__":
