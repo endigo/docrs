@@ -10,7 +10,7 @@ use crate::layout::model::{
     self, CAMBRIA_MATH, FooterBlock, Formatting, Frame, Link, NoteKind, NotePosition, NoteSettings,
     ParaFormat, Parts, RPr, StoryKind, StoryRef, TableCtx, approximated, custom_mark_follows,
     diagonal, field_link, horizontal, linear_text, linearize, on_off, patterned,
-    section_properties, story_references,
+    section_properties, story_references, wrap_of,
 };
 use crate::layout::{
     DECORATION_APPROXIMATED, FIELD_FORMAT_APPROXIMATED, FieldShown, Properties,
@@ -939,12 +939,7 @@ impl<'s, 'd> Scan<'s, 'd> {
         if !self.tables.is_empty() && placed_by_the_cell(tree, node) {
             self.note(LAYOUT, "picture position in a table cell");
         }
-        let wraps = ["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"];
-        if !self.laid_out_furniture()
-            && wraps
-                .iter()
-                .any(|wrap| tree.first_child_named(node, WP, wrap).is_some())
-        {
+        if !self.laid_out_furniture() && wrap_of(tree, node).is_some() {
             self.note(WRAP, "floating object");
         }
         true

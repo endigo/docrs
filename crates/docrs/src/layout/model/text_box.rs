@@ -109,10 +109,7 @@ fn unwrapped_anchor(tree: &XmlTree, wsp: NodeId) -> bool {
     else {
         return false;
     };
-    tree.is(anchor, WP, "anchor")
-        && ["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"]
-            .iter()
-            .all(|wrap| tree.first_child_named(anchor, WP, wrap).is_none())
+    tree.is(anchor, WP, "anchor") && super::object::wrap_of(tree, anchor).is_none()
 }
 
 fn plain_shape(tree: &XmlTree, shape: NodeId) -> bool {

@@ -186,6 +186,10 @@ pub(crate) struct Compat {
     pub(crate) mode_15: bool,
     pub(crate) spread_breaks: bool,
     pub(crate) html_spacing: bool,
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF preflight reads it")
+    )]
     pub(crate) balance_byte_widths: bool,
     pub(crate) table_style_order: bool,
     pub(crate) grouped_heads: bool,

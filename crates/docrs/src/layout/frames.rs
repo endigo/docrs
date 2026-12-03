@@ -1,4 +1,5 @@
 use super::anchor::{Keeps, Placer, Rect};
+use super::beside::Side;
 use std::collections::HashMap;
 
 use super::flow::{self, EPSILON, Line, PageCause, Point, RowSlice, Sink};
@@ -221,7 +222,7 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
             height: rect.height,
             from: (anchor.x.from.name(), anchor.y.from.name()),
             wrap: anchor.wrap.name(),
-            wrap_text: anchor.wrap_text,
+            wrap_text: anchor.wrap_text.map(Side::name),
             polygon: anchor
                 .polygon
                 .iter()

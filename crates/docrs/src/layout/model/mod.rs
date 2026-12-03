@@ -59,7 +59,7 @@ pub use notes::{NoteCounter, NoteId, NoteKind, NoteSettings, NoteStory, Notes, S
 pub(crate) use notes::{NoteNumbering, NotePosition, Restart};
 pub use object::{Anchor, Object, ObjectKind, Wrap};
 #[cfg(feature = "pdf")]
-pub(crate) use object::{Picture, is_watermark};
+pub(crate) use object::{Picture, is_watermark, wrap_of};
 pub(crate) use object::{Place, Position, Relative};
 pub(crate) use props::on_off;
 use props::twips;
