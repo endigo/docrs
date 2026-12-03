@@ -135,19 +135,7 @@ pub enum Place {
 
 pub(super) struct Drawing {
     pub object: Object,
-    pub anchor: Option<Placement>,
-}
-
-pub(super) struct Placement {
-    pub id: Option<u32>,
-    pub x: Position,
-    pub y: Position,
-    pub behind: bool,
-    pub order: u32,
-    pub wrap: Wrap,
-    pub wrap_text: Option<Side>,
-    pub polygon: Vec<(f64, f64)>,
-    pub distance: [f64; 4],
+    pub anchor: Option<Anchor>,
 }
 
 pub(super) fn read(
@@ -232,7 +220,7 @@ fn picture(tree: &XmlTree, frame: NodeId, parts: &HashMap<String, Arc<str>>) -> 
     })
 }
 
-fn placement(tree: &XmlTree, anchor: NodeId) -> Placement {
+fn placement(tree: &XmlTree, anchor: NodeId) -> Anchor {
     let attr = |name: &str| tree.attr(anchor, None, name);
     let on = |name: &str| attr(name).is_some_and(|v| matches!(v, "1" | "true"));
     let (x, y) = match tree.first_child_named(anchor, WP, "simplePos") {
@@ -254,7 +242,9 @@ fn placement(tree: &XmlTree, anchor: NodeId) -> Placement {
     };
     let (wrap, wrapping) =
         wrap_of(tree, anchor).map_or((Wrap::None, None), |(wrap, node)| (wrap, Some(node)));
-    Placement {
+    Anchor {
+        object: 0,
+        piece: 0,
         id: tree
             .first_child_named(anchor, WP, "docPr")
             .and_then(|d| tree.attr(d, None, "id"))
@@ -393,7 +383,7 @@ fn vml_length(value: &str) -> f64 {
     length(points)
 }
 
-pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Option<Placement> {
+pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Option<Anchor> {
     let get = |name: &str| {
         vml_declarations(style)
             .filter(|(key, _)| *key == name)
@@ -463,7 +453,9 @@ pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Optio
         [("top", 0.0), ("bottom", 0.0), ("left", 9.0), ("right", 9.0)].map(|(side, default)| {
             get(&format!("mso-wrap-distance-{side}")).map_or(default, vml_length)
         });
-    Some(Placement {
+    Some(Anchor {
+        object: 0,
+        piece: 0,
         id: None,
         x,
         y,
@@ -481,7 +473,7 @@ mod tests {
     use super::*;
     use crate::xml::parse_str;
 
-    fn placement(style: &str, wrap: &str) -> Option<Placement> {
+    fn placement(style: &str, wrap: &str) -> Option<Anchor> {
         let tree = parse_str(&format!(
             r#"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="{W10}"><w10:wrap{wrap}/></v:shape>"#
         ))

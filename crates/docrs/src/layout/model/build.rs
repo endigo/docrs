@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
 use super::numbering::Suffix;
-use super::object::{self, Drawing, Placement};
+use super::object::{self, Drawing};
 use super::props::{BODY_TEXT, FontRef, Frame, RPr, indent, length, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
@@ -1154,7 +1154,7 @@ impl Builder<'_> {
             kind,
         });
         match object::vml_placement(tree, shape, style) {
-            Some(placement) => push_anchor(para, object, placement),
+            Some(anchor) => push_anchor(para, object, anchor),
             None => para.pieces.push(Piece::Object {
                 width,
                 height,
@@ -1182,7 +1182,7 @@ impl Builder<'_> {
                 height,
                 object: index,
             }),
-            Some(placement) => push_anchor(para, index, placement),
+            Some(anchor) => push_anchor(para, index, anchor),
         }
     }
 
@@ -1241,30 +1241,11 @@ pub(crate) fn field_link(code: &str) -> Option<Link> {
     }
 }
 
-fn push_anchor(para: &mut Para, object: u32, placement: Placement) {
-    let Placement {
-        id,
-        x,
-        y,
-        behind,
-        order,
-        wrap,
-        wrap_text,
-        polygon,
-        distance,
-    } = placement;
+fn push_anchor(para: &mut Para, object: u32, anchor: Anchor) {
     para.anchors.push(Anchor {
         object,
-        id,
         piece: para.pieces.len() as u32,
-        x,
-        y,
-        behind,
-        order,
-        wrap,
-        wrap_text,
-        polygon,
-        distance,
+        ..anchor
     });
 }
 
