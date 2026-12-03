@@ -8,9 +8,8 @@ use super::object::{self, Drawing};
 use super::props::{BODY_TEXT, FontRef, Frame, RPr, indent, length, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
-    Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
-    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, Positional, RunFace, SOFT_HYPHEN,
-    StoryId, TabStop, TextBox,
+    Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing, Metric,
+    Object, ObjectKind, Para, Piece, Positional, RunFace, SOFT_HYPHEN, StoryId, TabStop, TextBox,
 };
 use crate::fields::fieldcode;
 use crate::layout::fields::{
@@ -219,17 +218,14 @@ impl Builder<'_> {
     }
 
     fn link(&mut self, link: Link) -> Option<u32> {
-        if self.link_text > self.max_link_text {
+        if self.link_text.exceeded() {
             return None;
         }
         if let Some(index) = self.link_index.get(&link) {
             return Some(*index);
         }
         let (Link::Uri(target) | Link::Anchor(target)) = &link;
-        if self.link_text <= self.max_link_text {
-            self.link_text += target.len() as u64;
-        }
-        if self.link_text > self.max_link_text {
+        if !self.link_text.charge(target.len() as u64) {
             return None;
         }
         let index = self.links.len() as u32;
@@ -297,21 +293,15 @@ impl Builder<'_> {
         let FieldKind::Text(value) = kind else {
             return true;
         };
-        if self.property_text <= MAX_PROPERTY_TEXT {
-            self.property_text += value.len() as u64;
-        }
-        self.property_text <= MAX_PROPERTY_TEXT
+        self.property_text.charge(value.len() as u64)
     }
 
     fn charge_label(&mut self, text: &str) -> bool {
-        if self.label_text <= self.max_label_text {
-            self.label_text += text.chars().count() as u64;
-        }
-        self.label_text <= self.max_label_text
+        self.label_text.charge(text.chars().count() as u64)
     }
 
     fn hyperlink(&mut self, tree: &XmlTree, hyperlink: NodeId) -> Option<u32> {
-        if self.link_text > self.max_link_text {
+        if self.link_text.exceeded() {
             return None;
         }
         let anchor = w_attr(tree, hyperlink, "anchor");

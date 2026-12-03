@@ -904,6 +904,36 @@ const MAX_LABEL_TEXT: u64 = 1_000_000;
 
 const MAX_LINK_TEXT: u64 = 4_000_000;
 
+struct TextBudget {
+    used: u64,
+    max: u64,
+    name: &'static str,
+}
+
+impl TextBudget {
+    fn new(name: &'static str, max: u64) -> TextBudget {
+        TextBudget { used: 0, max, name }
+    }
+
+    fn exceeded(&self) -> bool {
+        self.used > self.max
+    }
+
+    fn charge(&mut self, amount: u64) -> bool {
+        if !self.exceeded() {
+            self.used += amount;
+        }
+        !self.exceeded()
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.exceeded() {
+            return Err(Error::work_bound(self.name, self.max, self.used));
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Builder<'a> {
     fmt: Formatting,
     table: FontTable,
@@ -929,13 +959,11 @@ pub(super) struct Builder<'a> {
     depth: usize,
     properties: Properties,
     unmeasured: Unmeasured,
-    property_text: u64,
-    label_text: u64,
-    link_text: u64,
+    property_text: TextBudget,
+    label_text: TextBudget,
+    link_text: TextBudget,
     grid_slots: u64,
     max_grid_slots: u64,
-    max_label_text: u64,
-    max_link_text: u64,
     warnings: Vec<LayoutWarning>,
     compat: Compat,
     display: Option<equation::Display>,
@@ -993,6 +1021,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         table.kind_unless_listed("Aptos", FontKind::Sans);
     }
     let trusted = *txn.document().package().limits() == crate::Limits::trusted();
+    let text_limit = |max| if trusted { u64::MAX } else { max };
     let mut builder = Builder {
         fmt: Formatting::read(
             styles,
@@ -1024,13 +1053,11 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         depth: 0,
         properties: super::fields::properties(txn)?,
         unmeasured: Unmeasured::read(tree, settings),
-        property_text: 0,
-        label_text: 0,
-        link_text: 0,
+        property_text: TextBudget::new("max_property_text", MAX_PROPERTY_TEXT),
+        label_text: TextBudget::new("max_label_text", text_limit(MAX_LABEL_TEXT)),
+        link_text: TextBudget::new("max_link_text", text_limit(MAX_LINK_TEXT)),
         grid_slots: 0,
         max_grid_slots: txn.document().package().limits().max_xml_nodes,
-        max_label_text: if trusted { u64::MAX } else { MAX_LABEL_TEXT },
-        max_link_text: if trusted { u64::MAX } else { MAX_LINK_TEXT },
         warnings: Vec::new(),
         compat,
         display: None,
@@ -1165,26 +1192,12 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         builder.blocks(tree, body, None, &mut blocks);
     }
     let notes = builder.note_stories();
-    if builder.property_text > MAX_PROPERTY_TEXT {
-        return Err(Error::work_bound(
-            "max_property_text",
-            MAX_PROPERTY_TEXT,
-            builder.property_text,
-        ));
-    }
-    if builder.label_text > builder.max_label_text {
-        return Err(Error::work_bound(
-            "max_label_text",
-            builder.max_label_text,
-            builder.label_text,
-        ));
-    }
-    if builder.link_text > builder.max_link_text {
-        return Err(Error::work_bound(
-            "max_link_text",
-            builder.max_link_text,
-            builder.link_text,
-        ));
+    for budget in [
+        &builder.property_text,
+        &builder.label_text,
+        &builder.link_text,
+    ] {
+        budget.check()?;
     }
     if builder.grid_slots > builder.max_grid_slots {
         return Err(Error::grid_slots(
