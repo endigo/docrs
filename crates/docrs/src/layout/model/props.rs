@@ -301,6 +301,16 @@ pub(super) fn twips(tree: &XmlTree, node: NodeId, name: &str) -> Option<f64> {
         .map(|v| length(v * TWIP))
 }
 
+/// `w:beforeLines` or `w:afterLines` in points: hundredths of a 12 pt line
+/// whatever the font and line spacing, over the points unless zero (Word for
+/// Mac 16.115, `bl01`-`bl14`).
+fn lines(tree: &XmlTree, node: NodeId, name: &str) -> Option<f64> {
+    w_attr(tree, node, name)
+        .and_then(number)
+        .filter(|&hundredths| hundredths != 0.0)
+        .map(|hundredths| length(hundredths * 0.12))
+}
+
 fn half_points(tree: &XmlTree, node: NodeId, min: f64) -> Option<f64> {
     w_attr(tree, node, "val")
         .and_then(number)
@@ -331,8 +341,8 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
         }
         match local {
             "spacing" => {
-                out.before = twips(tree, child, "before");
-                out.after = twips(tree, child, "after");
+                out.before = lines(tree, child, "beforeLines").or(twips(tree, child, "before"));
+                out.after = lines(tree, child, "afterLines").or(twips(tree, child, "after"));
                 out.before_auto = w_attr(tree, child, "beforeAutospacing")
                     .map(|v| !matches!(v, "0" | "false" | "off"));
                 out.after_auto = w_attr(tree, child, "afterAutospacing")

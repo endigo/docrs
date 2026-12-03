@@ -437,6 +437,51 @@ fn widow_control_applies_unless_turned_off() {
     }
 }
 
+/// `bl01`-`bl15` (Word for Mac 16.115): space in lines is hundredths of a
+/// 12 pt line whatever the font size, over the points unless zero, below
+/// automatic spacing, and collapses with the space after above.
+#[test]
+fn space_in_lines_is_hundredths_of_twelve_points() {
+    let gap = |spacing: &str, size: u32, after_above: &str| {
+        let exact = "w:line=\"240\" w:lineRule=\"exact\"";
+        let above = para(
+            "above",
+            &format!("<w:spacing w:after=\"{after_above}\" {exact}/>"),
+        );
+        let below = format!(
+            "<w:p><w:pPr><w:spacing {spacing} {exact}/></w:pPr><w:r><w:rPr><w:sz w:val=\"{size}\"/></w:rPr><w:t>below</w:t></w:r></w:p>"
+        );
+        let placed = estimate(&format!("{above}{below}"), "").placed;
+        placed[1].y - placed[0].y - 12.0
+    };
+    for (spacing, size, after_above, expected) in [
+        ("w:beforeLines=\"100\"", 24, "0", 12.0),
+        ("w:beforeLines=\"100\"", 40, "0", 12.0),
+        ("w:before=\"60\" w:beforeLines=\"60\"", 20, "0", 7.2),
+        ("w:before=\"240\" w:beforeLines=\"0\"", 24, "0", 12.0),
+        ("w:before=\"60\" w:beforeLines=\"60\"", 24, "60", 7.2),
+        ("w:before=\"60\" w:beforeLines=\"60\"", 24, "180", 9.0),
+        (
+            "w:beforeLines=\"60\" w:beforeAutospacing=\"1\"",
+            24,
+            "0",
+            14.0,
+        ),
+    ] {
+        let found = gap(spacing, size, after_above);
+        assert!((found - expected).abs() < 0.01, "{spacing} {size}: {found}");
+    }
+    let after = |spacing: &str| {
+        let first = para(
+            "one",
+            &format!("<w:spacing {spacing} w:line=\"240\" w:lineRule=\"exact\"/>"),
+        );
+        let placed = estimate(&format!("{first}{}", para("two", "")), "").placed;
+        placed[1].y - placed[0].y - 12.0
+    };
+    assert!((after("w:after=\"60\" w:afterLines=\"60\"") - 7.2).abs() < 0.01);
+}
+
 /// Twelve one-line rows in table style `style`, the cells in paragraph
 /// style `pstyle`; the row pitch.
 fn row_pitch(styles: &str, style: &str, pstyle: &str) -> f64 {
