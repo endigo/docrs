@@ -1,9 +1,10 @@
 //! Python-compatible Unicode predicates and folding.
 //!
 //! The upstream oracle's text semantics are defined by CPython 3.13
-//! (Unicode 15.1). Rust's `char::is_whitespace` and `to_lowercase` differ from
-//! Python's `str.isspace` and `str.casefold` (e.g. `ß → ss`, `ſ → s`,
-//! U+001C..U+001F count as space in Python), so this module uses tables
+//! (Unicode 15.1). Rust's `char::is_whitespace`, `is_alphabetic` and
+//! `to_lowercase` differ from Python's `str.isspace`, `str.isalpha` and
+//! `str.casefold` (e.g. `ß → ss`, `ſ → s`, U+001C..U+001F count as space in
+//! Python, U+0345 and U+24B6 are not letters), so this module uses tables
 //! generated from the pinned interpreter (`tools/gen_unicode_tables.py`).
 //!
 //! Text offsets reported to callers are Unicode scalar positions, matching
@@ -16,6 +17,32 @@ pub use tables::UNICODE_VERSION;
 /// Python `str.isspace()` for one character (also `re` `\s` on `str`).
 pub fn is_py_space(c: char) -> bool {
     tables::ISSPACE.binary_search(&(c as u32)).is_ok()
+}
+
+fn in_ranges(table: &[(u32, u32)], c: char) -> bool {
+    let cp = c as u32;
+    let index = table.partition_point(|(_, hi)| *hi < cp);
+    table.get(index).is_some_and(|(lo, _)| *lo <= cp)
+}
+
+/// Python `str.isalpha()` for one character (categories Lu, Ll, Lt, Lm, Lo).
+pub fn is_py_alpha(c: char) -> bool {
+    in_ranges(tables::ISALPHA, c)
+}
+
+/// Python `str.isalnum()` for one character: `isalpha` or any Numeric_Type.
+pub fn is_py_alnum(c: char) -> bool {
+    in_ranges(tables::ISALNUM, c)
+}
+
+/// Python `str.isdecimal()` for one character (`re` `\d`).
+pub fn is_py_decimal(c: char) -> bool {
+    in_ranges(tables::ISDECIMAL, c)
+}
+
+/// Python `re` `\w` on `str`.
+pub fn is_py_word(c: char) -> bool {
+    c == '_' || is_py_alnum(c)
 }
 
 /// Python `str.casefold()` of one character, appended to `out`.
@@ -107,6 +134,29 @@ mod tests {
         // Mongolian vowel separator and ZWSP are not Python whitespace.
         assert!(!is_py_space('\u{180e}'));
         assert!(!is_py_space('\u{200b}'));
+    }
+
+    #[test]
+    fn python_alpha_and_alnum_predicates() {
+        for (c, alpha, alnum) in [
+            ('A', true, true),
+            ('\u{e9}', true, true),
+            ('\u{301}', false, false),
+            ('\u{345}', false, false),
+            ('\u{903}', false, false),
+            ('\u{2160}', false, true),
+            ('\u{b2}', false, true),
+            ('\u{bd}', false, true),
+            ('\u{24b6}', false, false),
+            ('\u{2b0}', true, true),
+            ('\u{5d0}', true, true),
+            ('\u{3405}', true, true),
+            ('\u{f96b}', true, true),
+            ('\u{661}', false, true),
+            ('_', false, false),
+        ] {
+            assert_eq!((is_py_alpha(c), is_py_alnum(c)), (alpha, alnum), "{c:?}");
+        }
     }
 
     #[test]

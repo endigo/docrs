@@ -194,6 +194,50 @@ fn captions_set_the_style_and_a_seq_field() {
 }
 
 #[test]
+fn caption_seq_name_keeps_python_alnum_characters() {
+    for (label, seq) in [
+        (
+            "Fig\u{301}\u{2160}\u{b2}\u{24b6}\u{345}\u{903}",
+            "Fig\u{2160}\u{b2}",
+        ),
+        ("\u{24b6}\u{24b7}", "Figure"),
+    ] {
+        let mut doc = open_fixture(MINIMAL);
+        doc.add_caption(BlockTarget::Text("Second body paragraph"), label, "")
+            .unwrap();
+        let body = part_xml(&doc, "word/document.xml");
+        assert!(
+            body.contains(&format!(r#"w:instr=" SEQ {seq} \* ARABIC ""#)),
+            "{label:?}"
+        );
+    }
+}
+
+#[test]
+fn formula_identifiers_use_python_letters() {
+    for (instruction, names, expected) in [
+        (" = \u{24b6}x + 1 ", &["x"][..], &[("x", 4, 5)][..]),
+        (
+            " = \u{2160}x + y\u{345}z ",
+            &["x", "y", "z", "\u{2160}x"],
+            &[("x", 4, 5), ("y", 8, 9), ("z", 10, 11)],
+        ),
+        (
+            " = \u{2b0}x\u{b2} ",
+            &["\u{2b0}x\u{b2}"],
+            &[("\u{2b0}x\u{b2}", 3, 6)],
+        ),
+    ] {
+        let operands = fieldcode::bookmark_operands(instruction, names).unwrap();
+        let found: Vec<(&str, usize, usize)> = operands
+            .iter()
+            .map(|o| (o.value.as_str(), o.start, o.end))
+            .collect();
+        assert_eq!(found, expected, "{instruction:?}");
+    }
+}
+
+#[test]
 fn creates_the_settings_part_when_missing() {
     let mut doc = Document::open_bytes(
         &minimal_package_with(

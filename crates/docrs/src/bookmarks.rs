@@ -15,15 +15,10 @@ use crate::search::Span;
 use crate::story::{is_direct_run_child, project_run_child, stories};
 use crate::tracked::{insert_after, insert_before};
 use crate::txn::Txn;
-use crate::unicode::{casefold, is_py_space};
+use crate::unicode::{casefold, is_py_alnum, is_py_alpha, is_py_decimal, is_py_space, is_py_word};
 use crate::wml::{W, W14, is_w, iter_nodes, w_attr};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Document, Error, RefusalKind, Result};
-
-#[path = "p1_pyclass.rs"]
-pub(crate) mod pyclass;
-
-use pyclass::{is_py_alnum, is_py_alpha, is_py_decimal, is_py_word};
 
 /// One bookmark (upstream `BookmarkInfo`).
 #[derive(Debug, Clone, PartialEq, Eq)]
