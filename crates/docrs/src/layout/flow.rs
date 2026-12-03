@@ -1238,7 +1238,8 @@ pub(super) fn lines_from<'a>(
             line.text.add_label(metrics, metric);
         }
         line.x += label.width - label.lead() + label.space;
-        // An empty label at the left indent takes no tab (`p31-restart-indent`).
+        // An empty or hidden label at the left indent takes no tab
+        // (`p31-restart-indent`, `rv185-chain`).
         let empty_at_indent = label.width == 0.0 && (line.x - para.left).abs() <= EPSILON;
         if label.tab && !empty_at_indent {
             line.x = tab_stop(para, line.x, true, default_tab).pos;

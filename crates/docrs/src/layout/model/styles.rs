@@ -243,6 +243,16 @@ impl Styles {
         out
     }
 
+    /// The paragraph properties of a style and its `basedOn` ancestors,
+    /// eldest first.
+    pub(super) fn lineage_pprs(&self, id: &str) -> Vec<&PPr> {
+        self.lineage(id)
+            .into_iter()
+            .rev()
+            .map(|look| &look.ppr)
+            .collect()
+    }
+
     /// The chain of the style of a paragraph that names none.
     pub(super) fn default_para_chain(&mut self) -> Rc<(PPr, RPr)> {
         if let Some(chain) = &self.default_chain {

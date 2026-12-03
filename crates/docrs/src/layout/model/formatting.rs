@@ -1,6 +1,8 @@
 //! Effective paragraph, run and table formatting, resolved once for layout
 //! and the PDF preflight alike.
 
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::Align;
@@ -27,6 +29,8 @@ pub(crate) struct Formatting {
     /// its own. Without the setting Word for Mac 16.115 groups them in mode
     /// 15, not in mode 12.
     pub(super) grouped_heads: bool,
+    /// [`Formatting::numbered_chain`] by style.
+    numbered_chains: HashMap<String, Rc<PPr>>,
 }
 
 /// A paragraph's style, its direct properties, and its effective paragraph
@@ -63,6 +67,7 @@ impl Formatting {
                     |v| matches!(v, "1" | "true" | "on"),
                 )
             }),
+            numbered_chains: HashMap::new(),
         }
     }
 
@@ -111,19 +116,18 @@ impl Formatting {
             ppr.merge(table_ppr);
             rpr.layer(table_rpr);
         }
-        // The style's own list level sits beneath the style, and the
-        // paragraph's beneath direct formatting (`p31-restart-indent`).
-        let style_num = chain.0.num.clone().or_else(|| ppr.num.clone());
+        // The paragraph's own list level sits beneath direct formatting
+        // (`p31-restart-indent`).
         let numbered = direct
             .num
             .as_ref()
-            .or(style_num.as_ref())
+            .or(chain.0.num.as_ref())
             .is_some_and(|(id, _)| &**id != "0");
-        if numbered && let Some((id, ilvl)) = &style_num {
-            let ilvl = ilvl.or(chain.0.ilvl).or(ppr.ilvl).unwrap_or(0);
-            self.merge_level(&mut ppr, id, ilvl);
+        if numbered {
+            ppr.merge(&self.numbered_chain(style));
+        } else {
+            ppr.merge(&chain.0);
         }
-        ppr.merge(&chain.0);
         rpr.layer(&chain.1);
         if let Some((table_ppr, table_rpr)) = &table
             && !self.table_style_order
@@ -139,6 +143,31 @@ impl Formatting {
         }
         ppr.merge(direct);
         (ppr, rpr)
+    }
+
+    /// The style chain's paragraph properties with each style's list level
+    /// beneath that style, above its ancestors (`p31-restart-indent` pc-*,
+    /// `rv185-chain`). A style adds a level once some style names a num.
+    fn numbered_chain(&mut self, style: &str) -> Rc<PPr> {
+        if let Some(found) = self.numbered_chains.get(style) {
+            return found.clone();
+        }
+        let mut ppr = PPr::default();
+        let mut num = None;
+        let mut ilvl = None;
+        for own in self.styles.lineage_pprs(style) {
+            if own.num.is_some() || own.ilvl.is_some() {
+                num = own.num.as_ref().map(|(id, _)| id.clone()).or(num);
+                ilvl = own.ilvl.or(ilvl);
+                if let Some(id) = &num {
+                    self.merge_level(&mut ppr, id, ilvl.unwrap_or(0));
+                }
+            }
+            ppr.merge(own);
+        }
+        let out = Rc::new(ppr);
+        self.numbered_chains.insert(style.to_string(), out.clone());
+        out
     }
 
     fn merge_level(&self, ppr: &mut PPr, num: &str, ilvl: u8) {

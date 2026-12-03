@@ -1658,8 +1658,10 @@ fn start_and_end_and_indent_characters_win_over_left_and_right() {
 
 #[test]
 fn a_paragraph_style_s_list_level_indents_beneath_the_style() {
-    // `p31-restart-indent`, modes 12 and 15 alike. Abstract 11: level 0
-    // 360/360, level 1 bare, level 2 1080/360; abstract 12: level 0 720/360.
+    // `p31-restart-indent` and `rv185-chain`, modes 12 and 15 alike.
+    // Abstract 11: level 0 360/360, level 1 bare, level 2 1080/360; 12:
+    // level 0 720/360; 13: level 0 360/360 right 1440, level 2 1440/360;
+    // 14: level 0 left 1080 alone.
     let ind =
         |left, hanging| format!(r#"<w:pPr><w:ind w:left="{left}" w:hanging="{hanging}"/></w:pPr>"#);
     let lvl = |i, ppr: &str| {
@@ -1668,16 +1670,27 @@ fn a_paragraph_style_s_list_level_indents_beneath_the_style() {
         )
     };
     let numbering = format!(
-        r#"<w:abstractNum w:abstractNumId="11">{}{}{}</w:abstractNum><w:abstractNum w:abstractNumId="12">{}{}</w:abstractNum><w:num w:numId="11"><w:abstractNumId w:val="11"/></w:num><w:num w:numId="12"><w:abstractNumId w:val="12"/></w:num><w:num w:numId="37"><w:abstractNumId w:val="11"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num><w:num w:numId="38"><w:abstractNumId w:val="11"/><w:lvlOverride w:ilvl="0">{}</w:lvlOverride></w:num>"#,
+        r#"<w:abstractNum w:abstractNumId="11">{}{}{}</w:abstractNum><w:abstractNum w:abstractNumId="12">{}{}</w:abstractNum><w:num w:numId="11"><w:abstractNumId w:val="11"/></w:num><w:num w:numId="12"><w:abstractNumId w:val="12"/></w:num><w:num w:numId="37"><w:abstractNumId w:val="11"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num><w:num w:numId="38"><w:abstractNumId w:val="11"/><w:lvlOverride w:ilvl="0">{}</w:lvlOverride></w:num><w:abstractNum w:abstractNumId="13">{}{}</w:abstractNum><w:abstractNum w:abstractNumId="14">{}</w:abstractNum><w:num w:numId="13"><w:abstractNumId w:val="13"/></w:num><w:num w:numId="14"><w:abstractNumId w:val="14"/></w:num>"#,
         lvl(0, &ind(360, 360)),
         lvl(1, ""),
         lvl(2, &ind(1080, 360)),
         lvl(0, &ind(720, 360)),
         lvl(1, ""),
         lvl(0, &ind(720, 360)),
+        lvl(
+            0,
+            r#"<w:pPr><w:ind w:left="360" w:right="1440" w:hanging="360"/></w:pPr>"#
+        ),
+        lvl(2, &ind(1440, 360)),
+        lvl(0, r#"<w:pPr><w:ind w:left="1080"/></w:pPr>"#),
     );
     let style = |id: &str, ppr: &str| {
         format!(r#"<w:style w:type="paragraph" w:styleId="{id}"><w:pPr>{ppr}</w:pPr></w:style>"#)
+    };
+    let child = |id: &str, parent: &str, ppr: &str| {
+        format!(
+            r#"<w:style w:type="paragraph" w:styleId="{id}"><w:basedOn w:val="{parent}"/><w:pPr>{ppr}</w:pPr></w:style>"#
+        )
     };
     let styles = [
         style("List", r#"<w:numPr><w:numId w:val="11"/></w:numPr>"#),
@@ -1690,35 +1703,117 @@ fn a_paragraph_style_s_list_level_indents_beneath_the_style() {
             r#"<w:numPr><w:ilvl w:val="2"/><w:numId w:val="11"/></w:numPr>"#,
         ),
         style("Plain", ""),
+        style("Indent", r#"<w:ind w:left="1440"/>"#),
+        child(
+            "IndentList",
+            "Indent",
+            r#"<w:numPr><w:numId w:val="11"/></w:numPr>"#,
+        ),
+        style("Parent", r#"<w:numPr><w:numId w:val="13"/></w:numPr>"#),
+        child(
+            "Child",
+            "Parent",
+            r#"<w:numPr><w:numId w:val="14"/></w:numPr>"#,
+        ),
+        style(
+            "IndentParent",
+            r#"<w:numPr><w:numId w:val="13"/></w:numPr><w:ind w:left="2160"/>"#,
+        ),
+        child(
+            "IndentChild",
+            "IndentParent",
+            r#"<w:numPr><w:numId w:val="14"/></w:numPr>"#,
+        ),
+        child(
+            "LevelChild",
+            "Parent",
+            r#"<w:numPr><w:ilvl w:val="2"/></w:numPr>"#,
+        ),
+        child(
+            "IndentLevelChild",
+            "IndentParent",
+            r#"<w:numPr><w:ilvl w:val="2"/></w:numPr>"#,
+        ),
+        style("LevelParent", r#"<w:numPr><w:ilvl w:val="2"/></w:numPr>"#),
+        child(
+            "NumChild",
+            "LevelParent",
+            r#"<w:numPr><w:numId w:val="13"/></w:numPr>"#,
+        ),
     ]
     .concat();
     let numpr = |num, ilvl| {
         format!(r#"<w:numPr><w:ilvl w:val="{ilvl}"/><w:numId w:val="{num}"/></w:numPr>"#)
     };
     let cases = [
-        ("pb-p31", "List", numpr(11, 1), (18.0, -18.0)),
-        ("pb-restart", "List", numpr(37, 1), (18.0, -18.0)),
-        ("pb-otherabs", "List", numpr(12, 1), (18.0, -18.0)),
-        ("pb-otherabs", "List", numpr(12, 0), (36.0, -18.0)),
-        ("pb-override", "List", numpr(38, 1), (18.0, -18.0)),
-        ("pb-styleind", "Indented", numpr(11, 1), (54.0, -18.0)),
-        ("pb-styleind", "Indented", numpr(11, 0), (18.0, -18.0)),
-        ("pb-styleonly", "Indented", String::new(), (54.0, -18.0)),
-        ("pb-styleonly-noind", "List", String::new(), (18.0, -18.0)),
-        ("pb-styleilvl", "Level2", numpr(11, 1), (54.0, -18.0)),
-        ("pb-stylenonum", "Plain", numpr(11, 1), (0.0, 0.0)),
-        ("pb-nostyle", "", numpr(11, 1), (0.0, 0.0)),
+        ("pb-p31", "List", numpr(11, 1), (18.0, -18.0, 0.0)),
+        ("pb-restart", "List", numpr(37, 1), (18.0, -18.0, 0.0)),
+        ("pb-otherabs", "List", numpr(12, 1), (18.0, -18.0, 0.0)),
+        ("pb-otherabs", "List", numpr(12, 0), (36.0, -18.0, 0.0)),
+        ("pb-override", "List", numpr(38, 1), (18.0, -18.0, 0.0)),
+        ("pb-styleind", "Indented", numpr(11, 1), (54.0, -18.0, 0.0)),
+        ("pb-styleind", "Indented", numpr(11, 0), (18.0, -18.0, 0.0)),
+        (
+            "pb-styleonly",
+            "Indented",
+            String::new(),
+            (54.0, -18.0, 0.0),
+        ),
+        (
+            "pb-styleonly-noind",
+            "List",
+            String::new(),
+            (18.0, -18.0, 0.0),
+        ),
+        ("pb-styleilvl", "Level2", numpr(11, 1), (54.0, -18.0, 0.0)),
+        ("pb-stylenonum", "Plain", numpr(11, 1), (0.0, 0.0, 0.0)),
+        ("pb-nostyle", "", numpr(11, 1), (0.0, 0.0, 0.0)),
         (
             "pb-numzero",
             "List",
             r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#.to_string(),
-            (0.0, 0.0),
+            (0.0, 0.0, 0.0),
         ),
         (
             "pb-paraind",
             "List",
             numpr(11, 1) + r#"<w:ind w:left="1440"/>"#,
-            (72.0, -18.0),
+            (72.0, -18.0, 0.0),
+        ),
+        (
+            "rv185-chain",
+            "IndentList",
+            String::new(),
+            (18.0, -18.0, 0.0),
+        ),
+        (
+            "rv185-chain",
+            "IndentList",
+            numpr(11, 1),
+            (18.0, -18.0, 0.0),
+        ),
+        ("pc-both", "Child", String::new(), (54.0, -18.0, 72.0)),
+        ("pc-both", "Child", numpr(14, 1), (54.0, -18.0, 72.0)),
+        ("pc-both", "Parent", String::new(), (18.0, -18.0, 72.0)),
+        (
+            "pc-both-ind",
+            "IndentChild",
+            String::new(),
+            (54.0, -18.0, 72.0),
+        ),
+        ("pc-ilvl", "LevelChild", String::new(), (72.0, -18.0, 72.0)),
+        ("pc-ilvl", "LevelChild", numpr(13, 1), (72.0, -18.0, 72.0)),
+        (
+            "pc-ilvl-ind",
+            "IndentLevelChild",
+            String::new(),
+            (72.0, -18.0, 72.0),
+        ),
+        (
+            "pc-ilvl-parent",
+            "NumChild",
+            String::new(),
+            (72.0, -18.0, 0.0),
         ),
     ];
     let body: String = cases
@@ -1731,7 +1826,7 @@ fn a_paragraph_style_s_list_level_indents_beneath_the_style() {
     let model = styled_list(&Limits::default(), &body, &styles, &numbering).unwrap();
     let indents: Vec<_> = paras(&model.blocks)
         .iter()
-        .map(|p| (p.left, p.first))
+        .map(|p| (p.left, p.first, p.right))
         .collect();
     for ((probe, style, _, want), got) in cases.iter().zip(indents) {
         assert_eq!(got, *want, "{probe} {style}");
