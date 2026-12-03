@@ -8,9 +8,9 @@ use super::{
 };
 use crate::layout::model::{
     self, CAMBRIA_MATH, FooterBlock, Formatting, Frame, Link, NoteKind, NotePosition, NoteSettings,
-    ParaFormat, Parts, RPr, StoryRef, TableCtx, approximated, custom_mark_follows, diagonal,
-    field_link, horizontal, linear_text, linearize, on_off, patterned, section_properties,
-    story_references,
+    ParaFormat, Parts, RPr, StoryKind, StoryRef, TableCtx, approximated, custom_mark_follows,
+    diagonal, field_link, horizontal, linear_text, linearize, on_off, patterned,
+    section_properties, story_references,
 };
 use crate::layout::{
     DECORATION_APPROXIMATED, FIELD_FORMAT_APPROXIMATED, FieldShown, Properties,
@@ -158,7 +158,7 @@ fn shown_stories(
     even_pages: bool,
 ) -> Result<Vec<(String, &'static str)>> {
     let rels = txn.resolved_relationships(main)?;
-    let mut current: HashMap<(&str, String), &str> = HashMap::new();
+    let mut current: HashMap<(StoryKind, String), &str> = HashMap::new();
     let mut shown: Vec<(String, &'static str)> = Vec::new();
     for sect in section_properties(tree, body) {
         for StoryRef { kind, which, part } in story_references(tree, sect, &rels) {
@@ -170,12 +170,12 @@ fn shown_stories(
             ("first", first_page),
             ("even", even_pages),
         ];
-        for kind in ["header", "footer"] {
+        for kind in [StoryKind::Header, StoryKind::Footer] {
             for (which, _) in pages.iter().filter(|(_, on)| *on) {
                 if let Some(part) = current.get(&(kind, which.to_string()))
                     && !shown.iter().any(|(s, _)| s == part)
                 {
-                    shown.push((part.to_string(), kind));
+                    shown.push((part.to_string(), kind.name()));
                 }
             }
         }

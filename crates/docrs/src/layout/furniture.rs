@@ -413,16 +413,14 @@ impl<'m> Furniture<'m> {
     }
 
     fn pick(&self, slots: Slots, at: PageAt, number: Number) -> Option<usize> {
-        let section = &self.model.sections[at.section];
         if at.blank {
-            None
-        } else if at.first && section.title_page {
-            slots.first
-        } else if self.model.even_and_odd && number.shown % 2 == 0 {
-            slots.even
-        } else {
-            slots.default
+            return None;
         }
+        let title_first = at.first && self.model.sections[at.section].title_page;
+        slots.pick(
+            title_first,
+            self.model.even_and_odd && number.shown % 2 == 0,
+        )
     }
 
     fn place<S: Sink>(

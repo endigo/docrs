@@ -156,6 +156,31 @@ impl StoryId {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum StoryKind {
+    Header,
+    Footer,
+}
+
+impl StoryKind {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            StoryKind::Header => "header",
+            StoryKind::Footer => "footer",
+        }
+    }
+
+    fn next_story(self, stories: &[Story]) -> StoryId {
+        let header = self == StoryKind::Header;
+        let n = stories.iter().filter(|s| s.is_header() == header).count() as u32 + 1;
+        if header {
+            StoryId::Header(n)
+        } else {
+            StoryId::Footer(n)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Align {
     #[default]
@@ -684,6 +709,18 @@ pub struct Slots {
     pub even: Option<usize>,
 }
 
+impl Slots {
+    pub(crate) fn pick(self, title_first: bool, even: bool) -> Option<usize> {
+        if title_first {
+            self.first
+        } else if even {
+            self.even
+        } else {
+            self.default
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Story {
     pub id: StoryId,
@@ -1015,23 +1052,15 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 builder.parts = related_parts(txn, name)?;
             }
             let index = *by_part.entry(name).or_insert_with(|| {
-                let count = stories
-                    .iter()
-                    .filter(|s| s.is_header() == (kind == "header"));
-                let n = count.count() as u32 + 1;
-                builder.story = if kind == "header" {
-                    StoryId::Header(n)
-                } else {
-                    StoryId::Footer(n)
-                };
+                builder.story = kind.next_story(&stories);
                 builder.loose.clear();
                 let mut blocks = Vec::new();
                 builder.blocks(story, story.root(), None, &mut blocks);
-                if background && kind == "header" && number == 0 {
+                if background && kind == StoryKind::Header && number == 0 {
                     blocks.extend(builder.background_paragraphs(None));
                 }
                 show_properties(&mut blocks);
-                let (beside, frames_flowed) = if kind == "footer" {
+                let (beside, frames_flowed) = if kind == StoryKind::Footer {
                     take_beside(&mut blocks)
                 } else {
                     (Vec::new(), false)
@@ -1046,10 +1075,9 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 });
                 stories.len() - 1
             });
-            let slots = if kind == "header" {
-                &mut headers
-            } else {
-                &mut footers
+            let slots = match kind {
+                StoryKind::Header => &mut headers,
+                StoryKind::Footer => &mut footers,
             };
             match which.as_str() {
                 "first" => slots.first = Some(index),
@@ -1100,18 +1128,12 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             chapter_numbers: false,
         });
     }
-    let mut background_story = |header: bool| {
-        let count = stories.iter().filter(|s| s.is_header() == header).count() as u32 + 1;
-        builder.story = if header {
-            StoryId::Header(count)
-        } else {
-            StoryId::Footer(count)
-        };
+    let mut background_story = |kind: StoryKind| {
+        builder.story = kind.next_story(&stories);
         builder.parts = HashMap::new();
-        let name = if header { "header" } else { "footer" };
-        let style = styles.and_then(|tree| paragraph_style_named(tree, name));
+        let style = styles.and_then(|tree| paragraph_style_named(tree, kind.name()));
         let mut blocks = builder.background_paragraphs(style);
-        if header {
+        if kind == StoryKind::Header {
             blocks.extend(builder.background_paragraphs(None));
         }
         stories.push(Story {
@@ -1124,8 +1146,8 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         });
         stories.len() - 1
     };
-    let background_header = background.then(|| background_story(true));
-    let background_footer = background.then(|| background_story(false));
+    let background_header = background.then(|| background_story(StoryKind::Header));
+    let background_footer = background.then(|| background_story(StoryKind::Footer));
     builder.story = StoryId::Body;
     builder.hyperlinks = hyperlinks(txn, main)?;
     builder.loose.clear();
@@ -1259,16 +1281,9 @@ impl Model {
             return false;
         };
         let even = self.even_and_odd && section.page_start.unwrap_or(1) % 2 == 0;
-        [section.headers, section.footers].iter().any(|slots| {
-            let slot = if section.title_page {
-                slots.first
-            } else if even {
-                slots.even
-            } else {
-                slots.default
-            };
-            slot == Some(index)
-        })
+        [section.headers, section.footers]
+            .iter()
+            .any(|slots| slots.pick(section.title_page, even) == Some(index))
     }
 }
 
@@ -1364,7 +1379,7 @@ pub(crate) fn section_properties(tree: &XmlTree, body: NodeId) -> Vec<NodeId> {
 }
 
 pub(crate) struct StoryRef<'r> {
-    pub kind: &'static str,
+    pub kind: StoryKind,
     pub which: String,
     pub part: &'r str,
 }
@@ -1377,8 +1392,8 @@ pub(crate) fn story_references<'r>(
     tree.child_elements(sect)
         .filter_map(|reference| {
             let kind = match tree.local_name(reference) {
-                Some("headerReference") => "header",
-                Some("footerReference") => "footer",
+                Some("headerReference") => StoryKind::Header,
+                Some("footerReference") => StoryKind::Footer,
                 _ => return None,
             };
             let id = tree.attr(reference, Some(R), "id")?;
