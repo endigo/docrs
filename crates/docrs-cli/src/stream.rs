@@ -19,12 +19,12 @@ impl<I: Iterator<Item: Serialize>> Serialize for Streamed<I> {
             if key.as_str() > self.key
                 && let Some(items) = items.take()
             {
-                map.serialize_entry(self.key, &Array(Cell::new(Some(items))))?;
+                map.serialize_entry(self.key, &array(items))?;
             }
             map.serialize_entry(key, value)?;
         }
         if let Some(items) = items {
-            map.serialize_entry(self.key, &Array(Cell::new(Some(items))))?;
+            map.serialize_entry(self.key, &array(items))?;
         }
         map.end()
     }
@@ -36,6 +36,10 @@ impl<I: Iterator<Item: Serialize>> Serialize for Array<I> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         serializer.collect_seq(self.0.take().into_iter().flatten())
     }
+}
+
+pub(crate) fn array<I: Iterator<Item: Serialize>>(items: I) -> impl Serialize {
+    Array(Cell::new(Some(items)))
 }
 
 pub fn object<I: Iterator<Item: Serialize>>(
@@ -52,7 +56,10 @@ pub fn object<I: Iterator<Item: Serialize>>(
 
 pub fn print_text(text: &str) -> Result<()> {
     let mut out = std::io::stdout().lock();
-    quiet_on_closed(writeln!(out, "{text}").and_then(|()| out.flush()))
+    quiet_on_closed(
+        writeln!(out, "{text}").and_then(|()| out.flush()),
+        "writing stdout",
+    )
 }
 
 pub fn print(
@@ -62,14 +69,14 @@ pub fn print(
     items: impl Iterator<Item = Value>,
 ) -> Result<()> {
     let out = std::io::BufWriter::new(std::io::stdout().lock());
-    quiet_on_closed(write(out, json_mode, head, key, items))
+    quiet_on_closed(write(out, json_mode, head, key, items), "writing stdout")
 }
 
-fn quiet_on_closed(written: std::io::Result<()>) -> Result<()> {
+pub(crate) fn quiet_on_closed(written: std::io::Result<()>, writing: &str) -> Result<()> {
     match written {
         Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         written => {
-            written.map_err(|err| Error::io("write_failed", format!("writing stdout: {err}"), err))
+            written.map_err(|err| Error::io("write_failed", format!("{writing}: {err}"), err))
         }
     }
 }

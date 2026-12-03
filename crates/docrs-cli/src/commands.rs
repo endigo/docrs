@@ -502,15 +502,7 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 let mut out = std::io::BufWriter::new(std::io::stdout().lock());
                 let written =
                     write_stories(&mut out, &report, json_mode).and_then(|()| out.flush());
-                return match written {
-                    Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(0),
-                    Err(err) => Err(Error::io(
-                        "write_failed",
-                        format!("writing the report: {err}"),
-                        err,
-                    )),
-                    Ok(()) => Ok(0),
-                };
+                return stream::quiet_on_closed(written, "writing the report").map(|()| 0);
             }
             if *lines {
                 let round = |v: f64| (v * 100.0).round() / 100.0;
@@ -539,16 +531,13 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                     &fonts.set,
                     target,
                     |looks, links| {
+                        let links = Value::Array(links.iter().map(link_json).collect());
+                        let head = serde_json::Map::from_iter([("links".to_string(), links)]);
+                        let looks = looks.iter().map(|l| look_json(l, round));
                         let out = &mut *out.borrow_mut();
-                        json_list(out, "{\"links\":", links.iter().map(link_json))
-                            .and_then(|()| {
-                                json_list(
-                                    out,
-                                    ",\"looks\":",
-                                    looks.iter().map(|l| look_json(l, round)),
-                                )
-                            })
-                            .and_then(|()| writeln!(out, "}}"))
+                        serde_json::to_writer(&mut *out, &stream::object(head, "looks", looks))
+                            .map_err(std::io::Error::from)
+                            .and_then(|()| writeln!(out))
                             .map_err(failed)
                     },
                     |record| write(record_json(&record, round)),
@@ -1464,55 +1453,38 @@ fn page_text(
     let Value::Object(head) = head else {
         unreachable!("built as an object")
     };
-    let objects = page.objects.iter().map(ObjectJson);
+    let objects = page.objects.iter().map(object_json);
     serde_json::to_string(&stream::object(head, "objects", objects)).unwrap_or_default()
 }
 
-struct ObjectJson<'a>(&'a docrs::layout::ObjectRecord);
-
-impl serde::Serialize for ObjectJson<'_> {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        let object = self.0;
-        let round = |v: f64| (v * 100.0).round() / 100.0;
-        let [top, bottom, left, right] = object.distance.map(round);
-        let polygon = object.polygon.iter().map(|&(x, y)| [round(x), round(y)]);
-        let mut map = serializer.serialize_map(Some(16))?;
-        map.serialize_entry("behind", &object.behind)?;
-        map.serialize_entry(
-            "distance",
-            &json!({"top": top, "bottom": bottom, "left": left, "right": right}),
-        )?;
-        map.serialize_entry("from", &json!({"x": object.from.0, "y": object.from.1}))?;
-        map.serialize_entry("height", &round(object.height))?;
-        map.serialize_entry("id", &object.id)?;
-        map.serialize_entry("keeps", &object.keeps)?;
-        map.serialize_entry("kind", &object.kind)?;
-        map.serialize_entry("nested", &object.nested)?;
-        map.serialize_entry("polygon", &Points(std::cell::Cell::new(Some(polygon))))?;
-        map.serialize_entry("story", &object.story)?;
-        map.serialize_entry("took_room", &object.took_room)?;
-        map.serialize_entry("width", &round(object.width))?;
-        map.serialize_entry("wrap", &object.wrap)?;
-        map.serialize_entry("wrap_text", &object.wrap_text)?;
-        map.serialize_entry("x", &round(object.x))?;
-        map.serialize_entry("y", &round(object.y))?;
-        map.end()
-    }
-}
-
-struct Points<I>(std::cell::Cell<Option<I>>);
-
-impl<I: Iterator<Item = [f64; 2]>> serde::Serialize for Points<I> {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.take().into_iter().flatten())
-    }
+fn object_json(object: &docrs::layout::ObjectRecord) -> impl serde::Serialize {
+    let round = |v: f64| (v * 100.0).round() / 100.0;
+    let [top, bottom, left, right] = object.distance.map(round);
+    let head = json!({
+        "behind": object.behind,
+        "distance": {"top": top, "bottom": bottom, "left": left, "right": right},
+        "from": {"x": object.from.0, "y": object.from.1},
+        "height": round(object.height),
+        "id": object.id,
+        "keeps": object.keeps,
+        "kind": object.kind,
+        "nested": object.nested,
+        "story": object.story,
+        "took_room": object.took_room,
+        "width": round(object.width),
+        "wrap": object.wrap,
+        "wrap_text": object.wrap_text,
+        "x": round(object.x),
+        "y": round(object.y),
+    });
+    let Value::Object(head) = head else {
+        unreachable!("built as an object")
+    };
+    let polygon = object
+        .polygon
+        .iter()
+        .map(move |&(x, y)| [round(x), round(y)]);
+    stream::object(head, "polygon", polygon)
 }
 
 fn prints(
@@ -1585,18 +1557,6 @@ fn look_json(look: &docrs::layout::Appearance, round: impl Fn(f64) -> f64) -> se
         "scale": round(look.scale),
         "link": look.link,
     })
-}
-
-fn json_list(
-    out: &mut impl Write,
-    key: &str,
-    values: impl Iterator<Item = Value>,
-) -> std::io::Result<()> {
-    write!(out, "{key}[")?;
-    for (i, value) in values.enumerate() {
-        write!(out, "{}{value}", if i == 0 { "" } else { "," })?;
-    }
-    write!(out, "]")
 }
 
 fn link_json(link: &docrs::layout::Link) -> serde_json::Value {
