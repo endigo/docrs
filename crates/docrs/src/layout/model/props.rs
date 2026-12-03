@@ -33,6 +33,10 @@ pub(crate) enum Frame {
 pub(crate) struct PPr {
     pub(super) before: Option<f64>,
     pub(super) after: Option<f64>,
+    /// `w:beforeLines` and `w:afterLines` in points, cascaded apart from
+    /// the points.
+    pub(super) before_lines: Option<f64>,
+    pub(super) after_lines: Option<f64>,
     pub(super) before_auto: Option<bool>,
     pub(super) after_auto: Option<bool>,
     pub(super) line: Option<(f64, LineRule)>,
@@ -82,7 +86,17 @@ impl PPr {
         expect(dead_code, reason = "only PDF preflight reads it")
     )]
     pub(crate) fn opens_with_space(&self, html_spacing: bool) -> bool {
-        !(html_spacing && self.before_auto.unwrap_or(false)) && self.before.unwrap_or(0.0) > 0.0
+        !(html_spacing && self.before_auto.unwrap_or(false)) && self.space_before() > 0.0
+    }
+
+    /// The space before: the resolved lines unless zero, else the resolved
+    /// points, whichever level set each (Word for Mac 16.115, `rv178-lines`).
+    pub(super) fn space_before(&self) -> f64 {
+        in_lines_or(self.before_lines, self.before)
+    }
+
+    pub(super) fn space_after(&self) -> f64 {
+        in_lines_or(self.after_lines, self.after)
     }
 
     pub(super) fn merge(&mut self, other: &PPr) {
@@ -92,6 +106,8 @@ impl PPr {
         take!(
             before,
             after,
+            before_lines,
+            after_lines,
             before_auto,
             after_auto,
             line,
@@ -301,6 +317,21 @@ pub(super) fn twips(tree: &XmlTree, node: NodeId, name: &str) -> Option<f64> {
         .map(|v| length(v * TWIP))
 }
 
+/// `w:beforeLines` or `w:afterLines` in points: hundredths of a 12 pt line
+/// whatever the font and line spacing (Word for Mac 16.115, `bl01`-`bl14`).
+fn lines(tree: &XmlTree, node: NodeId, name: &str) -> Option<f64> {
+    w_attr(tree, node, name)
+        .and_then(number)
+        .map(|hundredths| length(hundredths * 0.12))
+}
+
+fn in_lines_or(lines: Option<f64>, points: Option<f64>) -> f64 {
+    lines
+        .filter(|&lines| lines != 0.0)
+        .or(points)
+        .unwrap_or(0.0)
+}
+
 fn half_points(tree: &XmlTree, node: NodeId, min: f64) -> Option<f64> {
     w_attr(tree, node, "val")
         .and_then(number)
@@ -333,6 +364,8 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
             "spacing" => {
                 out.before = twips(tree, child, "before");
                 out.after = twips(tree, child, "after");
+                out.before_lines = lines(tree, child, "beforeLines");
+                out.after_lines = lines(tree, child, "afterLines");
                 out.before_auto = w_attr(tree, child, "beforeAutospacing")
                     .map(|v| !matches!(v, "0" | "false" | "off"));
                 out.after_auto = w_attr(tree, child, "afterAutospacing")

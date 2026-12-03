@@ -619,7 +619,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let layout = cell_layout(
             blocks,
             &model.metrics,
-            self.text_width(),
+            self.column_width(),
             model.default_tab,
             Column::Story,
             self.lines_left(),

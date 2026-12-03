@@ -758,8 +758,8 @@ impl Builder<'_> {
         let mut para = Para {
             story: self.story,
             node: Some(p),
-            before: ppr.before.unwrap_or(0.0),
-            after: ppr.after.unwrap_or(0.0),
+            before: ppr.space_before(),
+            after: ppr.space_after(),
             before_auto: self.html_spacing && ppr.before_auto.unwrap_or(false),
             after_auto: self.html_spacing && ppr.after_auto.unwrap_or(false),
             line: match ppr.line {

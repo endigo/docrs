@@ -535,11 +535,11 @@ impl Builder<'_> {
             let set = [
                 (
                     para.before > 0.0 || para.before_auto,
-                    own.before.is_some() || own.before_auto.is_some(),
+                    own.before.is_some() || own.before_lines.is_some() || own.before_auto.is_some(),
                 ),
                 (
                     para.after > 0.0 || para.after_auto,
-                    own.after.is_some() || own.after_auto.is_some(),
+                    own.after.is_some() || own.after_lines.is_some() || own.after_auto.is_some(),
                 ),
                 (para.line != LineSpacing::Multiple(1.0), own.line.is_some()),
             ];

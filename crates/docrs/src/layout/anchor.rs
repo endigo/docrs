@@ -30,6 +30,9 @@ pub(crate) struct Spot<'a> {
     pub page: &'a Page,
     /// The left of the line's column: in a table cell, of its text.
     pub column: f64,
+    /// The width of the story's column: the body's column, or the margins'
+    /// in a header or footer (Word for Mac 16.115, `rv178-col-objects`).
+    pub column_width: f64,
     /// The page shows an odd number: its inside margin is on the left.
     pub odd: bool,
     pub para_top: f64,
@@ -152,6 +155,11 @@ impl Placer {
                 let spot = Spot {
                     page,
                     column: at.x,
+                    column_width: if furniture {
+                        page.text_width
+                    } else {
+                        page.column
+                    },
                     odd,
                     para_top,
                     line_top,
@@ -223,7 +231,7 @@ impl Keeps {
 pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (Rect, Rect, Keeps) {
     let rect = place(anchor, object, spot);
     let bounds = with_effect(rect, object);
-    let keeps = keeps(anchor, rect, bounds, spot.page);
+    let keeps = keeps(anchor, rect, bounds, spot);
     if keeps != Keeps::Band {
         return (rect, bounds, keeps);
     }
@@ -254,9 +262,9 @@ fn with_effect(rect: Rect, object: &Object) -> Rect {
 /// overlaps the column (`e06`, `ee06`), a square one when they span it, a
 /// contour one when its polygon crosses it. `bounds` is `rect` with its
 /// effect extent.
-fn keeps(anchor: &Anchor, rect: Rect, bounds: Rect, page: &Page) -> Keeps {
-    let left = page.left;
-    let right = left + page.text_width;
+fn keeps(anchor: &Anchor, rect: Rect, bounds: Rect, spot: &Spot<'_>) -> Keeps {
+    let left = spot.page.left;
+    let right = left + spot.column_width;
     let [_, _, before, after] = anchor.distance;
     let overlaps =
         bounds.x - before < right - EPSILON && bounds.x + bounds.width + after > left + EPSILON;
@@ -375,7 +383,7 @@ fn horizontal(from: Relative, odd: bool, spot: &Spot<'_>) -> (f64, f64) {
     match from {
         Relative::Page => (0.0, width),
         Relative::Character => (spot.character, 0.0),
-        Relative::Column => (spot.column, page.text_width),
+        Relative::Column => (spot.column, spot.column_width),
         Relative::LeftMargin => left_margin,
         Relative::RightMargin => right_margin,
         Relative::InsideMargin if odd => left_margin,

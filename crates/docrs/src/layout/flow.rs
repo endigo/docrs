@@ -2391,7 +2391,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let lines = lines_within(
             para,
             self.metrics(),
-            self.text_width(),
+            self.column_width(),
             self.model.default_tab,
             self.lines_left(),
         );
@@ -2634,8 +2634,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         &self.model.metrics
     }
 
-    fn text_width(&self) -> f64 {
-        self.model.sections[self.section()].page.text_width
+    fn column_width(&self) -> f64 {
+        self.model.sections[self.section()].page.column
     }
 
     fn column_left(&self) -> f64 {
@@ -2643,7 +2643,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     fn table_left(&self, table: &Table) -> f64 {
-        self.column_left() + table.left(self.text_width())
+        self.column_left() + table.left(self.column_width())
     }
 
     fn line(&mut self, at: Point, para: &'m Para, line: &Line) -> Result<()> {
@@ -2908,7 +2908,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     ) -> Result<(Vec<Line>, bool)> {
         let from = line.pieces.start as usize;
         let left = self.column_left();
-        let width = self.text_width();
+        let width = self.column_width();
         let lanes = Lanes::new(
             self.furniture.obstacles(),
             (left, left + width),
@@ -3158,7 +3158,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         (top, opening, closing): (f64, bool, bool),
         (after, gap): (f64, f64),
     ) {
-        let column = (self.column_left(), self.text_width());
+        let column = (self.column_left(), self.column_width());
         let ends = (opening, closing);
         self.open_box = ParaBox::new(para, column, (top, self.y), joins, ends).map(|mut boxed| {
             if opening {
@@ -3748,6 +3748,7 @@ mod tests {
                     right: 10.0,
                     even: (10.0, 10.0),
                     text_width: 100.0,
+                    column: 100.0,
                 },
                 headers: Slots::default(),
                 footers: Slots::default(),
