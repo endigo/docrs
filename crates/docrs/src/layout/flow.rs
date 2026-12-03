@@ -4635,8 +4635,7 @@ mod tests {
 
     #[test]
     fn an_empty_label_at_the_left_indent_takes_no_tab() {
-        // `p31-restart-indent` pe-left, pe-first and pb-p31: an empty label
-        // tabs on from a first-line indent or to a hanging one.
+        // `p31-restart-indent` pe-left, pe-first and pb-p31.
         let starts = [(36.0, 0.0, 36.0), (0.0, 18.0, 36.0), (18.0, -18.0, 18.0)].map(
             |(left, first, start)| {
                 let p = Para {

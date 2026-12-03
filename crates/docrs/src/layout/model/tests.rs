@@ -1659,9 +1659,6 @@ fn start_and_end_and_indent_characters_win_over_left_and_right() {
 #[test]
 fn a_paragraph_style_s_list_level_indents_beneath_the_style() {
     // `p31-restart-indent` and `rv185-chain`, modes 12 and 15 alike.
-    // Abstract 11: level 0 360/360, level 1 bare, level 2 1080/360; 12:
-    // level 0 720/360; 13: level 0 360/360 right 1440, level 2 1440/360;
-    // 14: level 0 left 1080 alone.
     let ind =
         |left, hanging| format!(r#"<w:pPr><w:ind w:left="{left}" w:hanging="{hanging}"/></w:pPr>"#);
     let lvl = |i, ppr: &str| {

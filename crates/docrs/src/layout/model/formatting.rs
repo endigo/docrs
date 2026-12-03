@@ -116,13 +116,7 @@ impl Formatting {
             ppr.merge(table_ppr);
             rpr.layer(table_rpr);
         }
-        // The paragraph's own list level sits beneath direct formatting
-        // (`p31-restart-indent`).
-        let numbered = direct
-            .num
-            .as_ref()
-            .or(chain.0.num.as_ref())
-            .is_some_and(|(id, _)| &**id != "0");
+        let numbered = is_numbered(direct, &chain.0);
         if numbered {
             ppr.merge(&self.numbered_chain(style));
         } else {
@@ -134,20 +128,15 @@ impl Formatting {
         {
             self.normal_gives_way(style, table_ppr, table_rpr, &mut ppr, &mut rpr);
         }
-        if numbered && (direct.num.is_some() || direct.ilvl.is_some()) {
-            let num = direct.num.clone().or_else(|| ppr.num.clone());
-            if let Some((id, ilvl)) = num {
-                let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
-                self.merge_level(&mut ppr, &id, ilvl);
-            }
+        if numbered {
+            self.merge_own_level(&mut ppr, direct);
         }
         ppr.merge(direct);
         (ppr, rpr)
     }
 
-    /// The style chain's paragraph properties with each style's list level
-    /// beneath that style, above its ancestors (`p31-restart-indent` pc-*,
-    /// `rv185-chain`). A style adds a level once some style names a num.
+    /// The style chain with each style's list level beneath that style; a style
+    /// adds one once some style names a num (`p31-restart-indent`, `rv185-chain`).
     fn numbered_chain(&mut self, style: &str) -> Rc<PPr> {
         if let Some(found) = self.numbered_chains.get(style) {
             return found.clone();
@@ -168,6 +157,17 @@ impl Formatting {
         let out = Rc::new(ppr);
         self.numbered_chains.insert(style.to_string(), out.clone());
         out
+    }
+
+    /// A direct `w:numPr`'s level, above the style.
+    fn merge_own_level(&self, ppr: &mut PPr, direct: &PPr) {
+        if direct.num.is_none() && direct.ilvl.is_none() {
+            return;
+        }
+        if let Some((id, ilvl)) = direct.num.clone().or_else(|| ppr.num.clone()) {
+            let ilvl = direct.ilvl.or(ilvl).or(ppr.ilvl).unwrap_or(0);
+            self.merge_level(ppr, &id, ilvl);
+        }
     }
 
     fn merge_level(&self, ppr: &mut PPr, num: &str, ilvl: u8) {
@@ -253,4 +253,12 @@ impl Formatting {
             look: TableLook::read(tree, tbl_pr.and_then(|p| w_child(tree, p, "tblLook"))),
         }
     }
+}
+
+fn is_numbered(direct: &PPr, style: &PPr) -> bool {
+    direct
+        .num
+        .as_ref()
+        .or(style.num.as_ref())
+        .is_some_and(|(id, _)| &**id != "0")
 }
