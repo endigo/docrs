@@ -18,8 +18,8 @@ use crate::layout::fields::{
     lock_holds, locked, merge_format, saved_in_body,
 };
 use crate::layout::fonts::{
-    Face, FaceSource, FontKind, Resolved, SYNTHETIC_BOLD_SYMBOL_ADVANCE, blank_in_symbol_font,
-    fallback_symbol, unicode_symbol_font, word_reads_as,
+    Face, FaceSource, FontKind, Kerning, Resolved, SYNTHETIC_BOLD_SYMBOL_ADVANCE,
+    blank_in_symbol_font, fallback_symbol, unicode_symbol_font, word_reads_as,
 };
 use crate::layout::variation::Style;
 use crate::units::TWIPS_PER_PT;
@@ -619,7 +619,14 @@ impl Builder<'_> {
             },
             spacing: rpr.spacing.unwrap_or(0.0),
             scale: rpr.scale.unwrap_or(100.0) / 100.0,
-            kern: rpr.kern.is_some_and(|from| from > 0.0 && size >= from),
+            kern: rpr
+                .kern
+                .is_some_and(|from| from > 0.0 && size >= from)
+                .then_some(if self.legacy {
+                    Kerning::KernTable
+                } else {
+                    Kerning::Mode15
+                }),
             metric,
             hansi_metric,
         }
@@ -1379,8 +1386,8 @@ pub(crate) struct Measurer {
     emboldening: f64,
     spacing: f64,
     scale: f64,
-    /// Pair kerning on (`w:kern` at or below the size).
-    kern: bool,
+    /// The pairs kerning takes, when on (`w:kern` at or below the size).
+    kern: Option<Kerning>,
     pub metric: u32,
     /// The line of a character of the `w:hAnsi` slot.
     hansi_metric: u32,
@@ -1419,11 +1426,14 @@ impl Measurer {
     /// and both are set in the same face.
     pub(super) fn kern(&self, left: char, right: char) -> f64 {
         let face = |ch: char| self.face(ch);
-        if !self.kern || !Arc::ptr_eq(face(left), face(right)) || self.caps != Caps::None {
+        let Some(source) = self.kern else {
+            return 0.0;
+        };
+        if !Arc::ptr_eq(face(left), face(right)) || self.caps != Caps::None {
             return 0.0;
         }
         let face = face(left);
-        face.kern(face.shown_as(left), face.shown_as(right)) * self.size * self.scale
+        face.kern(face.shown_as(left), face.shown_as(right), source) * self.size * self.scale
     }
 }
 

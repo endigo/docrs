@@ -120,9 +120,9 @@ class Face:
 
     def kerning(self, glyphs):
         """Pair kerning between `glyphs`: {(left glyph, right glyph): value in
-        font units}, from the GPOS table's 'kern' feature when it has one,
-        else from the classic 'kern' table (Word for Mac takes GPOS alone
-        where it has the feature; as layout/fonts.rs)."""
+        font units} in compatibility mode 15: from the GPOS table's 'kern'
+        feature when it has one, else from the classic 'kern' table (Word for
+        Mac takes GPOS alone where it has the feature; as layout/fonts.rs)."""
         if "GPOS" in self.tables:
             pairs = gpos_kerning(self.table("GPOS"), sorted(set(glyphs)))
             if pairs is not None:

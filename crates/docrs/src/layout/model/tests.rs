@@ -454,6 +454,68 @@ fn kerning_starts_at_the_size_w_kern_gives() {
     assert_eq!(widths(above)[0], plain);
 }
 
+#[test]
+fn kerning_takes_gpos_pairs_in_mode_15_and_the_kern_table_below() {
+    // `rp-kern-both-m12`, `-m14`, `-m15`: Word for Mac 16.115's widths of
+    // 12 pt kerned lines. Below mode 15 they are the `kern` table's; in mode
+    // 15 the `GPOS` feature's, which Aptos has more pairs in and Palatino
+    // Linotype other ones.
+    const LINES: [&str; 10] = [
+        "Wave To Yard AV Ta Te Vo Ya LT ry ve",
+        "Toward Average Yearly Value Tax Avoidance",
+        "We vary travel days, yet away from the valley",
+        "Typography: kerning pairs Te To Ta Tr Tw Ty",
+        "AVAVAVAVAVAVAVAVAVAVAVAVAVAVAVAV",
+        "LTLTLTLTLTLT VAVAVAVA WAWAWAWA",
+        "Your fees are reviewed yearly; a review may vary.",
+        "P. F. Y. T. V. W. r. y. v. w. f. 7. 4.",
+        "llllllllll sasasasasa itititititit",
+        "Ty Tu Te Ta To Tr Ts Tw Ty Tc Td Tg Tm Tn Tp Tq",
+    ];
+    const BELOW_15: [[f64; 10]; 2] = [
+        [
+            179.96, 220.19, 226.95, 212.79, 211.57, 193.99, 247.05, 145.70, 137.54, 222.09,
+        ],
+        [
+            203.69, 237.83, 242.27, 238.91, 252.51, 231.78, 263.46, 157.68, 140.78, 262.60,
+        ],
+    ];
+    const MODE_15: [[f64; 10]; 2] = [
+        [
+            179.96, 220.13, 226.85, 212.68, 211.57, 193.99, 246.92, 145.70, 135.97, 222.09,
+        ],
+        [
+            205.39, 239.06, 242.27, 242.16, 252.51, 232.45, 264.78, 167.24, 140.78, 264.60,
+        ],
+    ];
+    let body: String = ["Aptos", "Palatino Linotype"]
+        .iter()
+        .flat_map(|font| {
+            LINES.iter().map(move |line| {
+                format!(
+                    r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}"/><w:kern w:val="2"/><w:sz w:val="24"/></w:rPr><w:t>{line}</w:t></w:r></w:p>"#
+                )
+            })
+        })
+        .collect();
+    for (mode, word) in [("12", BELOW_15), ("14", BELOW_15), ("15", MODE_15)] {
+        let settings = format!(
+            r#"<w:settings xmlns:w="{W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat></w:settings>"#
+        );
+        let model = model_with(&body, "", &settings, Vec::new());
+        let measured: Vec<f64> = paras(&model.blocks)
+            .iter()
+            .map(|para| widths(para).iter().sum())
+            .collect();
+        for (at, (ours, word)) in measured.iter().zip(word.as_flattened()).enumerate() {
+            assert!(
+                (ours - word).abs() < 0.15,
+                "mode {mode}, line {at}: {ours:.2} where Word draws {word:.2}"
+            );
+        }
+    }
+}
+
 const SQUARE: &str = "<m:oMath><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath>";
 
 #[test]
