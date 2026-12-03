@@ -1,6 +1,3 @@
-//! M3 safe-editor contracts: the five acceptance checks for untracked
-//! replacement, handle freshness, consumption, aliasing and late failures.
-
 mod support;
 
 use std::fs;
@@ -45,8 +42,6 @@ fn plain() -> ReplaceOptions {
     ReplaceOptions::default()
 }
 
-/// Checks 1–3: save → reopen shows only the intended correction and the
-/// package diff is exactly the edited story part.
 #[test]
 fn split_run_phrase_replacement_round_trips_with_exact_budget() {
     let input = fixture("generated/feature-isolated/fragmented-runs.docx");
@@ -75,8 +70,6 @@ fn split_run_phrase_replacement_round_trips_with_exact_budget() {
     );
 }
 
-/// Check 5: every refusal leaves the in-memory package byte-identical, the
-/// span reusable and an existing output file untouched.
 #[test]
 fn refusals_are_atomic() {
     let input = bytes_with(&format!(
@@ -271,8 +264,6 @@ fn formatting_and_affix_localization() {
         rb("<w:b/>", "Pay"),
         rb("<w:b/>", "ment due")
     )));
-    // Changing text that spans two different direct formats collapses into
-    // the starting run's formatting, and says so.
     let span = find(&doc, "Omega point");
     let report = doc.replace(&span, "Xmega poinX", &plain()).unwrap();
     assert!(!report.preserved_formatting_regions);

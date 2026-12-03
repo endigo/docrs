@@ -1,8 +1,3 @@
-//! Hyperlinks (upstream `links.py`): wrapping, relationships on the owning
-//! story part, the Hyperlink character style, refusal atomicity and span
-//! ownership/freshness. Expected values are frozen from the pinned oracle
-//! (see `tests/ops/m4-links-*.json`).
-
 mod support;
 
 use docrs::{Document, FindOptions, Limits, RefusalKind, ReplaceOptions};
@@ -65,7 +60,6 @@ fn wraps_a_phrase_and_defines_the_style() {
             "word/styles.xml"
         ]
     );
-    // The span now lies in a hyperlink: it is no longer a valid anchor.
     let err = doc.add_hyperlink(&span, URL).unwrap_err();
     assert_eq!(err.refusal_kind(), Some(RefusalKind::TargetNotFound));
     let again = find(&doc, "perfectly ordinary");
@@ -193,7 +187,6 @@ fn script_addresses_and_control_characters_are_refused() {
         assert_eq!(err.reason(), reason, "{address}");
     }
     assert_eq!(snapshot(&doc), before);
-    // Other schemes are the caller's to vet.
     doc.add_hyperlink(&span, "file:///shared/terms.pdf")
         .unwrap();
 }

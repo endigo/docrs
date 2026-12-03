@@ -1,5 +1,3 @@
-//! The PDF writer, read back by an independent reader.
-
 #[allow(dead_code)]
 #[path = "support/pdf.rs"]
 mod reader;
@@ -51,9 +49,6 @@ fn one_page() -> Vec<u8> {
     write(&[A4], &info, &Limits::default()).unwrap()
 }
 
-/// After an intended change to the output, regenerate the file with
-/// `DOCRS_BLESS=1 cargo test -p docrs --test pdf output_matches_the_golden_file`,
-/// then run `qpdf --check` on it and review the diff.
 fn golden_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/pdf/one-page.pdf")
 }
@@ -242,7 +237,6 @@ fn qpdf_accepts_the_output() {
     }
 }
 
-/// A classic-xref file from object bodies, numbered from 1.
 fn handmade(objects: &[&str], trailer: &str) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();

@@ -1,5 +1,3 @@
-//! Part-by-part package comparison (upstream `diff_package`).
-
 use std::collections::BTreeMap;
 
 use serde::Serialize;

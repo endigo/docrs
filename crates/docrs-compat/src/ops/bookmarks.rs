@@ -1,5 +1,3 @@
-//! Ops adapters for upstream `docx.bookmarks`.
-
 use docrs::{Document, Result};
 use serde_json::Value;
 
@@ -29,8 +27,6 @@ fn delete_bookmark(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(Value::Null)
 }
 
-/// `ext.p1_bookmark_then_footnote`: one span object bookmarked, then
-/// footnoted (the span must stay live across the first commit).
 fn bookmark_then_footnote(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     let mut span = super::span(doc, step.arg(0))?;
     let name = name_arg(step, 1)?;
@@ -40,7 +36,6 @@ fn bookmark_then_footnote(doc: &mut Document, step: &Step<'_>) -> Result<Value> 
     Ok(serde_json::json!([info.to_json(), id]))
 }
 
-/// Adapter for an upstream `bookmarks.*` name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "bookmarks.list_bookmarks" => Some(list_bookmarks),

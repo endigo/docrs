@@ -1,7 +1,3 @@
-//! M5 revision contracts (oracle-independent; expected values frozen from
-//! the pinned upstream oracle): enumeration, accept/reject algebra, paired
-//! moves, closure refusals, refusal atomicity and handle freshness.
-
 mod support;
 
 use docrs::revision::remaining_markup;
@@ -177,7 +173,6 @@ fn multiround_reject_all_restores_the_original() {
     assert!(
         !document_xml.contains("commentRangeStart") && !document_xml.contains("commentReference")
     );
-    // The rejected insertion's comment body went with it.
     assert!(reopened.comments().unwrap().is_empty());
 }
 

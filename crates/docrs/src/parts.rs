@@ -1,7 +1,3 @@
-//! On-demand creation of standard parts, as python-docx does when an
-//! operation touches a part the package lacks (templates from upstream
-//! `src/docx/templates`, MIT; see `NOTICE.md`).
-
 use crate::package::ct;
 use crate::package::rels::rt;
 use crate::txn::{RelTarget, Txn};
@@ -11,7 +7,7 @@ use crate::{Error, Result};
 const DEFAULT_SETTINGS: &[u8] = include_bytes!("../assets/default-settings.xml");
 const DEFAULT_STYLES: &[u8] = include_bytes!("../assets/default-styles.xml");
 
-/// Parse a bundled template the way python-docx does (`remove_blank_text`):
+/// Parse a bundled template the way upstream does (`remove_blank_text`):
 /// whitespace-only text between elements is dropped. Used only for
 /// templates, never for document content.
 pub fn template(bytes: &[u8]) -> Result<xml::XmlTree> {

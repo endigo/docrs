@@ -1,7 +1,3 @@
-//! Ops adapters for the inherited python-docx authoring API and image
-//! characterization (oracle helpers `ext.p4_*` in `tools/oracle/ext_p4.py`;
-//! the locators are documented there).
-
 use docrs::authoring::{BreakType, FontChange, Paragraph, Run, SectionStart, Table, Underline};
 use docrs::image::{Image, upstream_exception};
 use docrs::{Document, Error, Result};
@@ -10,7 +6,6 @@ use serde_json::{Value, json};
 use super::inherited::{paragraph as para, parfmt_props, pick};
 use super::{OpFn, Step, bad};
 
-/// Decode `{"$p4_image": hex}` / `{"$p4_image_file": name}`.
 pub fn image_bytes(value: &Value) -> Result<Vec<u8>> {
     if let Some(hex) = value["$p4_image"].as_str() {
         return (0..hex.len())
@@ -58,7 +53,6 @@ fn table_summary(doc: &Document, table: &Table) -> Result<Value> {
     }))
 }
 
-/// Upstream exception class name for an image-related error.
 pub fn error_class(err: &Error) -> String {
     if let Some(class) = upstream_exception(err.reason()) {
         return class.to_string();
@@ -330,7 +324,6 @@ fn table_set_style(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     table_summary(doc, &table)
 }
 
-/// Adapter for an `ext.p4_*` authoring or image name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     Some(match name {
         "ext.p4_characterize" => characterize,

@@ -42,8 +42,6 @@ pub(super) fn read_theme(tree: Option<&XmlTree>) -> Theme {
     theme
 }
 
-/// The first colour scheme's slots: `a:srgbClr`, or `a:sysClr`'s cached
-/// `lastClr`.
 fn read_scheme(tree: &XmlTree, scheme: NodeId, palette: &mut Palette) {
     for (slot, name) in palette.0.iter_mut().zip(SCHEME_SLOTS) {
         if slot.is_some() {
@@ -61,7 +59,6 @@ fn read_scheme(tree: &XmlTree, scheme: NodeId, palette: &mut Palette) {
     }
 }
 
-/// What the font table says of each font, by lower-cased name.
 #[derive(Debug, Clone, Default)]
 pub struct FontTable {
     kinds: HashMap<String, FontKind>,
@@ -69,7 +66,6 @@ pub struct FontTable {
 }
 
 impl FontTable {
-    /// Each font's kind (`w:family`, `w:pitch`) and `w:altName`.
     pub(super) fn read(tree: Option<&XmlTree>) -> FontTable {
         let mut out = FontTable::default();
         let Some(tree) = tree else {
@@ -104,7 +100,6 @@ impl FontTable {
         self.kinds.entry(name.to_lowercase()).or_insert(kind);
     }
 
-    /// Not in the font table: Word substitutes as for a roman font.
     pub(crate) fn kind(&self, name: &str) -> FontKind {
         self.kinds
             .get(&name.to_lowercase())
@@ -116,14 +111,10 @@ impl FontTable {
         self.alt_names.get(&name.to_lowercase()).map(String::as_str)
     }
 
-    /// The families that draw text set in `name`, in the order Word tries
-    /// them ([`candidates`]).
     pub(crate) fn candidates(&self, name: &str) -> Vec<String> {
         candidates(name, self.alt_name(name), self.kind(name))
     }
 
-    /// The family a run read as `family` is drawn under with no fonts
-    /// supplied: a list Word picks by class takes the substitute.
     #[cfg(feature = "pdf")]
     pub(crate) fn resolved(&self, family: &str) -> String {
         use crate::layout::fonts::{substitute_family, word_picks_by_class};

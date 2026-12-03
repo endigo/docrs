@@ -1,0 +1,186 @@
+use std::collections::BTreeMap;
+
+use crate::lex::{self, Kind};
+use crate::rust::{self, Rule};
+use crate::{Counts, baseline_text, generated, mismatches, parse_baseline, raised, version_pin};
+
+fn allowed(rule: Rule, files: &[(&str, &str)]) -> BTreeMap<String, Vec<(usize, bool)>> {
+    let sources: Vec<rust::Source> = files
+        .iter()
+        .map(|(path, text)| rust::read(path.to_string(), text))
+        .collect();
+    let flags = rust::allowed_lines(rule, files[0].0, &sources);
+    sources
+        .iter()
+        .map(|s| {
+            let lines = s
+                .comments
+                .iter()
+                .map(|c| c.line)
+                .zip(flags[&s.path].iter().copied());
+            (s.path.clone(), lines.collect())
+        })
+        .collect()
+}
+
+fn api(text: &str) -> Vec<(usize, bool)> {
+    allowed(Rule::PublicApi, &[("src/lib.rs", text)])["src/lib.rs"].clone()
+}
+
+#[test]
+fn comment_markers_inside_literals_are_code() {
+    let lexed = lex::rust(
+        "let a = \"// no\";\nlet b = r#\"/* no \"# ;\nlet c = '/';\nfn f<'a>(x: &'a str) {} // yes\n",
+    );
+    let lines: Vec<(usize, bool)> = lexed
+        .comments
+        .iter()
+        .map(|c| (c.line, c.trailing))
+        .collect();
+    assert_eq!(lines, [(4, true)]);
+}
+
+#[test]
+fn doc_comment_kinds_are_told_apart() {
+    let lexed = lex::rust("//! crate\n/// item\n//// rule\n/* block\n   two */\nfn f() {}\n");
+    let kinds: Vec<(Kind, usize)> = lexed.comments.iter().map(|c| (c.kind, c.lines)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (Kind::InnerDoc, 1),
+            (Kind::OuterDoc, 1),
+            (Kind::Line, 1),
+            (Kind::Block, 2)
+        ]
+    );
+}
+
+#[test]
+fn hash_comments_skip_quotes_and_python_strings() {
+    let shell = lex::hash("echo \"#1\" # note\nx=$#\n# whole\n", false);
+    let lines: Vec<(usize, bool)> = shell.iter().map(|c| (c.line, c.trailing)).collect();
+    assert_eq!(lines, [(1, true), (3, false)]);
+    let python = lex::hash("\"\"\"\n# in a docstring\n\"\"\"\nx = 1  # note\n", true);
+    assert_eq!(python.iter().map(|c| c.line).collect::<Vec<_>>(), [4]);
+}
+
+#[test]
+fn c_like_comments_skip_template_strings() {
+    let js = lex::c_like("const a = `\n// no\n`;\n/* one\n two */\nf(); // yes\n");
+    let lines: Vec<(usize, usize)> = js.iter().map(|c| (c.line, c.lines)).collect();
+    assert_eq!(lines, [(4, 2), (6, 1)]);
+}
+
+#[test]
+fn public_items_fields_variants_and_methods_keep_their_docs() {
+    let text = "//! Crate.\n\
+                /// Public.\npub struct S {\n    /// Field.\n    pub a: u8,\n    /// Private field.\n    b: u8,\n}\n\
+                /// Enum.\npub enum E {\n    /// Variant.\n    A,\n}\n\
+                impl S {\n    /// Method.\n    pub fn m(&self) {}\n    /// Helper.\n    fn h(&self) {}\n}\n\
+                /// Private.\nfn p() {}\n";
+    let flags: Vec<bool> = api(text).into_iter().map(|(_, a)| a).collect();
+    assert_eq!(
+        flags,
+        [true, true, true, false, true, true, true, false, false]
+    );
+}
+
+#[test]
+fn hidden_test_and_body_docs_are_not_public() {
+    let text = "/// Hidden.\n#[doc(hidden)]\npub fn h() {}\n\
+                /// Test support.\n#[cfg(feature = \"test-support\")]\npub fn t() {}\n\
+                pub fn f() {\n    /// Local.\n    let x = 1;\n}\n\
+                // Plain.\npub fn g() {}\n\
+                // SAFETY: a lint requires it.\npub fn s() {}\n";
+    let flags: Vec<bool> = api(text).into_iter().map(|(_, a)| a).collect();
+    assert_eq!(flags, [false, false, false, false, true]);
+}
+
+#[test]
+fn private_modules_count_only_what_is_re_exported() {
+    let files = [
+        ("src/lib.rs", "mod inner;\npub use inner::Shown;\n"),
+        (
+            "src/inner.rs",
+            "/// Shown.\npub struct Shown;\n/// Not re-exported.\npub struct Kept;\nimpl Shown {\n    /// Method.\n    pub fn m(&self) {}\n}\n",
+        ),
+    ];
+    let flags = &allowed(Rule::PublicApi, &files)["src/inner.rs"];
+    assert_eq!(flags, &[(1, true), (3, false), (6, true)]);
+}
+
+#[test]
+fn use_lists_with_braces_are_one_statement() {
+    let files = [
+        ("src/lib.rs", "mod inner;\npub use inner::{A, B};\n"),
+        (
+            "src/inner.rs",
+            "/// A.\npub struct A;\n/// B.\npub struct B;\n",
+        ),
+    ];
+    let flags = &allowed(Rule::PublicApi, &files)["src/inner.rs"];
+    assert_eq!(flags, &[(1, true), (3, true)]);
+}
+
+#[test]
+fn clap_help_is_allowed_only_on_derived_items() {
+    let text = "/// About.\n#[derive(Parser)]\nstruct Cli {\n    /// Flag help.\n    flag: bool,\n}\n\
+                /// Not shown.\n#[derive(Subcommand)]\nenum Command {\n    /// Subcommand help.\n    Run {\n        /// Argument help.\n        path: String,\n    },\n}\n\
+                /// Helper.\nfn helper() {}\n";
+    let flags: Vec<bool> = allowed(Rule::Clap, &[("src/main.rs", text)])["src/main.rs"]
+        .iter()
+        .map(|&(_, a)| a)
+        .collect();
+    assert_eq!(flags, [true, true, false, true, true, false]);
+}
+
+#[test]
+fn wasm_exports_keep_their_docs() {
+    let text = "/// Export.\n#[wasm_bindgen(js_name = run)]\npub fn run() {}\n/// Internal.\npub fn internal() {}\n";
+    let flags: Vec<bool> = allowed(Rule::Wasm, &[("src/lib.rs", text)])["src/lib.rs"]
+        .iter()
+        .map(|&(_, a)| a)
+        .collect();
+    assert_eq!(flags, [true, false]);
+}
+
+#[test]
+fn generated_files_and_version_pins_are_recognised() {
+    let header =
+        lex::rust("// @generated by a tool, do not edit.\n// Version line.\nconst X: u8 = 1;\n");
+    assert!(generated(&header.comments));
+    assert!(!generated(
+        &lex::rust("// Do not edit lightly.\nfn f() {}\n").comments
+    ));
+    let pin = format!("      - uses: actions/checkout@{} # v7", "a".repeat(40));
+    assert!(version_pin(&pin));
+    assert!(!version_pin("      - run: make # build"));
+}
+
+fn counts(entries: &[(&str, usize)]) -> Counts {
+    entries.iter().map(|(p, n)| (p.to_string(), *n)).collect()
+}
+
+#[test]
+fn check_fails_on_new_comments_and_on_an_unlowered_baseline() {
+    let baseline = counts(&[("a.rs", 2), ("b.rs", 1)]);
+    assert!(mismatches(&baseline, &counts(&[("a.rs", 2), ("b.rs", 1)])).is_empty());
+    let errors = mismatches(&baseline, &counts(&[("a.rs", 3), ("c.rs", 1)]));
+    assert_eq!(errors.len(), 3);
+    assert!(errors[0].starts_with("a.rs: 3 comment lines, baseline 2; delete"));
+    assert!(errors[1].starts_with("b.rs: 0 comment lines, baseline 1; lower"));
+    assert!(errors[2].starts_with("c.rs: 1 comment lines, baseline 0; delete"));
+}
+
+#[test]
+fn the_baseline_never_rises_and_round_trips() {
+    let baseline = counts(&[("a.rs", 2)]);
+    assert!(raised(&baseline, &counts(&[("a.rs", 1)])).is_empty());
+    assert_eq!(raised(&baseline, &counts(&[("a.rs", 3)])).len(), 1);
+    let text = baseline_text(&counts(&[("dir/a b.rs", 4), ("z.rs", 1)]));
+    assert_eq!(text, "dir/a b.rs 4\nz.rs 1\n");
+    assert_eq!(
+        parse_baseline(&text),
+        Ok(counts(&[("dir/a b.rs", 4), ("z.rs", 1)]))
+    );
+}

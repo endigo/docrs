@@ -1,7 +1,3 @@
-//! Core properties (`opc/coreprops.py`, `oxml/coreprops.py`): the Behave
-//! `doc-coreprops` scenarios and `tests/opc/test_coreprops.py` assertions,
-//! with XML frozen from the pinned oracle; refusal atomicity.
-
 mod support;
 
 use docrs::clock::Timestamp;
@@ -12,7 +8,6 @@ use support::*;
 
 const CORE_NS: &str = "xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"";
 
-/// The Behave `doc-coreprops.docx` core properties (indentation dropped).
 const KNOWN: &str = "<dc:title>Title</dc:title><dc:subject>Subject</dc:subject><dc:creator>Steve Canny</dc:creator><cp:keywords>key; word; keyword</cp:keywords><cp:contentStatus>Content Status</cp:contentStatus><dc:description>Description</dc:description><dc:identifier>Identifier</dc:identifier><dc:language>Language</dc:language><cp:lastModifiedBy>Steve Canny</cp:lastModifiedBy><cp:lastPrinted>2014-12-13T22:02:42Z</cp:lastPrinted><cp:revision>2</cp:revision><cp:version>0.7.1a3</cp:version><dcterms:created xsi:type=\"dcterms:W3CDTF\">2014-12-13T22:02:00Z</dcterms:created><dcterms:modified xsi:type=\"dcterms:W3CDTF\">2014-12-13T22:06:00Z</dcterms:modified><cp:category>Category</cp:category>";
 
 fn core_xml(children: &str) -> String {
@@ -44,7 +39,6 @@ fn ts(text: &str) -> Timestamp {
     Timestamp::parse(text).unwrap()
 }
 
-/// Serialized core part without its XML declaration.
 fn core_tree_xml(doc: &Document) -> String {
     let xml =
         String::from_utf8(serialize(doc.package().xml("docProps/core.xml").unwrap())).unwrap();
@@ -119,7 +113,6 @@ fn assigns_new_values_to_every_property() {
 
 #[test]
 fn string_and_date_setters_write_upstream_xml() {
-    // tests/opc/test_coreprops.py: it_can_change_the_{string,date}_property_values
     for (property, tag, value) in [
         (CoreProperty::Author, "dc:creator", "scanny"),
         (CoreProperty::Category, "cp:category", "silly stories"),
@@ -210,7 +203,6 @@ fn reads_like_the_upstream_unit_fixture() {
     assert_eq!(props.modified, None);
     assert_eq!(props.revision, 4);
     assert_eq!(props.title, "Word Document");
-    // it_knows_the_revision_number
     for (raw, expected) in [
         (Some("42"), 42),
         (None, 0),
@@ -226,7 +218,6 @@ fn reads_like_the_upstream_unit_fixture() {
             expected
         );
     }
-    // Only the leading text counts (lxml `.text`); invalid dates read None.
     let odd = with_core(
         "<dc:title>lead<x:extra xmlns:x=\"urn:x\"/>tail</dc:title><cp:lastPrinted>yesterday</cp:lastPrinted>",
     );
@@ -277,8 +268,6 @@ fn default_part_is_created_on_first_write() {
 
 #[test]
 fn stale_override_for_the_missing_part_is_replaced() {
-    // Word leaves an Override for /docProps/core.xml behind
-    // (upstream's Behave doc-no-coreprops.docx).
     let ct = CT_XML.replace(
         "</Types>",
         "<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/></Types>",
@@ -327,7 +316,6 @@ fn refusals_change_nothing() {
             vec![text(CoreProperty::Title, "a\u{1}b")],
             "xml_incompatible_text",
         ),
-        // Upstream would have assigned the title first (no rollback).
         (
             vec![
                 text(CoreProperty::Title, "First"),
@@ -342,13 +330,11 @@ fn refusals_change_nothing() {
         assert_eq!(err.reason(), reason);
         assert_eq!(snapshot(&doc), before);
     }
-    // 255 scalars (astral characters count once, as in Python) is fine.
     doc.set_core_properties(
         &[text(CoreProperty::Keywords, &"\u{1F600}".repeat(255))],
         None,
     )
     .unwrap();
-    // `str(value)` for a non-string text value.
     let props = doc
         .set_core_properties(
             &[CorePropertyChange::new(

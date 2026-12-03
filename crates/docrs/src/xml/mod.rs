@@ -1,5 +1,3 @@
-//! Lossless, namespace-aware XML: parse, arena, serialize, compare.
-
 pub mod chars;
 pub mod decode;
 pub mod equiv;

@@ -1,15 +1,3 @@
-//! Numbering enumeration, application and minimal authoring (upstream
-//! `numbering.py`, MIT; see `NOTICE.md`).
-//!
-//! Applies *existing* numbering definitions and list styles to paragraphs and
-//! reports what a document defines and uses. Exactly two canonical
-//! definitions — one bullet, one decimal — can be created on demand
-//! ([`ensure_bullet_definition`] / [`ensure_decimal_definition`], idempotent),
-//! plus level-0 restarts ([`restart_numbering`]). Everything else refuses.
-//!
-//! Every mutation validates first and stages its writes in a [`Txn`]; a
-//! refusal leaves the document unchanged.
-
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -103,15 +91,12 @@ fn malformed_int(what: &str, value: Option<&str>) -> Error {
     )
 }
 
-/// `int(value)` with upstream's raw `TypeError`/`ValueError` mapped to
-/// `invalid_argument`.
 pub(crate) fn require_int(value: Option<&str>, what: &str) -> Result<i64> {
     value
         .and_then(py_int)
         .ok_or_else(|| malformed_int(what, value))
 }
 
-/// lxml `anchor.addnext(node)`: `node` goes after `anchor` *and its tail*.
 pub(crate) fn add_next(tree: &mut XmlTree, anchor: NodeId, node: NodeId) -> Result<()> {
     let parent = tree
         .parent(anchor)
@@ -127,7 +112,6 @@ pub(crate) fn add_next(tree: &mut XmlTree, anchor: NodeId, node: NodeId) -> Resu
     tree.insert(parent, index, node)
 }
 
-/// lxml `anchor.addprevious(node)`.
 pub(crate) fn add_previous(tree: &mut XmlTree, anchor: NodeId, node: NodeId) -> Result<()> {
     let parent = tree
         .parent(anchor)
@@ -138,11 +122,6 @@ pub(crate) fn add_previous(tree: &mut XmlTree, anchor: NodeId, node: NodeId) -> 
     tree.insert(parent, index, node)
 }
 
-/// Copy the element tree of `fragment` (well-formed XML) into `tree` as new
-/// detached nodes scoped for insertion under `scope` (python-docx
-/// `parse_xml` of a template). Namespace prefixes come from the destination
-/// scope; whitespace-only text between elements is dropped like python-docx
-/// `remove_blank_text`.
 pub(crate) fn import_fragment(tree: &mut XmlTree, scope: NodeId, fragment: &str) -> Result<NodeId> {
     let source = xml::parse_str(fragment)
         .map_err(|err| Error::internal("fragment_template", err.to_string()))?;
@@ -196,16 +175,12 @@ fn import_node(
     Ok(element)
 }
 
-/// The styles part as python-docx `document.styles` sees it: the related
-/// part, or (when missing) the default template python-docx would create.
 pub(crate) struct StylesView<'a> {
     pub(crate) tree: Cow<'a, XmlTree>,
-    /// The package has no styles part (upstream would create one on access).
     pub(crate) missing: bool,
 }
 
 impl<'a> StylesView<'a> {
-    /// Styles as seen through `txn` (staged parts included).
     pub(crate) fn from_txn(txn: &'a Txn<'_>) -> Result<StylesView<'a>> {
         let main = txn.document().package().main_part_name().to_string();
         match txn.part_related_by(&main, rt::STYLES)? {
@@ -220,7 +195,6 @@ impl<'a> StylesView<'a> {
         }
     }
 
-    /// Styles of a document (read-only).
     pub(crate) fn from_document(document: &'a Document) -> Result<StylesView<'a>> {
         let package = document.package();
         match package.part_related_by(package.main_part_name(), rt::STYLES)? {
@@ -239,7 +213,6 @@ impl<'a> StylesView<'a> {
         w_child(&self.tree, style, "name").and_then(|name| w_attr(&self.tree, name, "val"))
     }
 
-    /// `CT_Styles.get_by_name`: any `w:name` child with the value.
     fn get_by_name(&self, name: &str) -> Option<NodeId> {
         style_elements(&self.tree).find(|style| {
             w_children(&self.tree, *style, "name")
@@ -247,13 +220,11 @@ impl<'a> StylesView<'a> {
         })
     }
 
-    /// python-docx `styles[key]` (UI name, then deprecated style-id lookup).
     fn lookup(&self, key: &str) -> Option<NodeId> {
         self.get_by_name(ui_to_internal(key))
             .or_else(|| style_element_by_id(&self.tree, key))
     }
 
-    /// UI names of every style (upstream `{style.name for style in styles}`).
     fn ui_names(&self) -> HashSet<String> {
         style_elements(&self.tree)
             .filter_map(|style| {
@@ -263,7 +234,6 @@ impl<'a> StylesView<'a> {
             .collect()
     }
 
-    /// `CT_Style.type` parsed (`None` when the attribute is absent).
     fn raw_type(&self, style: NodeId) -> Result<Option<&str>> {
         match w_attr(&self.tree, style, "type") {
             None => Ok(None),
@@ -275,8 +245,6 @@ impl<'a> StylesView<'a> {
         }
     }
 
-    /// `CT_Styles.default_for(PARAGRAPH)`: the last explicit paragraph style
-    /// with `w:default` on.
     fn default_paragraph_style(&self) -> Result<Option<NodeId>> {
         let mut found = None;
         for style in style_elements(&self.tree) {
@@ -299,7 +267,6 @@ impl<'a> StylesView<'a> {
         Ok(found)
     }
 
-    /// python-docx `get_style_id(style_name, PARAGRAPH)`.
     fn paragraph_style_id(&self, style_name: &str) -> Result<Option<String>> {
         let style = self.lookup(style_name).ok_or_else(|| {
             Error::refusal(
@@ -322,7 +289,6 @@ impl<'a> StylesView<'a> {
     }
 }
 
-/// Upstream `blocks._validated_style_id`.
 pub(crate) fn validated_style_id(
     styles: &StylesView<'_>,
     style_id: Option<&str>,
@@ -341,8 +307,6 @@ pub(crate) fn validated_style_id(
     Ok(Some(style_id.to_string()))
 }
 
-/// `CT_P.style = value` exactly as python-docx does it: reuse the first
-/// `w:pStyle` (or add one in schema order); `None` removes every `w:pStyle`.
 pub(crate) fn set_p_style(
     tree: &mut XmlTree,
     paragraph: NodeId,
@@ -371,7 +335,6 @@ fn level_of(tree: &XmlTree, lvl: NodeId, level: i64) -> NumberingLevel {
     }
 }
 
-/// Upstream `_definitions`.
 pub(crate) fn definitions(numbering: Option<&XmlTree>) -> Result<Vec<NumberingDefinition>> {
     let Some(tree) = numbering else {
         return Ok(Vec::new());
@@ -457,8 +420,6 @@ fn style_index(styles: &StylesView<'_>) -> StyleIndex {
     StyleIndex { by_id, default_id }
 }
 
-/// Upstream `_effective_paragraph_numbering`: `(numId, ilvl)` after
-/// paragraph-style inheritance, `None` for unnumbered or numId 0.
 fn effective_numbering(
     styles: &StylesView<'_>,
     index: &StyleIndex,
@@ -515,7 +476,6 @@ fn effective_numbering(
     }
 }
 
-/// Upstream `_selected_descendants`.
 fn selected_descendants(tree: &XmlTree, root: NodeId, target: &str, out: &mut Vec<NodeId>) {
     for child in first_choice_children(tree, root) {
         if is_w(tree, child, target) {
@@ -533,8 +493,6 @@ fn selected(tree: &XmlTree, root: NodeId, target: &str) -> Vec<NodeId> {
     out
 }
 
-/// Where a table paragraph was selected: its row, the row's selected cells
-/// with the index of its own, and its index among the cell's paragraphs.
 struct CellAddress<'a> {
     row: usize,
     tr: NodeId,
@@ -543,7 +501,6 @@ struct CellAddress<'a> {
     within: usize,
 }
 
-/// Upstream `_table_cell_address`: `(row, grid column, paragraph-in-cell)`.
 fn table_cell_address(tree: &XmlTree, address: &CellAddress<'_>) -> Result<(usize, i64, usize)> {
     let mut column = 0i64;
     if let Some(grid_before) =
@@ -657,7 +614,6 @@ pub fn list_numbering(document: &Document) -> Result<NumberingReport> {
     })
 }
 
-/// `CT_NumPr` child order.
 const NUMPR_SEQ: &[&str] = &["ilvl", "numId", "numberingChange", "ins"];
 
 /// Give `paragraph` the existing definition `num_id` at `level` (upstream
@@ -699,8 +655,6 @@ pub fn apply_numbering(
     document.commit(staged)
 }
 
-/// The numId `style_name` binds through its `basedOn` chain (numId 0 reads
-/// as no binding).
 fn style_numbering_binding(styles: &StylesView<'_>, style_name: &str) -> Result<Option<i64>> {
     let tree: &XmlTree = &styles.tree;
     let mut style = styles.lookup(style_name);
@@ -835,8 +789,6 @@ impl ListKind {
 const EMPTY_NUMBERING: &[u8] =
     b"<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"/>";
 
-/// Prefix- and attribute-order-independent structure signature (upstream
-/// `_structural_signature`).
 #[derive(Debug, PartialEq, Eq)]
 enum Signature {
     Element {
@@ -916,7 +868,6 @@ fn is_plain_num_reference(tree: &XmlTree, num: NodeId, abstract_id: &str) -> boo
         && is_w_attr(&num_attrs[0], "numId")
 }
 
-/// Upstream `_next_free_ids`.
 pub(crate) fn next_free_ids(tree: &XmlTree) -> Result<(i64, i64)> {
     let root = tree.root();
     let parse = |value: Option<&str>, what: &str| match value.filter(|v| !v.is_empty()) {
@@ -937,8 +888,6 @@ pub(crate) fn next_free_ids(tree: &XmlTree) -> Result<(i64, i64)> {
     Ok((max_abstract + 1, max_num + 1))
 }
 
-/// The numbering part, created (`word/numbering.xml`, empty root) when the
-/// main document has none.
 pub(crate) fn get_or_create_numbering(txn: &mut Txn<'_>) -> Result<String> {
     crate::parts::ensure_part(
         txn,
@@ -949,7 +898,6 @@ pub(crate) fn get_or_create_numbering(txn: &mut Txn<'_>) -> Result<String> {
     )
 }
 
-/// Upstream `_ensure_definition` inside a transaction.
 pub(crate) fn ensure_definition_in(txn: &mut Txn<'_>, kind: ListKind) -> Result<i64> {
     let part = get_or_create_numbering(txn)?;
     {
@@ -976,7 +924,6 @@ pub(crate) fn ensure_definition_in(txn: &mut Txn<'_>, kind: ListKind) -> Result<
     let tree = txn.tree_mut(&part)?;
     let root = tree.root();
     let abstract_num = import_fragment(tree, root, &kind.canonical_xml(&abstract_id.to_string()))?;
-    // Schema order: abstractNum* before num*.
     match w_child(tree, root, "num") {
         Some(first_num) => add_previous(tree, first_num, abstract_num)?,
         None => crate::oxml::append(tree, root, abstract_num)?,
@@ -984,9 +931,6 @@ pub(crate) fn ensure_definition_in(txn: &mut Txn<'_>, kind: ListKind) -> Result<
     add_num(tree, &abstract_id.to_string(), None)
 }
 
-/// A new `w:num` referencing `abstract_id` (a raw `w:abstractNumId` value)
-/// with the next free numId, after the last `w:num`; `restart` adds a
-/// `(level, start)` override. Returns the numId.
 pub(crate) fn add_num(
     tree: &mut XmlTree,
     abstract_id: &str,

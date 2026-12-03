@@ -1,8 +1,3 @@
-//! Tables in the PDF, read back by the test reader: cell fills behind the
-//! text, every border style where Word draws it against layout's rows,
-//! repeated headers, merges and cuts across pages, nested tables and the
-//! cells' text in reading order.
-
 mod support;
 
 #[allow(dead_code)]
@@ -24,8 +19,6 @@ use reader::Pdf;
 use shapes::{Shape, coloured, shapes};
 use support::*;
 
-/// Word for Mac's device unit: positions snap to it and lines are drawn in
-/// whole units.
 const DEVICE: f64 = 0.24;
 
 fn device(value: f64) -> f64 {
@@ -51,7 +44,6 @@ fn para(text: &str) -> String {
     )
 }
 
-/// A cell 2400 twips (120 pt) wide per grid column it spans.
 fn cell(tc_pr: &str, content: &str) -> String {
     format!(r#"<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>{tc_pr}</w:tcPr>{content}</w:tc>"#)
 }
@@ -68,7 +60,6 @@ fn table(tbl_pr: &str, columns: usize, rows: &[String]) -> String {
     )
 }
 
-/// `w:tblBorders` with `(edge, style, eighths, colour)` lines.
 fn borders(edges: &[(&str, &str, u32, &str)]) -> String {
     let lines: String = edges
         .iter()
@@ -87,12 +78,10 @@ fn all_borders(style: &str, size: u32, colour: &str) -> String {
     borders(&edges)
 }
 
-/// With an empty styles part: without one, layout adds Word's spacing.
 fn document(body: &str) -> Document {
     styled_document(body, "")
 }
 
-/// The PDF, through the preflight.
 fn pdf(document: &Document) -> Vec<u8> {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -121,7 +110,6 @@ fn row_records(document: &Document) -> Vec<RowRecord> {
     out
 }
 
-/// Each page's text in drawing order.
 fn page_texts(bytes: &[u8]) -> Vec<String> {
     glyphs::glyphs(&Pdf::parse(bytes).unwrap())
         .iter()
@@ -133,7 +121,6 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() < 0.002
 }
 
-/// The shapes of `colour` running across, top down.
 fn across(shapes: &[Shape], colour: u32) -> Vec<Shape> {
     let mut out: Vec<Shape> = coloured(shapes, colour)
         .into_iter()
@@ -143,7 +130,6 @@ fn across(shapes: &[Shape], colour: u32) -> Vec<Shape> {
     out
 }
 
-/// The shapes of `colour` running down, left to right.
 fn down(shapes: &[Shape], colour: u32) -> Vec<Shape> {
     let mut out: Vec<Shape> = coloured(shapes, colour)
         .into_iter()
@@ -165,8 +151,6 @@ const STYLES: [(&str, u32); 9] = [
     ("dotDotDash", 0xC00009),
 ];
 
-/// A broken style's first dash and period, a 1 pt line drawn 0.96 thick
-/// (Word for Mac's PDFs, as paragraph borders).
 fn dash(style: &str) -> Option<(f64, f64)> {
     Some(match style {
         "dotted" => (0.96, 1.92),
@@ -180,7 +164,6 @@ fn dash(style: &str) -> Option<(f64, f64)> {
 
 #[test]
 fn every_border_style_is_drawn_on_its_side_of_the_grid_line() {
-    // A double's joins are Word's, checked below.
     let styles = STYLES.into_iter().filter(|(style, _)| *style != "double");
     let body: String = styles
         .clone()
@@ -198,7 +181,6 @@ fn every_border_style_is_drawn_on_its_side_of_the_grid_line() {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
     let (bytes, report) = render(&document, &options).unwrap();
-    // A triple's joins are unmeasured.
     let warned: Vec<_> = report
         .warnings
         .iter()
@@ -213,8 +195,6 @@ fn every_border_style_is_drawn_on_its_side_of_the_grid_line() {
         let across = across(page, colour);
         let down = down(page, colour);
         if let Some(pattern) = dash(style) {
-            // Stroked along the middle of one thickness below, right of or
-            // above the grid line.
             assert_eq!((across.len(), down.len()), (2, 3), "{style}: {page:?}");
             for line in across.iter().chain(&down) {
                 assert!(line.stroked && close(line.thickness(), 0.96), "{style}");
@@ -231,7 +211,6 @@ fn every_border_style_is_drawn_on_its_side_of_the_grid_line() {
             }
             continue;
         }
-        // Each line 0.96 thick, the gaps between them as wide.
         let lines = match style {
             "triple" => 3,
             _ => 1,
@@ -250,7 +229,6 @@ fn every_border_style_is_drawn_on_its_side_of_the_grid_line() {
             assert!(!above.stroked && close(above.thickness(), 0.96), "{style}");
             assert!(close(above.top, top + offset), "{style}: {above:?}");
             assert!(close(below.bottom, bottom - offset), "{style}: {below:?}");
-            // To the right line's outer side.
             let thick = if style == "triple" { 5.0 } else { 1.0 };
             assert!(close(above.left, left), "{style}: {above:?}");
             assert!(
@@ -276,11 +254,8 @@ fn two_doubles_open_into_each_other_where_they_meet() {
     let records = row_records(&document);
     let page = &shapes(&pdf(&document))[0];
     let (left, top) = (records[0].x, records[0].y);
-    // The rows take the drawn width, 4.5 points, as the next paragraph would.
     let line = records[0].height - 9.0;
     assert!(line > 10.0 && line < 15.0, "{line}");
-    // Word's two nested boxes: the outer rectangle unbroken across the top,
-    // and each cell's inner one, which no line crosses into the next.
     let inner_top = device(top) + 2.0 * 1.44;
     let inner: Vec<_> = across(page, 0)
         .into_iter()
@@ -288,7 +263,6 @@ fn two_doubles_open_into_each_other_where_they_meet() {
         .collect();
     let mut spans: Vec<_> = inner.iter().map(|s| (s.left, s.right)).collect();
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // From each cell's inner left side to its inner right side.
     let from = |x: f64| device(left + x);
     assert_eq!(spans.len(), 2, "{spans:?}");
     assert!(close(spans[0].0, from(0.0) + 2.0 * 1.44), "{spans:?}");
@@ -361,7 +335,6 @@ fn a_cell_paragraphs_shading_and_border_are_drawn_inside_the_cell_margins() {
     let fills = coloured(page, 0xDCE6F0);
     assert_eq!(fills.len(), 1, "{page:?}");
     let fill = fills[0];
-    // Word for Mac: 1.44 pt outside the text, inside the cell's margins.
     assert!(close(fill.left, cell.x + 5.4 - 1.44), "{fill:?}");
     assert!(
         close(fill.right, cell.x + cell.width - 5.4 + 1.44),
@@ -374,14 +347,12 @@ fn a_cell_paragraphs_shading_and_border_are_drawn_inside_the_cell_margins() {
     assert!(close(rules[0].top, fill.bottom), "{:?}", rules[0]);
 }
 
-/// A paragraph in Inter with `ppr` in its `w:pPr`.
 fn styled(ppr: &str, text: &str) -> String {
     format!(
         r#"<w:p><w:pPr>{ppr}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Inter" w:hAnsi="Inter"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
     )
 }
 
-/// The PDF of a document whose only warning is its cell paragraph boxes.
 fn cell_boxes_pdf(document: &Document) -> Vec<u8> {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -426,7 +397,6 @@ fn a_cell_paragraphs_box_is_clipped_to_its_cell() {
         close(fill[0].left, left) && close(fill[0].right, right),
         "{fill:?}"
     );
-    // Word for Mac: the side lines fall outside the cell and are not seen.
     assert!(down(page, 0xC00000).is_empty(), "{page:?}");
     let lines = across(page, 0xC00000);
     assert_eq!(lines.len(), 2, "{page:?}");
@@ -449,15 +419,12 @@ fn a_cell_paragraph_fills_to_its_side_lines_and_not_above_a_between_line() {
     let lines = down(page, 0xC00000);
     let sides = coloured(page, 0xBDD7EE);
     assert_eq!(sides.len(), 1, "{page:?}");
-    // Word for Mac fills up to the side lines in a cell, closed or not.
     let (left, right) = (&lines[0], &lines[lines.len() - 1]);
     assert!(close(sides[0].left, left.right), "{sides:?} {left:?}");
     assert!(close(sides[0].right, right.left), "{sides:?} {right:?}");
     let fills = coloured(page, 0xC6E0B4);
     let between = across(page, 0xC00000)[1];
     assert_eq!(fills.len(), 2, "{page:?}");
-    // And leaves the between line's 1 pt space above it unfilled, without
-    // side lines.
     let space = between.top - fills[0].bottom;
     assert!((space - 1.0).abs() < 0.05, "{fills:?} {between:?}");
     assert!(close(fills[1].top, between.bottom), "{fills:?} {between:?}");
@@ -494,8 +461,6 @@ fn cell_fills_are_behind_the_text_and_the_lines_over_it() {
         assert_eq!(filled.len(), 1, "{page:?}");
         let rect = filled[0];
         assert!(!rect.over_text, "{rect:?}");
-        // Between the side borders, 1 pt lines centred half a point right of
-        // the grid.
         assert!(close(rect.left, device(cell.x + 1.0)), "{rect:?}");
         assert!(close(rect.right, device(cell.x + cell.width)), "{rect:?}");
         assert!(close(rect.top, device(rows[0].y)));
@@ -595,8 +560,6 @@ fn a_merged_cell_keeps_its_fill_across_a_page_and_no_line_inside() {
                 .windows(2)
                 .all(|pair| close(pair[0].bottom, pair[1].top))
         );
-        // Only the table's top and bottom cross the merged column: on each
-        // page, as Word closes and opens it at the break.
         let inside = across(page, 0x0070C0)
             .into_iter()
             .filter(|line| line.left < split - 1.0)
@@ -605,7 +568,6 @@ fn a_merged_cell_keeps_its_fill_across_a_page_and_no_line_inside() {
     }
 }
 
-/// Each page's shapes and text.
 fn pdf_pages(document: &Document) -> (Vec<Vec<Shape>>, Vec<String>) {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -613,8 +575,6 @@ fn pdf_pages(document: &Document) -> (Vec<Vec<Shape>>, Vec<String>) {
     (shapes(&bytes), page_texts(&bytes))
 }
 
-/// `before` one-line rows, then five whose first cell is merged, holding
-/// `lines` lines aligned `valign`.
 fn aligned_merge(before: usize, valign: &str, lines: usize) -> Document {
     let one = |text: &str| row("", &[cell("", &para(text)), cell("", &para(text))]);
     let content: String = (0..lines).map(|n| para(&format!("merged {n}"))).collect();
@@ -632,8 +592,6 @@ fn aligned_merge(before: usize, valign: &str, lines: usize) -> Document {
     document(&table("", 2, &rows))
 }
 
-/// The pages of a permissive render, whether it warns of a merge's
-/// alignment, and that `strict` refuses exactly when it does.
 fn renders_aligned_merges(document: &Document) -> (u32, bool) {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -654,19 +612,16 @@ fn renders_aligned_merges(document: &Document) -> (u32, bool) {
 
 #[test]
 fn an_aligned_merge_across_a_page_warns_only_when_word_was_not_measured() {
-    // The page break moves up the merged rows as rows are added before it.
     let page_of = |before: usize, row: usize| {
         row_records(&aligned_merge(before, "top", 1))[before + row].page
     };
     let crossing = (30..60)
         .find(|&before| page_of(before, 0) == 1 && page_of(before, 4) == 2)
         .unwrap();
-    // One row of the merge is left on the first page.
     let early = (crossing..60)
         .find(|&before| page_of(before, 0) == 1 && page_of(before, 1) == 2)
         .unwrap();
     for valign in ["center", "bottom"] {
-        // The content fits between rows on the first page: aligned there.
         let document = aligned_merge(crossing, valign, 1);
         assert_eq!(renders_aligned_merges(&document), (2, false), "{valign}");
         let bytes = |document: &Document| {
@@ -677,7 +632,6 @@ fn an_aligned_merge_across_a_page_warns_only_when_word_was_not_measured() {
         let top = aligned_merge(crossing, "top", 1);
         assert_eq!(pdf_pages(&document), pdf_pages(&top));
         assert_ne!(bytes(&document), bytes(&top));
-        // Content going on to the next page is drawn at the top.
         let document = aligned_merge(early, valign, 3);
         assert_eq!(renders_aligned_merges(&document), (2, true), "{valign}");
         assert_eq!(
@@ -688,13 +642,11 @@ fn an_aligned_merge_across_a_page_warns_only_when_word_was_not_measured() {
             renders_aligned_merges(&aligned_merge(0, valign, 1)),
             (1, false)
         );
-        // Content filling its box sits the same however it is aligned.
         assert_eq!(
             renders_aligned_merges(&aligned_merge(crossing, valign, 8)),
             (2, false)
         );
     }
-    // A merge that moves to the next page whole is aligned there.
     let moved = (30..60).find(|&before| page_of(before, 0) == 2).unwrap();
     assert_eq!(
         renders_aligned_merges(&aligned_merge(moved, "bottom", 1)),
@@ -702,8 +654,6 @@ fn an_aligned_merge_across_a_page_warns_only_when_word_was_not_measured() {
     );
 }
 
-/// 200 merges of three to six rows in one table, holding one to three
-/// lines beside rows of one to three; and each merge's rows.
 fn many_merges(valign: &str) -> (Document, Vec<(usize, usize, usize)>) {
     let restart = format!(r#"<w:vMerge w:val="restart"/><w:vAlign w:val="{valign}"/>"#);
     let (mut rows, mut merges) = (Vec::new(), Vec::new());
@@ -744,8 +694,6 @@ fn two_hundred_aligned_merges_break_as_at_the_top_and_warn_where_unmeasured() {
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     let pages = report.pages.unwrap();
     let text = page_texts(&render(&top, &options).unwrap().0);
-    // Word was measured where the first page's part ends between rows and
-    // holds the content; content filling its box needs no alignment.
     let (mut crossing, mut unmeasured) = (0, Vec::new());
     for (merge, &(first, count, lines)) in merges.iter().enumerate() {
         let parts: Vec<&RowRecord> = records
@@ -778,7 +726,6 @@ fn two_hundred_aligned_merges_break_as_at_the_top_and_warn_where_unmeasured() {
         );
         let (_, report) = render(&document, &options).unwrap();
         assert_eq!(report.pages, Some(pages), "{valign}");
-        // One warning, counting the merges and giving the first pages.
         let [warning] = report.warnings.as_slice() else {
             panic!("{report:?}");
         };
@@ -795,8 +742,6 @@ fn two_hundred_aligned_merges_break_as_at_the_top_and_warn_where_unmeasured() {
 
 #[test]
 fn a_split_row_warns_only_when_its_nested_aligned_merge_is_cut() {
-    // One row holding `before` lines, a nested table merged down three
-    // rows, then `after` lines.
     let nested = |before: usize, after: usize| {
         let lines = |count| para("line").repeat(count);
         let restart = r#"<w:vMerge w:val="restart"/><w:vAlign w:val="bottom"/>"#;
@@ -880,9 +825,6 @@ fn a_nested_table_is_drawn_in_its_cell_over_the_cells_fill() {
     assert!(position(outer_fill) < position(inner_fill));
     let lines = coloured(page, 0x4472C4);
     assert!(!lines.is_empty());
-    // As wide as the outer cell, the nested table keeps its set width, as in
-    // Word for Mac (`beta-docs/probe-nested-565`), so it reaches past the
-    // cell's right edge by the margin and borders to its left.
     for shape in lines.iter().chain([&inner_fill]) {
         assert!(shape.left >= outer_fill.left);
         assert!(shape.top >= outer_fill.top && shape.bottom <= outer_fill.bottom);
@@ -959,7 +901,6 @@ fn the_content_cap_counts_the_table_layer() {
     assert_eq!(err.limit_exceeded().unwrap().limit, "max_pdf_content_bytes");
 }
 
-/// A one-paragraph body under a header holding `content`.
 fn with_header(content: &str) -> Document {
     const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -1020,13 +961,11 @@ fn a_shaded_header_paragraphs_fill_is_under_its_text() {
     assert_eq!(page_texts(&bytes)[0], "LetterheadBody");
 }
 
-/// `body` in a package whose styles part holds `styles`.
 fn styled_document(body: &str, styles: &str) -> Document {
     const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}"><w:body>{body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#
     );
-    // A `w:docDefaults` half left out takes Word's defaults; these take none.
     let defaults = if styles.contains("<w:docDefaults") {
         ""
     } else {
@@ -1051,8 +990,6 @@ fn styled_document(body: &str, styles: &str) -> Document {
 
 #[test]
 fn every_leading_header_row_takes_the_first_rows_look() {
-    // direct-formatted-table.nested-json: five tblHeader rows under a look
-    // with firstRow, each drawn in the first row's fill as Word does.
     let style = |first_row: &str| {
         format!(
             r#"<w:style w:type="table" w:styleId="Heads"><w:tblStylePr w:type="firstRow">{first_row}</w:tblStylePr><w:tblStylePr w:type="band1Horz"><w:tcPr><w:shd w:val="clear" w:fill="DDEBF7"/></w:tcPr></w:tblStylePr></w:style>"#
@@ -1090,7 +1027,6 @@ fn every_leading_header_row_takes_the_first_rows_look() {
     );
     assert!(bands.iter().zip(at(&[3, 5])).all(|(a, b)| close(*a, b)));
 
-    // The preflight's scan sees the first row's paragraph look in each.
     let boxed = r#"<w:pPr><w:shd w:val="clear" w:fill="EEEEEE"/></w:pPr>"#;
     let report = preflight(&styled_document(&body, &style(boxed))).unwrap();
     let found: Vec<_> = report
@@ -1121,7 +1057,6 @@ fn the_content_cap_counts_border_bytes_as_they_are_written() {
 
 const MARK: &str = r#"w:id="1" w:author="A" w:date="2026-06-01T00:00:00Z""#;
 
-/// `para`, its run inside a tracked `w:{kind}`, its mark tracked with it.
 fn tracked_para(kind: &str, text: &str) -> String {
     let t = if matches!(kind, "del") {
         "delText"
@@ -1133,7 +1068,6 @@ fn tracked_para(kind: &str, text: &str) -> String {
     )
 }
 
-/// A row marked `w:{mark}` whose content is tracked as `w:{content}`.
 fn tracked_row(mark: &str, content: &str, texts: [&str; 2]) -> String {
     row(
         &format!("<w:{mark} {MARK}/>"),
@@ -1150,7 +1084,6 @@ fn deleted_cell(text: &str) -> String {
     cell(&format!("<w:cellDel {MARK}/>"), &tracked_para("del", text))
 }
 
-/// Columns of `widths` twips, every border drawn.
 fn ruled(widths: &[u32], rows: &[String]) -> String {
     let grid: String = widths
         .iter()
@@ -1163,8 +1096,6 @@ fn ruled(widths: &[u32], rows: &[String]) -> String {
     )
 }
 
-/// The PDF of `tracked` is the PDF of `accepted`, and preflight says the
-/// changes are flattened.
 fn assert_draws_as(tracked: &str, accepted: &str) {
     let body = |table: &str| para("before") + table + &para("after");
     let tracked = document(&body(tracked));
@@ -1267,7 +1198,6 @@ fn a_deleted_column_leaves_the_grid() {
     );
 }
 
-/// A cell `gridSpan` columns wide.
 fn spanning(span: usize, text: &str) -> String {
     cell(&format!(r#"<w:gridSpan w:val="{span}"/>"#), &para(text))
 }
@@ -1286,7 +1216,6 @@ fn a_deleted_cell_lets_the_rest_of_its_row_move_left_keeping_their_widths() {
             ],
         ),
     ];
-    // f moves to 120 pt and stays 180 wide, ending between the old lines.
     let accepted = [
         row(
             "",
@@ -1315,7 +1244,6 @@ fn cells_past_the_grid_after_a_deleted_one_follow_by_count() {
             ],
         ),
     ];
-    // The deleted cells cover no width: d still starts at the left edge.
     let accepted = [
         rows[0].clone(),
         row("", &[spanning(3, "d"), cell("", &para("e"))]),
@@ -1325,7 +1253,6 @@ fn cells_past_the_grid_after_a_deleted_one_follow_by_count() {
         &ruled(&[0, 0, 1200], &accepted),
     );
 
-    // c2's left side is on the grid and its right past it.
     let grid = [1200, 1200, 900, 900, 3600];
     let deleted = |span: usize| {
         let mark = format!(r#"<w:gridSpan w:val="{span}"/><w:cellDel {MARK}/>"#);
@@ -1384,7 +1311,6 @@ fn a_merge_whose_first_row_is_deleted_starts_at_the_next() {
     );
 }
 
-/// `para` with a bookmark around its run.
 fn bookmarked(name: &str, para: &str) -> String {
     para.replacen(
         "<w:r>",
@@ -1483,13 +1409,11 @@ fn a_table_whose_every_row_is_deleted_vanishes_nested_or_not() {
     assert_draws_as(&holding(&gone), &holding(""));
 }
 
-/// `columns` one-word cells under `tbl_pr`, as one row.
 fn one_row(tbl_pr: &str, columns: usize) -> Document {
     let cells: Vec<String> = (0..columns).map(|_| cell("", &para("x"))).collect();
     document(&table(tbl_pr, columns, &[row("", &cells)]))
 }
 
-/// The left and right of each line running down page 1.
 fn sides(document: &Document) -> Vec<(f64, f64)> {
     down(&shapes(&pdf(document))[0], 0)
         .iter()
@@ -1510,7 +1434,6 @@ fn assert_spans(found: &[(f64, f64)], word: &[(f64, f64)]) {
 
 #[test]
 fn a_right_aligned_tables_right_line_ends_on_the_margin() {
-    // Word for Mac's 3 pt and 0.5 pt lines end on the 540 pt margin.
     for (eighths, word) in [(24, (537.12, 540.0)), (4, (539.52, 540.0))] {
         let tbl_pr = format!(
             r#"<w:jc w:val="right"/>{}"#,
@@ -1532,7 +1455,6 @@ fn inner_and_right_lines_sit_half_the_left_border_right_of_their_grid_lines() {
     ]);
     let document = one_row(&tbl_pr, 2);
     let x = row_records(&document)[0].x;
-    // Each is centred 1.5 pt right of its grid line.
     let line = |grid: f64, width: f64, drawn: f64| {
         let left = device(x + grid + 1.5 - width / 2.0);
         (left, left + drawn)
@@ -1547,7 +1469,6 @@ fn inner_and_right_lines_sit_half_the_left_border_right_of_their_grid_lines() {
     );
 }
 
-/// Every page's shapes and layout's rows.
 fn drawn(document: &Document) -> (Vec<Vec<Shape>>, Vec<RowRecord>) {
     (shapes(&pdf(document)), row_records(document))
 }
@@ -1563,9 +1484,6 @@ const RULES: [(&str, &str, u32, &str); 6] = [
 
 #[test]
 fn a_break_between_rows_closes_and_opens_the_table_with_its_own_borders() {
-    // Ten rows of 64.8 pt fill the 648 pt body, but the tenth leaves no room
-    // for the 3 pt bottom border Word closes the page with; the merge open
-    // at the break is closed too.
     let rows: Vec<String> = (0..12)
         .map(|n| {
             let merge = match n {
@@ -1611,10 +1529,7 @@ fn a_row_cut_under_a_repeated_header_has_no_table_top_border_and_closes_after_it
         row("", &[cell("", &long), cell("", &para("side"))]),
     ];
     let (pages, records) = drawn(&document(&table(&borders(&rules), 2, &rows)));
-    // Above the header alone, not again under it.
     assert_eq!(across(&pages[1], 0x00B050).len(), 1);
-    // The cut part closes after its last whole line, under the 0.5 pt rule
-    // above it, not at the page's bottom.
     let line = records[0].height - 3.0;
     let cut = records.iter().find(|r| r.page == 1 && !r.last).unwrap();
     let lines = (cut.height - 0.5 - 3.0) / line;
@@ -1647,7 +1562,6 @@ fn a_tall_first_line_of_a_merge_does_not_stretch_its_first_row() {
     );
 }
 
-/// The subjects and codes a render warns of.
 fn warnings(document: &Document) -> Vec<(&'static str, &'static str)> {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -1707,9 +1621,6 @@ fn a_header_merge_running_below_a_repeated_header_warns() {
     );
 }
 
-/// Each page's lowest baseline above the 3 pt blue line closing a table on
-/// it, and that line's top, both from the page's top. A break beside a
-/// merged line warns.
 fn baselines_and_closing(document: &Document) -> Vec<(f64, f64)> {
     let mut options = PdfOptions::default();
     options.fonts = fonts();
@@ -1737,7 +1648,6 @@ fn baselines_and_closing(document: &Document) -> Vec<(f64, f64)> {
 fn no_closing_border_crosses_a_merges_hanging_line_or_a_cut_last_row() {
     let tall: String = (0..9).map(|n| para(&format!("merged {n}"))).collect();
     for row_pr in ["", "<w:cantSplit/>"] {
-        // The merge starts in the second row; the last row is two lines.
         let rows: Vec<String> = (0..7)
             .map(|n| {
                 let (merge, content) = match n {
@@ -1749,8 +1659,6 @@ fn no_closing_border_crosses_a_merges_hanging_line_or_a_cut_last_row() {
                 row(row_pr, &[cell(merge, &content), cell("", &value)])
             })
             .collect();
-        // Every line the table may break at. Nothing follows it, so all the
-        // text of a page it is on is above its closing border.
         for before in 36..52 {
             let body = para("filler").repeat(before) + &table(&borders(&RULES), 2, &rows);
             for (lowest, closing) in baselines_and_closing(&document(&body)) {
@@ -1767,7 +1675,6 @@ fn no_closing_border_crosses_a_merges_hanging_line_or_a_cut_last_row() {
 fn a_nested_table_keeps_a_set_width_and_an_automatic_one_shrinks() {
     let rows = [plain_row(&["n"])];
     let fixed = table(&all_borders("single", 8, "4472C4"), 1, &rows);
-    // No fixed layout and no preferred width: an automatic width.
     let automatic = format!(
         r#"<w:tbl><w:tblPr>{}</w:tblPr><w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid>{}</w:tbl>"#,
         all_borders("single", 8, "4472C4"),
@@ -1775,7 +1682,6 @@ fn a_nested_table_keeps_a_set_width_and_an_automatic_one_shrinks() {
     );
     let no_margins = r#"<w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#;
     let margins = r#"<w:tblCellMar><w:left w:w="113" w:type="dxa"/><w:right w:w="113" w:type="dxa"/></w:tblCellMar>"#;
-    // The nested table is as wide as the 120 pt cell holding it.
     let width = |inner: &str, tbl_pr: &str, beside: bool| {
         let holder = cell("", &(inner.to_string() + &para("after")));
         let mut cells = vec![holder];
@@ -1787,8 +1693,6 @@ fn a_nested_table_keeps_a_set_width_and_an_automatic_one_shrinks() {
         let records = row_records(&document(&outer));
         records.iter().map(|r| r.width).fold(f64::MAX, f64::min)
     };
-    // A set width is kept, as in Word for Mac, in cells with 5.65 pt side
-    // margins too (`beta-docs/probe-nested-565`).
     for (tbl_pr, beside) in [
         (no_margins, false),
         (no_margins, true),
@@ -1797,15 +1701,11 @@ fn a_nested_table_keeps_a_set_width_and_an_automatic_one_shrinks() {
     ] {
         assert_eq!(width(&fixed, tbl_pr, beside), 120.0, "{tbl_pr} {beside}");
     }
-    // An automatic one: unnarrowed in Word's measured case; elsewhere
-    // (unmeasured) shrunk so that nothing beside is covered.
     assert_eq!(width(&automatic, no_margins, false), 120.0);
     assert!(width(&automatic, no_margins, true) < 120.0);
     assert!(width(&automatic, margins, false) < 120.0);
 }
 
-/// Whether a render warns of `subject` alone, and that `strict` refuses
-/// exactly then.
 fn refused_for(document: &Document, subject: &str) -> bool {
     let found = warnings(document);
     let warned = !found.is_empty();
@@ -1835,15 +1735,11 @@ fn text_below_an_exact_height_row_warns() {
     let beside = |content: &str| [cell("", content), cell("", &para(""))];
     assert!(refused(&[exact(240, &beside(&two))]));
     assert!(refused(&[exact(160, &beside(&para("one")))]));
-    // One line in a 12 pt row, empty lines and a spacer row stay accepted.
     assert!(!refused(&[exact(280, &beside(&para("one")))]));
     assert!(!refused(&[exact(240, &beside(&(para("") + &para(""))))]));
     assert!(!refused(&[exact(40, &beside(&para("")))]));
-    // A row grows to an at-least height.
     let at_least = row(r#"<w:trHeight w:val="240"/>"#, &beside(&two));
     assert!(!refused(&[at_least]));
-    // A merge's text goes on into its next rows, and is clipped only below
-    // its last one.
     let merged = |content: &str, last: u32| {
         let start = r#"<w:vMerge w:val="restart"/>"#;
         [
@@ -1854,12 +1750,10 @@ fn text_below_an_exact_height_row_warns() {
     assert!(!refused(&merged(&two, 600)));
     assert!(!refused(&merged(&para("one"), 160)));
     assert!(refused(&merged(&two, 160)));
-    // A nested table's exact row, and an exact row around a nested table.
     let inner = |twips| table("", 1, &[exact(twips, &[cell("", &two)])]) + &para("");
     assert!(refused(&[row("", &beside(&inner(240)))]));
     assert!(!refused(&[row("", &beside(&inner(600)))]));
     assert!(refused(&[exact(240, &beside(&inner(600)))]));
-    // In a header too.
     let header = table("", 1, &[exact(240, &[cell("", &two)])]) + &para("");
     assert!(refused_for(&with_header(&header), SUBJECT));
 }
@@ -1867,7 +1761,6 @@ fn text_below_an_exact_height_row_warns() {
 #[test]
 fn a_page_break_beside_a_merged_cells_hanging_line_warns() {
     const SUBJECT: &str = "merged cell line beside a page break";
-    // Each 18 pt line of the merged cell straddles the rows beside it.
     let large = |n: usize| {
         format!(
             r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Inter" w:hAnsi="Inter"/><w:sz w:val="36"/></w:rPr><w:t>m{n}</w:t></w:r></w:p>"#
@@ -1893,16 +1786,12 @@ fn a_page_break_beside_a_merged_cells_hanging_line_warns() {
                     refused_for(&document(&body), SUBJECT)
                 })
                 .collect();
-            // Breaks through the merge warn; a table whole on a page does
-            // not.
             assert!(!outcomes[0], "{row_pr}: {outcomes:?}");
             assert!(outcomes.contains(&true), "{row_pr}: {outcomes:?}");
         }
     }
 }
 
-/// A running merge that a splitting row leaves no line is warned of: Word
-/// closes the rows up after it (`leftovers-c1`, banded).
 #[test]
 fn a_running_merge_left_no_line_warns() {
     let tall = r#"<w:p><w:pPr><w:spacing w:before="14000"/></w:pPr></w:p>"#;
@@ -1921,9 +1810,6 @@ fn a_running_merge_left_no_line_warns() {
     assert!(refused("400"));
 }
 
-/// A split row's set height is warned of only where the bottom margin cuts
-/// it (`v2-set-short` matches Word otherwise); a nested table broken between
-/// rows is drawn as Word draws it (`r5-nested-table-rows`).
 #[test]
 fn a_split_set_height_row_warns_only_past_the_bottom_margin() {
     let subjects = |body: String| {
@@ -1940,13 +1826,11 @@ fn a_split_set_height_row_warns_only_past_the_bottom_margin() {
     let set = |twips: u32| format!(r#"<w:trHeight w:val="{twips}"/>"#);
     let one = |tr_pr: &str, content: &str| table("", 1, &[row(tr_pr, &[cell("", content)])]);
     assert_eq!(subjects(one(&set(400), &lines(80))), [""; 0]);
-    // Taller than the page's 648 points.
     assert_eq!(
         subjects(one(&set(14000), &lines(80))),
         ["a set row height past the bottom margin"]
     );
     assert_eq!(subjects(one("", &lines(80))), [""; 0]);
-    // 40 lines fit the page with the nested table, which 30 lines follow.
     let nested = |tr_pr: &str, rows: usize, height: usize| {
         let rows: Vec<String> = (0..rows)
             .map(|n| {

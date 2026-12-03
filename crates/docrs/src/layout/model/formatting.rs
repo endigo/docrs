@@ -1,6 +1,3 @@
-//! Effective paragraph, run and table formatting, resolved once for layout
-//! and the PDF preflight alike.
-
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -19,22 +16,12 @@ use crate::xml::{NodeId, XmlTree};
 pub(crate) struct Formatting {
     pub(super) styles: Styles,
     pub(super) numbering: Numbering,
-    /// Its fonts for layout, its colours for the properties read on the way.
     pub(super) theme: Theme,
-    /// `overrideTableStyleFontSizeAndJustification`: the standard's style
-    /// order in tables, without Word 2007's exception for Normal.
     table_style_order: bool,
-    /// The leading header rows form one first row, as
-    /// `differentiateMultirowTableHeaders` says; else each is a first row of
-    /// its own. Without the setting Word for Mac 16.115 groups them in mode
-    /// 15, not in mode 12.
     pub(super) grouped_heads: bool,
-    /// [`Formatting::numbered_chain`] by style.
     numbered_chains: HashMap<String, Rc<PPr>>,
 }
 
-/// A paragraph's style, its direct properties, and its effective paragraph
-/// and run properties (before the runs' own).
 pub(crate) struct ParaFormat {
     pub(crate) style: Arc<str>,
     pub(crate) direct: PPr,
@@ -79,8 +66,6 @@ impl Formatting {
     ) -> ParaFormat {
         let ppr_node = w_child(tree, p, "pPr");
         let direct = read_ppr(tree, ppr_node, &self.theme.palette);
-        // Word for Mac lays out a paragraph whose style is not defined in the
-        // default one (`rb2-P20`, `hv20`).
         let named = ppr_node
             .and_then(|pp| w_child(tree, pp, "pStyle"))
             .and_then(|s| w_attr(tree, s, "val"))
@@ -135,8 +120,6 @@ impl Formatting {
         (ppr, rpr)
     }
 
-    /// The style chain with each style's list level beneath that style; a style
-    /// adds one once some style names a num (`p31-restart-indent`, `rv185-chain`).
     fn numbered_chain(&mut self, style: &str) -> Rc<PPr> {
         if let Some(found) = self.numbered_chains.get(style) {
             return found.clone();
@@ -159,7 +142,6 @@ impl Formatting {
         out
     }
 
-    /// A direct `w:numPr`'s level, above the style.
     fn merge_own_level(&self, ppr: &mut PPr, direct: &PPr) {
         if direct.num.is_none() && direct.ilvl.is_none() {
             return;
@@ -180,9 +162,6 @@ impl Formatting {
         }
     }
 
-    /// Word 2007's exception: an 11 or 12 point size, or left alignment,
-    /// that the paragraph has from the default paragraph style gives way to
-    /// the table style's.
     fn normal_gives_way(
         &self,
         style: &str,
@@ -209,8 +188,6 @@ impl Formatting {
         }
     }
 
-    /// The points in an indent's character: the default paragraph style's
-    /// font size (`g3a-i05`).
     pub(crate) fn char_unit(&mut self) -> f64 {
         let chain = self.styles.default_para_chain();
         chain
@@ -220,7 +197,6 @@ impl Formatting {
             .unwrap_or(DEFAULT_SIZE)
     }
 
-    /// A run's effective properties over its paragraph's.
     pub(crate) fn run(&mut self, tree: &XmlTree, r: NodeId, para_rpr: &RPr) -> RPr {
         let rpr_node = w_child(tree, r, "rPr");
         let mut rpr = para_rpr.clone();
@@ -235,11 +211,8 @@ impl Formatting {
         rpr
     }
 
-    /// A table's style (its own, else the default) and its `w:tblLook`.
     pub(crate) fn table(&mut self, tree: &XmlTree, tbl: NodeId) -> TableFormat {
         let tbl_pr = w_child(tree, tbl, "tblPr");
-        // Word for Mac lays out a table whose style is not defined in the
-        // default one (`hv23`).
         let named = tbl_pr
             .and_then(|p| w_child(tree, p, "tblStyle"))
             .and_then(|s| w_attr(tree, s, "val"))

@@ -1,7 +1,3 @@
-//! Equations in the layout model: each one's linear form in its runs'
-//! looks, with subscripts and superscripts set small and lowered or
-//! raised, and a display equation as tall as Word stacks it.
-
 use std::collections::HashMap;
 
 use super::build::{DEFAULT_SIZE, Measurer, Pen};
@@ -12,32 +8,23 @@ use crate::layout::fonts::FontKind;
 use crate::wml::{M, W};
 use crate::xml::{NodeId, XmlTree};
 
-/// Word's math font, drawn only when the document or the caller supplies it.
 const MATH_FONT: &str = "Cambria Math";
 
-/// A display equation's pieces in its paragraph, the line break after them
-/// included, and its alignment.
 pub(super) struct Display {
     pub(super) start: usize,
     pub(super) end: usize,
     pub(super) align: Align,
 }
 
-/// What a math pen sets: its run (`None`: the structure), whether it is a
-/// letter, and its scale and rise.
 type PenKey = (Option<NodeId>, bool, u64, u64);
 
 struct MathPen {
-    /// The properties it was made from, raised and scaled.
     rpr: RPr,
     measurer: Measurer,
     look: u32,
-    /// The measurer's metric, raised or stacked.
     metric: u32,
 }
 
-/// The paragraph's only content is this `m:oMath`, which Word then sets as
-/// a display equation.
 pub(super) fn lone_equation(tree: &XmlTree, p: NodeId) -> Option<NodeId> {
     let mut content = tree.child_elements(p).filter(|&c| {
         !(tree.ns_uri(c) == Some(W)
@@ -53,7 +40,6 @@ pub(super) fn lone_equation(tree: &XmlTree, p: NodeId) -> Option<NodeId> {
 }
 
 impl Builder<'_> {
-    /// An equation as its linear form, `levels` text lines tall.
     pub(super) fn equation(
         &mut self,
         tree: &XmlTree,
@@ -78,8 +64,6 @@ impl Builder<'_> {
             let (width, look) = match c.role {
                 Role::Space(ems) => (ems * pen.measurer.size, pen.look),
                 _ => {
-                    // A character the face lacks is drawn in the next face
-                    // of the chain that has it, on the equation's line.
                     let text = Pen {
                         measurer: pen.measurer.clone(),
                         link: self.link,
@@ -105,7 +89,6 @@ impl Builder<'_> {
         });
     }
 
-    /// `m:oMathPara`, aligned as its `m:jc` says (Word's default centres it).
     pub(super) fn math_para(
         &mut self,
         tree: &XmlTree,
@@ -129,7 +112,6 @@ impl Builder<'_> {
         self.display_equation(tree, equations, align, para_rpr, para);
     }
 
-    /// Display equations, each on a line of its own.
     pub(super) fn display_equation(
         &mut self,
         tree: &XmlTree,
@@ -154,8 +136,6 @@ impl Builder<'_> {
         });
     }
 
-    /// Cambria Math's script geometry: from the supplied font's MATH table
-    /// when there is one, else as Word's copy has it.
     fn scripts(&mut self) -> MathScripts {
         if !self.fonts.supplies(MATH_FONT) {
             return CAMBRIA_MATH;
@@ -175,9 +155,6 @@ impl Builder<'_> {
         });
     }
 
-    /// A script's pen is smaller and raised or lowered, and its line
-    /// extent moves with it; a base pen of a display stands `levels` lines
-    /// tall, the extra shared above and below.
     fn math_pen(&mut self, tree: &XmlTree, key: PenKey, levels: f64, para_rpr: &RPr) -> MathPen {
         let (run, letter, scale, rise) = key;
         let (scale, rise) = (f64::from_bits(scale), f64::from_bits(rise));
@@ -207,9 +184,6 @@ impl Builder<'_> {
         }
     }
 
-    /// A math run's properties over the paragraph's, with its `m:sty`
-    /// (letters slanted when it has none, as Word does) unless `m:nor`
-    /// makes it ordinary text.
     fn math_rpr(
         &mut self,
         tree: &XmlTree,
@@ -242,10 +216,6 @@ impl Builder<'_> {
         rpr
     }
 
-    /// The font a math run's slot is laid out in: the one it names when
-    /// that is supplied, else Cambria Math when supplied, else the
-    /// paragraph's, so that an equation never needs a font its paragraph
-    /// does not.
     fn math_font(
         &mut self,
         named: &Option<FontRef>,

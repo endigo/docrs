@@ -1,9 +1,3 @@
-// Usage: rasterdiff OURS.pdf WORD.pdf [DIFF_PREFIX] (tools/pdf/README.md).
-// Renders each page of both PDFs at 144 dpi with the system PDF renderer and prints, per
-// page, the share of inked pixels (darker than 191 of 255 in either render)
-// whose grey levels differ by more than 64 of 255. A different page count
-// or page size is reported and exits 1. With DIFF_PREFIX, writes
-// DIFF_PREFIX-N.png: ours in red, Word's in blue, both in black.
 import AppKit
 import Foundation
 import PDFKit

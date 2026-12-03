@@ -1,6 +1,3 @@
-//! Windows bitmaps without compression: 1, 4 and 8 bits through a palette,
-//! 24-bit BGR and 32-bit BGRX or bit fields, bottom-up or top-down.
-
 use super::reduce::Canvas;
 use super::{
     Budget, Image, Space, byte, bytes, le16, le32, malformed, too_large, unsupported, zeroed,
@@ -16,7 +13,6 @@ struct Header {
     height: u32,
     top_down: bool,
     bits: u16,
-    /// Red, green, blue and alpha masks of a 32-bit pixel.
     masks: [u32; 4],
     palette: Vec<[u8; 3]>,
     data: usize,
@@ -37,7 +33,6 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
             .checked_mul(header.height as usize)
             .ok_or_else(too_large)?,
     )?;
-    // Many 32-bit writers leave an alpha channel of zeros: those are opaque.
     let mut translucent = false;
     for row in rows.chunks_exact(stride) {
         for x in 0..header.width as usize {
@@ -131,7 +126,6 @@ fn read_header(data: &[u8]) -> Result<Header> {
 }
 
 impl Header {
-    /// Pixel `x` of a stored row: its colour and opacity.
     fn pixel(&self, row: &[u8], x: usize) -> Result<([u8; 3], u8)> {
         match self.bits {
             24 => {
@@ -157,7 +151,6 @@ impl Header {
     }
 }
 
-/// Masks that each select one run of bits, no two the same bit.
 fn check_masks(masks: [u32; 4]) -> Result<[u32; 4]> {
     let contiguous = |mask: u32| {
         let run = mask.checked_shr(mask.trailing_zeros()).unwrap_or(0);
@@ -173,7 +166,6 @@ fn check_masks(masks: [u32; 4]) -> Result<[u32; 4]> {
     Ok(masks)
 }
 
-/// The 8-bit value of the bits `mask` selects, a run of bits.
 fn channel(value: u32, mask: u32) -> u8 {
     if mask == 0 {
         return 0;

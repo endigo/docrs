@@ -1,6 +1,3 @@
-//! Pages of images, for tests: each image fills a page its pixel size in
-//! points.
-
 use super::ImageResources;
 use crate::Result;
 use crate::pdf::limits::PdfLimits;
@@ -8,8 +5,6 @@ use crate::pdf::meta::Info;
 use crate::pdf::nav::Navigation;
 use crate::pdf::writer::{Dict, Writer, write_name, write_number};
 
-/// One page per `(part, bytes)`, an image written once per part, and each
-/// page's image warnings.
 pub(crate) fn image_document(
     images: &[(&str, &[u8])],
     info: &Info,

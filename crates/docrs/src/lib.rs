@@ -15,7 +15,6 @@
 //! The `pdf` feature is experimental and exempt from semantic versioning
 //! until the release that completes it.
 
-/// The README's examples, compiled as doctests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;

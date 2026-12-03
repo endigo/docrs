@@ -1,19 +1,3 @@
-//! Cross-document composition (upstream `docx.composition`, paper-docx
-//! 0.2.1, MIT; behavior re-implemented in Rust).
-//!
-//! [`insert_blocks_from`] copies a block range of a source document's body
-//! after a destination anchor; [`append_document`] appends a whole source
-//! body (optionally with its letterhead). Both reconcile styles
-//! (`match_by_name` or `import_renamed`), remap numbering to fresh
-//! definitions, copy images as parts with fresh relationships, recreate
-//! external hyperlinks, rename colliding bookmarks (remapping REF-style
-//! fields), reallocate content-control ids and pad adjacent tables, and
-//! return a [`CompositionReport`].
-//!
-//! Every refusal condition is checked before the first staged write; all
-//! writes go to one [`Txn`] committed as the last step, so a refusal leaves
-//! the destination unchanged. The source is only read (`&Document`).
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -47,8 +31,6 @@ const BODY_BLOCK_TAGS: &[&str] = &["p", "tbl", "sdt"];
 const STYLE_REF_TAGS: &[&str] = &["pStyle", "rStyle", "tblStyle"];
 const STYLE_CHAIN_TAGS: &[&str] = &["basedOn", "link", "next"];
 
-/// Python `repr()` of a string (quote choice and escapes of control
-/// characters), used in finding details that upstream formats with `!r`.
 fn py_repr(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
@@ -301,7 +283,6 @@ impl CompositionReport {
     }
 }
 
-/// Insertion-ordered string map with Python `dict` semantics.
 #[derive(Debug, Clone, Default)]
 struct OrderedMap {
     entries: Vec<(String, String)>,
@@ -348,8 +329,6 @@ impl OrderedMap {
     }
 }
 
-/// The report while it is being built (dict insertion order matters for
-/// case-insensitive rename lookups).
 #[derive(Debug, Default)]
 struct Progress {
     inserted_blocks: usize,
@@ -390,10 +369,7 @@ struct Source<'s> {
     doc: &'s Document,
     main: String,
     styles_part: Option<String>,
-    /// python-docx's default styles, read when the source has no styles
-    /// part (upstream would create that part on the source).
     default_styles: Option<XmlTree>,
-    /// Relationships by source part, parsed once.
     rels: RefCell<HashMap<String, Rc<Vec<Relationship>>>>,
 }
 
@@ -450,7 +426,6 @@ impl<'s> Source<'s> {
     }
 }
 
-/// python-docx `rels.get(rId)` (the last record wins for duplicates).
 fn rel_by_id<'r>(rels: &'r [Relationship], r_id: &str) -> Option<&'r Relationship> {
     rels.iter().rev().find(|rel| rel.id == r_id)
 }
@@ -460,16 +435,12 @@ fn body_of(tree: &XmlTree) -> Result<NodeId> {
         .ok_or_else(|| Error::unsupported("no_body", "the main document part has no w:body"))
 }
 
-/// Body children lxml iterates (elements, comments, PIs), `w:sectPr`
-/// excluded.
 fn body_children(tree: &XmlTree, body: NodeId) -> Vec<NodeId> {
     node_children(tree, body)
         .filter(|child| !is_w(tree, *child, "sectPr"))
         .collect()
 }
 
-/// python-docx `document.sections`: `./w:body/w:p/w:pPr/w:sectPr |
-/// ./w:body/w:sectPr` in document order.
 fn section_properties(tree: &XmlTree) -> Result<Vec<NodeId>> {
     let body = body_of(tree)?;
     let mut out = Vec::new();
@@ -504,7 +475,6 @@ fn refused_reason(tree: &XmlTree, node: NodeId) -> Option<&'static str> {
     })
 }
 
-/// Upstream `_refuse_unsupported_content`.
 fn refuse_unsupported_content(tree: &XmlTree, elements: &[NodeId]) -> Result<()> {
     let refuse = |reason: &str| {
         Error::unsupported(
@@ -546,7 +516,6 @@ fn refuse_unsupported_content(tree: &XmlTree, elements: &[NodeId]) -> Result<()>
     Ok(())
 }
 
-/// Upstream `_refuse_malformed_numeric_ids` over `(tree, root)` pairs.
 fn refuse_malformed_numeric_ids(roots: &[(&XmlTree, NodeId)]) -> Result<()> {
     for &(tree, root) in roots {
         for marker in tree.descendants(root) {
@@ -585,8 +554,6 @@ fn refuse_malformed_numeric_ids(roots: &[(&XmlTree, NodeId)]) -> Result<()> {
     Ok(())
 }
 
-/// Upstream `bookmarks._iter_field_instructions`: (concatenated
-/// instruction, `w:instrText` nodes) per complex field closed under `root`.
 pub(crate) fn iter_field_instructions(tree: &XmlTree, root: NodeId) -> Vec<(String, Vec<NodeId>)> {
     let mut stack: Vec<(Vec<NodeId>, bool)> = Vec::new();
     let mut out = Vec::new();
@@ -634,7 +601,6 @@ fn contains_fields(tree: &XmlTree, elements: &[NodeId]) -> bool {
     })
 }
 
-/// Upstream `_preflight_bookmark_references`.
 fn preflight_bookmark_references(
     source: &Source<'_>,
     tree: &XmlTree,
@@ -745,8 +711,6 @@ fn refuse_relationship(
     )
 }
 
-/// Upstream `_preflight_relationships`: every relationship-valued attribute
-/// must be a remappable embedded image or external hyperlink.
 fn preflight_relationships(
     source: &Source<'_>,
     part: &str,
@@ -816,8 +780,6 @@ fn preflight_relationships(
     Ok(())
 }
 
-/// `(node, attribute, rId)` of every image reference under `elements`
-/// that names a relationship.
 fn image_references(tree: &XmlTree, elements: &[NodeId]) -> Vec<(NodeId, &'static str, String)> {
     let mut out = Vec::new();
     for &element in elements {
@@ -847,8 +809,6 @@ fn image_relationship_changed(r_id: &str) -> Error {
     )
 }
 
-/// Upstream `_refuse_unloadable_media`: every image must be one this
-/// package can re-embed.
 fn refuse_unloadable_media(
     source: &Source<'_>,
     part: &str,
@@ -883,8 +843,6 @@ fn image_blob(source: &Source<'_>, part: &str, rel: &Relationship) -> Option<Vec
     Some(part.current_bytes().into_owned())
 }
 
-/// Upstream `_style_definitions`: `w:style` children by id and by
-/// (casefolded name, type).
 struct StyleDefs {
     by_id: HashMap<String, NodeId>,
     by_name: HashMap<(String, String), NodeId>,
@@ -961,7 +919,6 @@ fn styleref_style_ids(
     Ok(ids)
 }
 
-/// Upstream `_expand_style_chain`: breadth-first over basedOn/link/next.
 fn expand_style_chain(
     styles: &XmlTree,
     by_id: &HashMap<String, NodeId>,
@@ -1001,10 +958,6 @@ fn expand_style_chain(
     Ok(ordered)
 }
 
-/// Upstream `_normalized_style_bytes`: the definition without `styleId` and
-/// rsid attributes, as a canonical string (prefixes, namespaces, attribute
-/// order, text, comments and PIs; blank text between elements ignored, as
-/// python-docx parses with `remove_blank_text`).
 fn normalized_style(tree: &XmlTree, node: NodeId) -> String {
     fn walk(tree: &XmlTree, node: NodeId, root: bool, out: &mut String) {
         match tree.data(node) {
@@ -1118,7 +1071,6 @@ fn referenced_numbering_ids(elements: &[(&XmlTree, NodeId)]) -> Result<Vec<i64>>
     Ok(referenced)
 }
 
-/// Ordered int-keyed index (Python dict of int → element).
 type Indexed = Vec<(i64, NodeId)>;
 
 fn lookup_indexed(index: &Indexed, key: i64) -> Option<NodeId> {
@@ -1157,7 +1109,6 @@ struct NumberingGraph {
     abstract_refs: Vec<(i64, i64)>,
 }
 
-/// Upstream `_validated_numbering_graph`.
 fn validated_numbering_graph(tree: &XmlTree, label: &str) -> Result<NumberingGraph> {
     let root = tree.root();
     let pictures = index_numbering_elements(
@@ -1226,8 +1177,6 @@ fn validated_numbering_graph(tree: &XmlTree, label: &str) -> Result<NumberingGra
     })
 }
 
-/// Upstream `_fresh_bookmark_name`: a Word-legal name of at most 40
-/// characters not used (casefolded) in `existing`.
 fn fresh_bookmark_name(existing: &HashSet<String>, base: &str) -> String {
     let mut stem: String = base
         .chars()
@@ -1253,7 +1202,6 @@ fn fresh_bookmark_name(existing: &HashSet<String>, base: &str) -> String {
     }
 }
 
-/// Write a rewritten instruction back across its `w:instrText` nodes.
 fn redistribute(tree: &mut XmlTree, nodes: &[NodeId], instruction: &str) -> Result<()> {
     let chars: Vec<char> = instruction.chars().collect();
     let mut offset = 0usize;
@@ -1269,12 +1217,10 @@ fn redistribute(tree: &mut XmlTree, nodes: &[NodeId], instruction: &str) -> Resu
     Ok(())
 }
 
-/// A composition in progress: one transaction over the destination.
 struct Composer<'d, 's> {
     txn: Txn<'d>,
     source: Source<'s>,
     progress: Progress,
-    /// Story parts created by this transaction (letterhead definitions).
     created: Vec<String>,
 }
 
@@ -1283,7 +1229,6 @@ impl<'d, 's> Composer<'d, 's> {
         self.txn.document().package().main_part_name().to_string()
     }
 
-    /// Story parts of the destination as they will be after commit.
     fn story_parts(&self) -> Vec<String> {
         let mut parts: Vec<String> = story::stories(self.txn.document())
             .into_iter()
@@ -1308,8 +1253,6 @@ impl<'d, 's> Composer<'d, 's> {
         refuse_malformed_numeric_ids(&roots)
     }
 
-    /// Upstream `_chained_source_definitions`: the source style ids
-    /// `elements` reach, in chain order, with their definitions.
     fn chained_source_definitions(
         &self,
         tree: &XmlTree,
@@ -1324,8 +1267,6 @@ impl<'d, 's> Composer<'d, 's> {
         Ok((ids, definitions))
     }
 
-    /// Upstream `_preflight_numbering`: validate both graphs and allocate
-    /// every remap.
     fn preflight_numbering(&self, elements: &[(&XmlTree, NodeId)]) -> Result<NumberingPlan> {
         let referenced = referenced_numbering_ids(elements)?;
         if referenced.is_empty() {
@@ -1420,8 +1361,6 @@ impl<'d, 's> Composer<'d, 's> {
         Ok(NumberingPlan { remaps })
     }
 
-    /// Deep copies of source `elements` as detached nodes of the
-    /// destination `part`, scoped for insertion under `scope`.
     fn import(
         &mut self,
         part: &str,
@@ -1436,9 +1375,6 @@ impl<'d, 's> Composer<'d, 's> {
             .collect()
     }
 
-    /// Upstream `_reconcile_styles` over the source style ids `wanted` (what
-    /// `chained_source_definitions` found for the copied elements): returns
-    /// the imported definitions (in the destination styles part).
     fn reconcile_styles(
         &mut self,
         part: &str,
@@ -1579,8 +1515,6 @@ impl<'d, 's> Composer<'d, 's> {
         Ok((styles_part, imported))
     }
 
-    /// Upstream `_remap_numbering` over clone sets of possibly different
-    /// destination parts.
     fn remap_numbering(
         &mut self,
         sets: &[(String, Vec<NodeId>)],
@@ -1696,8 +1630,6 @@ impl<'d, 's> Composer<'d, 's> {
         Ok(())
     }
 
-    /// Upstream `_copy_media`: images become (deduplicated) destination
-    /// image parts related from `part`.
     fn copy_media(&mut self, part: &str, source_part: &str, clones: &[NodeId]) -> Result<()> {
         let rels = self.source.rels(source_part)?;
         let references = image_references(self.txn.tree(part)?, clones);
@@ -1724,7 +1656,6 @@ impl<'d, 's> Composer<'d, 's> {
         Ok(())
     }
 
-    /// Upstream `_recreate_hyperlinks`.
     fn recreate_hyperlinks(
         &mut self,
         part: &str,
@@ -1765,8 +1696,6 @@ impl<'d, 's> Composer<'d, 's> {
         Ok(())
     }
 
-    /// Reconcile the imported `clones` of `part` with the destination:
-    /// styles, numbering, media, hyperlinks, bookmarks and control ids.
     fn carry(
         &mut self,
         part: &str,
@@ -1787,7 +1716,6 @@ impl<'d, 's> Composer<'d, 's> {
         self.reallocate_sdt_ids(part, clones)
     }
 
-    /// Upstream `_reconcile_bookmarks`.
     fn reconcile_bookmarks(&mut self, part: &str, clones: &[NodeId]) -> Result<()> {
         let mut existing: HashSet<String> = HashSet::new();
         let mut max_id = 0i64;
@@ -1882,7 +1810,6 @@ impl<'d, 's> Composer<'d, 's> {
         Ok(())
     }
 
-    /// Upstream `_reallocate_sdt_ids`.
     fn reallocate_sdt_ids(&mut self, part: &str, clones: &[NodeId]) -> Result<()> {
         let mut existing: HashSet<i64> = HashSet::new();
         for (tree, root) in self.story_roots()? {
@@ -1922,7 +1849,6 @@ impl<'d, 's> Composer<'d, 's> {
         Ok(())
     }
 
-    /// Upstream `_compose` (body range after `anchor` in the main story).
     fn compose(
         &mut self,
         range: &[NodeId],
@@ -2010,9 +1936,6 @@ impl<'d, 's> Composer<'d, 's> {
         Ok(())
     }
 
-    /// The destination definition for a header/footer slot of the last
-    /// section, created from the template when the slot is linked (python-docx
-    /// `is_linked_to_previous = False`).
     fn ensure_definition(
         &mut self,
         sect_pr: NodeId,
@@ -2037,7 +1960,6 @@ impl<'d, 's> Composer<'d, 's> {
         Ok(name)
     }
 
-    /// Upstream `_copy_letterhead`.
     fn copy_letterhead(&mut self, dest_section_count: usize, mode: StylesMode) -> Result<()> {
         let main = self.main();
         let dest_sect = *section_properties(self.txn.tree(&main)?)?
@@ -2134,8 +2056,6 @@ impl<'d, 's> Composer<'d, 's> {
         Ok(())
     }
 
-    /// Upstream `_defined_header_footer`: the definition Word shows for the
-    /// last source section's slot (walking linked sections backwards).
     fn defined_header_footer(
         &self,
         tree: &XmlTree,
@@ -2166,7 +2086,6 @@ impl<'d, 's> Composer<'d, 's> {
     }
 }
 
-/// The letterhead slots `_copy_letterhead` carries, in upstream order.
 const SLOTS: [(HeaderFooterRole, HeaderFooterType); 4] = [
     (HeaderFooterRole::Header, HeaderFooterType::Primary),
     (HeaderFooterRole::Footer, HeaderFooterType::Primary),
@@ -2174,8 +2093,6 @@ const SLOTS: [(HeaderFooterRole, HeaderFooterType); 4] = [
     (HeaderFooterRole::Footer, HeaderFooterType::EvenPage),
 ];
 
-/// `rId` of the first `w:headerReference`/`w:footerReference` of the slot's
-/// type directly under `sect_pr`.
 fn reference_of(
     tree: &XmlTree,
     sect_pr: NodeId,
@@ -2186,7 +2103,6 @@ fn reference_of(
         .and_then(|reference| tree.attr(reference, Some(R), "id").map(str::to_string))
 }
 
-/// `ST_OnOff` with python-docx's `CT_OnOff` default (`True` when absent).
 fn on_off_val(tree: &XmlTree, element: NodeId) -> Result<bool> {
     match w_attr(tree, element, "val") {
         None => Ok(true),
@@ -2199,7 +2115,6 @@ fn on_off_val(tree: &XmlTree, element: NodeId) -> Result<bool> {
     }
 }
 
-/// `Settings.odd_and_even_pages_header_footer`.
 fn even_and_odd(tree: &XmlTree) -> Result<bool> {
     match w_child(tree, tree.root(), "evenAndOddHeaders") {
         Some(element) => on_off_val(tree, element),
@@ -2207,7 +2122,6 @@ fn even_and_odd(tree: &XmlTree) -> Result<bool> {
     }
 }
 
-/// `Settings.odd_and_even_pages_header_footer = value`.
 fn set_even_and_odd(tree: &mut XmlTree, value: bool) -> Result<()> {
     let root = tree.root();
     if !value {
@@ -2224,12 +2138,10 @@ fn set_even_and_odd(tree: &mut XmlTree, value: bool) -> Result<()> {
             element
         }
     };
-    // `val = True` equals the attribute default, which python-docx removes.
     tree.remove_attr(element, Some(W), "val");
     Ok(())
 }
 
-/// `CT_SectPr.titlePg_val`.
 fn title_pg(tree: &XmlTree, sect_pr: NodeId) -> Result<bool> {
     match w_child(tree, sect_pr, "titlePg") {
         Some(element) => on_off_val(tree, element),
@@ -2237,8 +2149,6 @@ fn title_pg(tree: &XmlTree, sect_pr: NodeId) -> Result<bool> {
     }
 }
 
-/// `for child in list(root): root.remove(child)` with lxml semantics: every
-/// child node and its tail go; the leading text stays.
 fn clear_children(tree: &mut XmlTree, root: NodeId) -> Result<()> {
     let children: Vec<NodeId> = tree.children(root).to_vec();
     let leading = children
@@ -2251,7 +2161,6 @@ fn clear_children(tree: &mut XmlTree, root: NodeId) -> Result<()> {
     Ok(())
 }
 
-/// Upstream `_pad_adjacent_tables`.
 fn pad_adjacent_tables(tree: &mut XmlTree, anchor: NodeId, clones: &mut Vec<NodeId>) -> Result<()> {
     let scope = tree
         .parent(anchor)
@@ -2281,7 +2190,6 @@ fn pad_adjacent_tables(tree: &mut XmlTree, anchor: NodeId, clones: &mut Vec<Node
     Ok(())
 }
 
-/// Upstream `_remap_styleref_fields`.
 fn remap_styleref_fields(
     tree: &mut XmlTree,
     clones: &[NodeId],
@@ -2303,8 +2211,6 @@ fn remap_styleref_fields(
     Ok(())
 }
 
-/// Upstream `_remap_field_refs`: REF-style instructions and hyperlink
-/// anchors inside the copied range that point at renamed bookmarks.
 fn remap_field_refs(tree: &mut XmlTree, clones: &[NodeId], renames: &OrderedMap) -> Result<()> {
     let pairs = renames.pairs();
     for &clone in clones {
@@ -2338,8 +2244,6 @@ fn remap_field_refs(tree: &mut XmlTree, clones: &[NodeId], renames: &OrderedMap)
     Ok(())
 }
 
-/// Upstream `_body_block_for_paragraph`: the top-level body block (a
-/// paragraph or content control) containing `paragraph`.
 fn body_block_for_paragraph(tree: &XmlTree, body: NodeId, paragraph: NodeId) -> Option<NodeId> {
     let mut current = paragraph;
     while let Some(parent) = tree.parent(current) {
@@ -2354,8 +2258,6 @@ fn body_block_for_paragraph(tree: &XmlTree, body: NodeId, paragraph: NodeId) -> 
     (is_w(tree, current, "p") || is_w(tree, current, "sdt")).then_some(current)
 }
 
-/// Upstream `_source_range`: the physical slice of source body children
-/// between the adjusted endpoints.
 fn source_range(
     source: &Document,
     start: &Located,
@@ -2592,10 +2494,6 @@ pub fn append_document(
     Ok(progress.into_report())
 }
 
-/// Upstream's private `_copy_letterhead` alone, with a fresh report (its
-/// tests call it directly to reach letterheads inherited from earlier source
-/// sections, which `append_document` refuses through the body preflight).
-/// A test hook, not part of the stable API.
 #[doc(hidden)]
 pub fn copy_letterhead(
     document: &mut Document,

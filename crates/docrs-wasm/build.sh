@@ -1,11 +1,4 @@
 #!/bin/sh
-# Build both npm packages from this crate: docrs-wasm (DOCX) into
-# crates/docrs-wasm/pkg and pdfrs-wasm (DOCX and PDF, feature `pdf`) into
-# crates/docrs-wasm/pkg-pdf:
-#   crates/docrs-wasm/build.sh [--pack]
-# Needs the wasm32-unknown-unknown target and wasm-bindgen-cli at the
-# version Cargo.lock pins. --pack also runs `npm pack` into
-# crates/docrs-wasm/pack: each tarball installs exactly what npm would serve.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -17,14 +10,11 @@ esac
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 pack=$1
 
-# package OUT JS PROFILE CARGO_FLAGS
 package() {
   out=$1 js=$2 profile=$3
   cargo build --manifest-path "$root/Cargo.toml" --locked --profile "$profile" -p docrs-wasm \
     --target wasm32-unknown-unknown $4
   rm -rf "$out"
-  # The name section only names functions in stack traces; panic messages keep
-  # their text without it.
   wasm-bindgen --target nodejs --remove-name-section --out-dir "$out" --out-name docrs \
     "$root/target/wasm32-unknown-unknown/$profile/docrs_wasm.wasm"
   node -e 'const [src, out, version] = process.argv.slice(1); const p = require(src);

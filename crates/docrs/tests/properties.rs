@@ -1,6 +1,3 @@
-//! Property tests: no panics on hostile bytes, and no partial commits under
-//! random edit sequences.
-
 mod support;
 
 use docrs::package::zip_read::read_archive;
@@ -17,11 +14,8 @@ fn corpus() -> Vec<Vec<u8>> {
 }
 
 proptest! {
-    // DOCRS_PROPTEST_CASES overrides the default (e.g. 400 for release checks).
     #![proptest_config(ProptestConfig { cases: std::env::var("DOCRS_PROPTEST_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(96), .. ProptestConfig::default() })]
 
-    /// Arbitrary byte flips, truncations and insertions never panic: the
-    /// guard either opens the package or refuses with a typed error.
     #[test]
     fn corrupted_archives_never_panic(which in 0usize..3, edits in prop::collection::vec((any::<u16>(), any::<u8>(), 0u8..3), 1..8)) {
         let mut bytes = corpus()[which].clone();
@@ -46,8 +40,6 @@ proptest! {
         let _ = docrs::xml::parse_str(&text);
     }
 
-    /// Random replacements either commit (and the result reparses) or
-    /// refuse leaving the package byte-identical.
     #[test]
     fn random_replacements_commit_fully_or_not_at_all(
         steps in prop::collection::vec((0usize..12, 0usize..6, "[a-zA-Z ]{0,6}"), 1..6)
@@ -77,7 +69,6 @@ proptest! {
                     prop_assert_eq!(doc.patch_bytes().unwrap().0, before);
                 }
             }
-            // Old spans may be stale, never silently applied to moved text.
             for old in &spans {
                 let snapshot = doc.patch_bytes().unwrap().0;
                 if doc.replace(old, "Q", &ReplaceOptions::default()).is_err() {

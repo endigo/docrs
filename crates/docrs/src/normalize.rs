@@ -1,20 +1,7 @@
-//! Search normalization with source mapping (upstream `_normalize.py` and
-//! `search._normalized_with_map`).
-//!
-//! Normalization folds typographic punctuation and exotic spaces to ASCII,
-//! deletes soft hyphens, collapses every run of Python whitespace to one
-//! ASCII space and applies Python's full case folding (`ß → ss`). It is used
-//! only for matching and anchor hashing; document text is never rewritten.
-//!
-//! [`normalized_with_map`] returns, for every normalized character, the
-//! scalar index of the source character it came from, so expansions such as
-//! `ß → ss` map both output characters back to one source position.
-
 use sha2::{Digest, Sha256};
 
 use crate::unicode::{casefold_char_into, is_py_space};
 
-/// Upstream `NORMALIZE_CHARS` translation (`None` deletes the character).
 fn translate(c: char) -> Option<Option<char>> {
     Some(match c {
         '\u{2018}' | '\u{2019}' => Some('\''),

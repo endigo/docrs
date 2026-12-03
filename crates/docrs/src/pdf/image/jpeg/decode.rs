@@ -1,19 +1,13 @@
-//! Sequential Huffman-coded JPEG (ITU T.81), decoded one row of MCUs at a
-//! time into a [`Canvas`].
-
 use super::super::reduce::Canvas;
 use super::super::{be16, byte, bytes, malformed, zeroed};
 use super::{IDCT, ZIGZAG};
 use crate::Result;
 
-/// The tables the segments before the scan define.
 #[derive(Default)]
 pub(super) struct Tables {
-    /// Quantisation values in zig-zag order.
     quant: [Option<[u16; 64]>; 4],
     dc: [Option<Huffman>; 4],
     ac: [Option<Huffman>; 4],
-    /// MCUs between restart markers; 0 for none.
     restart: u16,
 }
 
@@ -24,13 +18,10 @@ pub(super) struct Component {
     pub(super) quant: u8,
 }
 
-/// How the decoded components become colour samples.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Transform {
     None,
-    /// YCbCr to RGB.
     Ycc,
-    /// YCCK to CMYK: the YCC to RGB, each less than 255.
     Ycck,
 }
 
@@ -84,15 +75,9 @@ impl Tables {
     }
 }
 
-/// A Huffman table: codes of up to eight bits looked up at once, longer
-/// ones by length (T.81 F.2.2.3).
 struct Huffman {
-    /// For each eight-bit prefix, the code's length and value; length 0
-    /// for a longer code.
     fast: Vec<(u8, u8)>,
-    /// The largest code of each length, or -1.
     max: [i32; 17],
-    /// The value index of each length's first code, less that code.
     offset: [i32; 17],
     values: Vec<u8>,
 }
@@ -138,14 +123,11 @@ impl Huffman {
     }
 }
 
-/// The entropy-coded data, read bit by bit; past a marker it reads zeros,
-/// and taking any of them marks the data as ending early.
 struct Bits<'a> {
     data: &'a [u8],
     at: usize,
     held: u64,
     count: u32,
-    /// The zeros at the end of `held`.
     padding: u32,
     overrun: bool,
 }
@@ -218,7 +200,6 @@ impl Bits<'_> {
         Err(malformed("the JPEG image data is corrupt"))
     }
 
-    /// A signed value of `size` bits (T.81 F.2.2.1 EXTEND).
     fn signed(&mut self, size: u8) -> i32 {
         let size = u32::from(size.min(16));
         let value = self.take(size) as i32;
@@ -229,7 +210,6 @@ impl Bits<'_> {
         }
     }
 
-    /// Past the restart marker the data should reach next.
     fn restart(&mut self) {
         self.held = 0;
         self.count = 0;
@@ -247,7 +227,6 @@ impl Bits<'_> {
     }
 }
 
-/// One component of the scan, with its tables and a row of MCUs' samples.
 struct Plane<'a> {
     h: usize,
     v: usize,
@@ -259,9 +238,6 @@ struct Plane<'a> {
     samples: Vec<u8>,
 }
 
-/// Decodes the scan whose header starts at `at`, passing each row of
-/// pixels, its colour samples each followed by an opaque alpha, to
-/// `canvas`.
 pub(super) fn decode(
     data: &[u8],
     at: usize,
@@ -396,7 +372,6 @@ fn huffman(list: &[Option<Huffman>; 4], at: u8) -> Result<&Huffman> {
         .ok_or_else(|| malformed("a JPEG Huffman table is missing"))
 }
 
-/// One block's coefficients, dequantised, in natural order.
 fn read_block(bits: &mut Bits, plane: &mut Plane) -> Result<[f32; 64]> {
     let mut block = [0f32; 64];
     let size = bits.decode(plane.dc)?;
@@ -428,7 +403,6 @@ fn read_block(bits: &mut Bits, plane: &mut Plane) -> Result<[f32; 64]> {
     Ok(block)
 }
 
-/// The block's samples, by the inverse DCT, at `x`, `y` in the plane.
 fn put_block(block: &[f32; 64], plane: &mut Plane, x: usize, y: usize) {
     let mut rows = [0f32; 64];
     for (out, coefficients) in rows

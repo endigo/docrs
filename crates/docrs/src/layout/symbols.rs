@@ -1,11 +1,5 @@
-//! What the characters of symbol fonts stand for.
-
 use super::fonts::{symbol_encoded, symbol_font};
 
-/// The character `ch`, set in `family`, stands for: Symbol and Wingdings
-/// codes (U+0020-00FF, or U+F020-F0FF) through their tables, any other
-/// character as itself; `None` for a code of another symbol font, a
-/// private-use code of a text font, or a table without an entry.
 pub(crate) fn meaning(family: &str, ch: char) -> Option<char> {
     let code = ch as u32;
     let low = match code {
@@ -24,7 +18,6 @@ pub(crate) fn meaning(family: &str, ch: char) -> Option<char> {
     char::from_u32(mapped).filter(|_| mapped != 0)
 }
 
-/// The character a PDF's text carries for `ch` drawn in `family`.
 pub(crate) fn pdf_text(family: &str, ch: char) -> char {
     if symbol_font(family) {
         meaning(family, ch).unwrap_or(ch)
@@ -33,9 +26,6 @@ pub(crate) fn pdf_text(family: &str, ch: char) -> char {
     }
 }
 
-/// The character Word for Mac's PDFs carry for `ch` drawn in `family`: a
-/// symbol-encoded font's code as its low byte, but Symbol's bullet as `•`
-/// (probe `lb02`).
 pub(crate) fn word_pdf_text(family: &str, ch: char) -> char {
     let low = match ch as u32 {
         code @ 0x20..=0xFF => code,
@@ -52,8 +42,6 @@ pub(crate) fn word_pdf_text(family: &str, ch: char) -> char {
     }
 }
 
-/// Symbol's codes U+0020-00FF, from the Adobe Glyph List names of Word's
-/// Symbol font, with its private-use extenders as their Unicode pieces.
 const SYMBOL: [u16; 224] = [
     0x0020, 0x0021, 0x2200, 0x0023, 0x2203, 0x0025, 0x0026, 0x220B, 0x0028, 0x0029, 0x2217, 0x002B,
     0x002C, 0x2212, 0x002E, 0x002F, 0x0030, 0x0031, 0x0032, 0x0033, 0x0034, 0x0035, 0x0036, 0x0037,
@@ -76,8 +64,6 @@ const SYMBOL: [u16; 224] = [
     0x23A0, 0x23A4, 0x23A5, 0x23A6, 0x23AB, 0x23AC, 0x23AD, 0x0000,
 ];
 
-/// Wingdings codes U+0020-00FF (Unicode L2/11-052), checked against the
-/// glyph names of Word's Wingdings font; 0: no Unicode character.
 const WINGDINGS: [u32; 224] = [
     0x0020, 0x1F589, 0x2702, 0x2701, 0x1F453, 0x1F56D, 0x1F56E, 0x1F56F, 0x1F57F, 0x2706, 0x1F582,
     0x1F583, 0x1F4EA, 0x1F4EB, 0x1F4EC, 0x1F4ED, 0x1F4C1, 0x1F4C2, 0x1F4C4, 0x1F5CF, 0x1F5D0,

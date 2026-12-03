@@ -1,8 +1,3 @@
-//! The scan behind [`preflight`]: every construct of the body, the headers
-//! and footers the sections show, and the footnotes and endnotes, with the
-//! formatting their styles give them, sorted into drawn, not drawn yet, and
-//! unsupported in v1.
-
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
@@ -72,10 +67,8 @@ const TABLE_SHADING: &str = "table shading";
 pub(super) const CELL_PARAGRAPH_BOX: &str = "paragraph border or shading in a table cell";
 pub(super) const POSITIONAL_TAB: &str = "positional tab";
 
-/// Subjects the painter draws; each painter PR adds its own.
 const DRAWN: &[&str] = &["text", "tab", "line break", "page break", "list", TEXT_LINK];
 
-/// A hyperlink on text, and a click on a picture or shape.
 const TEXT_LINK: &str = "link";
 const OBJECT_LINK: &str = "picture link";
 
@@ -130,8 +123,6 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
     Ok(scan.finish())
 }
 
-/// [`preflight`], with the work it took: children listed and relationships
-/// read (`test-support` feature).
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn preflight_work_for_tests(document: &Document) -> Result<(PdfReport, u64)> {
@@ -147,7 +138,6 @@ fn related<'t>(txn: &'t Txn<'_>, main: &str, rel: &str) -> Result<Option<&'t Xml
     }
 }
 
-/// The `w:id` of each note a notes part holds, separators left out.
 fn normal_note_ids(tree: &XmlTree) -> HashSet<String> {
     tree.child_elements(tree.root())
         .filter(|&note| w_attr(tree, note, "type").is_none_or(|t| t == "normal"))
@@ -155,18 +145,12 @@ fn normal_note_ids(tree: &XmlTree) -> HashSet<String> {
         .collect()
 }
 
-/// Whether a note holds anything drawn: a run with more than its
-/// properties.
 fn has_content(tree: &XmlTree, note: NodeId) -> bool {
     tree.descendants(note)
         .filter(|&n| tree.is(n, W, "r"))
         .any(|run| tree.child_elements(run).any(|c| !tree.is(c, W, "rPr")))
 }
 
-/// The headers and footers some page shows, with their kind: each
-/// section's own, else the previous section's of the same type; first-page
-/// ones only with `w:titlePg`, even-page ones only with
-/// `w:evenAndOddHeaders`.
 fn shown_stories(
     txn: &Txn<'_>,
     main: &str,
@@ -200,21 +184,14 @@ fn shown_stories(
     Ok(shown)
 }
 
-/// A complex field: its instruction so far, and whether the instruction
-/// is still open (before `separate`).
 struct Field {
     instruction: String,
     open: bool,
-    /// `w:fldLock`: Word keeps its result.
     locked: bool,
-    /// [`Unmeasured`].
     unmeasured: bool,
-    /// A contents: `Some(true)` when it has `\n` (entries without numbers).
     toc: Option<bool>,
 }
 
-/// A paragraph of a contents' result: whether it has text, a digit, a tab, a
-/// page reference field, and whether its contents has `\n`.
 #[derive(Default)]
 struct TocEntry {
     in_toc: bool,
@@ -223,69 +200,43 @@ struct TocEntry {
     digit: bool,
     tab: bool,
     page_ref: bool,
-    /// The text so far ends in a digit, no tab after it.
     ends_in_digit: bool,
-    /// A number as text just before a page reference field.
     number_before_ref: bool,
 }
 
-/// A table being walked: its style context and the rows seen.
 struct TableScan {
     ctx: TableCtx,
     look_first_row: bool,
     rows: usize,
-    /// Leading header rows, each with the first row's look.
     heads: usize,
 }
 
 struct Scan<'s, 'd> {
     txn: &'s Txn<'d>,
     formatting: Formatting,
-    /// The document's, which property fields show.
     properties: Properties,
-    /// Of the body's fields.
     unmeasured: Unmeasured,
-    /// `w:balanceSingleByteDoubleByteWidth`.
     balances_byte_widths: bool,
-    /// Automatic (HTML) paragraph spacing applies: no
-    /// `w:doNotUseHTMLParagraphAutoSpacing`.
     html_spacing: bool,
     part: Rc<str>,
     kind: &'static str,
-    /// The current part's relationships by id.
     rels: HashMap<String, Relationship>,
-    /// The current part's relationships as links, read once by id.
     links: HashMap<String, Target>,
-    /// The current part's relationships as pictures, read once by id:
-    /// `None` when the package holds no such part, else the format a PDF
-    /// does not draw.
     images: HashMap<String, Option<Option<&'static str>>>,
     ordinal: usize,
-    /// Subjects noted once per paragraph, for the current one.
     in_paragraph: Vec<(&'static str, &'static str)>,
     para_rpr: RPr,
     tables: Vec<TableScan>,
-    /// Drawn text boxes being read.
     text_boxes: u32,
-    /// The footer's top-level blocks read, with their paragraph ordinals.
     footer_blocks: Vec<(FooterBlock, usize)>,
-    /// The footer's paragraphs that report a frame whatever surrounds them.
     footer_frames: Vec<usize>,
-    /// Rows times grid columns (and one) of the tables read.
     grid_slots: u64,
     fields: Vec<Field>,
-    /// The current paragraph, when it is in a contents' result.
     toc_entry: TocEntry,
-    /// By [`bookmark_key`].
     bookmarks: HashSet<String>,
-    /// Links to bookmarks with their subject, checked once every story is
-    /// read.
     anchors: Vec<AnchorLink>,
-    /// The first page number or page reference field Word computes.
     page_field: Option<PdfLocation>,
-    /// A section numbers its pages with chapter numbers (`w:chapStyle`).
     chapters: bool,
-    /// The footnotes' and endnotes' ids ([`normal_note_ids`]).
     note_ids: [HashSet<String>; 2],
     tally: Tally,
 }
@@ -337,14 +288,10 @@ impl<'s, 'd> Scan<'s, 'd> {
         Ok(())
     }
 
-    /// A footer's top level: neither in a table nor in a text box.
     fn footer_top(&self) -> bool {
         self.kind == "footer" && self.tables.is_empty() && self.text_boxes == 0
     }
 
-    /// A footer's frames that layout does not place beside its lines, in
-    /// document order: those [`model::beside_runs`] leaves in the flow
-    /// with the others.
     fn note_footer_frames(&mut self) {
         let blocks = std::mem::take(&mut self.footer_blocks);
         let mut frames = std::mem::take(&mut self.footer_frames);
@@ -364,8 +311,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         self.ordinal = ordinal;
     }
 
-    /// Footnotes, endnotes and their separators. Layout does not draw a
-    /// continuation notice, nor keep room for it: one with content refuses.
     fn notes(&mut self, part: &str, kind: &'static str, tree: &XmlTree) -> Result<()> {
         self.enter(part, kind)?;
         for note in tree.child_elements(tree.root()) {
@@ -379,10 +324,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         Ok(())
     }
 
-    /// Notes the layout puts only at the foot of the page or after the last
-    /// block, in one column.
-    /// Notes referenced only from another note: layout lays out the notes
-    /// the body refers to.
     fn nested_notes(
         &mut self,
         txn: &Txn<'_>,
@@ -459,8 +400,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
     }
 
-    /// A reference layout leaves out: in a header or footer, which Word
-    /// does not allow, or to a note the document does not have.
     fn note_reference(&mut self, tree: &XmlTree, node: NodeId, slot: usize) {
         let known = w_attr(tree, node, "id").is_some_and(|id| self.note_ids[slot].contains(id));
         if matches!(self.kind, "header" | "footer") || !known {
@@ -508,7 +447,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         Ok(())
     }
 
-    /// Note what `node` is; true when its children still need a look.
     fn visit(&mut self, tree: &XmlTree, node: NodeId) -> Result<bool> {
         let Some(local) = tree.local_name(node) else {
             return Ok(false);
@@ -603,7 +541,6 @@ impl<'s, 'd> Scan<'s, 'd> {
                     self.note(NOT_YET_DRAWN, DIAGONAL);
                 }
             }
-            // Word draws no fill from a row exception's shading, nor does the PDF.
             "shd"
                 if matches!(parent, Some("tblPr" | "tcPr"))
                     && patterned(tree, node)
@@ -683,8 +620,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         true
     }
 
-    /// A paragraph's effective properties: docDefaults, the table style,
-    /// the style chain, the numbering level and direct formatting.
     fn paragraph(&mut self, tree: &XmlTree, p: NodeId) {
         self.ordinal += 1;
         self.in_paragraph.clear();
@@ -751,8 +686,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
     }
 
-    /// A table and what of its style the PDF changes; direct table
-    /// properties are noted as the walk reaches them.
     fn table(&mut self, tree: &XmlTree, tbl: NodeId) {
         if self.footer_top() {
             self.footer_blocks.push((FooterBlock::Table, self.ordinal));
@@ -807,7 +740,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         self.scripts(text);
     }
 
-    /// An equation, quoted as the line of text the PDF shows.
     fn equation(&mut self, linear: &str) {
         self.note_with(EQUATION, "equation", linear.to_string());
         self.scripts(linear);
@@ -835,7 +767,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
     }
 
-    /// A relationship's target, kept once however many links name it.
     fn relationship_link(&mut self, id: &str, subject: &'static str) {
         let target = match self.links.get(id) {
             Some(target) => target.clone(),
@@ -871,14 +802,10 @@ impl<'s, 'd> Scan<'s, 'd> {
         });
     }
 
-    /// `Some` in a contents' result: whether its contents has `\n`.
     fn in_toc(&self) -> Option<bool> {
         self.fields.iter().filter(|f| !f.open).find_map(|f| f.toc)
     }
 
-    /// A contents entry whose number is not a page reference field, or
-    /// that has a number as text before one, shows its saved number. One
-    /// without a number (no digit, and no tab or `\n`) is drawn as it is.
     fn toc_entry_end(&mut self) {
         let entry = std::mem::take(&mut self.toc_entry);
         let saved = !entry.page_ref || entry.number_before_ref;
@@ -916,8 +843,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
     }
 
-    /// Fields a story leaves without `end`: the PDF shows what layout
-    /// read of them, not what Word would.
     fn close_fields(&mut self) {
         while !self.fields.is_empty() {
             self.close_instruction();
@@ -926,22 +851,15 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
     }
 
-    /// `unmeasured`: [`Unmeasured`].
-    /// `simple`: a `w:fldSimple`, whose result holds no field.
     fn field(&mut self, instruction: &str, locked: bool, unmeasured: bool, simple: bool) {
         let locked = locked && field_lock_holds(instruction, self.kind);
         let property = field_saved_in_body(instruction, self.kind, &self.properties);
-        // The fields around this one: a complex field is itself the last.
         let outer = self.fields.len() - usize::from(!simple);
         let nested = self.fields[..outer].iter().any(|f| !f.open);
-        // Word was not measured on an endnote's property field, nor on one
-        // inside another field's result. As layout warns: not of a field
-        // inside another's instruction.
         let doubted = unmeasured || nested || self.kind == "endnotes";
         if property && doubted && !locked && !self.fields.iter().any(|f| f.open) {
             self.note(FIELD, UNMEASURED_PROPERTY);
         }
-        // With no saved result such a field shows nothing.
         let saved = locked || property && !unmeasured;
         if !saved && char_formatted(instruction) {
             self.note(NUMBER_FORMAT, "field CHARFORMAT");
@@ -952,8 +870,6 @@ impl<'s, 'd> Scan<'s, 'd> {
             .unwrap_or("")
             .to_ascii_uppercase();
         match command.as_str() {
-            // A contents is drawn as its entries; each entry's number is
-            // computed when it is a page reference field.
             "TOC" if simple => self.note(FIELD, "TOC"),
             "TOC" => {
                 let unnumbered = instruction
@@ -963,19 +879,14 @@ impl<'s, 'd> Scan<'s, 'd> {
                     field.toc = Some(unnumbered);
                 }
             }
-            "HYPERLINK" => {
-                match field_link(instruction) {
-                    Some(Link::Uri(target)) => self.link(&target, TEXT_LINK),
-                    Some(Link::Anchor(anchor)) => self.anchor(anchor.into(), TEXT_LINK),
-                    // The target is a nested field's result, unknown here.
-                    _ => self.note_with(LINK, "link", "computed".to_string()),
-                }
-            }
+            "HYPERLINK" => match field_link(instruction) {
+                Some(Link::Uri(target)) => self.link(&target, TEXT_LINK),
+                Some(Link::Anchor(anchor)) => self.anchor(anchor.into(), TEXT_LINK),
+                _ => self.note_with(LINK, "link", "computed".to_string()),
+            },
             command => match field_shown(instruction, &self.properties) {
                 FieldShown::Property(_) if saved => {}
                 FieldShown::Property(value) => self.scripts(&value),
-                // Layout computes page fields in the body, headers and
-                // footers only; Word keeps a locked one's result.
                 FieldShown::Computed
                     if !locked && matches!(self.kind, "footnotes" | "endnotes") =>
                 {
@@ -992,7 +903,6 @@ impl<'s, 'd> Scan<'s, 'd> {
                         entry.number_before_ref |= entry.ends_in_digit;
                     }
                 }
-                // Word keeps a locked field's result, as the PDF does.
                 FieldShown::Cached(_) if locked => {}
                 FieldShown::Cached(subject) => self.note(FIELD, subject),
                 FieldShown::Other => self.note(NOT_YET_DRAWN, "field"),
@@ -1000,9 +910,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
     }
 
-    /// An inline or floating object: a watermark, else its click links and
-    /// its wrapping. Layout reports a header's or footer's wrap outside a
-    /// table where it does not model it.
     fn drawing(&mut self, tree: &XmlTree, node: NodeId) -> bool {
         let name = tree
             .first_child_named(node, WP, "docPr")
@@ -1051,8 +958,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         false
     }
 
-    /// A VML shape. Its text box or picture counts first, so a rule that
-    /// holds either is not mistaken for a plain rule.
     fn vml(&mut self, tree: &XmlTree, node: NodeId) {
         for href in tree
             .descendants(node)
@@ -1075,8 +980,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         }
     }
 
-    /// The content of a text box layout draws: in a header or footer,
-    /// outside a table.
     fn drawn_text_box(&self, tree: &XmlTree, wsp: NodeId) -> Option<NodeId> {
         let furniture = matches!(self.kind, "header" | "footer") && self.tables.is_empty();
         furniture
@@ -1085,8 +988,6 @@ impl<'s, 'd> Scan<'s, 'd> {
             .map(|(content, _)| content)
     }
 
-    /// A drawn text box's paragraphs, read apart from the paragraph that
-    /// anchors it.
     fn text_box_content(&mut self, tree: &XmlTree, content: NodeId) -> Result<()> {
         let para_rpr = std::mem::take(&mut self.para_rpr);
         let in_paragraph = std::mem::take(&mut self.in_paragraph);
@@ -1111,9 +1012,6 @@ impl<'s, 'd> Scan<'s, 'd> {
         self.note_with(TEXT_BOX, "text box", text.join(" "));
     }
 
-    /// A picture by its relationship: TIFF, EMF and WMF are unsupported,
-    /// and one the package does not hold is a placeholder. A DrawingML
-    /// picture is `drawn`; a VML one is not yet, whatever its part.
     fn image(&mut self, id: Option<&str>, drawn: bool) {
         let image = match id {
             Some(id) => match self.images.get(id) {
@@ -1191,7 +1089,6 @@ impl<'s, 'd> Scan<'s, 'd> {
     }
 
     fn finish(mut self) -> PdfReport {
-        // Layout writes no chapter number before a page number.
         if let Some(location) = self.page_field.take().filter(|_| self.chapters) {
             self.tally.note(
                 FIELD_FORMAT_APPROXIMATED,
@@ -1227,7 +1124,6 @@ impl<'s, 'd> Scan<'s, 'd> {
     }
 }
 
-/// A link to a bookmark, checked once every story is read.
 struct AnchorLink {
     anchor: Rc<str>,
     subject: &'static str,
@@ -1236,13 +1132,10 @@ struct AnchorLink {
     kind: &'static str,
 }
 
-/// A link's target as the preflight reads it.
 #[derive(Clone)]
 enum Target {
     Anchor(Rc<str>),
-    /// An allowed scheme.
     Drawn,
-    /// Any other, with its sample.
     Skipped(String),
 }
 
@@ -1271,13 +1164,11 @@ fn text_of(tree: &XmlTree, node: NodeId) -> String {
         .collect()
 }
 
-/// Inside a tracked deletion, which the PDF leaves out.
 fn deleted(tree: &XmlTree, node: NodeId) -> bool {
     std::iter::successors(tree.parent(node), |&n| tree.parent(n))
         .any(|n| tree.is(n, W, "del") || tree.is(n, W, "moveFrom"))
 }
 
-/// In a row or cell a tracked deletion took, which the PDF leaves out.
 fn in_deleted_cell(tree: &XmlTree, node: NodeId) -> bool {
     std::iter::successors(tree.parent(node), |&n| tree.parent(n)).any(|n| {
         tree.is(n, W, "tc") && model::cell_deleted(tree, n)
@@ -1285,8 +1176,6 @@ fn in_deleted_cell(tree: &XmlTree, node: NodeId) -> bool {
     })
 }
 
-/// The chart or SmartArt `alternate` holds when it is an
-/// `mc:AlternateContent` read through a fallback that holds a picture.
 fn drawing_fallback(tree: &XmlTree, alternate: NodeId) -> Option<&'static str> {
     if !tree.is(alternate, MC, "AlternateContent") {
         return None;
@@ -1307,7 +1196,6 @@ fn is_watermark(name: Option<&str>) -> bool {
     name.is_some_and(model::is_watermark)
 }
 
-/// `w15:footnoteColumns`.
 fn footnote_columns(tree: &XmlTree, sect: NodeId) -> u32 {
     tree.first_child_named(sect, W15, "footnoteColumns")
         .and_then(|c| tree.attr(c, Some(W), "val"))
@@ -1315,7 +1203,6 @@ fn footnote_columns(tree: &XmlTree, sect: NodeId) -> u32 {
         .unwrap_or(1)
 }
 
-/// `w:tblCellSpacing` other than zero.
 fn spaced(tree: &XmlTree, spacing: NodeId) -> bool {
     w_attr(tree, spacing, "w")
         .and_then(|w| w.parse::<f64>().ok())
@@ -1333,24 +1220,18 @@ fn columns(tree: &XmlTree, cols: NodeId) -> usize {
     declared.max(listed)
 }
 
-/// A computed field Word writes in its instruction's formatting.
 fn char_formatted(instruction: &str) -> bool {
     instruction
         .split(|c: char| c.is_whitespace() || c == '\\')
         .any(|word| word.eq_ignore_ascii_case("charformat"))
 }
 
-/// The compatibility setting `name` is on. Word for Mac was measured to
-/// widen the space after an inline picture by 0.15 em under
-/// `w:balanceSingleByteDoubleByteWidth` with the other Word 2003 East Asian
-/// ones, and not under it alone: that setting is reported either way.
 fn compat_on(settings: &XmlTree, name: &str) -> bool {
     w_child(settings, settings.root(), "compat")
         .and_then(|compat| w_child(settings, compat, name))
         .is_some_and(|n| on_off(settings, n))
 }
 
-/// Whether the paragraph holding `node` has text of its own.
 fn beside_text(tree: &XmlTree, node: NodeId) -> bool {
     std::iter::successors(tree.parent(node), |&node| tree.parent(node))
         .find(|&node| tree.is(node, W, "p"))
@@ -1360,9 +1241,6 @@ fn beside_text(tree: &XmlTree, node: NodeId) -> bool {
         })
 }
 
-/// Whether an anchored object in a table cell is placed otherwise than
-/// Word was measured on: by an offset from its column, or its character,
-/// and from its paragraph or line.
 fn placed_by_the_cell(tree: &XmlTree, anchor: NodeId) -> bool {
     let other = |name: &str, measured: [&str; 2]| {
         tree.first_child_named(anchor, WP, name)
@@ -1394,7 +1272,6 @@ pub(super) fn unsupported_image(content_type: &str, part: &str) -> Option<&'stat
     }
 }
 
-/// The v1 engine draws Latin text without shaping.
 fn unsupported_script(ch: char) -> Option<&'static str> {
     match u32::from(ch) {
         0x0300..=0x036F
@@ -1438,8 +1315,6 @@ fn unsupported_script(ch: char) -> Option<&'static str> {
         | 0xFE30..=0xFE4F
         | 0xFF00..=0xFFEF
         | 0x20000..=0x3FFFF => Some("CJK text"),
-        // Joiners, emoji presentation, skin tones, flags and tag sequences
-        // need shaping to form one glyph.
         0x200D | 0xFE0F | 0x1F1E6..=0x1F1FF | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F => {
             Some("emoji sequence")
         }
@@ -1447,7 +1322,6 @@ fn unsupported_script(ch: char) -> Option<&'static str> {
     }
 }
 
-/// How many of the `nested` references are not among the `cited`.
 fn uncited<T: Eq + Hash>(cited: &HashSet<T>, nested: Vec<T>) -> usize {
     nested.into_iter().filter(|r| !cited.contains(r)).count()
 }

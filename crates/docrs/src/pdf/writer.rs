@@ -1,10 +1,3 @@
-//! A PDF 1.7 object serializer with a classic xref table, deterministic for a
-//! given build.
-//!
-//! Each object is appended whole or not at all: after an error in an object
-//! write (a budget exceeded, a bad value) the writer is unchanged and can go
-//! on. [`Writer::finish`] consumes it.
-
 use std::io::Write;
 
 use flate2::Compression;
@@ -15,16 +8,11 @@ use crate::{Error, Result};
 const HEADER: &[u8] = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
 const MAX_XREF_OFFSET: u64 = 9_999_999_999;
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
-/// A whole real is written as an integer, and readers take integers up to
-/// 2^31 − 1 (ISO 32000-1 Annex C).
 const MAX_REAL: f64 = 2_147_483_647.0;
 
-/// An indirect object number from [`Writer::alloc`]. There is one writer per
-/// export, so a `Ref` is only ever used with the writer that made it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ref(u32);
 
-/// A direct PDF object.
 #[derive(Debug, Clone)]
 pub(crate) enum Object {
     Null,
@@ -39,7 +27,6 @@ pub(crate) enum Object {
     Ref(Ref),
 }
 
-/// A dictionary that keeps its keys in insertion order.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Dict(Vec<(String, Object)>);
 
@@ -53,7 +40,6 @@ impl Dict {
         self
     }
 
-    /// Sets `key`, replacing an earlier value in place.
     pub(crate) fn set(&mut self, key: &str, value: impl Into<Object>) {
         let value = value.into();
         match self.0.iter_mut().find(|(existing, _)| existing == key) {
@@ -66,7 +52,6 @@ impl Dict {
         self.0.is_empty()
     }
 
-    /// Adds a key the writer owns, refusing one the caller already set.
     fn reserve(mut self, key: &str, value: impl Into<Object>) -> Result<Self> {
         if self.0.iter().any(|(existing, _)| existing == key) {
             return Err(Error::internal(
@@ -144,7 +129,6 @@ pub(crate) fn count(value: usize) -> Result<Object> {
     })
 }
 
-/// Writes objects in any order, then the xref table and trailer.
 pub(crate) struct Writer {
     out: Vec<u8>,
     offsets: Vec<Option<u64>>,
@@ -178,17 +162,12 @@ impl Writer {
         self.object(at, &Object::Array(items))
     }
 
-    /// Writes `data` Flate-compressed, adding `/Filter` and `/Length`.
     pub(crate) fn stream(&mut self, at: Ref, dict: Dict, data: &[u8]) -> Result<()> {
         let mut stream = self.begin_stream(at, dict)?;
         stream.write(data)?;
         stream.finish(self)
     }
 
-    /// A Flate stream written in pieces, compressed as they come. The writer
-    /// stays free for other objects until [`StreamWriter::finish`]; the data
-    /// is held to the budget left at this call, and the final write to the
-    /// limit itself.
     pub(crate) fn begin_stream(&mut self, at: Ref, dict: Dict) -> Result<StreamWriter> {
         self.slot(at)?;
         let dict = dict.reserve("Filter", name("FlateDecode"))?;
@@ -207,9 +186,6 @@ impl Writer {
         })
     }
 
-    /// Writes `data` as it is. `Some(filter)` names its encoding; with `None`,
-    /// a `/Filter` already in `dict` is kept, which is how to write a filter
-    /// array.
     pub(crate) fn stream_raw(
         &mut self,
         at: Ref,
@@ -225,12 +201,10 @@ impl Writer {
         self.stream_object(at, dict, data)
     }
 
-    /// Everything written so far: the header and the objects.
     pub(crate) fn body(&self) -> &[u8] {
         &self.out
     }
 
-    /// Writes the xref table and `trailer` (which gets `/Size`), then returns the file.
     pub(crate) fn finish(mut self, trailer: Dict) -> Result<Vec<u8>> {
         let trailer = trailer.reserve("Size", count(self.offsets.len() + 1)?)?;
         let xref_at = self.out.len();
@@ -324,7 +298,6 @@ impl Writer {
     }
 }
 
-/// An open Flate stream from [`Writer::begin_stream`].
 pub(crate) struct StreamWriter {
     at: Ref,
     dict: Dict,
@@ -337,7 +310,6 @@ impl StreamWriter {
         self.encoder.write_all(bytes).map_err(|_| self.over_limit())
     }
 
-    /// Writes the stream object into `writer`, the one that began it.
     pub(crate) fn finish(self, writer: &mut Writer) -> Result<()> {
         let over_limit = self.over_limit();
         let data = self.encoder.finish().map_err(|_| over_limit)?.out;
@@ -353,7 +325,6 @@ impl StreamWriter {
     }
 }
 
-/// Collects compressed bytes, failing once they pass the output budget.
 struct Bounded {
     out: Vec<u8>,
     budget: u64,
@@ -408,11 +379,9 @@ fn write_object(out: &mut Vec<u8>, object: &Object) -> Result<()> {
 }
 
 fn emit(out: &mut Vec<u8>, args: std::fmt::Arguments) {
-    // Writing to a Vec cannot fail.
     let _ = out.write_fmt(args);
 }
 
-/// Fixed notation with at most three decimals; never `-0` or an exponent.
 pub(crate) fn write_number(out: &mut Vec<u8>, value: f64) -> Result<()> {
     if !value.is_finite() {
         return Err(Error::internal(
@@ -441,8 +410,6 @@ pub(crate) fn write_number(out: &mut Vec<u8>, value: f64) -> Result<()> {
     Ok(())
 }
 
-/// ISO 32000-1 7.3.5: bytes outside `!`..`~`, delimiters and `#` as `#xx`;
-/// NUL is not allowed at all.
 pub(crate) fn write_name(out: &mut Vec<u8>, value: &str) -> Result<()> {
     if value.as_bytes().contains(&0) {
         return Err(Error::internal(
@@ -465,7 +432,6 @@ pub(crate) fn write_name(out: &mut Vec<u8>, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// Literal only where PDFDocEncoding and ASCII agree; UTF-16BE otherwise.
 fn write_text(out: &mut Vec<u8>, value: &str) {
     let literal = value
         .bytes()
@@ -479,7 +445,6 @@ fn write_text(out: &mut Vec<u8>, value: &str) {
     for byte in value.bytes() {
         match byte {
             b'(' | b')' | b'\\' => out.extend_from_slice(&[b'\\', byte]),
-            // A raw CR in a literal string is read back as LF (7.3.4.2).
             b'\r' => out.extend_from_slice(b"\\r"),
             _ => out.push(byte),
         }

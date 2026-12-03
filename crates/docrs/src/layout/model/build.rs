@@ -29,14 +29,10 @@ use crate::xml::{NodeData, NodeId, XmlTree};
 const VML: &str = "urn:schemas-microsoft-com:vml";
 const OFFICE: &str = "urn:schemas-microsoft-com:office:office";
 
-/// Tables nested deeper are laid out as their paragraphs.
 const MAX_TABLE_DEPTH: usize = 32;
 
-/// A run's size when nothing sets one.
 pub(super) const DEFAULT_SIZE: f64 = 10.0;
 
-/// Word shows nothing of a field, result included, while any enclosing
-/// field is still in its code.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum FieldPart {
     Code,
@@ -46,30 +42,20 @@ enum FieldPart {
 struct Field {
     part: FieldPart,
     code: String,
-    /// A HYPERLINK field's target, for its result.
     link: Option<u32>,
     live: Option<LiveField>,
-    /// `w:fldLock`.
     locked: bool,
-    /// [`Unmeasured`](crate::layout::fields::Unmeasured).
     unmeasured: bool,
-    /// Word gives a value it computes the format of the run holding the
-    /// code's first character other than a space, or under `\* MERGEFORMAT`
-    /// the saved result's first run's (measured).
     code_rpr: Option<RPr>,
     result_rpr: Option<RPr>,
     merge_format: bool,
 }
 
-/// A field layout computes, open: where its result starts in its
-/// paragraph's pieces and fields.
 struct LiveField {
     kind: FieldKind,
     case: Case,
     piece: u32,
     span: usize,
-    /// `None` under `\* MERGEFORMAT` until its end, which knows the saved
-    /// result's first run.
     pen: Option<FieldPen>,
 }
 
@@ -84,9 +70,6 @@ impl LiveField {
         }
     }
 
-    /// Close it at the paragraph's last piece, in place of the fields
-    /// nested in its result. One that ends inside an earlier field's result
-    /// (fields closed out of order) keeps its stored result.
     fn close(self, para: &mut Para) {
         let Some(pen) = self.pen else {
             return;
@@ -108,8 +91,6 @@ impl LiveField {
     }
 }
 
-/// A run's size and drawn baseline shift under `w:vertAlign`, for the family
-/// the document asks for and the face that measures it.
 fn script(size: f64, vert: Option<VertAlign>, family: &str, face: &Face) -> (f64, f64) {
     let superscript = match vert.unwrap_or_default() {
         VertAlign::Baseline => return (size, 0.0),
@@ -122,8 +103,6 @@ fn script(size: f64, vert: Option<VertAlign>, family: &str, face: &Face) -> (f64
     (small, if superscript { shift } else { -shift })
 }
 
-/// Word for Mac 16.115.2's superscript rise and subscript drop in Arial,
-/// every half point from 8 to 26, which no rule from its metrics gives.
 const ARIAL_SHIFTS: [[f64; 2]; 37] = [
     [3.12, 0.48],
     [3.12, 0.48],
@@ -172,8 +151,6 @@ fn arial_shift(size: f64, superscript: bool, family: &str) -> Option<f64> {
 }
 
 fn os2_shift(size: f64, small: f64, superscript: bool, face: &Face) -> f64 {
-    // Word for Mac moves a script by the OS/2 offset, but no further than
-    // keeps it within the full size's ascent or descent (measured to 0.5 pt).
     let room = if superscript {
         half(face.hhea_ascent() * size) - half(face.ascender() * small)
     } else {
@@ -182,25 +159,20 @@ fn os2_shift(size: f64, small: f64, superscript: bool, face: &Face) -> f64 {
     half(face.script_offset(superscript) * size).min(room)
 }
 
-/// Word for Mac rounds script sizes and shifts to the nearest half point
-/// (halves up).
 fn half(points: f64) -> f64 {
     (points * 2.0).round() / 2.0
 }
 
-/// A run's measurer and its look for the link it is in.
 pub(super) struct Pen {
     pub(super) measurer: Measurer,
     pub(super) link: Option<u32>,
     pub(super) look: u32,
 }
 
-/// A run's font as the document names it and the family it is read as.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct FontName {
     name: String,
     family: String,
-    /// [`RunFace::theme`].
     theme: bool,
 }
 
@@ -249,8 +221,6 @@ impl Builder<'_> {
         *self.looks.entry(look).or_insert(next)
     }
 
-    /// A new target's bytes are counted first; past the bound it is not
-    /// kept and the build fails.
     fn link(&mut self, link: Link) -> Option<u32> {
         if self.link_text > self.max_link_text {
             return None;
@@ -280,13 +250,10 @@ impl Builder<'_> {
         locked && lock_holds(code, self.story.kind())
     }
 
-    /// Whether a field with a saved result shows it, not its value.
     fn keeps_result(&mut self, code: &str, locked: bool, unmeasured: bool) -> bool {
         self.lock_keeps_result(code, locked) || self.saved_property(code, unmeasured) && !unmeasured
     }
 
-    /// Whether `code` is a property field whose saved result Word for Mac
-    /// keeps in a PDF, warning of one it was not measured on.
     fn saved_property(&mut self, code: &str, unmeasured: bool) -> bool {
         let saved =
             self.fonts.draws_pdf() && saved_in_body(code, self.story.kind(), &self.properties);
@@ -308,16 +275,12 @@ impl Builder<'_> {
         }
     }
 
-    /// A number layout writes otherwise than the document asks, wherever
-    /// it shows.
     pub(super) fn warn_document(&mut self, subject: &'static str) {
         let story = std::mem::replace(&mut self.story, StoryId::Body);
         self.warn(crate::layout::fields::FIELD_FORMAT_APPROXIMATED, subject);
         self.story = story;
     }
 
-    /// Reads a field's instruction where its result shows: its warning,
-    /// and its kind when layout computes it.
     fn field_kind(&mut self, code: &str) -> Option<(FieldKind, Case)> {
         let read = instruction(code, &self.properties);
         for (code, subject) in read.warnings {
@@ -327,17 +290,12 @@ impl Builder<'_> {
         Some((kind, read.case))
     }
 
-    /// Counts a table's grid slots, which its borders take memory for,
-    /// before they are resolved; past `max_xml_nodes` they are not and the
-    /// build fails.
     pub(super) fn charge_grid(&mut self, rows: usize, columns: usize) -> bool {
         let slots = (rows as u64).saturating_mul(columns as u64 + 1);
         self.grid_slots = self.grid_slots.saturating_add(slots);
         self.grid_slots <= self.max_grid_slots
     }
 
-    /// Counts a property's text before it is copied into the pieces; past
-    /// the bound the field is not read and the build fails.
     fn shows(&mut self, kind: &FieldKind) -> bool {
         let FieldKind::Text(value) = kind else {
             return true;
@@ -348,8 +306,6 @@ impl Builder<'_> {
         self.property_text <= MAX_PROPERTY_TEXT
     }
 
-    /// Counts a list label's characters before its pieces are made; past
-    /// the bound they are not and the build fails.
     fn charge_label(&mut self, text: &str) -> bool {
         if self.label_text <= self.max_label_text {
             self.label_text += text.chars().count() as u64;
@@ -357,9 +313,6 @@ impl Builder<'_> {
         self.label_text <= self.max_label_text
     }
 
-    /// `w:hyperlink`'s link: its relationship's target, with its bookmark as
-    /// the fragment, else the bookmark. A relationship to `#name` is the
-    /// bookmark `name`. Made once a relationship and bookmark.
     fn hyperlink(&mut self, tree: &XmlTree, hyperlink: NodeId) -> Option<u32> {
         if self.link_text > self.max_link_text {
             return None;
@@ -385,7 +338,6 @@ impl Builder<'_> {
         index
     }
 
-    /// `stops` in order, shared by every paragraph with the same.
     fn shared_tabs(&mut self, stops: &[TabStop]) -> Arc<[TabStop]> {
         let mut sorted = stops.to_vec();
         sorted.sort_by(|a, b| a.pos.total_cmp(&b.pos));
@@ -397,8 +349,6 @@ impl Builder<'_> {
         shared
     }
 
-    /// The pen for a field of `kind`, with the face of the chain that
-    /// draws each character its value can show that the run's face lacks.
     fn field_pen(
         &mut self,
         (kind, case): &(FieldKind, Case),
@@ -437,7 +387,6 @@ impl Builder<'_> {
         }
     }
 
-    /// The pen for `rpr`, made on first use and given the look for `link`.
     fn pen<'p>(&mut self, pen: &'p mut Option<Pen>, rpr: &RPr, link: Option<u32>) -> &'p Pen {
         let stale = pen.as_ref().is_none_or(|p| p.link != link);
         if stale {
@@ -489,14 +438,10 @@ impl Builder<'_> {
         }
     }
 
-    /// Bookmarks outside a paragraph, at `node` or deleted inside it: they
-    /// go to the next paragraph's start.
     pub(super) fn loose_bookmarks(&mut self, tree: &XmlTree, node: NodeId) {
         self.loose.extend(bookmark_names(tree, node));
     }
 
-    /// A table nested too deep: its paragraphs, and those of the tables in
-    /// it, as paragraphs of the enclosing cell.
     fn flattened(
         &mut self,
         tree: &XmlTree,
@@ -527,10 +472,6 @@ impl Builder<'_> {
         self.font_named(font).family
     }
 
-    /// A name no font has, supplied or aliased, is read as Word for Mac
-    /// reads it, a theme font's too (measured): as the font table's
-    /// `w:altName` when a font has that, else as another family
-    /// ([`word_reads_as`]).
     fn font_named(&self, font: &Option<FontRef>) -> FontName {
         let (name, theme) = match font {
             Some(FontRef::Name(name)) => (name.to_string(), false),
@@ -585,8 +526,6 @@ impl Builder<'_> {
         self.measurer_of(rpr, style, [(ascii, face), (hansi, face_hansi)])
     }
 
-    /// The measurer of `rpr` with its `w:ascii` and `w:hAnsi` families
-    /// (as asked for) resolved to `faces`.
     fn measurer_of(
         &mut self,
         rpr: &RPr,
@@ -598,8 +537,6 @@ impl Builder<'_> {
         let (small, _) = script(size, rpr.vert, &ascii.family, &face.face);
         let (height, ascent) = face.face.line_box();
         let metric = self.metric(height * size, ascent * size);
-        // A character of the `w:hAnsi` slot takes that font's line beside
-        // another `w:ascii` one (measured).
         let (height, ascent) = face_hansi.face.line_box();
         let hansi_metric = self.metric(height * size, ascent * size);
         let faces = [
@@ -659,12 +596,6 @@ impl Builder<'_> {
         index
     }
 
-    /// The piece of `ch` in `pen`'s look, else, when its face lacks the
-    /// glyph, in the first face that has one: another face of its family,
-    /// then Word's cascade for a fallback symbol, then a declared fallback.
-    /// That face measures it and its ascent and descent join the line. So does a declared fallback for MS
-    /// Gothic's text without its program; its symbols and spaces keep the
-    /// bundled measures.
     fn char_piece(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> Piece {
         let (measurer, look) = match self.glyph_pen(rpr, pen, ch) {
             Some((measurer, look)) => (measurer, look),
@@ -688,7 +619,6 @@ impl Builder<'_> {
         let face = m.face(ch);
         let asked_face = &self.faces[m.faces[usize::from(!is_ascii_slot(ch))] as usize];
         let asked = &asked_face.family;
-        // No program a PDF may embed draws it.
         let unsupplied_text = !face.embeddable()
             && unicode_symbol_font(asked)
             && !blank_in_symbol_font(drawn)
@@ -704,13 +634,11 @@ impl Builder<'_> {
         };
         let kind = self.kind(&requested);
         let (face, source) = if unsupplied_text {
-            // MS Gothic is a sans face; the painter asks the same.
             let face = self
                 .fonts
                 .declared_drawing(m.style, FontKind::Sans, drawn)?;
             (face, FaceSource::Fallback)
         } else {
-            // Word's cascade comes before a declared fallback.
             let own = face.file().is_some();
             let glyph = |found: Option<Arc<Face>>| found.map(|found| (found, FaceSource::Glyph));
             own.then(|| glyph(self.fonts.family_drawing(&requested, m.style, drawn)))
@@ -786,7 +714,6 @@ impl Builder<'_> {
             keep_next: ppr.keep_next.unwrap_or(false),
             keep_lines: ppr.keep_lines.unwrap_or(false),
             page_break_before: ppr.page_break_before.unwrap_or(false),
-            // Word for Mac applies widow control unless it is turned off.
             widow_control: ppr.widow_control.unwrap_or(true),
             contextual: ppr.contextual.unwrap_or(false),
             align: ppr.align.unwrap_or_default(),
@@ -824,10 +751,7 @@ impl Builder<'_> {
                     measurer,
                     link: None,
                 };
-                // Only the level's own `w:vanish` hides it: a hidden mark
-                // (a style separator) keeps it (`review-pr175` r02).
                 let hidden = level_rpr.vanish == Some(true);
-                // A soft hyphen draws nothing in a label, which never breaks.
                 let pieces: Vec<Piece> = text
                     .chars()
                     .filter(|ch| *ch != SOFT_HYPHEN && !hidden)
@@ -846,8 +770,6 @@ impl Builder<'_> {
                 } else {
                     0.0
                 };
-                // Measured in the face drawing its first character, which
-                // may not be its own (`line-heights` lh15, lh37b).
                 let drawn = pieces.iter().find_map(|piece| match piece {
                     Piece::Char { metric, .. } => Some(*metric),
                     _ => None,
@@ -1041,7 +963,6 @@ impl Builder<'_> {
                         };
                         let outer_code = fields.iter().any(|f| f.part == FieldPart::Code);
                         let live = match field.part {
-                            // No result: Word shows the value where the field ends.
                             FieldPart::Code
                                 if !outer_code
                                     && !self.lock_keeps_result(&field.code, field.locked) =>
@@ -1156,8 +1077,6 @@ impl Builder<'_> {
                         continue;
                     };
                     let pen = self.pen(&mut pen, &rpr, link);
-                    // A mark is drawn in one face: the one its first
-                    // character takes.
                     let (m, look) = mark
                         .chars()
                         .next()
@@ -1215,8 +1134,6 @@ impl Builder<'_> {
         self.objects.len() as u32 - 1
     }
 
-    /// A VML shape (`w:pict`, `w:object`) in the line or placed as an
-    /// anchored drawing; a horizontal rule takes no width.
     fn vml(&mut self, tree: &XmlTree, node: NodeId, para: &mut Para) {
         let Some((shape, style, (width, height))) = tree.descendants(node).find_map(|n| {
             let style = tree
@@ -1249,7 +1166,6 @@ impl Builder<'_> {
         }
     }
 
-    /// An inline drawing's box in the line, or an anchored one's place.
     fn drawing(&mut self, tree: &XmlTree, node: NodeId, para: &mut Para) {
         let Some(Drawing { mut object, anchor }) = object::read(tree, node, &self.parts) else {
             return;
@@ -1273,8 +1189,6 @@ impl Builder<'_> {
         }
     }
 
-    /// A header's or footer's text box outside a table, with its text read
-    /// as a story of its own.
     fn text_box(&mut self, tree: &XmlTree, drawing: NodeId) -> Option<TextBox> {
         if !matches!(self.story, StoryId::Header(_) | StoryId::Footer(_)) || self.depth > 0 {
             return None;
@@ -1297,14 +1211,11 @@ impl Builder<'_> {
     }
 }
 
-/// `w:sym`'s character: `w:char`, in hex (U+F020-F0FF for a symbol font).
 fn sym_char(tree: &XmlTree, sym: NodeId) -> Option<char> {
     let code = u32::from_str_radix(w_attr(tree, sym, "char")?, 16).ok()?;
     char::from_u32(code)
 }
 
-/// A HYPERLINK field's target: its URI (with `\l`'s bookmark as the
-/// fragment), else the bookmark; a URI `#name` is the bookmark `name`.
 pub(crate) fn field_link(code: &str) -> Option<Link> {
     let tokens = fieldcode::tokens(code).ok()?;
     let (command, rest) = tokens.split_first()?;
@@ -1333,7 +1244,6 @@ pub(crate) fn field_link(code: &str) -> Option<Link> {
     }
 }
 
-/// Anchors `object` in `para` after its pieces so far.
 fn push_anchor(para: &mut Para, object: u32, placement: Placement) {
     let Placement {
         id,
@@ -1361,7 +1271,6 @@ fn push_anchor(para: &mut Para, object: u32, placement: Placement) {
     });
 }
 
-/// The names of `node`'s bookmark starts, itself included.
 fn bookmark_names(tree: &XmlTree, node: NodeId) -> impl Iterator<Item = String> + '_ {
     tree.descendants(node)
         .filter(|&n| tree.is(n, W, "bookmarkStart"))
@@ -1369,28 +1278,21 @@ fn bookmark_names(tree: &XmlTree, node: NodeId) -> impl Iterator<Item = String> 
         .map(str::to_string)
 }
 
-/// The advance Word for Mac adds to each glyph of a bold run set in a face
-/// that is not bold, in ems (measured, 11 pt Liberation Serif).
 const SYNTHETIC_BOLD_ADVANCE: f64 = 0.018;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Measurer {
     ascii: Arc<Face>,
     hansi: Arc<Face>,
-    /// Into `Model.faces`, for `ascii` and `hansi`.
     faces: [u32; 2],
     style: Style,
     pub(super) size: f64,
     caps: Caps,
-    /// The advance, in ems, a bold run adds to each glyph of a face that is
-    /// not bold, which is drawn emboldened; 0 for a run that is not bold.
     emboldening: f64,
     spacing: f64,
     scale: f64,
-    /// The pairs kerning takes, when on (`w:kern` at or below the size).
     kern: Option<Kerning>,
     pub metric: u32,
-    /// The line of a character of the `w:hAnsi` slot.
     hansi_metric: u32,
 }
 
@@ -1423,8 +1325,6 @@ impl Measurer {
         face.advance(ch) * size * self.scale + self.spacing + emboldened
     }
 
-    /// The kerning `left` takes before `right` (points), when kerning is on
-    /// and both are set in the same face.
     pub(super) fn kern(&self, left: char, right: char) -> f64 {
         let face = |ch: char| self.face(ch);
         let Some(source) = self.kern else {
@@ -1438,11 +1338,6 @@ impl Measurer {
     }
 }
 
-/// The character a run's first one kerns with: the paragraph's last piece,
-/// when it is a character of the same look and no field layout computes
-/// starts or ends between them (its value replaces the text). Word for Mac
-/// 16.115 kerns across runs of the same formatting (`g3b-k1`, runs of one
-/// character).
 fn kerned_from(para: &Para, fields: &[Field], simple: Option<u32>, look: u32) -> Option<char> {
     let at = para.pieces.len() as u32;
     let field_edge = simple == Some(at)
@@ -1464,11 +1359,8 @@ fn kerned_from(para: &Para, fields: &[Field], simple: Option<u32>, look: u32) ->
 mod tests {
     use super::*;
 
-    /// Size, superscript rise and subscript drop.
     type Shifts = &'static [(f64, f64, Option<f64>)];
 
-    /// Word for Mac 16.115.2's baselines, from its PDFs (0.24 pt grid), with
-    /// each font's metrics as `Face::with_script_metrics` takes them.
     const WORD: &[(&str, [u16; 6], Shifts)] = &[
         (
             "Arial",
@@ -1550,7 +1442,6 @@ mod tests {
         ),
     ];
 
-    /// The measurements the rule misses, each by half a point.
     const HALF_A_POINT_OFF: [(&str, f64, VertAlign); 4] = [
         ("Times New Roman", 24.0, VertAlign::Subscript),
         ("Georgia", 12.0, VertAlign::Subscript),
@@ -1558,8 +1449,6 @@ mod tests {
         ("Cambria", 12.0, VertAlign::Subscript),
     ];
 
-    /// Word for Mac's Arial PDF, `size:rise/drop`, whatever the paragraph
-    /// mark's font.
     const ARIAL: &str = "8:3.12/0.48 8.5:3.12/0.48 9:3.12/0.96 9.5:3.6/0.96 10:3.6/0.48 10.5:4.08/0.48 11:4.56/0.96 11.5:4.56/0.96 12:4.08/0.96 12.5:5.04/0.96 13:4.56/0.96 13.5:4.56/0.96 14:5.04/0.96 \
         14.5:5.04/0.96 15:5.52/0.96 15.5:5.52/1.44 16:5.52/1.44 16.5:6.0/1.44 17:6.0/0.96 17.5:6.0/0.96 18:6.48/1.44 18.5:6.48/1.44 19:6.48/1.44 19.5:6.48/1.44 20:6.48/1.92 20.5:6.96/1.44 \
         21:7.44/1.44 21.5:7.44/1.44 22:7.92/1.44 22.5:7.92/1.92 23:7.92/1.92 23.5:7.92/1.44 24:8.4/1.44 24.5:8.4/1.92 25:9.12/1.92 25.5:9.12/1.92 26:8.4/1.92";
@@ -1580,7 +1469,6 @@ mod tests {
             sizes += 1;
         }
         assert_eq!(sizes, 37);
-        // Outside the table, Arial is shifted by its metrics, as any family.
         for size in [7.5, 10.25, 26.5] {
             for vert in [VertAlign::Superscript, VertAlign::Subscript] {
                 let by_metrics = script(size, Some(vert), "Other", &face);

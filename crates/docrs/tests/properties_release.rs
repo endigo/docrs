@@ -1,8 +1,3 @@
-//! Release-gate properties (M7): random mixed edit sequences commit fully or
-//! not at all, normalization source maps stay aligned, malformed
-//! relationships and arbitrary namespace prefixes never panic and never
-//! break round trips.
-
 mod support;
 
 use docrs::clock::Timestamp;
@@ -24,9 +19,6 @@ fn config() -> ProptestConfig {
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
-/// Characters that exercise every normalization rule: case-fold
-/// expansions, typographic folds, exotic and collapsed spaces, deletions,
-/// combining marks, astral scalars and Mongolian.
 const POOL: &[char] = &[
     'a', 'b', 'S', 's', 'ß', 'ſ', 'İ', 'ﬁ', 'Σ', 'ς', 'é', 'e', '\u{0301}', '😀', 'ᠠ', ' ',
     '\u{00A0}', '\u{2009}', '\u{3000}', '\u{00AD}', '\u{2019}', '\'', '\u{201C}', '"', '\u{2014}',
@@ -87,8 +79,6 @@ fn edit() -> impl Strategy<Value = Edit> {
     ]
 }
 
-/// A span over `len` characters at `at` of the visible text, if that text is
-/// found uniquely enough to address.
 fn span_at(doc: &Document, at: usize, len: usize) -> Option<docrs::Span> {
     let text: String = doc
         .blocks(View::Current)
@@ -165,10 +155,6 @@ fn apply(doc: &mut Document, source: &Document, step: &Edit) -> docrs::Result<()
 proptest! {
     #![proptest_config(config())]
 
-    /// Random sequences across replacement (tracked and untracked),
-    /// comments, revision resolution and composition: every step either
-    /// commits a package that reopens, or fails with a typed, non-internal
-    /// error leaving the package byte-identical.
     #[test]
     fn mixed_edit_sequences_commit_fully_or_not_at_all(
         fixture_index in 0usize..3,
@@ -200,8 +186,6 @@ proptest! {
         prop_assert_eq!(source.patch_bytes().unwrap().0, source_before);
     }
 
-    /// The normalization map is total, monotone and in range, and agrees
-    /// with `normalize_text`.
     #[test]
     fn normalization_maps_every_scalar_back_to_its_source(chars in prop::collection::vec(prop::sample::select(POOL), 0..24)) {
         let text: String = chars.iter().collect();
@@ -212,8 +196,6 @@ proptest! {
         prop_assert!(map.iter().all(|&i| i < chars.len()));
     }
 
-    /// Normalized search over arbitrary Unicode finds every substring of
-    /// the paragraph, and each span's source text normalizes to the query.
     #[test]
     fn normalized_spans_map_to_whole_source_characters(
         chars in prop::collection::vec(prop::sample::select(POOL), 1..20),
@@ -240,8 +222,6 @@ proptest! {
         }
     }
 
-    /// Hostile relationship parts (odd targets, ids, types and modes) never
-    /// panic; a package that opens also saves and reopens.
     #[test]
     fn malformed_relationships_never_panic(
         entries in prop::collection::vec((
@@ -292,9 +272,6 @@ proptest! {
         }
     }
 
-    /// Any prefix (and redundant nested redeclarations) for the
-    /// WordprocessingML namespace: search, replacement and save/reopen work
-    /// and the no-op save is byte-identical.
     #[test]
     fn arbitrary_namespace_prefixes_round_trip(
         prefix in "[a-z][a-z0-9]{0,4}",
@@ -302,8 +279,6 @@ proptest! {
         word in "[a-z]{3,8}",
     ) {
         prop_assume!(!prefix.starts_with("xml"));
-        // The word is searched for in "alpha {word} omega"; a word inside
-        // "alpha" or "omega" ("pha") would match twice.
         prop_assume!(!"alpha".contains(word.as_str()) && !"omega".contains(word.as_str()));
         let p = &prefix;
         let inner = if redeclare { format!(" xmlns:{p}=\"{W}\"") } else { String::new() };

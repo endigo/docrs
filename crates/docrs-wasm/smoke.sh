@@ -1,22 +1,14 @@
 #!/bin/sh
-# Install both packed tarballs into a separate ES module package and load them
-# only by `await import()`: from a bundler's build, under a test runner's
-# module mock, and from a serverless framework's route handlers that keep both
-# packages external, after crates/docrs-wasm/build.sh --pack:
-#   crates/docrs-wasm/smoke.sh
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../../Cargo.toml" | head -1)
 app=$(mktemp -d)/smoke
 cp -R "$here/smoke" "$app"
 cd "$app"
-# The tools come from package-lock.json, so a new release of one of their
-# dependencies cannot change what is installed.
 npm ci --no-audit --no-fund
 npm install --no-audit --no-fund \
   "$here/pack/docrs-wasm-$version.tgz" "$here/pack/pdfrs-wasm-$version.tgz"
 
-# The bundler and test runner need Node 22; on Node 20 only the framework runs.
 if [ "$(node -p 'process.versions.node.split(".")[0] >= 22')" = true ]; then
   npx tsdown src/index.ts --format esm --out-dir dist
   node dist/index.*js

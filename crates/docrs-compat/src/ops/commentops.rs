@@ -1,6 +1,3 @@
-//! Ops adapters for upstream `docx.commentops`, `docx.comments` and
-//! `Span.comment` (oracle helpers `ext.p5_*` in `tools/oracle/ext_p5.py`).
-
 use docrs::clock::Timestamp;
 use docrs::commentops;
 use docrs::comments::{self, Comment};
@@ -30,7 +27,6 @@ fn opt_text(step: &Step<'_>, name: &str, index: usize, default: Option<&str>) ->
     step.param(name, index).as_str().map(str::to_string)
 }
 
-/// Decode a `$date` argument (`None` when absent).
 pub(crate) fn date(step: &Step<'_>, name: &str, index: usize) -> Result<Option<Timestamp>> {
     super::date(step.param(name, index))
 }
@@ -173,7 +169,6 @@ fn set_initials(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(updated.to_json())
 }
 
-/// Adapter for an upstream `commentops.*` name or its `ext.p5_*` helper.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "commentops.comment_thread" => Some(comment_thread),

@@ -1,9 +1,3 @@
-//! Composition contracts (upstream `composition.py`): range selection,
-//! style/numbering/media/hyperlink/bookmark reconciliation, letterheads,
-//! refusal atomicity, source immutability and handle freshness. Expected
-//! values are frozen from the pinned oracle (the matching ops cases in
-//! `tests/ops/m7-composition-*.json` compare them live).
-
 mod support;
 
 use std::collections::BTreeMap;
@@ -19,7 +13,6 @@ const TINY_PNG: &str = "89504e470d0a1a0a0000000d49484452000000010000000108020000
 0000000c4944415408d763f8cfc000000301010018dd8db00000000049454e44ae426082";
 const RT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-/// A package edited member by member, starting from the default template.
 struct Pkg(Vec<(String, Vec<u8>)>);
 
 impl Pkg {
@@ -749,7 +742,6 @@ fn arms_fields_and_reallocates_control_ids() {
 
 #[test]
 fn a_source_without_styles_is_read_but_never_modified() {
-    // upstream's `source.styles` adds a default styles part to the source
     let source = Document::open_bytes(
         &minimal_package_with(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>Plain source</w:t></w:r></w:p></w:body></w:document>",

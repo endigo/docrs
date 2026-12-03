@@ -1,4 +1,3 @@
-// docrs-wasm: the conversions to .docx.
 import runtime from "./runtime.js";
 
 const NAMES = [
@@ -37,5 +36,4 @@ export default {
   version,
 };
 
-// For tests; a symbol, not an export, so the namespace holds the documented names only.
 Object.defineProperty(version, Symbol.for("docrs.wasm"), { get: wasm });

@@ -1,17 +1,3 @@
-//! The OPC package: guarded reads, the relationship graph, lazily parsed XML
-//! parts, patch saves and package diffs.
-//!
-//! A [`Package`] retains the original archive bytes and each member's
-//! original inflated bytes. XML parts are parsed into [`XmlTree`] arenas on
-//! demand (eagerly for the part kinds upstream parses on open). Nothing is
-//! re-serialized unless it was modified, and a modified part whose result is
-//! semantically identical to its original gets the original bytes back.
-//!
-//! **Compatibility deviation (preservation):** upstream rebuilds the package
-//! from the relationship graph on save, silently dropping members that no
-//! relationship reaches. This port keeps every member, so unknown or orphaned
-//! parts survive a save untouched.
-
 pub mod content_types;
 pub mod diagnose;
 pub mod diff;
@@ -142,7 +128,6 @@ pub struct Part {
     original: Option<Arc<[u8]>>,
     content_type: Option<String>,
     tree: OnceLock<XmlTree>,
-    /// The `max_xml_units` its tree was charged when parsed.
     units: OnceLock<u64>,
     replaced: Option<Vec<u8>>,
     dirty: bool,
@@ -206,7 +191,6 @@ impl Part {
     }
 }
 
-/// The base URI of the part a relationships member belongs to.
 fn rels_source_base(member: &str) -> String {
     let member = member.trim_start_matches('/');
     match member.rfind("_rels/") {
@@ -229,8 +213,6 @@ pub struct Package {
     units: UnitsRead,
 }
 
-/// The `max_xml_units` the parts were charged, together, and the lock held
-/// over a part's check, charge and record.
 #[derive(Debug, Default)]
 struct UnitsRead(AtomicU64, Mutex<()>);
 
@@ -315,8 +297,6 @@ impl Package {
             .map(|index| self.parts[index].name.as_str())
     }
 
-    /// Add a new XML part (transaction commit). The content-types item must
-    /// already declare it.
     pub(crate) fn add_xml_part(
         &mut self,
         name: &str,
@@ -340,8 +320,6 @@ impl Package {
         })
     }
 
-    /// Add a new binary (non-XML) part such as an image (transaction
-    /// commit). The content-types item must already declare it.
     pub(crate) fn add_binary_part(
         &mut self,
         name: &str,
@@ -363,11 +341,6 @@ impl Package {
         })
     }
 
-    /// Install a part added by a commit. A name no live part holds (case
-    /// folded) is free: a removed member of exactly that name gets its slot
-    /// back, keeping its original bytes and archive position so the patch
-    /// save sees a change (or, with identical bytes, no change) rather than a
-    /// removal plus an addition.
     fn place_new_part(&mut self, mut part: Part) -> Result<()> {
         if self.live_member_by_fold(&part.name).is_some() {
             return Err(Error::internal(
@@ -384,8 +357,6 @@ impl Package {
                 }
                 part.original = slot.original.take();
                 part.generation = slot.generation + 1;
-                // A new incarnation of the name: handles into the removed
-                // member must not pass for this one.
                 part.incarnation = slot.incarnation.wrapping_add(1);
                 if let Some(tree) = part.tree.get_mut() {
                     tree.set_incarnation(part.incarnation);
@@ -403,9 +374,6 @@ impl Package {
         Ok(())
     }
 
-    /// Mark a member removed (transaction commit); it is left out of every
-    /// listing and of the saved package, and its name is free for a later
-    /// [`Package::add_xml_part`] or [`Package::add_binary_part`].
     pub(crate) fn remove_part(&mut self, name: &str) {
         if let Some(index) = self.index.get(name).copied() {
             self.parts[index].removed = true;
@@ -413,11 +381,6 @@ impl Package {
         }
     }
 
-    /// Check that a staged commit can be applied without failing part-way:
-    /// new parts must not collide with live parts (other than those the same
-    /// commit removes first) or each other, replaced trees must name existing
-    /// parts, and a staged `[Content_Types].xml` must parse. Returns the
-    /// parsed content types for [`Package::set_content_types`].
     pub(crate) fn preflight_commit<'a>(
         &self,
         new_parts: impl IntoIterator<Item = &'a str>,
@@ -457,7 +420,6 @@ impl Package {
             .transpose()
     }
 
-    /// Install content types validated by [`Package::preflight_commit`].
     pub(crate) fn set_content_types(&mut self, content_types: ContentTypes) {
         self.content_types = content_types;
     }
@@ -472,9 +434,6 @@ impl Package {
             .filter(|index| !self.parts[*index].removed)
     }
 
-    /// Validate content types and the relationship graph (upstream
-    /// `PackageReader.from_file`), then eagerly parse the XML part kinds
-    /// upstream parses on open.
     fn load_graph(&mut self) -> Result<()> {
         let content_types_index = self.member_by_fold("/[Content_Types].xml").ok_or_else(|| {
             Error::malformed(
@@ -510,7 +469,6 @@ impl Package {
             ));
         }
 
-        // Depth-first walk mirroring `_walk_phys_parts`.
         let mut visited: HashSet<String> = HashSet::new();
         let mut reached: Vec<(usize, String)> = Vec::new();
         let mut stack: Vec<(String, Vec<Relationship>, usize)> =
@@ -555,7 +513,6 @@ impl Package {
             self.parts[member].content_type = Some(content_type);
             self.parts[member].reachable = true;
         }
-        // Content types for members no relationship reaches (informational).
         for position in 0..self.parts.len() {
             if self.parts[position].content_type.is_none() {
                 let name = format!("/{}", self.parts[position].name);
@@ -595,7 +552,6 @@ impl Package {
         Ok(())
     }
 
-    /// Open validated the graph, so a target missing now just ends its branch.
     pub(crate) fn refresh_reachability(&mut self) -> Result<()> {
         let mut reached = HashSet::new();
         let mut stack = vec!["/".to_string()];
@@ -627,7 +583,6 @@ impl Package {
                 let part = &self.parts[index];
                 let bytes = part.current_bytes();
                 let what = format!("parsing XML part {:?}", part.name);
-                // Charged once, on the first read of the bytes it was opened with.
                 let charge = !part.is_modified() && part.units.get().is_none();
                 let before = if charge {
                     self.charged_besides(part)
@@ -722,17 +677,12 @@ impl Package {
             .ok_or_else(|| Error::internal("tree_cell", "parsed tree was not retained"))
     }
 
-    /// What every part but `part` is charged, read under [`Self::admit`]'s
-    /// lock so that a part being admitted is counted once.
     fn charged_besides(&self, part: &Part) -> u64 {
         let _held = self.units.1.lock().unwrap_or_else(PoisonError::into_inner);
         let own = part.units.get().copied().unwrap_or(0);
         self.units.0.load(Ordering::Relaxed).saturating_sub(own)
     }
 
-    /// Charges `part` its `units` against what every other part holds now,
-    /// once: a part that already records its units (another reader's, or
-    /// its relationships read without a tree) is not charged again.
     fn admit(&self, part: &Part, units: u64, name: &str) -> Result<()> {
         let _held = self.units.1.lock().unwrap_or_else(PoisonError::into_inner);
         if part.units.get().is_some() {
@@ -758,8 +708,6 @@ impl Package {
             .ok_or_else(|| Error::internal("unknown_part", format!("no part named {name:?}")))?;
         let part = &mut self.parts[index];
         if tree.incarnation() != part.incarnation {
-            // Not a copy of the member's own tree: handles into the old one
-            // must not pass for the new one.
             part.incarnation = part.incarnation.wrapping_add(1);
             tree.set_incarnation(part.incarnation);
         }
@@ -787,7 +735,6 @@ impl Package {
         part.replaced = Some(bytes);
         part.dirty = false;
         part.generation += 1;
-        // New content from bytes is a new arena for any handle into the old.
         part.incarnation = part.incarnation.wrapping_add(1);
         Ok(())
     }

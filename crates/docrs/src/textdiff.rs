@@ -1,10 +1,3 @@
-//! Human-readable semantic text diff (upstream `_textdiff.py`).
-//!
-//! Per-story unified diffs of `[kind] text` block lines (no block index in
-//! the label, so one insertion does not shift every later line).
-//! [`pending_changes`] diffs one document's `original` view against its
-//! `current` view: what accepting every revision would change.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;

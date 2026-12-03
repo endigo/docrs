@@ -1,27 +1,13 @@
-//! Paragraph borders and shading: the room borders take beside the text,
-//! and the box each paragraph draws on a page.
-//!
-//! Consecutive paragraphs with equal borders and indents form one group:
-//! the top border above the first, `between` above each of the others, the
-//! bottom border below the last.
-
 use super::{Drawn, EPSILON, Item, Point};
 use crate::layout::model::{Block, Border, Para, Rgb, StoryId};
 
-/// Word for Mac draws a paragraph's box this far outside its indents
-/// (measured: borders and fills alike, with or without side borders).
 const OUTSET: f64 = 1.44;
 
-/// A layout's paragraph boxes by their tops, so a part of a layout split
-/// over pages finds those reaching into it without looking at the others.
 pub(super) struct BoxIndex {
-    /// Each box's top, index into the drawn items and bottom, top down.
     boxes: Vec<(f64, usize, f64)>,
-    /// The lowest bottom of the boxes up to each.
     reach: Vec<f64>,
 }
 
-/// Far wider than the rounding of a box's edges moved onto a page.
 const SLACK: f64 = 1.0;
 
 impl BoxIndex {
@@ -50,9 +36,6 @@ impl BoxIndex {
         BoxIndex { boxes, reach }
     }
 
-    /// The drawn items of the boxes that may show between content offsets
-    /// `from` and `to`, in order: a superset of those
-    /// [`ParaBox::within`] keeps. Also the boxes looked at.
     pub(super) fn between(&self, from: f64, to: f64) -> (Vec<usize>, u64) {
         let first = self.reach.partition_point(|&bottom| bottom < from - SLACK);
         let end = self.boxes.partition_point(|&(top, ..)| top < to + SLACK);
@@ -67,7 +50,6 @@ impl BoxIndex {
     }
 }
 
-/// `para` shares `previous`'s box.
 fn joins(previous: &Para, para: &Para) -> bool {
     previous.borders == para.borders && previous.left == para.left && previous.right == para.right
 }
@@ -79,7 +61,6 @@ fn para_at(blocks: &[Block], index: usize) -> Option<&Para> {
     }
 }
 
-/// How `blocks[index]` joins the paragraphs before and after it.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Joins {
     pub previous: bool,
@@ -98,7 +79,6 @@ impl Joins {
         }
     }
 
-    /// The border above `para`'s text: the group's top, or `between`.
     pub(super) fn top(self, para: &Para) -> Option<Border> {
         let borders = para.borders.as_deref()?;
         if self.previous {
@@ -108,15 +88,10 @@ impl Joins {
         }
     }
 
-    /// The group's bottom border, below its last paragraph's text.
     pub(super) fn bottom(self, para: &Para) -> Option<Border> {
         para.borders.as_deref().filter(|_| !self.next)?.bottom
     }
 
-    /// The room the line above `para`'s text takes, and where in it the
-    /// line starts. Word gives `between` its space both above and below
-    /// (measured: Times New Roman 12 pt, ½ pt line, space 4, after 6:
-    /// pitch 28.32 for a 13.8 pt line).
     fn lead(self, para: &Para) -> (f64, f64) {
         match self.top(para) {
             Some(border) if self.previous => (border.extent() + border.space, border.space),
@@ -125,19 +100,15 @@ impl Joins {
         }
     }
 
-    /// The room the borders take above and below `para`'s text.
     pub(super) fn extents(self, para: &Para) -> (f64, f64) {
         let bottom = self.bottom(para).map_or(0.0, |b| b.extent());
         (self.lead(para).0, bottom)
     }
 }
 
-/// A paragraph's borders and shading on one page, points from the page's
-/// top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ParaBox {
     pub story: StoryId,
-    /// The outer edges of the lines drawn around the text.
     pub left: f64,
     pub right: f64,
     pub top: f64,
@@ -146,19 +117,12 @@ pub(crate) struct ParaBox {
     pub bottom_line: Option<Border>,
     pub left_line: Option<Border>,
     pub right_line: Option<Border>,
-    /// Where the side lines start and end: Word runs them through the
-    /// spacing the paragraph shares with its neighbours (measured).
     pub sides: (f64, f64),
     pub fill: Option<Fill>,
-    /// The left and right edges of the cell holding the box, which Word
-    /// clips it to (measured).
     pub clip: Option<(f64, f64)>,
     in_cell: bool,
 }
 
-/// A paragraph's shading: its colour, its left and right edges, and its
-/// bottom, which reaches the next box when the next paragraph joins this
-/// one and is shaded too.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Fill {
     pub colour: Rgb,
@@ -168,11 +132,6 @@ pub(crate) struct Fill {
 }
 
 impl ParaBox {
-    /// The box of `para`'s lines from `top` to `bottom`, the room its
-    /// lines above and below take included: the top or between line when
-    /// `opening` its first line, the bottom line when `closing` its last.
-    /// `column`: the column's left edge and width. `None` when it has no
-    /// borders and no shading.
     pub(super) fn new(
         para: &Para,
         column: (f64, f64),
@@ -190,8 +149,6 @@ impl ParaBox {
         let text = (x + para.left + para.first.min(0.0), x + width - para.right);
         let side = |line: Option<Border>| OUTSET + line.map_or(0.0, |b| b.extent());
         let (left, right) = (text.0 - side(left_line), text.1 + side(right_line));
-        // Word fills up to the side lines in a box closed above or below,
-        // else only to the outset (measured).
         let closed = borders.is_some_and(|b| b.top.is_some() || b.bottom.is_some());
         let inner = |line: Option<Border>| line.map_or(0.0, |b| b.thickness());
         let fill = para.shade.map(|colour| Fill {
@@ -226,9 +183,6 @@ impl ParaBox {
         })
     }
 
-    /// The box in a table cell, where Word fills up to the side lines and
-    /// leaves the space above a between line without fill or side lines
-    /// (measured).
     pub(super) fn in_cell(mut self) -> ParaBox {
         let inner = |line: Option<Border>| line.map_or(0.0, |b| b.thickness());
         if let Some(fill) = &mut self.fill {
@@ -240,19 +194,12 @@ impl ParaBox {
         self
     }
 
-    /// Run the side lines up through `share` of the spacing above, unless a
-    /// top border closes the box there.
     pub(super) fn reach_up(&mut self, share: f64, joined: bool) {
         if joined || self.top_line.is_none() {
             self.sides.0 -= share;
         }
     }
 
-    /// The paragraph that follows on this page, `gap` below this box, of
-    /// which `after` is this paragraph's space after. The fill reaches a
-    /// shaded paragraph that joins, down to its between line; the side lines
-    /// run through `after`, but end with the fill of a shaded paragraph that
-    /// ends its group (measured).
     pub(super) fn reach_down(&mut self, after: f64, gap: f64, next: Option<&Para>) {
         match (&mut self.fill, next) {
             (Some(fill), Some(next)) if next.shade.is_some() => {
@@ -266,7 +213,6 @@ impl ParaBox {
         }
     }
 
-    /// The box moved right and down `by`.
     pub(in crate::layout) fn moved(self, by: Point) -> ParaBox {
         ParaBox {
             left: self.left + by.x,
@@ -285,8 +231,6 @@ impl ParaBox {
         }
     }
 
-    /// The part of the box from `from` down to `to`, without the lines at
-    /// the edges it is cut at; `None` when it lies outside.
     pub(in crate::layout) fn within(mut self, from: f64, to: f64) -> Option<ParaBox> {
         if self.sides.1.max(self.bottom) <= from + EPSILON || self.top >= to - EPSILON {
             return None;
@@ -303,7 +247,6 @@ impl ParaBox {
         Some(self)
     }
 
-    /// End the box, its side lines and its fill by `limit`.
     pub(super) fn end_by(&mut self, limit: f64) {
         self.bottom = self.bottom.min(limit);
         self.sides.1 = self.sides.1.min(limit);
@@ -321,7 +264,6 @@ mod tests {
     use crate::Result;
     use crate::layout::model::{BorderStyle, Colour, ParaBorders};
 
-    /// Each line's page and top, and each box with its page.
     #[derive(Default)]
     struct Drawn {
         page: u32,
@@ -346,7 +288,6 @@ mod tests {
         }
     }
 
-    /// Lines from 10 points below the page top to 10 above its bottom.
     fn draw(paras: Vec<Para>, page_height: f64) -> Drawn {
         let mut drawn = Drawn::default();
         let blocks = paras.into_iter().map(Block::Para).collect();
@@ -361,7 +302,6 @@ mod tests {
         }
     }
 
-    /// Tops and bottoms.
     fn spans(drawn: &Drawn) -> Vec<(u32, f64, f64)> {
         drawn
             .boxes
@@ -679,7 +619,6 @@ mod tests {
         );
     }
 
-    /// A box from `top` to `bottom` drawn at its top.
     fn span(top: f64, bottom: f64) -> super::super::Drawn<'static> {
         super::super::Drawn {
             offset: top,
@@ -707,7 +646,6 @@ mod tests {
     fn a_part_finds_the_boxes_reaching_into_it_in_drawn_order() {
         let drawn = [
             span(50.0, 60.0),
-            // A long box above shorter ones.
             span(0.0, 100.0),
             span(10.0, 20.0),
             span(79.5, 90.0),
@@ -715,8 +653,6 @@ mod tests {
             span(30.0, 49.5),
         ];
         let index = BoxIndex::new(&drawn);
-        // Within the 1-point slack: the box ending 0.5 above the part and
-        // the one starting 0.5 below; not the one starting 1.5 below.
         assert_eq!(index.between(50.0, 80.0), (vec![0, 1, 3, 5], 5));
         assert_eq!(index.between(85.0, 95.0).0, [1, 3, 4]);
         assert_eq!(

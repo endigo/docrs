@@ -1,20 +1,3 @@
-//! Narrow, guarded table operations (upstream `tableops.py`).
-//!
-//! Guards are cell-wise: an operation refuses when the cells or rows it
-//! actually touches participate in a merge or hold a nested table — a merged
-//! header row elsewhere does not block edits to plain data cells. Cell
-//! updates route through the replacement machinery (`replace.rs`), so
-//! formatting inheritance and refusal atomicity are the same as for body
-//! text; tracked cell updates author `w:ins`/`w:del` exactly as upstream
-//! `Span.replace(tracked=True)` does for a cell's text.
-//!
-//! Tables are addressed through a live [`Table`] handle from
-//! [`find_table`]: document identity, the `w:tbl` element and freshness
-//! evidence (story root, parent, structural generation). Row and cell
-//! addresses are python-docx's: 0-based rows, layout-grid columns, merged
-//! cells repeated per spanned grid column and vertically continued cells
-//! resolved to the cell that starts the merge.
-
 use std::collections::{BTreeMap, HashSet};
 
 use crate::blocks::validate_xml_characters;
@@ -47,7 +30,6 @@ use crate::xml::{NodeData, NodeId, XmlTree};
 use crate::{Document, Error, RefusalKind, Result};
 
 fn malformed_table(message: impl Into<String>) -> Error {
-    // python-docx raises a plain ValueError for these shapes.
     Error::invalid_argument("malformed_table_grid", message)
 }
 
@@ -136,7 +118,6 @@ fn decimal_val(tree: &XmlTree, element: NodeId, what: &str) -> Result<i64> {
     })
 }
 
-/// `CT_Tc.grid_span` (default 1).
 fn grid_span(tree: &XmlTree, tc: NodeId) -> Result<i64> {
     match tc_pr(tree, tc).and_then(|pr| w_child(tree, pr, "gridSpan")) {
         Some(span) => decimal_val(tree, span, "gridSpan"),
@@ -144,8 +125,6 @@ fn grid_span(tree: &XmlTree, tc: NodeId) -> Result<i64> {
     }
 }
 
-/// `CT_Tc.vMerge`: `None` without `w:vMerge`; its `w:val` defaults to
-/// `continue`.
 fn v_merge(tree: &XmlTree, tc: NodeId) -> Option<&str> {
     let element = w_child(tree, tc_pr(tree, tc)?, "vMerge")?;
     Some(w_attr(tree, element, "val").unwrap_or("continue"))
@@ -158,12 +137,10 @@ fn row_property(tree: &XmlTree, tr: NodeId, local: &str) -> Result<i64> {
     }
 }
 
-/// `CT_Row.grid_before`.
 fn grid_before(tree: &XmlTree, tr: NodeId) -> Result<i64> {
     row_property(tree, tr, "gridBefore")
 }
 
-/// `CT_Row.grid_after`.
 fn grid_after(tree: &XmlTree, tr: NodeId) -> Result<i64> {
     row_property(tree, tr, "gridAfter")
 }
@@ -176,7 +153,6 @@ fn row_tcs(tree: &XmlTree, tr: NodeId) -> Vec<NodeId> {
     w_children(tree, tr, "tc").collect()
 }
 
-/// `CT_Row.tc_at_grid_offset`.
 fn tc_at_grid_offset(tree: &XmlTree, tr: NodeId, offset: i64) -> Result<NodeId> {
     let mut remaining = offset - grid_before(tree, tr)?;
     for tc in row_tcs(tree, tr) {
@@ -193,7 +169,6 @@ fn tc_at_grid_offset(tree: &XmlTree, tr: NodeId, offset: i64) -> Result<NodeId> 
     )))
 }
 
-/// `CT_Tc._tc_above`.
 fn tc_above(tree: &XmlTree, tc: NodeId) -> Result<NodeId> {
     let tr = tree
         .ancestors(tc)
@@ -217,8 +192,6 @@ fn tc_above(tree: &XmlTree, tc: NodeId) -> Result<NodeId> {
     tc_at_grid_offset(tree, siblings[position - 1], offset)
 }
 
-/// `_Row.cells`: the `w:tc` for each populated layout-grid cell (spans
-/// repeated, vertical continuations resolved upward).
 fn row_cells(tree: &XmlTree, tr: NodeId) -> Result<Vec<NodeId>> {
     let mut out = Vec::new();
     for tc in row_tcs(tree, tr) {
@@ -237,7 +210,6 @@ fn cell_paragraphs(tree: &XmlTree, tc: NodeId) -> Vec<NodeId> {
     w_children(tree, tc, "p").collect()
 }
 
-/// `_Cell.text`.
 fn cell_text(tree: &XmlTree, tc: NodeId) -> String {
     cell_paragraphs(tree, tc)
         .into_iter()
@@ -246,7 +218,6 @@ fn cell_text(tree: &XmlTree, tc: NodeId) -> String {
         .join("\n")
 }
 
-/// `[[cell.text for cell in row.cells] for row in table.rows]`.
 fn grid_texts(tree: &XmlTree, tbl: NodeId) -> Result<Vec<Vec<String>>> {
     rows(tree, tbl)
         .into_iter()
@@ -323,7 +294,7 @@ pub fn find_table(document: &Document, near_text: &str, policy: MatchPolicy) -> 
     }
 }
 
-/// Cell texts per row, python-docx `row.cells` semantics.
+/// Cell texts per row, upstream `row.cells` semantics.
 pub fn table_grid(document: &Document, table: &Table) -> Result<Vec<Vec<String>>> {
     let tbl = locate(document, table)?;
     grid_texts(document.package().xml(&table.part)?, tbl)
@@ -364,7 +335,6 @@ fn row_continues_merge_from_above(tree: &XmlTree, tr: NodeId) -> bool {
         .any(|tc| v_merge(tree, tc) == Some("continue"))
 }
 
-/// `_refuse_row_op`.
 fn refuse_row_op(
     tree: &XmlTree,
     all_rows: &[NodeId],
@@ -425,7 +395,6 @@ pub struct UpdateCellOptions {
     pub date: Option<Timestamp>,
 }
 
-/// `_cell_at`: (`w:tc`, owning `w:tr`).
 fn cell_at(tree: &XmlTree, tbl: NodeId, row: usize, column: usize) -> Result<NodeId> {
     let all_rows = rows(tree, tbl);
     let Some(tr) = all_rows.get(row).copied() else {
@@ -643,7 +612,6 @@ fn fill_empty_cell(
     let tree = txn.tree_mut(part)?;
     match revision_id {
         None => {
-            // `paragraph.add_run(new_text)`.
             let run = w_el(tree, paragraph, "r")?;
             if !new_text.is_empty() {
                 add_t(tree, run, new_text)?;
@@ -664,7 +632,6 @@ fn fill_empty_cell(
     Ok(report)
 }
 
-/// Upstream `Span._replace(tracked=True)`.
 fn tracked_replace(
     document: &mut Document,
     span: &Span,
@@ -683,7 +650,6 @@ fn tracked_replace(
             "replacement equals the existing text; nothing to change",
         ));
     }
-    // Upstream validates, then narrows the span to the changed interval.
     validate_replaceable(tree, span, false)?;
     if let Some((sub, sub_new)) = narrow_to_change(tree, span, new_text)? {
         return tracked_replace(document, &sub, &sub_new, author, date);
@@ -803,8 +769,6 @@ fn tracked_replace(
     } else if !first_is_last {
         set_preserved_text(tree, last.element, "")?;
     }
-    // Run content after the matched node moves behind the revision, each
-    // moved node with its lxml tail.
     let nodes: Vec<NodeId> = node_children(tree, first_run).collect();
     let position = nodes.iter().position(|node| *node == first.element);
     let mut trailing: Vec<NodeId> = Vec::new();
@@ -889,8 +853,6 @@ fn template_refusal(row: usize, column: usize, detail: &str) -> Error {
     )
 }
 
-/// `_refuse_tracked_template_row`: revision markup at row level (not
-/// inside any cell).
 fn refuse_tracked_template_row(tree: &XmlTree, tr: NodeId, row: usize) -> Result<()> {
     for node in tree.descendants(tr) {
         if !is_scan_tag(tree, node) {
@@ -917,8 +879,6 @@ fn refuse_tracked_template_row(tree: &XmlTree, tr: NodeId, row: usize) -> Result
     Ok(())
 }
 
-/// `_copied_cell_template_rpr`: the one proved direct `w:rPr` of a plain
-/// template cell (or `None`), refusing complex cells.
 fn copied_cell_template_rpr(
     tree: &XmlTree,
     tc: NodeId,
@@ -1186,7 +1146,6 @@ pub fn insert_row_after<S: AsRef<str>>(
                 "copied cell lost its paragraph",
             ));
         };
-        // `paragraph.clear()`: every element child except pPr (with tails).
         let doomed: Vec<NodeId> = tree
             .child_elements(paragraph)
             .filter(|child| !is_w(tree, *child, "pPr"))

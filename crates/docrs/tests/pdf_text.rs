@@ -1,6 +1,3 @@
-//! Text painted from the layout, read back by the test reader: what it
-//! says, where each glyph sits, and what is refused.
-
 #[allow(dead_code)]
 #[path = "support/pdf.rs"]
 mod reader;
@@ -50,8 +47,6 @@ fn open(path: &Path) -> Document {
         .0
 }
 
-/// `source` converted into `reference` (the bundled blank document when
-/// `None`), at a fixed time.
 fn convert(source: &str, format: InputFormat, reference: Option<&str>) -> Document {
     let mut document = reference.map_or_else(Document::new, |name| {
         open(&fixtures().join("pdf/references").join(name))
@@ -108,7 +103,6 @@ fn extracted_text_is_the_documents_per_page() {
     assert!(lists[0].contains("1.Move in.2.Unpack."), "{lists:?}");
 }
 
-/// Each case of `pdf/cases.tsv`, converted at a fixed time.
 fn cases() -> Vec<(String, Document)> {
     let cases = std::fs::read_to_string(fixtures().join("pdf/cases.tsv")).unwrap();
     cases
@@ -170,8 +164,6 @@ fn every_glyph_is_where_layout_placed_it() {
     assert!(documents.len() > 50, "{}", documents.len());
 }
 
-/// Runs in each fixture font: Inter regular and bold from 4 to 24 pt,
-/// Liberation Serif, and Source Sans (CFF).
 fn font_mix() -> Document {
     let mut html = String::new();
     for size in ["4", "6.5", "8", "11", "24"] {
@@ -263,9 +255,6 @@ fn media_boxes_are_the_layouts_page_sizes() {
     }
 }
 
-/// After an intended change to the output, regenerate the file with
-/// `DOCRS_BLESS=1 cargo test -p docrs --test pdf_text the_output_is_deterministic`,
-/// then run `qpdf --check` on it and review the diff.
 #[test]
 fn the_output_is_deterministic() {
     let bytes = pdf_of(&markdown(LISTS));
@@ -351,8 +340,6 @@ fn the_page_limit_and_the_output_limit_hold() {
     assert_eq!(err.kind(), docrs::ErrorKind::ResourceLimit);
 }
 
-/// Word for Mac widens each glyph of a synthesized bold by 0.018 em, layout
-/// measures it so, and the painter strokes it and scales it to 0.98.
 #[test]
 fn a_synthesized_bold_is_measured_wider() {
     let text = "Synthesized bold";
@@ -387,12 +374,8 @@ fn a_synthesized_bold_is_measured_wider() {
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-/// Letter paper, 1-inch margins, headers and footers half an inch from
-/// the edge.
 const LETTER: &str = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
 
-/// A package whose body is `body`, with `numbering` and `settings` parts
-/// when they are not empty, on a [`LETTER`] page.
 fn raw(body: &str, numbering: &str, settings: &str) -> Document {
     let section = format!("<w:sectPr>{LETTER}</w:sectPr>");
     let parts = [
@@ -402,8 +385,6 @@ fn raw(body: &str, numbering: &str, settings: &str) -> Document {
     package(&(body.to_string() + &section), &parts)
 }
 
-/// A package whose body is `body`, with each of `parts` (name, kind, root
-/// element, content) that is not empty, related as `r<name>`.
 fn package(body: &str, parts: &[(&str, &str, &str, &str)]) -> Document {
     let part = |root: &str, content: &str| {
         format!(
@@ -445,7 +426,6 @@ fn package(body: &str, parts: &[(&str, &str, &str, &str)]) -> Document {
     support::open_bytes(&build_zip(&members))
 }
 
-/// A run of `content` in 11 pt Liberation Serif.
 fn serif(content: &str) -> String {
     format!(
         r#"<w:r><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:sz w:val="22"/></w:rPr>{content}</w:r>"#
@@ -458,7 +438,6 @@ fn text(text: &str) -> String {
 
 const TAB: &str = "<w:tab/>";
 
-/// A paragraph with `ppr` of text and tabs (`\t`).
 fn tabbed(ppr: &str, content: &str) -> String {
     let runs: Vec<String> = content.split('\t').map(text).collect();
     format!("<w:p><w:pPr>{ppr}</w:pPr>{}</w:p>", runs.join(&serif(TAB)))
@@ -470,8 +449,6 @@ fn content_of(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&pdf.stream_data(pdf.get(page, "Contents")).unwrap()).into_owned()
 }
 
-/// Word for Mac sets leader characters at whole multiples of their advance
-/// from the page's left edge, every one that fits between the tab's ends.
 #[test]
 fn leaders_repeat_their_character_on_a_grid_from_the_page_edge() {
     let source = std::fs::read_to_string(fixtures().join("pdf/sources/toc.md")).unwrap();
@@ -510,8 +487,6 @@ fn leaders_repeat_their_character_on_a_grid_from_the_page_edge() {
     );
 }
 
-/// Word for Mac draws a heavy leader as the plain underscore, at the run's
-/// size, as an underscore leader.
 #[test]
 fn a_heavy_leader_is_a_plain_underscore_and_its_face_must_be_supplied() {
     let stops = |leader: &str| {
@@ -525,8 +500,6 @@ fn a_heavy_leader_is_a_plain_underscore_and_its_face_must_be_supplied() {
         "{heavy}"
     );
     assert_eq!(heavy, drawn("underscore"));
-    // The leader is drawn in the tab's font, which may be one the text
-    // does not use.
     let absent = r#"<w:r><w:rPr><w:rFonts w:ascii="Absent Sans" w:hAnsi="Absent Sans"/></w:rPr><w:tab/></w:r>"#;
     let body = |leader: &str| {
         format!(
@@ -543,9 +516,6 @@ fn a_heavy_leader_is_a_plain_underscore_and_its_face_must_be_supplied() {
     render(&raw(&body("none"), "", ""), &options).unwrap();
 }
 
-/// A bar tab is no stop: a tab after it goes on to the next. Word for Mac
-/// strokes it 0.24 pt wide, its left edge at the stop, from each line's top
-/// to its bottom, and on the paragraph's last line through its space after.
 #[test]
 fn a_bar_tab_is_a_rule_and_not_a_stop() {
     let stops = r#"<w:spacing w:after="120"/><w:tabs><w:tab w:val="bar" w:pos="1440"/><w:tab w:val="left" w:pos="2880"/></w:tabs>"#;
@@ -566,8 +536,6 @@ fn a_bar_tab_is_a_rule_and_not_a_stop() {
     }
 }
 
-/// Word for Mac draws a literal U+0009 in `w:t` as a tab, in a footer as in
-/// the body.
 #[test]
 fn a_tab_character_in_text_draws_as_a_tab_element_does() {
     let stops = r#"<w:tabs><w:tab w:val="right" w:pos="9360"/></w:tabs>"#;
@@ -598,7 +566,6 @@ fn a_tab_character_in_text_draws_as_a_tab_element_does() {
     assert_eq!(element.iter().filter(|glyph| glyph.0 == "1").count(), 2);
 }
 
-/// A decimal tab ends the text before the point at its stop.
 #[test]
 fn a_decimal_tab_aligns_the_point() {
     let stops = r#"<w:tabs><w:tab w:val="decimal" w:pos="4320"/></w:tabs>"#;
@@ -627,8 +594,6 @@ fn a_decimal_tab_aligns_the_point() {
     );
 }
 
-/// `w:lvlJc`: the label starts at, is centred on, or ends at the first-line
-/// indent; with no suffix the text follows it directly.
 #[test]
 fn a_label_aligns_on_the_first_line_indent() {
     let level = |jc: &str| {
@@ -679,8 +644,6 @@ fn a_label_aligns_on_the_first_line_indent() {
     assert_eq!(drawn[0], "I.ItemI.ItemI.Item");
 }
 
-/// Word keeps a list's start at 0 or more; the schema's type is a 32-bit
-/// integer. A label stays short at any start.
 #[test]
 fn a_list_label_at_an_extreme_start_stays_short() {
     let formats = [
@@ -735,7 +698,6 @@ fn a_list_label_at_an_extreme_start_stays_short() {
     }
 }
 
-/// Word for Mac's list labels past each format's longest, and its 0.
 #[test]
 fn a_list_label_past_its_format_starts_over_as_in_word() {
     let labels = |format: &str, start: i64| {
@@ -773,7 +735,6 @@ fn a_list_label_past_its_format_starts_over_as_in_word() {
     }
 }
 
-/// A level no item has reached yet is not one numbered 0.
 #[test]
 fn a_letter_list_starting_at_its_second_level_keeps_its_first_letter() {
     let level = |ilvl: u8, text: &str| {
@@ -792,14 +753,11 @@ fn a_letter_list_starting_at_its_second_level_keeps_its_first_letter() {
     );
     let (lines, _) = records(&raw(&item, &numbering, ""), &fonts());
     assert_eq!(lines[0].label.as_ref().unwrap().text, "a.a");
-    // Nor does an unreached roman level take the space Word writes for 0.
     let roman = numbering.replace("lowerLetter", "lowerRoman");
     let (lines, _) = records(&raw(&item, &roman, ""), &fonts());
     assert_eq!(lines[0].label.as_ref().unwrap().text, ".i");
 }
 
-/// Word spreads a justified line that ends in a line break, unless the
-/// document sets `w:doNotExpandShiftReturn`.
 #[test]
 fn a_justified_line_ending_in_a_break_is_spread() {
     let body = format!(
@@ -822,27 +780,21 @@ fn a_justified_line_ending_in_a_break_is_spread() {
     );
 }
 
-/// The decoration sheet (`appearance.rs` builds it).
 fn decorations() -> Document {
     open(&fixtures().join("pdf/decorations.docx"))
 }
 
-/// A line or rectangle the content stream paints outside text.
 #[derive(Debug, Clone, PartialEq)]
 struct Mark {
     rgb: [f64; 3],
     width: f64,
     dash: Vec<f64>,
-    /// Page x from and to, and page y (from the bottom) where it starts.
     from: f64,
     to: f64,
     y: f64,
     wave: bool,
 }
 
-/// The stroked paths (`S`) and filled rectangles (`re f`, as marks with
-/// their height for width and their bottom for y) of the first page. A
-/// wave ends where its clip (`re W n`) does.
 fn marks(bytes: &[u8]) -> (Vec<Mark>, Vec<Mark>) {
     let pdf = Pdf::parse(bytes).unwrap();
     let page = pdf.pages().unwrap()[0];
@@ -900,7 +852,6 @@ fn marks(bytes: &[u8]) -> (Vec<Mark>, Vec<Mark>) {
     (strokes, fills)
 }
 
-/// A table's bytes in a TrueType file.
 fn table<'a>(font: &'a [u8], tag: &[u8; 4]) -> &'a [u8] {
     let be16 = |at: usize| u16::from_be_bytes([font[at], font[at + 1]]);
     let be32 = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap()) as usize;
@@ -911,8 +862,6 @@ fn table<'a>(font: &'a [u8], tag: &[u8; 4]) -> &'a [u8] {
         .unwrap()
 }
 
-/// Inter's underline and strikeout at `size`: each line's centre above the
-/// baseline and its thickness, from `post` and `OS/2`.
 fn inter_lines(size: f64) -> [(f64, f64); 2] {
     let font = font(INTER);
     let field = |table: &[u8], at: usize| f64::from(i16::from_be_bytes([table[at], table[at + 1]]));
@@ -927,8 +876,6 @@ fn inter_lines(size: f64) -> [(f64, f64); 2] {
     ]
 }
 
-/// Where the sheet's line starting `label: ` sets its sample: the first and the
-/// following glyph's x, and the baseline from the page's bottom.
 fn sample(glyphs: &[Glyph], height: f64, label: &str, length: usize) -> (f64, f64, f64) {
     let text: Vec<&str> = glyphs.iter().map(|g| g.text.as_str()).collect();
     let prefix: Vec<String> = format!("{label}: ").chars().map(String::from).collect();
@@ -980,8 +927,6 @@ fn underlines_and_strikethrough_follow_the_face_metrics() {
     assert!(close(line.width, thick) && line.dash.is_empty() && !line.wave);
     assert_eq!(line.rgb, [0.0; 3]);
 
-    // Word for Mac's shapes on Inter 11 pt (centre and width below the
-    // baseline, within Word's 0.24 pt grid); dash lengths are exact.
     let near = |a: f64, b: f64| (a - b).abs() <= 0.25;
     let (double, _, baseline) = at("double");
     let lines: Vec<(f64, f64)> = double.iter().map(|m| (baseline - m.y, m.width)).collect();
@@ -1068,10 +1013,6 @@ fn underlines_and_strikethrough_follow_the_face_metrics() {
     );
 }
 
-/// Word for Mac draws one underline under a stretch of mixed sizes, at
-/// neither size's metrics (`pr-proof/pr65/mix-word.pdf`): its top and
-/// thickness, in points below the baseline, for each case, within 0.3 pt.
-/// Three-run stretches are further off (11 + 11 + 24: Word 3.12, ours 3.59).
 #[test]
 fn a_mixed_size_underline_is_one_line_near_words() {
     const CASES: [(&[f64], f64, f64); 9] = [
@@ -1114,9 +1055,6 @@ fn a_mixed_size_underline_is_one_line_near_words() {
     }
 }
 
-/// Fill-in lines: a trailing underlined or struck tab is drawn to its
-/// stop, and trailing no-break spaces are underlined; only trailing
-/// ordinary spaces are left out, before a line break too.
 #[test]
 fn trailing_tabs_and_no_break_spaces_are_decorated() {
     let bytes = pdf_of(&open(&fixtures().join("pdf/fill-in.docx")));
@@ -1280,8 +1218,6 @@ fn a_note_whose_table_goes_on_is_refused() {
     paint_for_tests(&fits, &fonts(), &font(LIBERATION)).unwrap();
 }
 
-/// Each page's lines from top to bottom, a line being the glyphs on one
-/// baseline.
 fn page_lines(bytes: &[u8]) -> Vec<Vec<String>> {
     glyphs(&Pdf::parse(bytes).unwrap())
         .iter()
@@ -1333,7 +1269,6 @@ fn each_page_draws_its_header_and_page_x_of_y_footer_as_word_does() {
     );
 }
 
-/// A run in Arial 10 pt.
 fn arial(content: &str) -> String {
     format!(
         r#"<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="20"/></w:rPr>{content}</w:r>"#
@@ -1344,7 +1279,6 @@ fn arial_text(text: &str) -> String {
     arial(&format!(r#"<w:t xml:space="preserve">{text}</w:t>"#))
 }
 
-/// A complex field showing `cached`, in Arial 10 pt.
 fn arial_field(code: &str, cached: &str) -> String {
     let char = |kind: &str| arial(&format!(r#"<w:fldChar w:fldCharType="{kind}"/>"#));
     [
@@ -1359,20 +1293,16 @@ fn arial_field(code: &str, cached: &str) -> String {
     .concat()
 }
 
-/// A paragraph on single exact 12 pt lines with no spacing.
 fn exact(ppr: &str, content: &str) -> String {
     format!(
         r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>{ppr}</w:pPr>{content}</w:p>"#
     )
 }
 
-/// `body` closed by a [`LETTER`] section with `refs` and `extra`.
 fn sectioned(body: String, refs: &str, extra: &str) -> String {
     body + &format!("<w:sectPr>{refs}{LETTER}{extra}</w:sectPr>")
 }
 
-/// A header and a footer with a page field are laid out again on each
-/// page; each one's link to a missing bookmark is counted once.
 #[test]
 fn a_broken_link_in_a_header_and_a_footer_with_a_field_is_counted_once_each() {
     let story = |target: &str| [link(target), serif_field("PAGE", "1")].concat();
@@ -1382,8 +1312,6 @@ fn a_broken_link_in_a_header_and_a_footer_with_a_field_is_counted_once_each() {
     );
 }
 
-/// A page number before a link shows more digits from page 10 on, which
-/// moves the link's pieces in the copy laid out for that page.
 #[test]
 fn a_broken_link_after_a_page_number_is_counted_once_on_every_page() {
     let header = [serif_field("PAGE", "1"), link("nowhere")].concat();
@@ -1404,8 +1332,6 @@ fn link(target: &str) -> String {
     )
 }
 
-/// The `pdf_link_target_missing` counts of twelve pages under `header`
-/// and `footer`.
 fn missing_link_counts(header: &str, footer: &str) -> Vec<usize> {
     let body: String = (1..=12)
         .map(|n| exact(r#"<w:pageBreakBefore/>"#, &text(&format!("Page {n}"))))
@@ -1450,10 +1376,6 @@ fn a_footer_that_wraps_at_ten_pages_is_drawn_on_all_ten() {
         ]
         .concat(),
     );
-    // With the footer half an inch from the edge in place of the bottom
-    // margin, one footer line leaves 56 body lines a page: one line more
-    // than nine pages of them makes ten pages, whose two-line footers
-    // leave 55.
     let body: String = (1..=9 * 56 + 1)
         .map(|n| exact("", &arial_text(&format!("Line {n}"))))
         .collect();
@@ -1475,8 +1397,6 @@ fn a_footer_that_wraps_at_ten_pages_is_drawn_on_all_ten() {
     }
 }
 
-/// The page number each contents line draws: the glyphs of the line
-/// layout records for it from its last tab's end.
 fn drawn_contents_numbers(bytes: &[u8], document: &Document, fonts: &FontSet) -> Vec<String> {
     let pages = glyphs(&Pdf::parse(bytes).unwrap());
     let (lines, _) = records(document, fonts);
@@ -1504,7 +1424,6 @@ fn the_contents_numbers_drawn_are_the_pdf_s_pages_on_every_contents_fixture() {
             .map(|l| l.split('\t').map(str::to_string).collect::<Vec<_>>())
             .collect::<Vec<_>>()
     };
-    // Reference, source, font.
     let mut cases: Vec<(String, String, Option<String>)> = tsv("tools/pdf/corpus.tsv")
         .into_iter()
         .map(|row| (row[1].clone(), row[3].clone(), None))
@@ -1557,8 +1476,6 @@ fn the_contents_numbers_drawn_are_the_pdf_s_pages_on_every_contents_fixture() {
                 layout.page_number(page).to_string()
             })
             .collect();
-        // The conversion saved the settled numbers; the PDF draws them
-        // again over the stale 99s.
         let saved: Vec<String> = entries.into_iter().map(|(_, shown)| shown).collect();
         assert_eq!(saved, settled, "{reference} {input}");
         assert_eq!(drawn[..saved.len()], settled, "{reference} {input}");
@@ -1567,8 +1484,6 @@ fn the_contents_numbers_drawn_are_the_pdf_s_pages_on_every_contents_fixture() {
     assert!(checked >= 300, "{checked}");
 }
 
-/// `document` with each contents entry's saved page number replaced by
-/// 99, so only a number computed from the PDF's pages can be right.
 fn stale_contents(document: &mut Document) {
     const LINK: &str = "<w:hyperlink w:anchor=\"";
     let xml = support::document_xml(document);
@@ -1591,7 +1506,6 @@ fn stale_contents(document: &mut Document) {
         .unwrap();
 }
 
-/// A footer of `content` over a one-page body, in Liberation Serif.
 fn footed(content: &str) -> Document {
     let body = sectioned(
         tabbed("", "Body"),
@@ -1606,8 +1520,6 @@ fn serif_field(code: &str, cached: &str) -> String {
     field_of(code, Some(cached))
 }
 
-/// A complex field in Liberation Serif; `None` writes no `separate` and
-/// no result.
 fn field_of(code: &str, cached: Option<&str>) -> String {
     let char = |kind: &str| serif(&format!(r#"<w:fldChar w:fldCharType="{kind}"/>"#));
     let mut out = char("begin")
@@ -1620,7 +1532,6 @@ fn field_of(code: &str, cached: Option<&str>) -> String {
     out + &char("end")
 }
 
-/// The complex field `field` with `w:fldLock`.
 fn locked(field: String) -> String {
     field.replace(
         r#"w:fldCharType="begin""#,
@@ -1635,8 +1546,6 @@ fn locked_simple(code: &str, cached: &str) -> String {
     )
 }
 
-/// Word for Mac numbers locked PAGE and NUMPAGES fields in headers and
-/// footers, and keeps a locked body field's result.
 #[test]
 fn a_locked_page_number_in_a_header_or_footer_is_computed() {
     let body = sectioned(
@@ -1783,8 +1692,6 @@ fn what_layout_changes_in_a_story_is_reported_with_its_page() {
     assert_eq!(refused.reason(), "pdf_not_faithful");
 }
 
-/// The preflight finds a PAGEREF without a bookmark in the body and layout
-/// one to a missing bookmark in the footer: one warning names both.
 #[test]
 fn a_layout_warning_the_preflight_gave_in_another_story_adds_its_story() {
     let body = sectioned(
@@ -1813,15 +1720,11 @@ fn a_layout_warning_the_preflight_gave_in_another_story_adds_its_story() {
     );
 }
 
-/// What a PDF must do with a probe: draw a line, or, under `strict`,
-/// refuse it and otherwise draw a line with a warning of code and subject.
 enum Expect {
     Drawn(&'static str),
     Warned(&'static str, &'static str, &'static str),
 }
 
-/// A contents of `entries` (text and tabs, `\t`), each followed by a
-/// field of `code` saved as 99 when `code` is not empty.
 fn contents(entries: &[&str], code: &str) -> String {
     let char = |kind: &str| serif(&format!(r#"<w:fldChar w:fldCharType="{kind}"/>"#));
     let mut out = String::new();
@@ -1851,8 +1754,6 @@ fn contents(entries: &[&str], code: &str) -> String {
     out
 }
 
-/// A one-page body of `body` under a footer of `footer` (none when empty),
-/// in a section with `extra`.
 fn probe(body: &str, footer: &str, extra: &str) -> Document {
     let refs = if footer.is_empty() {
         ""
@@ -1869,8 +1770,6 @@ fn probe(body: &str, footer: &str, extra: &str) -> Document {
     package(&body, &parts)
 }
 
-/// The fields the PR 73 review probed: drawn as computed, or refused by
-/// `strict`, never drawn otherwise in silence.
 #[test]
 fn strict_never_accepts_a_field_drawn_other_than_as_computed() {
     use Expect::*;
@@ -2076,8 +1975,6 @@ fn strict_never_accepts_a_field_drawn_other_than_as_computed() {
     }
 }
 
-/// The preflight reports the chapter numbers that layout leaves out of a
-/// page number, as the render does.
 #[test]
 fn the_preflight_reports_chapter_numbers_the_render_leaves_out() {
     let chapters = r#"<w:pgNumType w:chapStyle="1" w:chapSep="hyphen"/>"#;
@@ -2117,9 +2014,6 @@ fn the_preflight_reports_chapter_numbers_the_render_leaves_out() {
     assert_eq!(approximated(&plain), []);
 }
 
-/// A page number, and a page reference to a bookmark, in a paragraph that
-/// runs on over pages show the page of the line holding them, not the
-/// paragraph's first.
 #[test]
 fn a_page_field_and_a_bookmark_take_the_page_of_their_line() {
     let words = "word ".repeat(1500);
@@ -2181,7 +2075,6 @@ fn a_shown_footer_and_a_page_field_s_value_refuse_a_family_without_a_program() {
             r#"<w:r><w:rPr><w:rFonts w:ascii="Nowhere Sans" w:hAnsi="Nowhere Sans"/></w:rPr>{inner}</w:r>"#
         )
     };
-    // The text, then a PAGE field with no result: only its value is drawn.
     let text_footer = format!("<w:p>{}</w:p>", nowhere("<w:t>Footer</w:t>"));
     let field_footer = format!(
         "<w:p>{}{}{}</w:p>",

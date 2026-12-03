@@ -1,8 +1,3 @@
-//! Paragraph borders and shading in the PDF, read back by the test reader:
-//! the converter's rule, quote and code block where Word draws them, fills
-//! behind the text, and `tests/fixtures/pdf/borders.docx`, which `fixture()`
-//! builds (written with `DOCRS_UPDATE_SNAPSHOTS=1`).
-
 mod support;
 
 #[allow(dead_code)]
@@ -23,10 +18,8 @@ use shapes::{Shape, coloured, shapes};
 use support::*;
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-/// Word for Mac draws a paragraph's box this far outside its indents.
 const OUTSET: f64 = 1.44;
 
-/// Under `tests/fixtures`.
 fn fixtures() -> std::path::PathBuf {
     repo_root().join("tests/fixtures")
 }
@@ -35,8 +28,6 @@ fn font(path: &str) -> Vec<u8> {
     std::fs::read(fixtures().join("fonts").join(path)).unwrap()
 }
 
-/// Inter, and Liberation Serif as Times New Roman and as the converter's
-/// code font.
 fn fonts() -> FontSet {
     let mut builder = FontSet::builder();
     for path in [
@@ -60,8 +51,6 @@ fn open(path: &str) -> Document {
     .0
 }
 
-/// `markdown` converted into the reference at `path` (from the repository
-/// root), at a fixed time.
 fn convert(markdown: &str, path: &str) -> Document {
     let mut document = open(path);
     let options = MarkdownOptions {
@@ -85,7 +74,6 @@ fn pdf_of(document: &Document) -> Vec<u8> {
     render(document, &options).unwrap().0
 }
 
-/// The body's lines as layout records them.
 fn records(document: &Document) -> Vec<LineRecord> {
     let txn = Txn::new(document);
     let main = document.package().main_part_name().to_string();
@@ -136,12 +124,10 @@ fn the_converters_rule_is_a_line_below_its_paragraph() {
         .collect();
     assert_eq!(lines.len(), 1, "{shapes:?}");
     let drawn = lines[0];
-    // ¾ pt drawn 0.72 thick, its space of 1 pt below the line.
     assert!(close(drawn.thickness(), 0.72), "{drawn:?}");
     assert!(close(drawn.top, rule.y + rule.height + 1.0), "{drawn:?}");
     assert!(close(drawn.left, rule.x - OUTSET), "{drawn:?}");
     assert!(close(drawn.right, 612.0 - 90.0 + OUTSET), "{drawn:?}");
-    // The paragraph is the line's width and space taller.
     let after_rule = below.y - (rule.y + rule.height);
     assert!(close(after_rule, 0.75 + 1.0 + 6.0), "{after_rule}");
 }
@@ -156,8 +142,6 @@ fn a_quote_has_its_line_left_of_its_space_and_through_its_spacing() {
     let bars = coloured(shapes, 0xBFBFBF);
     assert_eq!(bars.len(), 2, "{shapes:?}");
     for (bar, text) in bars.iter().zip([first, second]) {
-        // 2¼ pt drawn 2.16 thick, its inner edge 8 pt and the outset left
-        // of the text.
         assert!(close(bar.thickness(), 2.16), "{bar:?}");
         assert!(close(bar.right, text.x - 8.0 - OUTSET), "{bar:?}");
         let (top, bottom) = (text.y + 0.002, text.y + text.height - 0.002);
@@ -181,7 +165,6 @@ fn a_code_block_is_filled_behind_its_text_to_the_outset() {
     assert!(close(fill.left, first.x - OUTSET) && close(fill.right, 612.0 - 90.0 + OUTSET));
 }
 
-/// `text` with `ppr`, in Times New Roman.
 fn para(ppr: &str, text: &str) -> String {
     format!("<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r></w:p>")
 }
@@ -207,8 +190,6 @@ const SENTENCE: &str = "Each paragraph of this group runs over several lines, so
                         starts on the first page and ends on the second one, and the box \
                         around it opens at the page break.";
 
-/// Each case's heading, then its paragraphs; every case has a colour of
-/// its own.
 fn body() -> String {
     let heading = |text: &str| para("<w:keepNext/><w:spacing w:before=\"240\"/>", text);
     let joined = borders(
@@ -259,12 +240,10 @@ fn fixture() -> Vec<u8> {
     package(&body())
 }
 
-/// A Letter document of `body`, in Times New Roman 12 pt.
 fn package(body: &str) -> Vec<u8> {
     package_after("", body)
 }
 
-/// With `before` ahead of the body (`w:background`).
 fn package_after(before: &str, body: &str) -> Vec<u8> {
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\">{before}<w:body>{body}<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"
@@ -298,16 +277,12 @@ fn the_committed_fixture_is_the_one_these_tests_build() {
     );
 }
 
-/// The page's uncompressed content stream.
 fn content(bytes: &[u8]) -> Vec<u8> {
     let pdf = Pdf::parse(bytes).unwrap();
     let page = pdf.pages().unwrap()[0];
     pdf.stream_data(pdf.get(page, "Contents")).unwrap()
 }
 
-/// Word for Mac 16.115's saved PDF leaves a page background
-/// (`w:background`) unpainted, with or without `w:displayBackgroundShape`
-/// (`hm58`, `hm59`, under that machine's default printing preferences).
 #[test]
 fn a_page_background_is_not_painted() {
     let body = para("", "A short line.");
@@ -326,7 +301,6 @@ fn paragraph_fills_count_towards_the_content_cap() {
     assert!(content(&pdf_of(&shaded)).len() as u64 > text + 16);
     let mut options = PdfOptions::default();
     options.fonts = fonts();
-    // The content cap is 16 times the output cap: just above the text alone.
     options.limits.max_output_bytes = text / 16 + 1;
     let limit = |document: &Document| {
         let err = render(document, &options).unwrap_err();
@@ -349,7 +323,6 @@ fn equal_borders_share_one_box_and_different_ones_do_not() {
             .filter(|s| s.horizontal())
             .count()
     };
-    // Top, between and bottom; then two boxes of their own.
     assert_eq!(horizontal(0x1F4E79), 3);
     assert_eq!(horizontal(0x7F6000), 4);
     let sides: Vec<_> = coloured(&pages[0], 0x1F4E79)
@@ -368,9 +341,7 @@ fn fills_are_behind_the_text_and_inside_the_lines() {
     let fill = coloured(page, 0xFFF2CC);
     assert_eq!((callout.len(), fill.len()), (2, 1));
     assert!(callout.iter().chain(&fill).all(|s| !s.over_text));
-    // The callout's fill runs through the gap to its second paragraph.
     assert!(close(callout[0].bottom, callout[1].top), "{callout:?}");
-    // Double ½ pt lines: two lines and a gap, 1½ pt in all.
     let lines = coloured(page, 0xC00000);
     let outer = |pick: fn(&Shape) -> f64, min: bool| {
         lines
@@ -394,8 +365,6 @@ fn broken_styles_are_stroked_and_the_rest_filled() {
     let pages = fixture_shapes();
     let black = coloured(&pages[0], 0x000000);
     let stroked = black.iter().filter(|s| s.stroked).count();
-    // Single, thick, thinThickSmallGap and wave: one line each; double
-    // two; triple three.
     let filled = black.iter().filter(|s| !s.stroked).count();
     assert_eq!((stroked, filled), (BROKEN.len(), 4 + 2 + 3));
 }
@@ -414,7 +383,6 @@ fn a_group_split_across_the_page_opens_at_the_break() {
     };
     let (first, second) = (tops(&pages[0]), tops(&pages[1]));
     assert!(first.0 > 0 && second.0 > 0, "{first:?} {second:?}");
-    // 1 pt top and bottom lines, ½ pt between lines.
     assert!(
         first.1.first().is_some_and(|t| close(*t, 0.96)),
         "{first:?}"
@@ -425,8 +393,6 @@ fn a_group_split_across_the_page_opens_at_the_break() {
     );
 }
 
-/// `markdown` in the template at `path`, drawn with Liberation Serif for
-/// the fonts the tests do not have.
 fn drawn_in(path: &str, markdown: &str) -> (Vec<LineRecord>, Vec<Shape>) {
     let document = convert(markdown, path);
     let stand_in = font("liberation/LiberationSerif-Regular.ttf");
@@ -440,7 +406,6 @@ fn a_templates_bordered_title_and_heading_are_drawn_below_their_text() {
     let (records, shapes) = drawn_in("examples/markdown/reference.docx", title);
     let text = line(&records, "Quarterly report");
     let rule = coloured(&shapes, 0x4F81BD);
-    // 1 pt, 4 pt below the title.
     assert_eq!(rule.len(), 1, "{shapes:?}");
     assert!(close(rule[0].thickness(), 0.96) && close(rule[0].top, text.y + text.height + 4.0));
     let (records, shapes) = drawn_in(
@@ -456,7 +421,6 @@ fn a_templates_bordered_title_and_heading_are_drawn_below_their_text() {
     );
 }
 
-/// Word for Mac places lines and text on a 1/300-inch grid.
 const GRID: f64 = 0.24;
 
 #[test]
@@ -472,10 +436,6 @@ fn a_between_line_has_its_space_above_and_below_as_in_word() {
     let [top, between, bottom] = lines[..] else {
         panic!("{lines:?}");
     };
-    // Word for Mac 16.115.2, Times New Roman 12 pt, ½ pt lines, space 4,
-    // 6 pt after: box top to the first baseline, that baseline to the
-    // between line, the line to the second baseline, that baseline to the
-    // bottom line, and the pitch (PR #69's Word check).
     let ours = [
         first - top.top,
         between.top - first,
@@ -494,8 +454,6 @@ fn a_fill_beside_a_side_line_starts_at_the_outset_and_the_line_ends_with_it() {
     let page = &fixture_shapes()[0];
     let fills = coloured(page, 0xDEEAF6);
     let lines = coloured(page, 0x2E75B6);
-    // Word: the callout (text at 90 pt, a 3 pt line 6 pt from it) is filled
-    // from 88.56; its line, 79.68–82.56, ends where the fill does.
     assert!(fills.iter().all(|f| close(f.left, 88.56)), "{fills:?}");
     assert!(lines.iter().all(|l| close(l.right, 90.0 - 6.0 - OUTSET)));
     let (fill, line) = (fills.last().unwrap(), lines.last().unwrap());

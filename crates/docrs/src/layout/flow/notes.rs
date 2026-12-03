@@ -1,16 +1,3 @@
-//! Footnotes at the foot of each page, endnotes after the last block.
-//!
-//! A body line holding references needs its notes at the foot of its page,
-//! below the separator when they are the page's first; when they don't fit,
-//! the line moves on with them. The line's last note may instead start
-//! here and go on under the continuation separator, when one of its lines
-//! fits. The notes sit on the body's bottom edge (`w:pos` `pageBottom`), a
-//! page whose note goes on keeping room for the continuation notice below.
-//! In mode 15 every body line on a page with footnotes keeps its height and
-//! its paragraph's space after above them.
-//! Endnotes going on to another page move down under their continuation
-//! separator without changing the page's lines.
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -27,43 +14,29 @@ use crate::layout::model::{
     SeparatorSpacing, StoryId,
 };
 
-/// Lines `from..to` of a note.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Part {
     note: NoteId,
     from: usize,
     to: usize,
-    /// The space kept above the part.
     lead: f64,
 }
 
-/// The footnote area of one page.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Area {
     parts: Vec<Part>,
-    /// The separator's, the parts' and the continuation notice's.
     height: f64,
-    /// The separator's share of `height`.
     separator: f64,
-    /// Opens with the rest of a note from the page before.
     continued: bool,
-    /// The bottom of the line whose note goes on: nothing more fits.
     full_at: Option<f64>,
     carry: Vec<Part>,
 }
 
-/// A note laid out in the column, and whether it holds a table.
 struct Laid<'m> {
     layout: CellLayout<'m>,
     table: bool,
-    /// A paragraph of it has space before or after.
     spaced: bool,
-    /// A part of it keeps its last paragraph's space after on the page, as
-    /// measured with listed separators.
     keeps_after: bool,
-    /// The automatic space before the note keeps below another note, a
-    /// continued one too; the area's first note drops it (Word for Mac,
-    /// `an13`, `an21`, `an22`).
     lead: f64,
     boxes: BoxIndex,
 }
@@ -73,7 +46,6 @@ impl Laid<'_> {
         self.layout.lines.len()
     }
 
-    /// A note's first line starts at its top, space before included.
     fn start(&self, line: usize) -> f64 {
         if line == 0 { 0.0 } else { self.end(line) }
     }
@@ -93,7 +65,6 @@ impl Laid<'_> {
         self.height(0, self.len())
     }
 
-    /// Widow control would not break the note before `line`.
     fn widowed(&self, line: usize) -> bool {
         self.layout
             .lines
@@ -101,7 +72,6 @@ impl Laid<'_> {
             .is_some_and(|l| l.widow_cut.is_some())
     }
 
-    /// How many lines from `from` fit in `room`.
     fn fitting(&self, from: usize, room: f64) -> usize {
         let start = self.start(from);
         let from = from.min(self.len());
@@ -118,18 +88,14 @@ impl Laid<'_> {
     }
 }
 
-/// The footnote separator or continuation separator, laid out as its
-/// paragraphs.
 struct Separator<'m> {
     layout: CellLayout<'m>,
     spacing: SeparatorSpacing,
-    /// Sets a spacing property itself, zero included.
     own: bool,
     listed: bool,
 }
 
 impl Separator<'_> {
-    /// Its lines at single spacing, without paragraph spacing.
     fn single_height(&self) -> f64 {
         let lines = self.layout.drawn.iter().filter_map(|d| match &d.item {
             Item::Line(_, line) => Some(line.fit),
@@ -138,8 +104,6 @@ impl Separator<'_> {
         lines.sum()
     }
 
-    /// Down to the end of its last line's single height, without multiple
-    /// spacing's extra.
     fn single_end(&self) -> f64 {
         let fit = self.layout.drawn.iter().rev().find_map(|d| match &d.item {
             Item::Line(_, line) => Some(line.fit),
@@ -149,11 +113,6 @@ impl Separator<'_> {
         top + fit.unwrap_or(0.0)
     }
 
-    /// How far down its share of the note area it starts. Word draws a
-    /// listed separator as its paragraph, spacing after and multiple
-    /// spacing's extra below the rule. An unlisted one keeps its own
-    /// spacing where the paragraph has it; inherited spacing goes above,
-    /// the line's single height ending on the notes.
     fn down(&self, share: f64) -> f64 {
         let inherited = self.spacing == SeparatorSpacing::Inherited;
         if !self.listed && (inherited || share < self.layout.content - EPSILON) {
@@ -163,10 +122,6 @@ impl Separator<'_> {
         }
     }
 
-    /// Whether Word was measured counting and placing it this way: a listed
-    /// one with spacing in mode 15; an unlisted one where it sets no spacing
-    /// itself, not even to zero, or as the footnote separator in mode 15
-    /// with a line no taller than single and no note going on.
     fn measured(&self, continued: bool, going_on: bool, legacy: bool) -> bool {
         if self.listed {
             self.spacing == SeparatorSpacing::Plain || !legacy
@@ -175,8 +130,6 @@ impl Separator<'_> {
         }
     }
 
-    /// A line of it has multiple spacing's extra, or an exact or at-least
-    /// height.
     fn taller_than_single(&self) -> bool {
         self.layout.drawn.iter().any(|drawn| match &drawn.item {
             Item::Line(para, line) => {
@@ -186,7 +139,6 @@ impl Separator<'_> {
         })
     }
 
-    /// Indented, with a rule running from indent to indent.
     fn indented_full_rule(&self) -> bool {
         self.layout.drawn.iter().any(|drawn| match &drawn.item {
             Item::Line(para, line) => {
@@ -201,29 +153,17 @@ impl Separator<'_> {
 pub(super) struct Notes<'m> {
     any: bool,
     laid: HashMap<NoteId, Laid<'m>>,
-    /// The separator and the continuation separator.
     separators: [Option<Separator<'m>>; 2],
-    /// The continuation notice's height.
     notice: f64,
     placed: HashSet<NoteId>,
     unplaced: HashSet<NoteId>,
     counter: NoteCounter,
-    /// The page body's bottom without notes.
     page_bottom: f64,
     pub(super) area: Area,
-    /// Endnotes in reference order.
     endnotes: Vec<NoteId>,
-    /// Laying out the endnotes: their paragraphs are not body paragraphs.
     pub(super) in_endnotes: bool,
-    /// Drawn atop each further page of endnotes.
     endnote_continuation: Option<Separator<'m>>,
-    /// The next endnote paragraph opens its note.
     pub(super) note_opens: bool,
-    /// Below compatibility mode 15, an unlisted separator's paragraph
-    /// spacing counts only above a note going on to the next page. The
-    /// corpus's reference and compat-word2003/2007 showcases need this; its
-    /// mode-15 showcases (builtin-table-style-only and seven more) need the
-    /// spacing.
     pub(super) legacy: bool,
     pub(super) warnings: Vec<LayoutWarning>,
 }
@@ -250,11 +190,6 @@ impl<'m> Notes<'m> {
         }
     }
 
-    /// The separator's height, its paragraph spacing included (Word for
-    /// Mac 16.115, corpus and Word checks) except an unlisted one's: the
-    /// separator's in mode 15, which takes its line's single height alone;
-    /// below mode 15, while the page's notes fit whole; and the continuation
-    /// separator's inherited spacing.
     fn separator_height(&self, continued: bool, going_on: bool) -> f64 {
         let Some(separator) = self.separators[usize::from(continued)].as_ref() else {
             return 0.0;
@@ -279,7 +214,6 @@ impl<'m> Notes<'m> {
         &self.laid[&note]
     }
 
-    /// The body's bottom with this page's notes.
     fn body_bottom(&self) -> f64 {
         self.area
             .full_at
@@ -288,12 +222,10 @@ impl<'m> Notes<'m> {
 }
 
 impl Area {
-    /// No footnote is drawn on the page.
     pub(super) fn is_empty(&self) -> bool {
         self.parts.is_empty()
     }
 
-    /// The note going on to the next page.
     pub(super) fn going_on(&self) -> Option<NoteId> {
         self.carry.first().map(|part| part.note)
     }
@@ -302,8 +234,6 @@ impl Area {
         self.parts.iter().chain(&self.carry).any(|p| p.note == note)
     }
 
-    /// Take the notes of a line ending at `line_bottom`; false, with the
-    /// area unchanged, when the line and its notes don't fit.
     fn admit(&mut self, notes: &Notes<'_>, refs: &[NoteId], line_bottom: f64) -> bool {
         if self.full_at.is_some() {
             return false;
@@ -340,7 +270,6 @@ impl Area {
         };
         let mut opening = self.opening(notes, refs, true);
         let (mut left, mut fit) = lines(opening);
-        // A note that then does not go on keeps the whole notes' separator.
         let whole_opening = self.opening(notes, refs, false);
         if fit == laid.len() && opening < whole_opening {
             opening = whole_opening;
@@ -355,8 +284,6 @@ impl Area {
         true
     }
 
-    /// Take the notes of a line placed although they don't fit: those that
-    /// do, then a part of the next, the rest going on.
     fn force(&mut self, notes: &Notes<'_>, refs: &[NoteId], line_bottom: f64) {
         let opening = self.opening(notes, refs, true);
         let mut room = notes.page_bottom - line_bottom - self.height - opening;
@@ -387,8 +314,6 @@ impl Area {
         }
     }
 
-    /// What the separator above the page's notes adds for `refs`: all of
-    /// it above the first, its spacing once a note goes on.
     fn opening(&self, notes: &Notes<'_>, refs: &[NoteId], going_on: bool) -> f64 {
         if self.continued || refs.is_empty() {
             return 0.0;
@@ -401,7 +326,6 @@ impl Area {
         self.height += opening;
     }
 
-    /// The space `note` keeps above its lines from `from` here.
     fn lead(&self, notes: &Notes<'_>, note: NoteId, from: usize) -> f64 {
         if from == 0 && !self.parts.is_empty() {
             notes.laid(note).lead
@@ -423,7 +347,6 @@ impl Area {
         }
     }
 
-    /// Lines `from..from + fit` of `note` here, the rest on the next page.
     fn split(
         &mut self,
         notes: &Notes<'_>,
@@ -460,10 +383,6 @@ impl Area {
     }
 }
 
-/// Where a line at `top` ends for the bottom margin and the notes on it,
-/// unless mode 15 has footnotes above the line. Multiple spacing's extra may
-/// run past them, but a line citing footnotes keeps it and its paragraph's
-/// space after above them (Word for Mac 16.115).
 fn note_bottom(refs: &[NoteId], para: &Para, line: &Line, top: f64) -> f64 {
     if refs.iter().all(|n| n.kind != NoteKind::Footnote) {
         return top + line.fit;
@@ -477,8 +396,6 @@ fn citing_bottom(para: &Para, line: &Line, top: f64) -> f64 {
     top + line.height + after
 }
 
-/// The footnotes a line at `top` cites, each with the line's bottom above
-/// the notes.
 pub(super) fn citations(para: &Para, line: &Line, top: f64) -> Vec<(f64, NoteId)> {
     let bottom = citing_bottom(para, line, top);
     line_refs(para, line)
@@ -488,7 +405,6 @@ pub(super) fn citations(para: &Para, line: &Line, top: f64) -> Vec<(f64, NoteId)
         .collect()
 }
 
-/// The notes a line refers to, footnotes and endnotes alike.
 fn line_refs(para: &Para, line: &Line) -> Vec<NoteId> {
     if para.story != StoryId::Body {
         return Vec::new();
@@ -506,8 +422,6 @@ fn line_refs(para: &Para, line: &Line) -> Vec<NoteId> {
         .collect()
 }
 
-/// The notes a row's lines refer to, those of nested rows included, and
-/// the items looked at.
 pub(super) fn row_refs(
     layout: &RowLayout<'_>,
     held: impl Fn(usize, &CellLayout<'_>) -> Range<usize>,
@@ -527,7 +441,6 @@ pub(super) fn row_refs(
 }
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
-    /// The footnotes among `refs` not placed yet, laid out.
     fn new_footnotes(&mut self, refs: &[NoteId], area: &Area) -> Result<Vec<NoteId>> {
         let mut out: Vec<NoteId> = Vec::new();
         for &note in refs {
@@ -604,7 +517,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         })
     }
 
-    /// Report what this page draws that Word was not measured on.
     fn doubt(&mut self, story: StoryId, subject: &'static str) {
         let known = |w: &LayoutWarning| w.story == story && w.subject == subject;
         if !self.notes.warnings.iter().any(known) {
@@ -631,8 +543,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(layout)
     }
 
-    /// Whether a line ending at `line_bottom` fits with its notes, which
-    /// `area` then takes.
     pub(super) fn admit(
         &mut self,
         area: &mut Area,
@@ -643,15 +553,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(area.admit(&self.notes, &footnotes, line_bottom))
     }
 
-    /// Whether a row ending at `bottom` fits with its notes, and whether
-    /// one of them would then go on to the next page.
     pub(super) fn row_admits(&mut self, refs: &[NoteId], bottom: f64) -> Result<(bool, bool)> {
         let mut area = self.notes.area.clone();
         let whole = self.admit(&mut area, refs, bottom)?;
         Ok((whole, area.going_on().is_some()))
     }
 
-    /// `admit` for a paragraph's line.
     pub(super) fn admit_line(
         &mut self,
         area: &mut Area,
@@ -659,14 +566,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         line: &Line,
         line_bottom: f64,
     ) -> Result<bool> {
-        // Endnote paragraphs above footnotes are not measured.
         if self.notes.in_endnotes && !self.notes.legacy && !self.notes.area.is_empty() {
             self.doubt(StoryId::Endnotes, "an endnote above footnotes");
         }
         let refs = self.refs(para, line);
         let top = line_bottom - line.fit;
-        // Mode 15 keeps every line under footnotes, cited or not, whole above
-        // them with its paragraph's space after.
         let bottom = if self.notes.legacy || area.is_empty() {
             note_bottom(&refs, para, line, top)
         } else {
@@ -675,7 +579,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.admit(area, &refs, bottom)
     }
 
-    /// `reserve` for a paragraph's line placed at `top`.
     pub(super) fn reserve_line(&mut self, para: &Para, line: &Line, top: f64) -> Result<()> {
         let refs = self.refs(para, line);
         let bottom = note_bottom(&refs, para, line, top);
@@ -683,12 +586,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.reserve(&refs, bottom)
     }
 
-    /// Below mode 15 a line keeps its space after above the notes only when
-    /// it cites a footnote. With listed separators that is not measured for
-    /// a line's space after, nor under a note going on from the page before:
-    /// report a line that keeping it would have moved. Unlisted separators
-    /// were measured keeping it out, and `finish_notes` reports their pages
-    /// under a note going on.
     fn check_kept_spacing(&mut self, para: &Para, line: &Line, top: f64, bottom: f64) {
         let area = &self.notes.area;
         if !self.notes.legacy || area.is_empty() || !self.model.notes.footnotes.listed {
@@ -710,8 +607,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// Place the notes of a line placed with its bottom at `line_bottom`,
-    /// and number them; before the line is drawn.
     pub(super) fn reserve(&mut self, refs: &[NoteId], line_bottom: f64) -> Result<()> {
         if refs.is_empty() {
             return Ok(());
@@ -753,7 +648,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.sink.note(note, &mark)
     }
 
-    /// Word never splits a note holding a table: report one going on.
     fn report_split_tables(&mut self) -> Result<()> {
         let split: Vec<NoteId> = self
             .notes
@@ -775,8 +669,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.notes.counter.section(&section.notes);
     }
 
-    /// A new page's area: the rest of a note from the page before, under
-    /// the continuation separator. True when it fills the page.
     pub(super) fn open_notes(&mut self) -> Result<bool> {
         let section = &self.model.sections[self.section()];
         self.notes.counter.page(&section.notes);
@@ -804,7 +696,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 area.parts.push(Part { lead, ..part });
                 area.height += rest;
             } else {
-                // Each page takes at least one line of a note going on.
                 let fit = laid
                     .fitting(part.from, room - lead - self.notes.notice)
                     .max(usize::from(area.parts.is_empty()));
@@ -818,10 +709,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(full)
     }
 
-    /// Before a section starting a new page, with a note still going on:
-    /// Word finishes a note that needs two or more pages on pages of its
-    /// own. One page's rest goes on the page an odd or even start leaves
-    /// blank; elsewhere that is not measured.
     pub(super) fn end_section_notes(&mut self, blank: bool) -> Result<()> {
         let carry = &self.notes.area.carry;
         if carry.is_empty() {
@@ -852,7 +739,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// Draw the page's notes on the body's bottom edge.
     pub(super) fn finish_notes(&mut self) -> Result<()> {
         let parts = std::mem::take(&mut self.notes.area.parts);
         if parts.is_empty() {
@@ -865,17 +751,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.check_separator(separator, slot);
             self.check_split(&laid, separator, slot);
         }
-        // Below mode 15, with unlisted separators, Word can fit one more body
-        // line than this above a note going on from the page before.
         let unlisted = !self.model.notes.footnotes.listed;
         if self.notes.legacy && unlisted && slot == 1 && !self.at_top {
             self.doubt(StoryId::Footnotes, "body text above a note going on");
         }
-        // Room for a continuation notice was measured in mode 15.
         if self.notes.legacy && self.notes.notice > 0.0 && self.notes.area.going_on().is_some() {
             self.doubt(StoryId::Footnotes, "a continuation notice's room");
         }
-        // Splitting a note with paragraph spacing was measured in mode 15.
         if self.notes.legacy
             && self
                 .notes
@@ -897,14 +779,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if unlike || !separator.measured(slot == 1, going_on, self.notes.legacy) {
             self.doubt(StoryId::Footnotes, "a note separator's spacing");
         }
-        // Below mode 15 the continuation rule was measured without indents.
         if slot == 1 && separator.indented_full_rule() {
             self.doubt(StoryId::Footnotes, "an indented continuation separator");
         }
     }
 
-    /// What else Word was not measured on where an unlisted separator's
-    /// note goes on.
     fn check_split(
         &mut self,
         laid: &HashMap<NoteId, Laid<'m>>,
@@ -922,10 +801,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             }
             return;
         }
-        // Below mode 15 one file has room for more of the note than the
-        // separator's full height leaves, and another, whose next lines
-        // widow control keeps together, does not. Report a page where the
-        // line's height alone would take more of the note.
         let gain = area.separator - separator.single_height();
         let Some(full) = area.full_at.filter(|_| slot == 0 && gain > EPSILON) else {
             return;
@@ -946,7 +821,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         parts: &[Part],
     ) -> Result<()> {
         let left = self.column_left();
-        // A line taller than the page runs past its bottom, not its top.
         let mut y = (self.notes.page_bottom - self.notes.area.height).max(self.top);
         if let Some(separator) = separator {
             let down = separator.down(self.notes.area.separator);
@@ -1019,8 +893,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// The endnotes, after the last block: their separator, then each in
-    /// reference order.
     pub(super) fn endnotes(&mut self) -> Result<()> {
         let order = std::mem::take(&mut self.notes.endnotes);
         if order.is_empty() {
@@ -1049,7 +921,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// Word was measured on a listed separator's spacing in mode 15.
     fn check_endnote_separator(&mut self, story: &NoteStory) {
         let plain = story.separator_spacing == SeparatorSpacing::Plain;
         let unlisted_own = story.separator_own && !story.listed;
@@ -1058,9 +929,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// Atop a further page of endnotes, their listed continuation separator;
-    /// the page keeps its lines, moved down by it (Word for Mac 16.115, mode
-    /// 15). An unlisted one is not measured and is not drawn.
     pub(super) fn continue_endnotes(&mut self) -> Result<()> {
         let Some(separator) = self.notes.endnote_continuation.take() else {
             return Ok(());
@@ -1085,14 +953,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// A further page opening with a new endnote is not measured.
     pub(super) fn check_endnote_opening(&mut self) {
         if std::mem::take(&mut self.notes.note_opens) && self.at_top && self.shift > 0.0 {
             self.doubt(StoryId::Endnotes, "an endnote continuation separator");
         }
     }
 
-    /// Pages for the notes still going on after the last block.
     pub(super) fn finish_document(&mut self) -> Result<()> {
         while !self.notes.area.carry.is_empty() {
             self.new_page()?;

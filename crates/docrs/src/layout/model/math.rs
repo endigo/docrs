@@ -1,35 +1,21 @@
-//! Office Math as one line of text, after Word's linear format, so that an
-//! equation is measured and drawn as the same string.
-
 use super::look::VertAlign;
 use crate::layout::fonts::be16;
 use crate::wml::{M, W};
 use crate::xml::{NodeData, NodeId, XmlTree};
 
-/// Nesting followed before the rest of an equation is read as its text.
 const MAX_DEPTH: usize = 64;
 
-/// A display stacked taller than this many text lines is laid out one
-/// line tall, so that it stays on its page.
 const MAX_LEVELS: f64 = 16.0;
 
-/// A MATH table's script geometry, in ems of the base size.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MathScripts {
-    /// A script's size, and a script's within a script, as shares of the
-    /// base size.
     pub script: f64,
     pub script_script: f64,
-    /// How far a superscript is raised and a subscript lowered.
     pub up: f64,
     pub down: f64,
-    /// The space after a script.
     pub after: f64,
 }
 
-/// Cambria Math's MATH table, read from the copy in Word for Mac 16.115's
-/// fonts (2048 units per em). Word sets every equation in Cambria Math, so
-/// this is Word's script rule whatever font draws the equation.
 pub(crate) const CAMBRIA_MATH: MathScripts = MathScripts {
     script: 0.73,
     script_script: 0.60,
@@ -39,9 +25,6 @@ pub(crate) const CAMBRIA_MATH: MathScripts = MathScripts {
 };
 
 impl MathScripts {
-    /// A font's MATH table (OpenType `MathConstants`), when its script
-    /// sizes are percentages, its shifts within an em and its space after a
-    /// script within half an em.
     pub(crate) fn read(table: &[u8], units_per_em: f64) -> Option<MathScripts> {
         let constants = usize::from(be16(table, 4)?);
         let value = |at: usize| be16(table, constants + at).map(|v| f64::from(v as i16));
@@ -50,7 +33,6 @@ impl MathScripts {
                 .filter(|p| (1.0..=100.0).contains(p))
                 .map(|p| p / 100.0)
         };
-        // The value records after the four header fields: 4 bytes each.
         let record = |index: usize, most: f64| {
             value(8 + 4 * index)
                 .map(|v| v / units_per_em)
@@ -65,7 +47,6 @@ impl MathScripts {
         })
     }
 
-    /// A script's size `level`s deep, as a share of the equation's.
     fn size(self, level: i32) -> f64 {
         match level {
             0 => 1.0,
@@ -74,7 +55,6 @@ impl MathScripts {
         }
     }
 
-    /// How far a script is raised (negative: lowered), in ems of its base.
     fn shift(self, vert: VertAlign) -> f64 {
         match vert {
             VertAlign::Superscript => self.up,
@@ -83,32 +63,22 @@ impl MathScripts {
     }
 }
 
-/// A character of the linear form, the run whose properties it takes
-/// (`None` for the characters that spell the structure), and where it
-/// sits.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MathChar {
     pub ch: char,
     pub run: Option<NodeId>,
     pub role: Role,
-    /// Its size as a share of its run's.
     pub scale: f64,
-    /// How far it is raised, in ems of its run's size.
     pub rise: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Role {
-    /// Drawn, and part of the linear text.
     Shown,
-    /// Part of the linear text only: a script's `^` or `_`, and brackets
-    /// that only group what a raised or lowered script already sets apart.
     Grouping,
-    /// Drawn only: the space Word sets around an operator, in ems.
     Space(f64),
 }
 
-/// The linear form of `math` (an `m:oMath` or any part of one).
 pub(crate) fn linearize(tree: &XmlTree, math: NodeId, scripts: MathScripts) -> Vec<MathChar> {
     let mut line = Line {
         tree,
@@ -126,8 +96,6 @@ pub(crate) fn linearize(tree: &XmlTree, math: NodeId, scripts: MathScripts) -> V
     line.out
 }
 
-/// The linear text, `^` and `_` included: what a reader extracts and a
-/// warning quotes.
 pub(crate) fn linear_text(chars: &[MathChar]) -> String {
     chars
         .iter()
@@ -136,10 +104,6 @@ pub(crate) fn linear_text(chars: &[MathChar]) -> String {
         .collect()
 }
 
-/// How many text lines tall Word stacks `math` in a display: a fraction
-/// stacks its numerator on its denominator, a matrix or equation array
-/// its rows, an n-ary operator or a limit its limits at script size;
-/// stacks nest by adding. Past [`MAX_LEVELS`], one line.
 pub(crate) fn levels(tree: &XmlTree, math: NodeId, scripts: MathScripts) -> f64 {
     let levels = stack(tree, math, scripts, 0);
     if levels > MAX_LEVELS { 1.0 } else { levels }
@@ -191,7 +155,6 @@ fn stack(tree: &XmlTree, node: NodeId, scripts: MathScripts, depth: usize) -> f6
     }
 }
 
-/// The tallest of `node`'s parts, a line at least.
 fn most(tree: &XmlTree, node: NodeId, scripts: MathScripts, depth: usize) -> f64 {
     tree.child_elements(node)
         .map(|c| stack(tree, c, scripts, depth + 1))
@@ -203,8 +166,6 @@ fn has_text(tree: &XmlTree, node: NodeId) -> bool {
         .any(|n| matches!(tree.data(n), NodeData::Text(t) if !t.is_empty()))
 }
 
-/// The space Word sets on each side of a binary operator (a medium math
-/// space) or a relation (a thick one), in ems.
 fn operator_space(ch: char) -> Option<f64> {
     match ch {
         '+' | '-' | '−' | '±' | '∓' | '×' | '·' | '÷' | '∗' | '∘' | '∙' | '⊕' | '⊗' | '∪' | '∩'
@@ -215,20 +176,17 @@ fn operator_space(ch: char) -> Option<f64> {
     }
 }
 
-/// After these an operator is a sign, not between two operands.
 fn opens(ch: char) -> bool {
     operator_space(ch).is_some()
         || matches!(ch, '(' | '[' | '{' | '⟨' | '/' | '&' | '@' | ',' | ' ')
 }
 
-/// The `m:val` of `node`'s `properties/name`.
 fn property<'t>(tree: &'t XmlTree, node: NodeId, properties: &str, name: &str) -> Option<&'t str> {
     let properties = tree.first_child_named(node, M, properties)?;
     let property = tree.first_child_named(properties, M, name)?;
     tree.attr(property, Some(M), "val")
 }
 
-/// An on/off property: on when present, unless its `m:val` says off.
 fn flag(tree: &XmlTree, node: NodeId, properties: &str, name: &str) -> bool {
     tree.first_child_named(node, M, properties)
         .and_then(|p| tree.first_child_named(p, M, name))
@@ -246,14 +204,10 @@ struct Line<'t> {
     run: Option<NodeId>,
     depth: usize,
     scripts: MathScripts,
-    /// How many scripts deep the next character is.
     level: i32,
     scale: f64,
     rise: f64,
-    /// In a script or a limit, where Word sets no operator spacing.
     in_script: bool,
-    /// Where the argument being written starts, which may yet take an
-    /// opening bracket.
     argument: usize,
 }
 
@@ -356,7 +310,6 @@ impl<'t> Line<'t> {
         self.depth -= 1;
     }
 
-    /// `num/den`, the slash after `m:type`.
     fn fraction(&mut self, f: NodeId) {
         let slash = match self.prop(f, "fPr", "type") {
             Some("noBar") => '¦',
@@ -369,7 +322,6 @@ impl<'t> Line<'t> {
         self.operand(self.child(f, "den"), Role::Shown);
     }
 
-    /// `√x`, `∛x`, `∜x`, else `√(n&x)`.
     fn radical(&mut self, rad: NodeId) {
         let start = self.out.len();
         if !self.flag(rad, "radPr", "degHide")
@@ -397,7 +349,6 @@ impl<'t> Line<'t> {
         self.operand(self.child(rad, "e"), Role::Shown);
     }
 
-    /// Its arguments between `m:begChr` and `m:endChr`, apart by `m:sepChr`.
     fn delimiter(&mut self, d: NodeId) {
         let open = self.char_prop(d, "dPr", "begChr", '(');
         let close = self.char_prop(d, "dPr", "endChr", ')');
@@ -408,8 +359,6 @@ impl<'t> Line<'t> {
         self.push_char(close);
     }
 
-    /// `∑_(i=1)^n x`. Word puts `▒` before the operand; a space reads better
-    /// and every text font has one.
     fn nary(&mut self, nary: NodeId) {
         self.push_char(self.char_prop(nary, "naryPr", "chr", '∫'));
         if !self.flag(nary, "naryPr", "subHide") {
@@ -425,7 +374,6 @@ impl<'t> Line<'t> {
         });
     }
 
-    /// `■(a&b@c&d)`: rows apart by `@`.
     fn array(&mut self, rows: Vec<NodeId>, mut row: impl FnMut(&mut Self, NodeId)) {
         self.push('■');
         self.push('(');
@@ -447,8 +395,6 @@ impl<'t> Line<'t> {
         }
     }
 
-    /// A limit or other script the linear text spells out: `mark` and the
-    /// argument, or nothing for an empty one.
     fn script(&mut self, mark: char, argument: Option<NodeId>) {
         self.in_script(|line| {
             line.after(mark, Role::Shown, |line| {
@@ -457,8 +403,6 @@ impl<'t> Line<'t> {
         });
     }
 
-    /// A subscript or superscript drawn smaller and lowered or raised, its
-    /// `_` or `^` and grouping brackets in the linear text only.
     fn raised(&mut self, vert: VertAlign, argument: Option<NodeId>) {
         let mark = if vert == VertAlign::Superscript {
             '^'
@@ -477,8 +421,6 @@ impl<'t> Line<'t> {
         (self.level, self.scale, self.rise) = outer;
     }
 
-    /// The space a font's MATH table sets after the scripts written since
-    /// `start`, if any.
     fn space_after_scripts(&mut self, start: usize) {
         let space = self.scripts.after;
         if space > 0.0 && self.out.len() > start {
@@ -486,7 +428,6 @@ impl<'t> Line<'t> {
         }
     }
 
-    /// A script's base: its brackets only group when it is one run.
     fn base(&mut self, base: Option<NodeId>) {
         let tree = self.tree;
         let one_run = base.is_some_and(|base| {
@@ -503,7 +444,6 @@ impl<'t> Line<'t> {
         self.in_script = outer;
     }
 
-    /// `first` and what `write` adds, or nothing when it adds nothing.
     fn after(&mut self, first: char, role: Role, write: impl FnOnce(&mut Self)) {
         let start = self.out.len();
         self.push_as(first, role);
@@ -513,7 +453,6 @@ impl<'t> Line<'t> {
         }
     }
 
-    /// The argument, in brackets unless it reads as one unit.
     fn operand(&mut self, argument: Option<NodeId>, brackets: Role) {
         let Some(argument) = argument else {
             return;
@@ -534,8 +473,6 @@ impl<'t> Line<'t> {
         }
     }
 
-    /// The argument is one delimiter, matrix or equation array, which
-    /// brackets itself.
     fn one_group(&self, argument: NodeId) -> bool {
         let tree = self.tree;
         let mut content = self.content(argument);
@@ -548,14 +485,12 @@ impl<'t> Line<'t> {
         }
     }
 
-    /// An argument's parts, without its properties.
     fn content(&self, argument: NodeId) -> impl Iterator<Item = NodeId> + 't {
         let tree = self.tree;
         tree.child_elements(argument)
             .filter(move |&c| !tree.local_name(c).unwrap_or("").ends_with("Pr"))
     }
 
-    /// Text past [`MAX_DEPTH`]: the runs' text in document order.
     fn plain(&mut self, node: NodeId) {
         let tree = self.tree;
         for t in tree.descendants(node) {
@@ -583,7 +518,6 @@ impl<'t> Line<'t> {
         }
     }
 
-    /// The run is `m:nor` text, set as written.
     fn ordinary_run(&self) -> bool {
         let tree = self.tree;
         self.run
@@ -650,8 +584,6 @@ impl<'t> Line<'t> {
         flag(self.tree, node, properties, name)
     }
 
-    /// A character property (`ST_Char`, one character): `default` when
-    /// absent, none when empty.
     fn char_prop(&self, node: NodeId, properties: &str, name: &str, default: char) -> Option<char> {
         match self.prop(node, properties, name) {
             Some(value) => value.chars().next(),
@@ -665,8 +597,6 @@ mod tests {
     use super::*;
     use crate::xml::parse_str;
 
-    /// Cambria Math's scripts without the space after them, so that the
-    /// drawn text shows only operator spacing.
     const PLAIN: MathScripts = MathScripts {
         after: 0.0,
         ..CAMBRIA_MATH
@@ -688,7 +618,6 @@ mod tests {
         linear_text(&chars(math))
     }
 
-    /// What layout draws: no grouping, operator spacing as spaces.
     fn drawn(math: &str) -> String {
         chars(math)
             .iter()
@@ -871,8 +800,6 @@ mod tests {
         assert_eq!(levels_with(&sum, geometry), 1.0 + 2.0 * 0.5);
     }
 
-    /// A MATH table with these constants: script sizes, then the
-    /// subscript drop, superscript rise and space after, in font units.
     fn math_table(values: [i16; 5]) -> Vec<u8> {
         let mut table = vec![0, 1, 0, 0, 0, 10, 0, 0, 0, 0];
         let mut constants = vec![0u8; 8 + 4 * 14];

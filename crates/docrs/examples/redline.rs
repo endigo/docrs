@@ -1,11 +1,3 @@
-//! Produce a tracked-changes redline turning ORIGINAL into REVISED. The
-//! result is returned only after accepting it is proved to give REVISED and
-//! rejecting it to give ORIGINAL.
-//!
-//! ```text
-//! cargo run -p docrs --example redline -- original.docx revised.docx out.docx
-//! ```
-
 use docrs::Limits;
 use docrs::compare::{CompareOptions, Granularity, compare};
 

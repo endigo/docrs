@@ -1,7 +1,3 @@
-//! Opening a package with tens of thousands of parts stays linear: the
-//! relationship walk, content-type lookups and relationship-Id checks use
-//! hashed lookups. This checks correctness only; it is no timing assertion.
-
 mod support;
 
 use docrs::{Document, Limits};
@@ -13,11 +9,6 @@ const NODE_CT: &str = "application/x-docrs-test-node+xml";
 const LEAF_CT: &str = "application/x-docrs-test-leaf+xml";
 const RELS_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">";
 
-/// `steps` node parts chained by relationships (`n1 → n2 → …`), each also
-/// relating to a leaf part the main document relates to as well. Node parts
-/// use case-variant targets and every part has its own `Override`, so the
-/// walk exercises case-insensitive lookups, revisits and a large
-/// relationships part. About `3 * steps` members.
 fn scale_package(steps: usize) -> Vec<u8> {
     let mut ct = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
@@ -29,7 +20,6 @@ fn scale_package(steps: usize) -> Vec<u8> {
     let mut members = vec![RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()).stored()];
     members.push(RawMember::new("word/document.xml", DOCUMENT_XML.as_bytes()).stored());
     for i in 1..=steps {
-        // Overrides spell node names in upper case; members are lower case.
         ct.push_str(&format!(
             "<Override PartName=\"/word/parts/N{i}.XML\" ContentType=\"{NODE_CT}\"/><Override PartName=\"/word/parts/l{i}.xml\" ContentType=\"{LEAF_CT}\"/>"
         ));
@@ -112,8 +102,6 @@ fn twenty_thousand_chained_parts_open_under_trusted_limits() {
 #[test]
 fn missing_content_type_and_duplicate_ids_still_refuse_at_scale() {
     let bytes = scale_package(500);
-    // Drop the Override of one leaf: no Default covers it any more once the
-    // xml Default is gone too.
     let mut members = Vec::new();
     for (name, data) in members_of(&bytes) {
         let data = if name == "[Content_Types].xml" {

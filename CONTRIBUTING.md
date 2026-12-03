@@ -1,0 +1,3 @@
+# Contributing
+
+Code carries no comments beyond the public API docs of the published crates, command-line help and the few markers tools read; a decision goes into an [architecture decision record](docs/adr/README.md) and a known gap into an issue. CI runs `cargo run -p comment-lint`, which fails when a file holds more disallowed comment lines than `tools/lint/comment-baseline.txt` allows, or fewer without the baseline lowered in the same change. `cargo run -p comment-lint -- list [PATH]` shows the lines it counts, and `cargo run -p comment-lint -- baseline` lowers the baseline (it never raises it).

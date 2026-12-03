@@ -1,23 +1,13 @@
-//! LaTeX math → Office Math (OMML), for the subset Markdown documents use:
-//! scripts, fractions, roots, large operators with limits, delimiters,
-//! accents, matrices, cases and aligned equations, Greek letters, symbols
-//! and font commands. Word lays the result out natively. Commands outside
-//! the subset keep their source text and are reported.
-
 use super::ast::{MAX_NESTING_DEPTH, too_deep};
 use crate::Result;
 use crate::oxml::{append, set_w, w_el};
 use crate::wml::M;
 use crate::xml::{NodeId, XML_NS, XmlTree};
 
-/// Character style of a math run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Style {
-    /// Word's default (italic letters, upright digits and operators).
     Auto,
-    /// Upright (function names, `\mathrm`).
     Upright,
-    /// Ordinary text (`\text`).
     Text,
     Bold,
     Italic,
@@ -49,7 +39,6 @@ pub(crate) enum Node {
         integral: bool,
     },
     LimLow(Vec<Node>, Vec<Node>),
-    /// A function name (with any scripts) applied to its argument.
     Func(Vec<Node>, Vec<Node>),
     Delim {
         open: String,
@@ -62,7 +51,6 @@ pub(crate) enum Node {
     EqArray(Vec<Vec<Node>>),
 }
 
-/// Parse result: the nodes and the commands that were not understood.
 #[derive(Debug, Default)]
 pub(crate) struct Parsed {
     pub nodes: Vec<Node>,
@@ -79,7 +67,6 @@ enum Token {
     Sub,
     Amp,
     NewRow,
-    /// Whitespace: insignificant in math, kept by `\text{…}`.
     Space,
 }
 
@@ -266,7 +253,6 @@ const FUNCTIONS: &[&str] = &[
     "bmod",
 ];
 
-/// Limit-style operators (`\lim_{x \to 0}` sets the limit below).
 const LIMITS: &[&str] = &["lim", "limsup", "liminf", "max", "min", "sup", "inf"];
 
 fn nary(name: &str) -> Option<(char, bool)> {
@@ -321,15 +307,10 @@ struct Parser {
     tokens: Vec<Token>,
     index: usize,
     unknown: Vec<String>,
-    /// Nesting levels open (see [`Parser::nested`]), from the Markdown
-    /// around the formula on.
     depth: usize,
-    /// The deepest `depth` reached past [`MAX_NESTING_DEPTH`]; parsing
-    /// stops descending once set.
     too_deep: Option<usize>,
 }
 
-/// Where an expression stops.
 #[derive(Clone, Copy, PartialEq)]
 enum Stop {
     End,
@@ -339,10 +320,6 @@ enum Stop {
 }
 
 impl Parser {
-    /// Run `parse` `levels` nesting levels deeper. Each recursion (a group,
-    /// an argument, an operator's operand, an environment) counts the levels
-    /// its Word equation nests, so the cap also bounds the equation's XML.
-    /// Past [`MAX_NESTING_DEPTH`] nothing more is parsed.
     fn nested<T: Default>(&mut self, levels: usize, parse: impl FnOnce(&mut Self) -> T) -> T {
         if self.too_deep.is_some() {
             return T::default();
@@ -375,13 +352,10 @@ impl Parser {
         token
     }
 
-    /// Nodes up to `stop`; cells (`&`) and rows (`\\`) also stop it when
-    /// `in_table`.
     fn expression(&mut self, stop: Stop, in_table: bool) -> Vec<Node> {
         self.nested(1, |parser| parser.sequence(stop, in_table))
     }
 
-    /// [`Parser::expression`] at the current level (the formula itself).
     fn sequence(&mut self, stop: Stop, in_table: bool) -> Vec<Node> {
         let mut nodes = Vec::new();
         while self.too_deep.is_none()
@@ -393,7 +367,6 @@ impl Parser {
                     return nodes;
                 }
                 Token::Close => {
-                    // Unbalanced: ignore.
                     self.index += 1;
                 }
                 Token::Command(name) if name == "right" && stop == Stop::Right => return nodes,
@@ -409,8 +382,6 @@ impl Parser {
         nodes
     }
 
-    /// One `{group}` or single-token argument: two levels, an element and
-    /// its argument container (`m:rad` / `m:e`).
     fn argument(&mut self) -> Vec<Node> {
         self.nested(2, Self::argument_body)
     }
@@ -429,7 +400,6 @@ impl Parser {
         }
     }
 
-    /// Raw text of a `{…}` argument (for `\text`, `\begin`).
     fn raw_argument(&mut self) -> String {
         if self.peek() != Some(&Token::Open) {
             return match self.next() {
@@ -475,7 +445,6 @@ impl Parser {
         self.nested(2, |parser| Some(parser.bracketed()))
     }
 
-    /// The nodes of an optional argument after its `[`.
     fn bracketed(&mut self) -> Vec<Node> {
         let mut nodes = Vec::new();
         while self.too_deep.is_none()
@@ -490,7 +459,6 @@ impl Parser {
         nodes
     }
 
-    /// A delimiter after `\left` / `\right`.
     fn delimiter(&mut self) -> String {
         match self.next() {
             Some(Token::Char('.')) => String::new(),
@@ -514,7 +482,6 @@ impl Parser {
         })
     }
 
-    /// An atom with the scripts that follow it.
     fn scripted_atom(&mut self) -> Option<Node> {
         let atom = self.atom();
         self.scripts(atom)
@@ -525,7 +492,6 @@ impl Parser {
             return Node::Run(text.to_string(), Style::Auto);
         }
         if FUNCTIONS.contains(&name) {
-            // `\sin^2 x`: scripts belong to the name.
             let name_node = self.scripts(Some(Node::Run(name.to_string(), Style::Upright)));
             let starts_argument = matches!(
                 self.peek(),
@@ -598,7 +564,6 @@ impl Parser {
                 }
             }
             "binom" | "dbinom" | "tbinom" => {
-                // Inside the parentheses (`m:d` / `m:e`) one level more.
                 let (num, den) = self.nested(1, |parser| (parser.argument(), parser.argument()));
                 Node::Delim {
                     open: "(".into(),
@@ -619,7 +584,6 @@ impl Parser {
             "underline" => Node::Bar(false, self.argument()),
             "left" => {
                 let open = self.delimiter();
-                // `m:d` / `m:e`: one level besides the expression's own.
                 let body = self.nested(1, |parser| parser.expression(Stop::Right, false));
                 let close = if matches!(self.peek(), Some(Token::Command(n)) if n == "right") {
                     self.index += 1;
@@ -633,7 +597,6 @@ impl Parser {
             | "displaystyle" | "textstyle" | "limits" | "nolimits" | "middle" => {
                 Node::Run(String::new(), Style::Auto)
             }
-            // A delimited matrix nests `m:d` / `m:e` / `m:m` / `m:mr` / `m:e`.
             "begin" => self
                 .nested(4, |parser| Some(parser.environment()))
                 .unwrap_or(Node::Run(String::new(), Style::Auto)),
@@ -644,7 +607,6 @@ impl Parser {
         }
     }
 
-    /// `\begin{env} … \end{env}`.
     fn environment(&mut self) -> Node {
         let env = self.raw_argument();
         let mut rows: Vec<Vec<Vec<Node>>> = vec![vec![]];
@@ -688,7 +650,6 @@ impl Parser {
         }
     }
 
-    /// Attach `^`/`_` scripts to `base`.
     fn scripts(&mut self, base: Option<Node>) -> Option<Node> {
         let mut sub = None;
         let mut sup = None;
@@ -723,7 +684,6 @@ impl Parser {
     }
 }
 
-/// Append, merging adjacent runs of one style.
 fn push_node(nodes: &mut Vec<Node>, node: Option<Node>) {
     let Some(node) = node else {
         return;
@@ -743,9 +703,6 @@ fn push_node(nodes: &mut Vec<Node>, node: Option<Node>) {
     nodes.push(node);
 }
 
-/// A group becomes one node when it is a single node, else a run-less
-/// container (an invisible delimiter would add space, so a sole child or a
-/// flattened sequence is used).
 fn group_node(mut group: Vec<Node>) -> Node {
     if group.len() == 1 {
         return group.pop().expect("one node");
@@ -768,8 +725,6 @@ fn restyle(nodes: Vec<Node>, style: Style) -> Node {
     group_node(restyled)
 }
 
-/// Parse a LaTeX math source. Structure nested past [`MAX_NESTING_DEPTH`]
-/// is left out ([`check_depth`] refuses it before rendering).
 pub(crate) fn parse(source: &str) -> Parsed {
     let mut parser = Parser::new(source, 0);
     let nodes = parser.sequence(Stop::End, false);
@@ -779,8 +734,6 @@ pub(crate) fn parse(source: &str) -> Parsed {
     }
 }
 
-/// Refuse a formula that, inside `depth` levels of Markdown, nests past
-/// [`MAX_NESTING_DEPTH`].
 pub(crate) fn check_depth(source: &str, depth: usize) -> Result<()> {
     let mut parser = Parser::new(source, depth);
     parser.sequence(Stop::End, false);
@@ -802,8 +755,6 @@ impl Parser {
     }
 }
 
-// ------------------------------------------------------------- writing
-
 fn m_el(tree: &mut XmlTree, parent: NodeId, local: &str) -> Result<NodeId> {
     let node = tree.create_element(parent, M, local)?;
     crate::oxml::append(tree, parent, node)?;
@@ -816,14 +767,12 @@ fn m_val(tree: &mut XmlTree, parent: NodeId, local: &str, value: &str) -> Result
     Ok(node)
 }
 
-/// `m:oMath` (inline) for `nodes`, appended to `parent`.
 pub(crate) fn write_math(tree: &mut XmlTree, parent: NodeId, nodes: &[Node]) -> Result<NodeId> {
     let math = m_el(tree, parent, "oMath")?;
     write_nodes(tree, math, nodes)?;
     Ok(math)
 }
 
-/// `m:oMathPara` (display) for `nodes`, appended to `parent`.
 pub(crate) fn write_display(tree: &mut XmlTree, parent: NodeId, nodes: &[Node]) -> Result<NodeId> {
     let para = m_el(tree, parent, "oMathPara")?;
     write_math(tree, para, nodes)?;
@@ -866,7 +815,6 @@ fn write_run(tree: &mut XmlTree, parent: NodeId, text: &str, style: Style) -> Re
             m_val(tree, rpr, "sty", sty)?;
         }
     }
-    // Word's math font for every run.
     let w_rpr = w_el(tree, r, "rPr")?;
     append(tree, r, w_rpr)?;
     let fonts = w_el(tree, w_rpr, "rFonts")?;
@@ -956,7 +904,6 @@ fn write_node(tree: &mut XmlTree, parent: NodeId, node: &Node) -> Result<()> {
         }
         Node::Delim { open, close, body } => {
             if open.is_empty() && close.is_empty() {
-                // A plain group: its content inline.
                 return write_nodes(tree, parent, body);
             }
             let element = m_el(tree, parent, "d")?;

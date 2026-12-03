@@ -92,9 +92,6 @@ def p5_replace(document, span, text):
     span.replace(text)
 
 
-# -- comments ---------------------------------------------------------------
-
-
 def _comments_part(document):
     from docx.opc.constants import RELATIONSHIP_TYPE as RT
 

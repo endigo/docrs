@@ -1,7 +1,3 @@
-//! Headers and footers per page: which story each page shows, laid out at
-//! the section's text width with the page's field values, and the body
-//! area they leave.
-
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
@@ -18,34 +14,23 @@ use super::model::{
 use super::{FEATURE_IGNORED, WRAP_IGNORED};
 use crate::Result;
 
-/// A story overflows its half of the page.
 pub(crate) const STORY_OVERFLOW: &str = "pdf_story_overflow";
 
-/// The body keeps at least this much of the page's height.
 const MIN_BODY: f64 = 36.0;
 
-/// A story's lines start less than half the page less this from its edge.
 const STORY_CAP_MARGIN: f64 = 10.0;
 
-/// A mode 15 footer under an object placed from the margin keeps its layout
-/// from s1 when the one from s2 moves its lines less than this (`fp02`: 0.17
-/// pt); the bound is unmeasured.
 const SLIGHT_MOVE: f64 = 1.0;
 
-/// The page being opened.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PageAt {
     pub page: u32,
     pub section: usize,
-    /// The section's first page.
     pub first: bool,
-    /// The page shows an odd number.
     pub odd: bool,
-    /// Added before an odd or even section start: Word draws nothing on it.
     pub blank: bool,
 }
 
-/// The page's body area, from the page top.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Body {
     pub top: f64,
@@ -53,8 +38,6 @@ pub(crate) struct Body {
     pub contour: Option<Across>,
 }
 
-/// The contour-wrapped objects across the body's top, which its first line
-/// steps past.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Across {
     pub top: f64,
@@ -63,9 +46,6 @@ pub(crate) struct Across {
 }
 
 impl Body {
-    /// Moves the top below the bands across it and the bottom above
-    /// those across it that start below the top; gives the bands that
-    /// moved them. A contour is stepped past instead.
     fn clear(mut self, bands: &[Band]) -> (Body, Vec<usize>) {
         let mut order: Vec<usize> = (0..bands.len())
             .filter(|&index| bands[index].contour.is_none())
@@ -96,9 +76,6 @@ impl Body {
         band.bottom > self.top + EPSILON && band.top < self.bottom - EPSILON
     }
 
-    /// Word for Mac moves the body's first line down by its own height
-    /// and space above until it clears a contour across the body's top
-    /// and the column, in any compatibility mode (`hcp01` to `hcp09`).
     fn step_past(mut self, bands: &[Band], column: (f64, f64)) -> Body {
         let across = bands
             .iter()
@@ -123,18 +100,13 @@ impl Body {
     }
 }
 
-/// The height a header's or footer's wrapping object keeps text out of,
-/// its distance from text included.
 #[derive(Debug, Clone)]
 struct Band {
     top: f64,
     bottom: f64,
     story: StoryId,
-    /// From compatibility mode 15, its story's lines it crosses move below it.
     moves_lines: bool,
-    /// Into the page's floating objects.
     floating: usize,
-    /// Text keeps out of this polygon only.
     contour: Option<Contour>,
 }
 
@@ -143,17 +115,12 @@ impl Band {
         top < self.bottom - EPSILON && top + height > self.top + EPSILON
     }
 
-    /// Whether a contour leaves no side of the column beside it, where the
-    /// body's text could run.
     fn spans(&self, column: (f64, f64)) -> bool {
         self.contour
             .as_ref()
             .is_some_and(|contour| spans(contour, column))
     }
 
-    /// Whether the band keeps out a line `width` wide from `top`, `height`
-    /// tall, in the column from `left` to `right`: a contour leaves it a
-    /// side as wide as it needs, an empty line any (`hcp10`).
     fn keeps_out(&self, top: f64, height: f64, (left, right): (f64, f64), width: f64) -> bool {
         if !self.crosses(top, height) {
             return false;
@@ -173,7 +140,6 @@ fn spans(contour: &Contour, (left, right): (f64, f64)) -> bool {
         .is_some_and(|(start, end)| start <= left + EPSILON && end >= right - EPSILON)
 }
 
-/// The objects of `story`'s `floating` the body wraps beside.
 fn obstacles<'a>(
     story: StoryId,
     floating: &'a [Floating],
@@ -187,12 +153,9 @@ fn obstacles<'a>(
     })
 }
 
-/// A story's top and height on the page and the bands its objects keep
-/// clear.
 struct Room {
     top: f64,
     height: f64,
-    /// The height it keeps the body out of from its edge.
     keeps: f64,
     bands: Vec<Band>,
     floating: Vec<Floating>,
@@ -210,22 +173,16 @@ impl Room {
     }
 }
 
-/// A header's or footer's anchored object where it is placed, and what it
-/// keeps text out of.
 #[derive(Debug, Clone)]
 pub(crate) struct Floating {
     pub anchor: Anchor,
     pub rect: Rect,
-    /// `rect` with its effect extent.
     pub bounds: Rect,
     pub keeps: Keeps,
-    /// Its band moved the body's top or bottom.
     pub took_room: bool,
 }
 
 impl Floating {
-    /// Its extent and effect extent with its distance from text, top and
-    /// bottom.
     pub(crate) fn reach(&self) -> (f64, f64) {
         let [above, below, ..] = self.anchor.distance;
         let bounds = self.bounds;
@@ -233,9 +190,6 @@ impl Floating {
     }
 }
 
-/// The height a header's or footer's lines take on the page, from the
-/// page top: their content height with paragraph spacing, or the shown
-/// lines' when it is cut short.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Extent {
     pub story: StoryId,
@@ -243,40 +197,31 @@ pub(crate) struct Extent {
     pub bottom: f64,
 }
 
-/// What a page's header and footer leave the body.
 pub(crate) struct Frame<'a> {
     pub header: Option<Extent>,
     pub footer: Option<Extent>,
-    /// The body area the stories' lines leave, before their objects' bands.
     pub open: Body,
     pub body: Body,
     pub floating: &'a [(StoryId, Floating)],
 }
 
-/// What a pass gives the next: every page's number and the warnings.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Pages {
     pub count: u32,
     pub numbers: Vec<Number>,
-    /// Blank pages added before odd and even starts, which no section counts.
     pub blank: Vec<u32>,
     pub warnings: Vec<LayoutWarning>,
-    /// The aligned merges a page break falls inside.
     pub merges: HashMap<MergeKey, Placement>,
 }
 
 pub(super) struct Furniture<'m> {
     model: &'m Model,
     values: &'m Values,
-    /// Stories without live fields, laid out once per text width.
     laid_out: HashMap<(usize, u64), CellLayout<'m>>,
     numbers: Vec<Number>,
     blank: Vec<u32>,
     warnings: Vec<LayoutWarning>,
-    /// The start of a continuous section on the open page.
     restarted: Option<i64>,
-    /// The open page's header and footer objects the body wraps beside,
-    /// and the lowest of their bottoms.
     obstacles: Vec<Obstacle>,
     obstacles_bottom: f64,
 }
@@ -318,9 +263,6 @@ impl<'m> Furniture<'m> {
         }
     }
 
-    /// Number the page, lay out and emit its header and footer, and give
-    /// the body area they leave. `charge` counts work and gives the lines
-    /// the line budget has left.
     pub(super) fn page<S: Sink>(
         &mut self,
         at: PageAt,
@@ -346,13 +288,6 @@ impl<'m> Furniture<'m> {
             .pick(section.footers, at, number)
             .or(self.model.background_footer.filter(|_| !at.blank));
         let header = self.place(header_story, Side::Header, at, &context, sink, charge)?;
-        // Word pushes the body down (up) when the header (footer) runs past
-        // the top (bottom) margin, unless that margin is exact; with no
-        // header (footer) the body starts at the margin (`hm01` to `hm15`).
-        // A footer leaves the body at least its least height below the
-        // header. The bands of their wrapping objects at its edge move it
-        // further (`hw01` to `hw14`), to at most its bottom, where one line
-        // goes on each page (`e01`, `e07`).
         let top = page.body_top(header_story.map(|_| header.keeps));
         sink.margin_from(top)?;
         let room = page.height - page.footer - top - MIN_BODY;
@@ -376,8 +311,6 @@ impl<'m> Furniture<'m> {
         moved.extend(
             (0..bands.len()).filter(|&i| bands[i].spans(column) && body.steps_past(&bands[i])),
         );
-        // How far Word moves text past a contour reaching the body's
-        // bottom, or a header's lines past one, is unmeasured.
         let no_room = top + MIN_BODY > bottom;
         for band in &bands {
             let unmodelled = match &band.contour {
@@ -467,15 +400,10 @@ impl<'m> Furniture<'m> {
         }
     }
 
-    /// A continuous section starting at `start` begins on the open page,
-    /// which keeps its number; Word for Mac numbers the next one as if it
-    /// had shown `start`.
     pub(super) fn restart_after(&mut self, start: i64) {
         self.restarted = Some(start);
     }
 
-    /// The number the next page shows: its section's start on the
-    /// section's `first` page, else one more than the page before.
     pub(super) fn next_number(&self, first: bool, section: &Section) -> i64 {
         match (self.numbers.last(), first, section.page_start) {
             (_, true, Some(start)) | (None, _, Some(start)) => start,
@@ -484,9 +412,6 @@ impl<'m> Furniture<'m> {
         }
     }
 
-    /// The first page's story with a distinct first page, an even page's
-    /// with distinct even pages, else the default; none when the section
-    /// and those before it name none of that type.
     fn pick(&self, slots: Slots, at: PageAt, number: Number) -> Option<usize> {
         let section = &self.model.sections[at.section];
         if at.blank {
@@ -500,11 +425,6 @@ impl<'m> Furniture<'m> {
         }
     }
 
-    /// Emit a story's lines and give its height, at most a footer's room,
-    /// and its wrapping objects' bands. Lines from half the page less 10 pt
-    /// past the story's edge on are not drawn: a header's below the header
-    /// distance, a footer's above its bottom (measured from its top, as for
-    /// a header); nor are a footer's lines past its room.
     fn place<S: Sink>(
         &mut self,
         story: Option<usize>,
@@ -542,9 +462,6 @@ impl<'m> Furniture<'m> {
                 }
             }
         };
-        // Word for Mac draws a header's lines while their top is less than
-        // half the page less 10 pt below the header distance, whatever the
-        // margins; the body then starts below the last one's space after.
         let half = page.height / 2.0;
         let cap = half - STORY_CAP_MARGIN;
         let room = match side {
@@ -563,11 +480,7 @@ impl<'m> Furniture<'m> {
                     Item::Box(_) => 0.0,
                 }
         };
-        // Below compatibility mode 15, Word for Mac 16.115 ends a story
-        // before a line whose inline object reaches past half the page, and
-        // the rest takes no room (`leftovers-f1` to `f3`, `pr124`).
         let blocks = if story.fields { &shown } else { &story.blocks };
-        // What this page looks at: the story's paragraphs and items.
         charge(Work::steps(
             u64::try_from(blocks.len() + layout.drawn.len()).unwrap_or(u64::MAX),
         ))?;
@@ -638,16 +551,6 @@ impl<'m> Furniture<'m> {
                 if !plain.has_line_moving_band() {
                     (plain, height, false)
                 } else {
-                    // Word for Mac lays a mode 15 footer out from the bottom
-                    // margin: that height (s1) ends the body. Laid out again
-                    // from s1, its height places it at s2, unless the layout
-                    // from s2 moves no line where the one from s1 did: then
-                    // it keeps that one (`yq04`, `fb01` to `fb05`, `rq01`,
-                    // `mq01` to `mq03`). Below an object from the margin it
-                    // also keeps it when the layout from s2 moves a line
-                    // under 1 pt (`fp02`, `fp05`); under a header past the
-                    // top margin it draws it, and the body keeps the
-                    // footer's own height (`mp01`, `mp07`).
                     let first = wrap(page.height - page.bottom, charge)?;
                     let grown = (height + first.moves.total()).min(room);
                     let second = if grown == height {
@@ -662,8 +565,6 @@ impl<'m> Furniture<'m> {
                         let third = wrap(below(height + second.moves.total()), charge)?;
                         let settled = third.moves.is_empty() && !second.moves.is_empty();
                         let slight = margin && third.moves.total() < SLIGHT_MOVE;
-                        // Under a header past the top margin Word draws
-                        // the layout from s2 even then (`mq04`).
                         let unmeasured = settled && long_header;
                         let drawn = if settled || slight { second } else { third };
                         (drawn, grown, unmeasured)
@@ -738,8 +639,6 @@ impl<'m> Furniture<'m> {
                 page: Some(at.page),
             });
         }
-        // Leaving out what follows such a picture is Word's layout; what
-        // it does with one in a story's table is unmeasured.
         let unfaithful = layout
             .drawn
             .iter()
@@ -789,8 +688,6 @@ impl<'m> Furniture<'m> {
         })
     }
 
-    /// A frame's lines `place.y` below `from`, across the page as its
-    /// `w:framePr` puts a frame as wide as its widest line.
     #[allow(clippy::too_many_arguments)]
     fn beside<S: Sink>(
         &mut self,
@@ -834,10 +731,6 @@ impl<'m> Furniture<'m> {
         Ok(())
     }
 
-    /// A text box's lines inside its insets, with its fields' values on
-    /// the page. Word for Mac aligns the text with its last paragraph's
-    /// space after and fits an `a:spAutoFit` box's height to it
-    /// (`tb1-frame`, `tb2-autofit-layers`).
     #[allow(clippy::too_many_arguments)]
     fn text_box<S: Sink>(
         &mut self,
@@ -886,8 +779,6 @@ impl<'m> Furniture<'m> {
     }
 }
 
-/// Where a frame `width` wide starts across the page: from the page, or
-/// else the margins, by `w:x` or `w:xAlign`.
 fn frame_x(place: &FramePlace, page: &Page, odd: bool, width: f64) -> f64 {
     let (start, size) = match place.from_x {
         Some("page") => (0.0, page.width),
@@ -904,7 +795,6 @@ fn frame_x(place: &FramePlace, page: &Page, odd: bool, width: f64) -> f64 {
     }
 }
 
-/// What drawing `drawn` at `x` costs: a step, and one a leader character.
 fn emit_work(model: &Model, drawn: &Drawn<'_>, x: f64) -> Work {
     let leaders = match &drawn.item {
         Item::Line(para, line) => line.leader_count(para, model, x),
@@ -913,7 +803,6 @@ fn emit_work(model: &Model, drawn: &Drawn<'_>, x: f64) -> Work {
     Work::steps(1 + leaders)
 }
 
-/// A story's line, row or paragraph box at `point`; a box is cut off at `bottom`.
 fn emit<S: Sink>(sink: &mut S, point: Point, drawn: &Drawn<'_>, bottom: f64) -> Result<()> {
     match &drawn.item {
         Item::Line(para, line) => sink.line(point, para, line),
@@ -925,17 +814,13 @@ fn emit<S: Sink>(sink: &mut S, point: Point, drawn: &Drawn<'_>, bottom: f64) -> 
     }
 }
 
-/// A story's line where it is drawn.
 struct StoryLine<'a> {
     at: Point,
     para: &'a Para,
     line: &'a Line,
-    /// The space before it that its paragraph keeps.
     above: f64,
 }
 
-/// Each anchor on a story's `lines`, what it is placed against and its
-/// paragraph.
 fn anchored<'a>(
     page: &'a Page,
     odd: bool,
@@ -973,8 +858,6 @@ fn anchored<'a>(
     out
 }
 
-/// A story's lines with its top at `top`, their objects and bands, and
-/// how far its lines move below the bands.
 struct Wrapped<'a> {
     top: f64,
     lines: Vec<StoryLine<'a>>,
@@ -985,22 +868,18 @@ struct Wrapped<'a> {
 }
 
 impl Wrapped<'_> {
-    /// A band of an object placed from the margin.
     fn has_margin_band(&self) -> bool {
         self.bands
             .iter()
             .any(|band| self.floating[band.floating].anchor.y.from == Relative::Margin)
     }
 
-    /// A mode 15 line and a band or contour that moves lines below it.
     fn has_line_moving_band(&self) -> bool {
         self.bands.iter().any(|band| band.moves_lines)
             && self.lines.iter().any(|line| line.para.mode_15)
     }
 }
 
-/// Places a story's `items` from `top` and moves its lines below the bands
-/// of its objects; each test against a contour is charged its points.
 #[allow(clippy::too_many_arguments)]
 fn lay_out_at<'a>(
     model: &'a Model,
@@ -1057,8 +936,6 @@ fn lay_out_at<'a>(
         })
         .collect();
     let bands = bands(story, &floating);
-    // Placing a contour, kept or not, and testing each line against it,
-    // walks its points.
     let walks = 3 + lines.len() as u64;
     for floating in floating.iter().filter(|f| f.anchor.wrap == Wrap::Contour) {
         charge(Work::steps(
@@ -1076,7 +953,6 @@ fn lay_out_at<'a>(
     })
 }
 
-/// The bands of a story's wrapping objects.
 fn bands(story: StoryId, floating: &[Floating]) -> Vec<Band> {
     floating
         .iter()
@@ -1106,9 +982,6 @@ fn bands(story: StoryId, floating: &[Floating]) -> Vec<Band> {
         .collect()
 }
 
-/// Whether one of a story's lines holds text across an object of its own
-/// that keeps text beside it, which Word wraps otherwise than modelled.
-/// Each test is charged.
 fn text_beside(
     story: StoryId,
     floating: &[Floating],
@@ -1134,13 +1007,6 @@ fn text_beside(
     Ok(false)
 }
 
-/// How far a header's or footer's lines move down: each from compatibility
-/// mode 15 that a band crosses, with the space above it, starts at its
-/// bottom (`hw18`, `ha01` to `ha21`, `hc05`, `fb01`); one a contour keeps
-/// out moves down by its single height and space above until it clears it
-/// (`hc01`, `hc04`, `hcp07` to `hcp11`; a footer's, `rq05`). Those after
-/// it follow. Below mode 15 they stay.
-/// Each test against a contour is charged its points.
 fn below_bands(
     lines: &[StoryLine<'_>],
     bands: &[Band],
@@ -1163,8 +1029,6 @@ fn below_bands(
         let shift = moves.at(at.y);
         let mut top = at.y + shift - above;
         for band in &bands {
-            // A band counts the line's spaced height, a contour its single
-            // one (`tt01`); a header line with multiple spacing is unmeasured.
             match &band.contour {
                 None if band.keeps_out(top, above + line.height, column, line.width) => {
                     top = band.bottom;
@@ -1189,9 +1053,6 @@ fn below_bands(
     Ok(moves)
 }
 
-/// Whether a story's line still lies across a band from compatibility
-/// mode 15, or holds text beside a contour, where Word wraps it otherwise
-/// than modelled.
 fn wraps_over(lines: &[StoryLine<'_>], bands: &[Band], moves: &Moves) -> bool {
     lines.iter().any(|StoryLine { at, para, line, .. }| {
         let top = at.y + moves.at(at.y);
@@ -1207,13 +1068,10 @@ fn wraps_over(lines: &[StoryLine<'_>], bands: &[Band], moves: &Moves) -> bool {
     })
 }
 
-/// A story's moved lines: each one's top before the move and how far it
-/// and everything after it move, in order down the story.
 #[derive(Default)]
 struct Moves(Vec<(f64, f64)>);
 
 impl Moves {
-    /// How far what starts at `y` moves.
     fn at(&self, y: f64) -> f64 {
         self.0
             .iter()
@@ -1231,12 +1089,6 @@ impl Moves {
     }
 }
 
-/// Word for Mac moves a mode 15 header's or footer's lines below an object
-/// placed from the page or its paragraph (`ha10`, `ha21`, `fb01`, `fb03`),
-/// and a footer's below a top-and-bottom or square one placed from the
-/// margin (`fp01` to `fp05`, `mq01`, `mq02`); one placed from a margin
-/// leaves a header's and lands elsewhere than its position (`ha09`, `ha19`,
-/// `ha20`).
 fn moves_lines(story: StoryId, anchor: &Anchor) -> bool {
     match anchor.y.from {
         Relative::Page | Relative::Paragraph => true,
@@ -1257,9 +1109,5 @@ fn holds_object(drawn: &Drawn<'_>) -> bool {
 #[derive(Clone, Copy)]
 enum Side {
     Header,
-    /// The most height it may take, and where the header leaves the body.
-    Footer {
-        room: f64,
-        top: f64,
-    },
+    Footer { room: f64, top: f64 },
 }

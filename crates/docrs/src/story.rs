@@ -1,17 +1,3 @@
-//! Visibility-complete story traversal and inspection (upstream `story.py`).
-//!
-//! * Every story part is walked: body, headers, footers, footnotes, endnotes,
-//!   comments. Separator and continuation-separator notes are skipped.
-//! * Paragraphs inside table cells belong to the table block; paragraphs in
-//!   content controls and text boxes are emitted as their own (flagged)
-//!   blocks.
-//! * `mc:AlternateContent` contributes exactly one branch (see
-//!   [`crate::wml::first_choice_children`]).
-//! * Empty paragraphs are emitted; block indices are stable.
-//!
-//! Walkers are iterative so deep (trusted-profile) documents cannot exhaust
-//! the call stack.
-
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -67,7 +53,6 @@ pub struct Story {
     pub part: String,
 }
 
-/// Traversal rank of a story part name; `None` for any other part.
 fn story_rank(name: &str) -> Option<u8> {
     Some(match name {
         "word/document.xml" => 0,
@@ -169,7 +154,6 @@ pub struct Block {
     pub(crate) handle: BlockHandle,
 }
 
-/// Private freshness evidence carried by a live [`Block`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BlockHandle {
     pub document: Option<crate::DocumentId>,
@@ -194,8 +178,6 @@ impl Block {
     }
 }
 
-/// Ancestors of `element` from its parent up to and including `root`
-/// (upstream `_container_elements`).
 pub(crate) fn container_elements(tree: &XmlTree, element: NodeId) -> Vec<NodeId> {
     let root = tree.root();
     let mut out = Vec::new();
@@ -451,7 +433,6 @@ fn emit(visitor: &mut TextVisitor, text: &str, ins: bool, del: bool, sdt: bool, 
     visitor.in_text_box |= txbx;
 }
 
-/// One block element found by the shared walker.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BlockElement {
     pub kind: BlockKind,
@@ -511,12 +492,10 @@ fn text_box_contents(tree: &XmlTree, paragraph: NodeId) -> Vec<NodeId> {
     found
 }
 
-/// Upstream `_iter_block_elements`: the single definition of block identity.
 pub(crate) fn iter_block_elements(tree: &XmlTree, story: &str) -> Result<Vec<BlockElement>> {
     let mut out = Vec::new();
     let mut counter = 0usize;
     for container in block_containers(tree, story)? {
-        // Work list of (children, position, in_sdt, in_txbx) frames.
         let mut frames: Vec<(Vec<NodeId>, usize, bool, bool)> =
             vec![(first_choice_children(tree, container), 0, false, false)];
         while let Some(frame) = frames.last_mut() {
@@ -537,7 +516,6 @@ pub(crate) fn iter_block_elements(tree: &XmlTree, story: &str) -> Result<Vec<Blo
                 });
                 counter += 1;
                 let boxes = text_box_contents(tree, child);
-                // Text boxes are walked depth-first right after their paragraph.
                 for txbx in boxes.into_iter().rev() {
                     frames.push((first_choice_children(tree, txbx), 0, in_sdt, true));
                 }
@@ -629,7 +607,6 @@ fn style_id(tree: &XmlTree, paragraph: NodeId) -> Option<String> {
     None
 }
 
-/// Blocks of one story.
 pub(crate) fn story_blocks(
     tree: &XmlTree,
     story: &str,

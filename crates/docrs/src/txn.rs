@@ -1,12 +1,3 @@
-//! Multi-part copy-on-write transactions.
-//!
-//! A [`Txn`] reads through to the live package and stages every write: a
-//! modified part is cloned on first write (node IDs retained), new parts and
-//! relationships are recorded, and `[Content_Types].xml` is edited the way
-//! python-docx would describe the new parts. Nothing touches the document
-//! until [`Document::commit`] applies a [`Staged`] set, after every staged
-//! tree was validated; a refusal or error simply drops the transaction.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::package::content_types::{CT_NS, extension};
@@ -18,8 +9,6 @@ use crate::unicode::casefold;
 use crate::xml::{self, XmlTree};
 use crate::{Document, Error, Result};
 
-/// python-docx `default_content_types`: `(extension, content type)` pairs it
-/// writes as `Default` entries.
 const DEFAULT_CONTENT_TYPES: &[(&str, &str)] = &[
     (
         "bin",
@@ -64,12 +53,8 @@ pub enum RelTarget<'a> {
     External(&'a str),
 }
 
-/// What [`Txn::relate_to`] matches a relationship on: type, mode and target
-/// (an internal target as its case-folded member name).
 type RelKey = (String, bool, String);
 
-/// One relationships part's ids and first relationship per [`RelKey`], so
-/// adding a relationship does not rescan the part.
 #[derive(Debug, Default)]
 struct RelIndex {
     ids: HashSet<String>,
@@ -98,7 +83,6 @@ impl RelIndex {
         index
     }
 
-    /// Claim the lowest unused `rIdN`.
     fn claim(&mut self, key: RelKey) -> String {
         while self.ids.contains(&format!("rId{}", self.lowest_free)) {
             self.lowest_free += 1;
@@ -117,11 +101,6 @@ fn rel_key(rel_type: &str, target: RelTarget<'_>) -> RelKey {
     }
 }
 
-/// What the reference implementation's `ImageParts` walk finds: a
-/// depth-first walk of the relationship graph from the package, listing the
-/// parts reached by `IMAGE` relationships. Only what picture reuse and
-/// numbering read is kept, so a new picture can be added without walking
-/// again.
 #[derive(Debug, Clone)]
 struct ImageWalk {
     visited: HashSet<String>,
@@ -129,7 +108,6 @@ struct ImageWalk {
     first_by_sha1: HashMap<String, String>,
     numbers: HashSet<u64>,
     lowest_free: u64,
-    /// Case-folded targets of reached relationships that name no part.
     dangling: HashSet<String>,
 }
 
@@ -137,8 +115,6 @@ fn is_rels(part: &str) -> bool {
     casefold(part).ends_with(".rels")
 }
 
-/// `PackURI.idx`: trailing number of `[a-zA-Z]+[1-9][0-9]*` at the start of
-/// the extension-less file name.
 fn partname_idx(member: &str) -> Option<u64> {
     let filename = member.rsplit('/').next().unwrap_or(member);
     let stem = match filename.rfind('.') {
@@ -377,9 +353,6 @@ impl<'d> Txn<'d> {
     /// number placeholder (member names, no leading slash).
     pub fn next_partname(&self, template: &str) -> String {
         let count = self.doc.package().parts().count() + self.new_parts.len();
-        // A member this transaction removes keeps its name out of the
-        // numbering (it can still be added back by name), so the chosen name
-        // does not depend on removals staged earlier in the same change set.
         (1..=count + 1)
             .map(|n| template.replace("{}", &n.to_string()))
             .find(|candidate| {
@@ -456,14 +429,10 @@ impl<'d> Txn<'d> {
         Some(digest)
     }
 
-    /// A part with the SHA-1 `sha1` reached by an `IMAGE` relationship, the
-    /// first in the walk's order.
     pub(crate) fn image_part_with_sha1(&mut self, sha1: &str) -> Result<Option<String>> {
         Ok(self.image_walk()?.first_by_sha1.get(sha1).cloned())
     }
 
-    /// The reference implementation's next image part number: the lowest
-    /// that no part reached by an `IMAGE` relationship carries.
     pub(crate) fn next_image_number(&mut self) -> Result<u64> {
         let walk = self.image_walk()?;
         while walk.numbers.contains(&walk.lowest_free) {
@@ -530,9 +499,6 @@ impl<'d> Txn<'d> {
         walk.numbers.extend(partname_idx(&part));
     }
 
-    /// Keep the image walk after `relate_to` added `source → target`, when
-    /// the new relationship cannot change what reuse and numbering read;
-    /// otherwise drop it.
     fn extend_image_walk(&mut self, source: &str, rel_type: &str, target: &str) {
         let Some(mut walk) = self.image_walk.take() else {
             return;
@@ -715,8 +681,6 @@ impl<'d> Txn<'d> {
 }
 
 impl Document {
-    /// Apply a validated change set. Every staged tree replaces its live
-    /// tree (or becomes a new part) together; content types are reloaded.
     pub(crate) fn commit(&mut self, staged: Staged) -> Result<()> {
         let Staged {
             mut trees,
@@ -727,8 +691,6 @@ impl Document {
         let regraph = !removed.is_empty()
             || !new_parts.is_empty()
             || trees.keys().any(|name| casefold(name).ends_with(".rels"));
-        // Every fallible check runs before the first mutation, so a failure
-        // leaves the package exactly as it was.
         if let Some((name, _)) = new_parts
             .iter()
             .find(|(name, _)| !binaries.contains_key(name) && !trees.contains_key(name))
@@ -753,7 +715,6 @@ impl Document {
                 .filter(|(name, _)| casefold(name).ends_with(".rels"))
                 .map(|(name, tree)| (name.as_str(), tree)),
         )?;
-        // Removals go first so a removed name can be added back.
         for name in &removed {
             self.package_mut().remove_part(name);
         }
@@ -779,7 +740,6 @@ impl Document {
         Ok(())
     }
 
-    /// [`Document::commit`] for tests only (`test-support` feature).
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn commit_for_tests(&mut self, staged: Staged) -> Result<()> {
@@ -912,7 +872,6 @@ mod tests {
         .unwrap()
     }
 
-    /// Pictures in the body and a header, and a part nothing reaches.
     fn committed_pictures() -> Document {
         let mut doc = Document::new();
         let mut txn = Txn::new(&doc);
@@ -941,8 +900,6 @@ mod tests {
         *rng
     }
 
-    /// One random edit of the kinds that can change what the image walk
-    /// reads. Refusals are part of the mix and are ignored.
     fn random_edit(txn: &mut Txn<'_>, rng: &mut u64) {
         const SOURCES: &[&str] = &["/", MAIN, HEADER, EXTRA];
         const TARGETS: &[&str] = &[

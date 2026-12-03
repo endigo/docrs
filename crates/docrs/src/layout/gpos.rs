@@ -1,8 +1,3 @@
-//! Pair kerning from an OpenType `GPOS` table: the `kern` feature's pair
-//! adjustment lookups (type 2, or type 9 extensions of them), read as the
-//! first glyph's x advance between given glyphs. Lookup flags, value
-//! record 2, device and variation tables are not read.
-
 use std::collections::{BTreeSet, HashMap};
 
 use super::fonts::{FontError, Parsed, be16, be32};
@@ -10,10 +5,6 @@ use super::fonts::{FontError, Parsed, be16, be32};
 const PAIR_ADJUSTMENT: u16 = 2;
 const EXTENSION: u16 = 9;
 
-/// The `kern` feature's non-zero adjustments between pairs of `glyphs`
-/// (sorted), in font units, lookups adding up; `None` when the table has
-/// no `kern` feature for Latin text. Every feature and lookup index,
-/// subtable and glyph looked up is charged to `budget`.
 pub(super) fn kerning(
     table: &[u8],
     glyphs: &[u16],
@@ -45,14 +36,11 @@ fn charge(budget: &mut usize, work: usize) -> Parsed<()> {
     Ok(())
 }
 
-/// `base` plus the 16-bit offset at `at`, when that lands inside the table.
 fn offset(table: &[u8], base: usize, at: usize) -> Option<usize> {
     let to = base.checked_add(usize::from(be16(table, at)?))?;
     (to < table.len()).then_some(to)
 }
 
-/// The default language system of the Latin script, else of the default
-/// script: text is set as Latin.
 fn language_system(table: &[u8]) -> Option<usize> {
     let scripts = offset(table, 0, 4)?;
     let count = usize::from(be16(table, scripts)?);
@@ -67,8 +55,6 @@ fn language_system(table: &[u8]) -> Option<usize> {
     })
 }
 
-/// The offsets of the lookups of the language system's `kern` features;
-/// `None` when it has none.
 fn kern_lookups(table: &[u8], budget: &mut usize) -> Parsed<Option<BTreeSet<usize>>> {
     let (Some(language), Some(features), Some(list)) = (
         language_system(table),
@@ -108,7 +94,6 @@ fn kern_lookups(table: &[u8], budget: &mut usize) -> Parsed<Option<BTreeSet<usiz
     Ok(out)
 }
 
-/// The offsets of a lookup's pair adjustment subtables.
 fn subtables(table: &[u8], lookup: usize, budget: &mut usize) -> Parsed<Vec<usize>> {
     let kind = be16(table, lookup);
     let mut out = Vec::new();
@@ -129,9 +114,6 @@ fn subtables(table: &[u8], lookup: usize, budget: &mut usize) -> Parsed<Vec<usiz
     Ok(out)
 }
 
-/// A subtable's adjustments, for pairs no earlier subtable of its lookup
-/// gave one (format 1 only for the pairs it lists, format 2 for every pair
-/// whose first glyph it covers).
 fn pairs(
     table: &[u8],
     at: usize,
@@ -181,7 +163,6 @@ fn pairs(
     Ok(())
 }
 
-/// The values of `right`'s record in a format 1 pair set.
 fn pair_set_record(table: &[u8], set: usize, right: u16, size: usize) -> Option<usize> {
     let count = usize::from(be16(table, set)?);
     let (mut low, mut high) = (0, count);
@@ -197,7 +178,6 @@ fn pair_set_record(table: &[u8], set: usize, right: u16, size: usize) -> Option<
     None
 }
 
-/// The values of the class pair of `left` and `right` in a format 2 subtable.
 fn class_record(table: &[u8], at: usize, left: u16, right: u16, size: usize) -> Option<usize> {
     let first = class_of(table, offset(table, at, at + 8)?, left);
     let second = class_of(table, offset(table, at, at + 10)?, right);
@@ -211,7 +191,6 @@ fn class_record(table: &[u8], at: usize, left: u16, right: u16, size: usize) -> 
     at.checked_add(16)?.checked_add(index.checked_mul(size)?)
 }
 
-/// A glyph's index in a coverage table (formats 1 and 2, sorted).
 fn coverage_index(table: &[u8], at: usize, glyph: u16) -> Option<usize> {
     let count = usize::from(be16(table, at + 2)?);
     match be16(table, at)? {
@@ -241,7 +220,6 @@ fn coverage_index(table: &[u8], at: usize, glyph: u16) -> Option<usize> {
     }
 }
 
-/// A glyph's class (formats 1 and 2; 0 when it is not listed).
 fn class_of(table: &[u8], at: usize, glyph: u16) -> u16 {
     let class = || -> Option<u16> {
         match be16(table, at)? {
@@ -273,7 +251,6 @@ fn class_of(table: &[u8], at: usize, glyph: u16) -> u16 {
     class().unwrap_or(0)
 }
 
-/// Binary search over `count` sorted ranges, each `(first, last, value)`.
 fn search<T>(
     count: usize,
     range: impl Fn(usize) -> Option<(u16, u16, T)>,
@@ -306,8 +283,6 @@ pub(super) mod tests {
         value as u16
     }
 
-    /// A list: its count, each record (an optional tag and the offset of its
-    /// body from the list's start), then the bodies.
     fn list(records: Vec<(Option<&[u8; 4]>, Vec<u8>)>) -> Vec<u8> {
         let record = if records.iter().any(|(tag, _)| tag.is_some()) {
             6
@@ -326,9 +301,6 @@ pub(super) mod tests {
         [head, bodies].concat()
     }
 
-    /// A `GPOS` table: scripts (tag, the default language system's feature
-    /// indices, or none), features (tag, lookup indices) and lookups (type,
-    /// subtables).
     pub(in crate::layout) fn table(
         scripts: &[(&[u8; 4], Option<&[u16]>)],
         features: &[(&[u8; 4], &[u16])],
@@ -381,11 +353,8 @@ pub(super) mod tests {
         .concat()
     }
 
-    /// A second glyph and its value records 1 and 2.
     type Pair<'a> = (u16, &'a [i16], &'a [i16]);
 
-    /// A format 1 pair subtable: per first glyph, its pairs (second glyph,
-    /// value record 1, value record 2).
     pub(in crate::layout) fn pair_list(formats: (u16, u16), firsts: &[(u16, &[Pair])]) -> Vec<u8> {
         let head = 10 + 2 * firsts.len();
         let coverage = [
@@ -414,9 +383,6 @@ pub(super) mod tests {
         [out, coverage, sets.concat()].concat()
     }
 
-    /// A format 2 pair subtable of x advances: coverage `first..=last`
-    /// (format 2), first classes as ranges (format 2), second classes from
-    /// glyph `start` (format 1), and `values` row by row.
     fn class_pairs(
         (first, last): (u16, u16),
         classes1: &[(u16, u16, u16)],
@@ -462,8 +428,6 @@ pub(super) mod tests {
 
     #[test]
     fn both_pair_formats_through_extensions_add_up_and_a_lookups_first_subtable_wins() {
-        // Value record 1 with x placement before x advance, and a value
-        // record 2, in a list of two pairs.
         let listed = pair_list(
             (5, 4),
             &[(1, &[(2, &[7, -30], &[99]), (3, &[7, -20], &[99])])],
@@ -528,10 +492,8 @@ pub(super) mod tests {
     #[test]
     fn a_hostile_table_runs_out_of_budget_quickly() {
         let started = std::time::Instant::now();
-        // 4,000 feature indices, each the feature of 4,000 lookup indices.
         let many: Vec<u16> = vec![0; 4_000];
         let indices = table(&[(b"latn", Some(&many))], &[(b"kern", &many)], &[(2, &[])]);
-        // One lookup of 30,000 subtables, each a coverage of 10,000 ranges.
         let coverage: Vec<u8> = [
             be(&[2, 10_000]),
             (0..10_000u16)

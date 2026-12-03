@@ -88,8 +88,6 @@ def main():
             text,
             count=1,
         ).replace("<w:docGrid ", "<w:titlePg/><w:docGrid ", 1),
-        # CT_Settings puts evenAndOddHeaders after defaultTabStop and before
-        # characterSpacingControl.
         "word/settings.xml": lambda text: text.replace(
             "<w:characterSpacingControl ",
             "<w:evenAndOddHeaders/><w:characterSpacingControl ",

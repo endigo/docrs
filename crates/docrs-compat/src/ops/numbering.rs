@@ -1,5 +1,3 @@
-//! Ops adapters for upstream `docx.numbering`.
-
 use docrs::{Document, Result};
 use serde_json::Value;
 
@@ -50,7 +48,6 @@ fn restart(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     doc.restart_numbering(num_id).map(Value::from)
 }
 
-/// Adapter for an upstream `numbering.*` name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "numbering.list_numbering" => Some(list_numbering),

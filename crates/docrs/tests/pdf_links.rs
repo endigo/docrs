@@ -1,5 +1,3 @@
-//! Links, named destinations and the outline, read back by the test reader.
-
 #[allow(dead_code)]
 #[path = "support/pdf.rs"]
 mod reader;
@@ -56,13 +54,10 @@ fn anchor(name: &str) -> Link {
 #[derive(Debug, Clone, PartialEq)]
 enum Goes {
     Uri(String),
-    /// `[page /XYZ null top null]`.
     Page(usize, f64),
-    /// `[page /XYZ x top 0]`.
     At(usize, f64, f64),
 }
 
-/// A bookmark whose line's text starts at 72 pt.
 fn at(page: usize, top: f64) -> Goes {
     Goes::At(page, 69.84, top)
 }
@@ -91,7 +86,6 @@ fn string(value: &Value) -> Vec<u8> {
     bytes.clone()
 }
 
-/// An explicit `[page /XYZ null top null]` destination.
 fn place(pdf: &Pdf, dest: &Value) -> Goes {
     let Value::Array(items) = pdf.resolve(dest) else {
         panic!("destination is not an array: {dest:?}");
@@ -167,8 +161,6 @@ struct Item {
     count: Option<f64>,
 }
 
-/// The outline in reading order. Checks every `/Parent`, `/Prev`, `/Last`
-/// and that each open item's `/Count` is its number of descendants.
 fn outline(pdf: &Pdf) -> Vec<Item> {
     let root = &pdf.catalog().unwrap()["Outlines"];
     let mut out = Vec::new();
@@ -691,7 +683,6 @@ fn output_is_deterministic() {
     assert_eq!(write(3, sample()).0, write(3, sample()).0);
 }
 
-/// `qpdf --check` exits 0 with no warning; skipped where qpdf is missing.
 fn qpdf_check(name: &str, bytes: &[u8]) {
     let found = Command::new("qpdf")
         .arg("--version")
@@ -729,8 +720,6 @@ fn qpdf_accepts_links_and_the_outline() {
     qpdf_check("links.pdf", &write(3, sample()).0);
 }
 
-// Links, bookmarks and headings as the painter places them.
-
 fn fixtures() -> PathBuf {
     support::repo_root().join("tests/fixtures")
 }
@@ -741,7 +730,6 @@ fn font(path: &str) -> Vec<u8> {
 
 const LIBERATION: &str = "liberation/LiberationSerif-Regular.ttf";
 
-/// How far Word's link rectangles reach past the text.
 const LINK_MARGIN: f64 = 2.16;
 
 fn fonts() -> FontSet {
@@ -758,7 +746,6 @@ fn options() -> PdfOptions {
     options
 }
 
-/// `source` converted into `reference`, at a fixed time.
 fn markdown(source: &str, reference: &std::path::Path) -> Document {
     let mut document = Document::open_path_with(reference, &Limits::default(), Tolerance::word())
         .unwrap()
@@ -782,14 +769,10 @@ fn inter(source: &str) -> Document {
     markdown(source, &fixtures().join("pdf/references/inter.docx"))
 }
 
-/// A Letter document of `body`, with hyperlink relationships `rLink` to
-/// `https://example.com/raw` and `rTop` to `#_top`.
 fn raw(body: &str) -> Document {
     raw_with_notes(body, None)
 }
 
-/// [`raw`], with `footnotes` (the `w:footnote`s after the two separators)
-/// as its footnotes part.
 fn raw_with_notes(body: &str, footnotes: Option<&str>) -> Document {
     const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -829,7 +812,6 @@ fn raw_with_notes(body: &str, footnotes: Option<&str>) -> Document {
     support::open_bytes(&build_zip(&members))
 }
 
-/// A run of `text` in 11 pt Liberation Serif.
 fn run(text: &str) -> String {
     format!(
         r#"<w:r><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#
@@ -846,8 +828,6 @@ fn pdf_of(document: &Document) -> Vec<u8> {
     render(document, &options()).unwrap().0
 }
 
-/// The text of the glyphs whose origin is inside `rect` on `page`, in
-/// drawing order, with runs of spaces as one.
 fn text_in(drawn: &[Vec<Glyph>], heights: &[f64], page: usize, rect: [f64; 4]) -> String {
     let [left, bottom, right, top] = rect;
     let text: String = drawn[page]
@@ -861,8 +841,6 @@ fn text_in(drawn: &[Vec<Glyph>], heights: &[f64], page: usize, rect: [f64; 4]) -
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The text of the line just below `top` (points from the page's bottom),
-/// and where it starts.
 fn line_below(drawn: &[Vec<Glyph>], heights: &[f64], page: usize, top: f64) -> (String, f64) {
     let baseline = drawn[page]
         .iter()
@@ -878,7 +856,6 @@ fn line_below(drawn: &[Vec<Glyph>], heights: &[f64], page: usize, top: f64) -> (
     (text_in(drawn, heights, page, line), start)
 }
 
-/// Each link's text and where it goes, the parts of a wrapped link joined.
 fn linked_texts(pdf: &Pdf) -> Vec<(String, Goes, usize)> {
     let drawn = glyphs(pdf);
     let heights: Vec<f64> = pdf.media_boxes().unwrap().iter().map(|b| b[3]).collect();
@@ -926,7 +903,6 @@ fn showcase() -> Document {
     )
 }
 
-/// The headings of a Markdown source outside code blocks: level and text.
 fn markdown_headings(source: &str) -> Vec<(usize, String)> {
     let mut fenced = false;
     let mut out = Vec::new();
@@ -967,9 +943,7 @@ fn every_showcase_link_lands_on_its_text_and_resolves() {
                 &uri("https://www.rust-lang.org")
             ),
             ("team@example.com", &uri("mailto:team@example.com")),
-            // The first footnote's, at the foot of its page.
             ("link", &uri("https://example.com")),
-            // In a table cell.
             ("links", &uri("https://example.com")),
         ]
     );
@@ -982,7 +956,6 @@ fn every_showcase_link_lands_on_its_text_and_resolves() {
         .filter(|(_, goes, _)| matches!(goes, Goes::At(..)))
         .map(|(text, goes, _)| (text.as_str(), goes))
         .collect();
-    // The contents entries, one per heading, then the two internal links.
     assert_eq!(internal.len(), headings.len() + 2, "{internal:?}");
     let (toc, jumps) = internal.split_at(headings.len());
     for ((text, goes), (_, heading)) in toc.iter().zip(&headings) {
@@ -1221,8 +1194,6 @@ fn links_and_the_outline_can_be_left_out() {
     assert_eq!(catalog(&options), (vec!["Names".into()], 2));
 }
 
-/// The link rectangles of `name` drawn in Liberation Sans, which has
-/// Arial's metrics, with the report.
 fn arial_rects(name: &str) -> (Vec<[f64; 4]>, PdfReport) {
     let document = Document::open_path_with(
         fixtures().join("pdf").join(name),
@@ -1246,7 +1217,6 @@ fn arial_rects(name: &str) -> (Vec<[f64; 4]>, PdfReport) {
     (rects, report)
 }
 
-/// Word's right edges are on a 0.24 pt grid.
 fn assert_word_rects(ours: &[[f64; 4]], word: &[[f64; 4]]) {
     assert_eq!(ours.len(), word.len(), "{ours:?}");
     for (ours, word) in ours.iter().zip(word) {
@@ -1259,9 +1229,6 @@ fn assert_word_rects(ours: &[[f64; 4]], word: &[[f64; 4]]) {
     }
 }
 
-/// Word for Mac's PDF of `word-links.docx` (Arial 11 pt, 6 pt space after):
-/// its link rectangles reach 2.16 pt past the text and down through the
-/// space after.
 #[test]
 fn link_rects_are_word_s() {
     let (ours, report) = arial_rects("word-links.docx");
@@ -1281,11 +1248,6 @@ fn link_rects_are_word_s() {
     assert_word_rects(&ours, &word);
 }
 
-/// Word for Mac 16.115's PDF of `word-links-wrapped.docx` (A4, text to
-/// 523.2): a link going on onto the next line reaches the right margin
-/// plus 2.16, past its last glyph (515.52); a mid-line link on a non-last
-/// line has the line's height only; the paragraph's last line runs
-/// through its space after.
 #[test]
 fn a_link_going_on_to_the_next_line_reaches_the_margin_as_in_word() {
     let (ours, _) = arial_rects("word-links-wrapped.docx");
@@ -1364,8 +1326,6 @@ fn a_hyperlink_field_to_a_hash_name_goes_to_the_bookmark() {
     );
 }
 
-/// Word writes bookmarks between blocks: before a table, between its rows
-/// and deleted with tracked text. Each goes to the next paragraph.
 #[test]
 fn bookmarks_outside_paragraphs_go_to_the_next_paragraph() {
     let link = |name: &str| {
@@ -1441,7 +1401,6 @@ fn bookmarks_outside_paragraphs_go_to_the_next_paragraph() {
     );
 }
 
-/// A hyperlink to the bookmark `name` over `text`.
 fn anchor_link(name: &str, text: &str) -> String {
     format!(
         r#"<w:hyperlink w:anchor="{name}">{}</w:hyperlink>"#,
@@ -1449,8 +1408,6 @@ fn anchor_link(name: &str, text: &str) -> String {
     )
 }
 
-/// Each link's text, and for one inside the document the text of the line
-/// it goes to.
 fn landings(pdf: &Pdf) -> Vec<(String, String)> {
     let drawn = glyphs(pdf);
     let heights: Vec<f64> = pdf.media_boxes().unwrap().iter().map(|b| b[3]).collect();
@@ -1471,8 +1428,6 @@ fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A cell on the table's grid, after `w:gridBefore` and across a span, on
-/// an indented table: its link covers its text where the cell puts it.
 #[test]
 fn a_link_in_a_cell_covers_its_text_where_the_grid_puts_it() {
     let cell = |span: u32, content: &str| {
@@ -1510,18 +1465,12 @@ fn a_link_in_a_cell_covers_its_text_where_the_grid_puts_it() {
             ("To the end", "The end")
         ])
     );
-    // The page's margin and the indent (with no table style in the package
-    // the cell margin does not hang out of it), then the grid column skipped
-    // and the cell's margin. The second row's span starts on the same grid
-    // line.
     let lefts: Vec<f64> = annots(&pdf).iter().map(|a| a.rect[0]).collect();
     let spanned = 72.0 + 36.0 + 50.0 + 10.0 - LINK_MARGIN;
     assert!((lefts[0] - spanned).abs() < 0.001, "{lefts:?}");
     assert!((lefts[1] - spanned).abs() < 0.001, "{lefts:?}");
 }
 
-/// A bordered and shaded paragraph (#69) and underlined and highlighted
-/// link text (#65): the rect still covers the text, from the line's top.
 #[test]
 fn a_link_in_a_box_or_with_decorations_covers_its_text() {
     let decorated = r#"<w:r><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:sz w:val="22"/><w:u w:val="single"/><w:highlight w:val="yellow"/></w:rPr><w:t>Marked</w:t></w:r>"#;
@@ -1545,7 +1494,6 @@ fn a_link_in_a_box_or_with_decorations_covers_its_text() {
     let uri = "https://example.com/raw";
     assert_eq!(landings(&pdf), pairs(&[("Boxed", uri), ("Marked", uri)]));
     let rects: Vec<[f64; 4]> = annots(&pdf).into_iter().map(|a| a.rect).collect();
-    // Below the box's top border and its space: 1.5 pt + 4 pt.
     assert!((rects[0][3] - (720.0 - 5.5)).abs() < 0.01, "{rects:?}");
     assert!(
         (rects[0][0] - (72.0 - LINK_MARGIN)).abs() < 0.001,
@@ -1553,9 +1501,6 @@ fn a_link_in_a_box_or_with_decorations_covers_its_text() {
     );
 }
 
-/// Footnotes (#68): a bookmark in a note is a destination at its line, a
-/// link in a note goes where it says, and a note's heading is not in the
-/// outline, nor a heading's note reference in its title.
 #[test]
 fn footnotes_hold_destinations_and_links_but_no_headings() {
     let reference = r#"<w:r><w:rPr><w:rFonts w:ascii="Liberation Serif" w:hAnsi="Liberation Serif"/><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#;
@@ -1607,9 +1552,6 @@ fn footnotes_hold_destinations_and_links_but_no_headings() {
     );
 }
 
-/// Sections (#67) of different page sizes and margins: each heading is
-/// in the one outline at its own page's top, and a link across the break
-/// lands on the next section's first line.
 #[test]
 fn the_outline_and_destinations_run_across_sections() {
     let a5 = r#"<w:sectPr><w:pgSz w:w="8391" w:h="11906"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/></w:sectPr>"#;
@@ -1649,9 +1591,6 @@ fn the_outline_and_destinations_run_across_sections() {
     assert_eq!(annots[0].goes, Goes::At(1, 69.84, 720.0));
 }
 
-/// A bookmark after the body's last paragraph is in the document, so the
-/// preflight finds it, but no line holds it: only navigation finds the
-/// link dropped, after drawing, and `strict` still refuses.
 #[test]
 fn a_link_only_navigation_drops_is_reported_and_refused_by_strict() {
     let body = para("", &anchor_link("Late", "To the end"))
@@ -1673,8 +1612,6 @@ fn a_link_only_navigation_drops_is_reported_and_refused_by_strict() {
     assert_eq!(refused.reason(), "pdf_not_faithful");
 }
 
-/// A repeated header row draws its link on every page; navigation counts
-/// a missing target once, as the preflight does.
 #[test]
 fn a_repeated_header_row_s_link_is_counted_once() {
     let cell = |content: &str| format!("<w:tc>{}</w:tc>", para("", content));

@@ -1,7 +1,3 @@
-//! Table cells' fills and border lines. Word for Mac snaps both to its
-//! 1/300-inch device grid, draws a horizontal line below its grid line, and
-//! above the table's bottom and a page's end, and centres a vertical one.
-
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
@@ -11,15 +7,12 @@ use crate::layout::flow::{Point, RowSlice};
 use crate::layout::model::{Border, BorderStyle, Table, rank};
 use crate::layout::strokes::{Stroke, drawn_side};
 
-/// Coordinates closer than this are the same grid line.
 const SAME: f64 = 0.01;
 
 fn device(value: f64) -> f64 {
     (value / DEVICE).round() * DEVICE
 }
 
-/// The fills of row `row`'s part `slice`, its top-left at `origin`: as in
-/// Word, between the side borders.
 pub(super) fn fills(
     out: &mut Vec<u8>,
     origin: Point,
@@ -47,12 +40,6 @@ pub(super) fn fills(
     Ok(())
 }
 
-/// A page's border lines, each maximal run once. The sides are drawn
-/// first, so the horizontal lines draw the corners they cross, as in Word.
-/// `strokes` as runs onto `out`, failing once `out` passes `cap` bytes, so
-/// a page's border bytes are capped as they are written. Two doubles of one
-/// width open into each other where they meet, as in Word: no line of one
-/// crosses the other's gap.
 pub(super) fn borders(
     out: &mut Vec<u8>,
     strokes: Vec<Stroke>,
@@ -72,7 +59,6 @@ pub(super) fn borders(
             span: (device(from), device(to)),
         };
         let thick = boxes::drawn(stroke.border.width);
-        // A double or triple line's lines and gaps are each drawn as thick.
         let bands: Vec<(f64, f64)> = if boxes::dash(stroke.border.style).is_some() {
             vec![(0.0, thick)]
         } else {
@@ -95,7 +81,6 @@ pub(super) fn borders(
     cap.check(out.len())
 }
 
-/// A double run as it is drawn: across it, its two lines and the gap.
 #[derive(Debug, Clone, Copy)]
 struct Double {
     across: (f64, f64),
@@ -125,7 +110,6 @@ impl Double {
     }
 }
 
-/// The double runs of a page, by direction: horizontal ones, then vertical.
 struct Joins([Vec<Double>; 2]);
 
 impl Joins {
@@ -142,14 +126,10 @@ impl Joins {
         Joins([doubles(true), doubles(false)])
     }
 
-    /// The parts of `stroke`'s line on side `side` (0: at its grid line) that
-    /// cross no gap of a double meeting it from that side.
     fn open(&self, stroke: &Stroke, edge: Edge, side: usize) -> Vec<(f64, f64)> {
         let run = Double::of(stroke);
         let others = &self.0[usize::from(horizontal(stroke))];
-        // The line towards lower coordinates across the run.
         let low = (side == 0) != stroke.up;
-        // Ends snapped apart by less than this still meet.
         let slack = boxes::drawn(run.width) / 2.0;
         let first = others.partition_point(|o| o.across.1 < edge.span.0 - SAME);
         let mut pieces = Vec::new();
@@ -182,8 +162,6 @@ impl Joins {
     }
 }
 
-/// The content budget left for one buffer: `max` bytes in all, `taken`
-/// already counted elsewhere.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Cap {
     pub(super) max: u64,
@@ -208,12 +186,9 @@ fn horizontal(stroke: &Stroke) -> bool {
     (stroke.from.y - stroke.to.y).abs() <= SAME
 }
 
-// Every look at a stroke's extent goes through `span`, so a test counts
-// the work of finding runs by it.
 #[cfg(test)]
 thread_local!(static SPAN_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
-/// The grid line's coordinate, and the stroke's extent along it.
 fn span(stroke: &Stroke) -> (f64, f64, f64) {
     #[cfg(test)]
     SPAN_READS.set(SPAN_READS.get() + 1);
@@ -224,14 +199,10 @@ fn span(stroke: &Stroke) -> (f64, f64, f64) {
     }
 }
 
-/// Strokes as maximal runs: collinear strokes on the same side of their
-/// line that touch join, and where two overlap with different borders
-/// Word's ranking picks one.
 fn runs(mut strokes: Vec<Stroke>) -> Vec<Stroke> {
     let key = |s: &Stroke| (!horizontal(s), s.up, span(s).0);
     strokes.sort_by(|a, b| {
         let (a, b) = (key(a), key(b));
-        // Adding zero makes -0.0 the 0.0 it equals.
         (a.0, a.1)
             .cmp(&(b.0, b.1))
             .then((a.2 + 0.0).total_cmp(&(b.2 + 0.0)))
@@ -252,7 +223,6 @@ fn runs(mut strokes: Vec<Stroke>) -> Vec<Stroke> {
     out
 }
 
-/// The runs of strokes on one grid line, all drawn on the same side of it.
 fn line_runs(strokes: &[Stroke]) -> Vec<Stroke> {
     let (across, up) = (horizontal(&strokes[0]), strokes[0].up);
     let at = span(&strokes[0]).0;
@@ -268,8 +238,6 @@ fn line_runs(strokes: &[Stroke]) -> Vec<Stroke> {
     let mut waiting: Vec<(usize, &Stroke)> = strokes.iter().enumerate().collect();
     waiting.sort_by(|a, b| span(a.1).1.total_cmp(&span(b.1).1));
     let mut waiting = waiting.into_iter().peekable();
-    // The strokes begun so far, the winner on top; one that has ended is
-    // dropped when it gets there.
     let mut begun = BinaryHeap::new();
     let mut out: Vec<Stroke> = Vec::new();
     for pair in cuts.windows(2) {
@@ -298,8 +266,6 @@ fn line_runs(strokes: &[Stroke]) -> Vec<Stroke> {
     out
 }
 
-/// A stroke's border on one grid line, ordered by Word's ranking, then the
-/// one listed first.
 struct Ranked {
     border: Border,
     at: usize,
@@ -356,7 +322,6 @@ mod tests {
         let strokes = vec![
             across(100.0, 72.0, 172.0, 0.5),
             across(100.0, 172.0, 272.0, 0.5),
-            // The next row's top: the same line again.
             across(100.0, 72.0, 272.0, 0.5),
             Stroke::on(false, 72.0, (80.0, 100.0), border(0.5), false),
             Stroke::on(false, 72.0, (100.0, 120.0), border(0.5), false),
@@ -372,7 +337,6 @@ mod tests {
 
     #[test]
     fn where_strokes_overlap_the_stronger_border_is_drawn() {
-        // A repeated header's bottom over the next row's thicker top.
         let runs = runs(vec![
             across(200.0, 72.0, 272.0, 0.5),
             across(200.0, 172.0, 372.0, 1.5),
@@ -398,8 +362,6 @@ mod tests {
         );
     }
 
-    /// Rows of an `exact` height can put very many strokes on one grid line,
-    /// so each must not be looked at again at every cut.
     #[test]
     fn a_grid_line_of_very_many_strokes_joins_into_one_run() {
         const STROKES: u32 = 2_000;

@@ -1,11 +1,3 @@
-//! Bookmark enumeration, creation and deletion — upstream `bookmarks.py`.
-//!
-//! Creation wraps an exact [`Span`]; ids are unique across every story;
-//! deletion removes only the markers — never the text — and refuses while a
-//! field instruction (or an internal hyperlink) still references the name.
-//!
-//! Adapted from paper-docx (MIT); see `NOTICE.md`.
-
 use serde::Serialize;
 
 use crate::fields::fieldcode;
@@ -61,8 +53,6 @@ impl BookmarkInfo {
     }
 }
 
-/// Python `int(text)` for decimal strings (whitespace, sign, `_`
-/// separators and Unicode decimal digits accepted).
 pub(crate) fn py_int(raw: &str) -> Option<i64> {
     let trimmed = raw.trim_matches(is_py_space);
     let (negative, body) = match trimmed.chars().next() {
@@ -87,9 +77,6 @@ pub(crate) fn py_int(raw: &str) -> Option<i64> {
     Some(if negative { -value } else { value })
 }
 
-/// Numeric value of a Unicode decimal digit: `Nd` characters come in
-/// complete, contiguous 0–9 sets, so the offset from the start of the
-/// contiguous decimal run, modulo ten, is the digit value.
 fn decimal_value(c: char) -> Option<i64> {
     if c.is_ascii_digit() {
         return Some(c as i64 - '0' as i64);
@@ -129,8 +116,6 @@ fn is_any(tree: &XmlTree, node: NodeId, names: &[(&str, &str)]) -> bool {
     names.iter().any(|(ns, local)| tree.is(node, ns, local))
 }
 
-/// Upstream `_revision_scope`: revision wrappers around `node`, outermost
-/// first.
 fn revision_scope(tree: &XmlTree, node: NodeId) -> Vec<NodeId> {
     let mut scope: Vec<NodeId> = tree
         .ancestors(node)
@@ -184,7 +169,6 @@ fn bookmark_text(tree: &XmlTree, start: NodeId, raw_id: Option<&str>) -> String 
     pieces
 }
 
-/// A `w:bookmarkStart` with its parsed id.
 struct BookmarkStart<'t> {
     story: String,
     tree: &'t XmlTree,
@@ -198,8 +182,6 @@ impl BookmarkStart<'_> {
     }
 }
 
-/// Every `w:bookmarkStart` across every story, document order (refusing a
-/// non-numeric id).
 fn bookmark_starts(document: &Document) -> Result<Vec<BookmarkStart<'_>>> {
     let mut found = Vec::new();
     for story in stories(document) {
@@ -238,9 +220,6 @@ pub fn list_bookmarks(document: &Document) -> Result<Vec<BookmarkInfo>> {
         .collect())
 }
 
-/// Word's bookmark-name rule (upstream `_NAME_RE`,
-/// `^[^\W\d_][\w]{0,39}$` on a Python `str`, where `$` also matches before
-/// one trailing newline).
 fn is_word_legal_name(name: &str) -> bool {
     let body = name.strip_suffix('\n').unwrap_or(name);
     let mut chars = body.chars();
@@ -269,7 +248,6 @@ fn next_bookmark_id(document: &Document) -> Result<i64> {
     Ok(highest + 1)
 }
 
-/// Upstream `_revision_wrapper_between`.
 fn revision_wrapper_between(tree: &XmlTree, left: NodeId, right: NodeId) -> bool {
     let mut inside = false;
     for node in iter_nodes(tree, tree.root()) {
@@ -380,8 +358,6 @@ pub fn create_bookmark(
     Ok(info)
 }
 
-/// Bookmark identifiers of a formula field (`= ...`), read with Python's
-/// character classes (upstream `_fieldcode`'s `str.isalpha`/`isalnum`).
 fn formula_operands(instruction: &str, names: &[&str]) -> Vec<String> {
     let wanted: Vec<String> = names.iter().map(|n| casefold(n)).collect();
     let chars: Vec<char> = instruction.chars().collect();
@@ -418,10 +394,8 @@ fn formula_operands(instruction: &str, names: &[&str]) -> Vec<String> {
     out
 }
 
-/// Upstream `bookmark_operands(instruction, implicit_names=names)`.
 fn bookmark_operands(instruction: &str, names: &[&str]) -> Result<Vec<String>> {
     if instruction.trim_start_matches(is_py_space).starts_with('=') {
-        // Tokenized first: an unterminated quoted operand refuses in a formula too.
         fieldcode::tokens(instruction)?;
         return Ok(formula_operands(instruction, names));
     }
@@ -429,8 +403,6 @@ fn bookmark_operands(instruction: &str, names: &[&str]) -> Result<Vec<String>> {
     Ok(operands.into_iter().map(|operand| operand.value).collect())
 }
 
-/// Upstream `_iter_field_instructions`: concatenated instruction text per
-/// complex field.
 fn field_instructions(tree: &XmlTree) -> Vec<String> {
     crate::composition::iter_field_instructions(tree, tree.root())
         .into_iter()

@@ -1,7 +1,3 @@
-//! Effective-format resolver (upstream `formatting.py`): the observable
-//! assertions of `tests/paper/test_formatting.py` and the formatting
-//! regressions, with values frozen from the pinned oracle.
-
 mod support;
 
 use docrs::anchor::BlockTarget;
@@ -12,7 +8,6 @@ use support::*;
 
 const MINIMAL: &str = "generated/minimal-clean/minimal.docx";
 
-/// `minimal.docx` with its body replaced and `styles` appended.
 fn with(body: &str, styles: &str) -> Document {
     let bytes = fixture(MINIMAL);
     let archive = read_archive(&bytes, &Limits::default()).unwrap();
@@ -357,7 +352,6 @@ fn no_styles_part_reads_bundled_defaults() {
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>no styles part here</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>unstyled heading</w:t></w:r></w:p></w:body></w:document>",
     );
     let doc = Document::open_bytes(&bytes, &Limits::default()).unwrap();
-    // Frozen from the oracle (which adds the default styles part first).
     let run = run_format(&doc, "no styles part here");
     assert_eq!(run["size_pt"].value, num(12.0));
     assert_eq!(run["size_pt"].source, "doc_defaults");

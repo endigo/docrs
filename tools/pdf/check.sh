@@ -1,5 +1,4 @@
 #!/bin/sh
-# Lay out the corpus and the PDF fixtures; with --word, compare with Word (tools/pdf/README.md).
 set -e
 usage="usage: tools/pdf/check.sh OUT_DIR [--fixtures-only] [--word] [--png] [--update-fixtures]"
 out=${1:?$usage}
@@ -61,7 +60,6 @@ if [ $png = yes ]; then
     mkdir -p "$oracle/png"
 fi
 
-# Word is sandboxed: it reads and writes files in its own container.
 staging=$HOME/Library/Containers/com.microsoft.Word/Data/tmp/docrs-pdf
 mkdir -p "$staging"
 staged=

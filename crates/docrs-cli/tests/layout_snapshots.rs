@@ -1,6 +1,3 @@
-//! `docrs layout --json` against `tests/fixtures/layout/`, and the PDF
-//! fixtures' baselines against Word's (tools/pdf/README.md).
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -134,7 +131,6 @@ fn document_snapshots(root: &Path, snapshots: &Path, actual: &mut Snapshots) {
     }
 }
 
-/// The corpus manifest with today's hashes, and the hashes that changed.
 fn corpus_snapshots(
     root: &Path,
     snapshots: &Path,
@@ -178,7 +174,6 @@ struct Fixture {
     font: Option<PathBuf>,
 }
 
-/// Each PDF fixture converted into `work`.
 fn fixtures(root: &Path, work: &Path) -> Vec<(Fixture, Result<(), String>)> {
     tsv(&root.join("tests/fixtures/pdf/cases.tsv"))
         .into_iter()
@@ -300,8 +295,6 @@ fn layout_matches_the_snapshots() {
 
 const BASELINE_TOLERANCE: f64 = 0.3;
 
-/// What a fixture's baselines are held to: the lines that must match one
-/// of Word's and the residual allowed.
 struct BaselineCheck {
     case: &'static str,
     matched: usize,
@@ -321,19 +314,13 @@ const BASELINE_CHECKS: [BaselineCheck; 10] = [
     check("memo-times-new-roman", 44),
     check("memo-inter", 49),
     check("lists-arial", 24),
-    // With its page-2 header and footer.
     check("cover-page", 12),
     check("memo-aptos", 46),
-    // Every page's header and footer, and the body.
     check("stories-arial", 115),
-    // Only a row's first cell matches Word's line, which joins the row.
-    // Word's header row is 0.54 pt taller, which moves every line below it.
     BaselineCheck {
         within: 0.65,
         ..check("table-times-new-roman", 15)
     },
-    // Every page: "Introduction" keeps 24 pt before less 5 pt after at the
-    // top of page 2 (`pageBreakBefore`, compatibility mode 14).
     check("toc-arial", 151),
     check("toc-inter", 151),
 ];
@@ -387,10 +374,6 @@ fn laid_out_lines(fixture: &Fixture) -> Result<Vec<serde_json::Value>, String> {
         .collect()
 }
 
-/// Our baseline less Word's for each line with text, headers and footers
-/// included.
-/// Word's line is the nearest on the page with the same text, the same
-/// after a list label, or starting with it (Word joins a row's cells).
 fn baseline_residuals(ours: &[serde_json::Value], word: &[WordLine]) -> Vec<f64> {
     let mut used = vec![false; word.len()];
     let mut residuals = Vec::new();

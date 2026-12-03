@@ -1,14 +1,3 @@
-//! docrs-compat: test-only compatibility harness.
-//!
-//! * `kernel-parity` — runs the frozen fixture corpus plus a generated
-//!   hostile-archive corpus through the Rust core and the pinned Python oracle
-//!   and compares open outcomes, no-op patch saves, diagnoses and package
-//!   diffs. Intentional deviations are listed in [`DEVIATIONS`]; anything
-//!   else that differs fails the run.
-//! * `cases` — runs shared JSON operation cases (`tests/cases/*.json`).
-//! * `loader-smoke` — requires a *working* LibreOffice and converts outputs
-//!   to PDF; a broken launcher fails clearly rather than passing.
-
 mod cases;
 mod hostile;
 mod loader;
@@ -35,8 +24,6 @@ use serde_json::{Value, json};
 
 pub const UPSTREAM_REV: &str = "3c0f9a56c73105564a6a44661c6d058a0d3fc800";
 
-/// Cases where Rust intentionally differs from the oracle, keyed
-/// `case@op`, with the reason.
 const DEVIATIONS: &[(&str, &str)] = &[
     (
         "document-internal-dtd@open",
@@ -165,7 +152,7 @@ enum Command {
         /// Expected upstream revision of the oracle checkout.
         #[arg(long, default_value = UPSTREAM_REV)]
         upstream_rev: String,
-        /// Treat an unavailable LibreOffice as a failure (release mode).
+        /// Treat an unavailable office suite as a failure (release mode).
         #[arg(long)]
         require_libreoffice: bool,
     },
@@ -176,9 +163,9 @@ enum Command {
         /// Output path.
         out: PathBuf,
     },
-    /// Independent-loader smoke test (requires a working LibreOffice).
+    /// Independent-loader smoke test (requires a working office suite).
     LoaderSmoke {
-        /// Fail unless LibreOffice actually converts every file.
+        /// Fail unless the office suite actually converts every file.
         #[arg(long)]
         require_libreoffice: bool,
         /// Files to convert (defaults to generated kernel outputs).
@@ -335,8 +322,6 @@ fn compare_open(name: &str, rust: &Value, python: &Value) -> &'static str {
             return "match";
         }
         if rust["category"] == "malformed_package" && python["category"] == "non_refusal_error" {
-            // Upstream leaks a raw exception (BadZipFile, KeyError, lxml
-            // XMLSyntaxError, NotImplementedError); Rust classifies it.
             return "classified";
         }
         if deviation {
@@ -458,7 +443,6 @@ fn kernel_parity(
                 if p["kind"] == rust["kind"] && p["readable"] == rust["readable"] {
                     "match"
                 } else if python_result["outcome"] == "error" && rust["readable"] == false {
-                    // Upstream `diagnose` itself crashes; Rust returns a diagnosis.
                     "classified"
                 } else if is_deviation(name, "diagnose") {
                     "deviation"
@@ -522,7 +506,6 @@ fn kernel_parity(
     Ok(!failed)
 }
 
-/// `bench FILE OUT`: open, outline, find, replace, save timings (release).
 pub fn bench(path: &Path, out: &Path) -> Result<bool, String> {
     use std::time::Instant;
     let t0 = Instant::now();

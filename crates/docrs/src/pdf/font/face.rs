@@ -1,6 +1,3 @@
-//! What the PDF needs to know about one source face: its permission to
-//! embed, its descriptor metrics and its variation axes.
-
 use crate::layout::fonts::{FontError, Ttf, be16, be32, licence, names};
 use crate::layout::variation::{Fvar, Style, Variation};
 use crate::{Error, Result};
@@ -14,10 +11,8 @@ pub(super) enum Outlines {
 
 #[derive(Debug, Clone)]
 pub(super) struct FaceInfo {
-    /// Family and style, for messages.
     pub label: String,
     pub outlines: Outlines,
-    /// The licence allows embedding the outlines.
     pub embeddable: bool,
     pub subsettable: bool,
     pub glyphs: u16,
@@ -36,7 +31,6 @@ pub(super) struct FaceInfo {
     names: Vec<u8>,
 }
 
-/// The descriptor values that depend on the instance.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Instance {
     pub variation: Variation,
@@ -122,8 +116,6 @@ impl FaceInfo {
         })
     }
 
-    /// The instance `style` selects, by [`Fvar::variation`]; `None`: the
-    /// default instance.
     pub(super) fn instance(&self, style: Option<Style>) -> Instance {
         let variation = style.map_or_else(Variation::new, |style| self.fvar.variation(style));
         let value = |tag: &[u8; 4]| {
@@ -142,9 +134,6 @@ impl FaceInfo {
         }
     }
 
-    /// Adobe Technical Note #5902: a named instance's own name, else the
-    /// family prefix (letters and digits) with the instance's subfamily
-    /// after a hyphen, else with each axis value after an underscore.
     fn instance_name(&self, variation: &Variation) -> String {
         if variation.is_empty() {
             return self.postscript_name.clone();
@@ -183,7 +172,6 @@ fn name(table: &[u8], id: u16) -> Option<String> {
     name
 }
 
-/// A PostScript name: printable ASCII without delimiters, at most 63 bytes.
 fn postscript(name: &str) -> String {
     name.chars()
         .filter(|c| c.is_ascii_graphic() && !"[](){}<>/%".contains(*c))
@@ -191,8 +179,6 @@ fn postscript(name: &str) -> String {
         .collect()
 }
 
-/// A CFF table whose Top DICT has a `ROS` operator (12 30): its charset
-/// maps glyph ids to CIDs that need not equal them.
 fn cid_keyed(cff: &[u8]) -> bool {
     let top_dict = cff.get(2).and_then(|size| {
         let (_, top_dicts) = index_entry(cff, usize::from(*size))?;
@@ -220,7 +206,6 @@ fn has_ros(dict: &[u8]) -> Option<bool> {
     Some(false)
 }
 
-/// The first entry of the CFF INDEX at `at`, and where the INDEX ends.
 fn index_entry(cff: &[u8], at: usize) -> Option<(&[u8], usize)> {
     let count = usize::from(be16(cff, at)?);
     if count == 0 {
@@ -296,7 +281,6 @@ mod tests {
         assert_eq!(slanted.postscript_name, "Inter_700wght_-10slnt");
     }
 
-    /// A CFF table: header, a one-name INDEX, then a Top DICT INDEX.
     fn cff(top_dict: &[u8]) -> Vec<u8> {
         let mut out = vec![1, 0, 4, 1, 0, 1, 1, 1, 2, b'A'];
         out.extend([0, 1, 1, 1, 1 + top_dict.len() as u8]);

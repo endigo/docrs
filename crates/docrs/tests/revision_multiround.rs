@@ -1,6 +1,3 @@
-//! Ground truth: `accept_all` on the multiround redline equals the
-//! hand-built accepted fixture.
-
 mod support;
 
 use docrs::xml::{self, trees_equivalent};
@@ -35,9 +32,6 @@ fn accept_all_on_multiround_matches_the_accepted_ground_truth() {
     )
     .unwrap();
     assert_eq!(body_texts(&reopened), body_texts(&truth));
-    // Upstream leaves an empty `w:pPr` where a paragraph-mark stamp was the
-    // only paragraph property (parity with the oracle is pinned by the ops
-    // sweep); apart from those, the accepted part equals the ground truth.
     let serialized = String::from_utf8(xml::serialize(
         reopened.package().xml("word/document.xml").unwrap(),
     ))

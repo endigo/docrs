@@ -1,7 +1,3 @@
-//! Style writing (`styles/styles.py` add_style, `styles/style.py` setters
-//! and delete, `styles/latent.py`): XML frozen from the pinned oracle,
-//! refusal atomicity and handle freshness.
-
 mod support;
 
 use docrs::authoring::{FontChange, ParagraphFormat};
@@ -33,7 +29,6 @@ fn with_styles(styles_xml: &str) -> Document {
     Document::open_bytes(&bytes, &Limits::default()).unwrap()
 }
 
-/// The `w:styles` children, serialized.
 fn body(doc: &Document) -> String {
     let xml = String::from_utf8(docrs::xml::serialize(
         doc.package().xml("word/styles.xml").unwrap(),
@@ -82,7 +77,6 @@ fn add_style_and_setters_write_upstream_xml() {
     doc.add_latent_style("Heading 1").unwrap();
     doc.set_latent_defaults(&[LatentDefaultsChange::DefaultToHidden(false)])
         .unwrap();
-    // Frozen from the oracle (same calls on the same XML).
     assert_eq!(
         body(&doc),
         "<w:docDefaults/><w:latentStyles w:defSemiHidden=\"0\"><w:lsdException w:name=\"heading 1\"/></w:latentStyles><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:basedOn w:val=\"InlineCode\"/><w:uiPriority w:val=\"5\"/><w:semiHidden/><w:unhideWhenUsed/><w:qFormat/><w:locked/><w:pPr><w:spacing w:before=\"240\"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr></w:style><w:style w:type=\"character\" w:customStyle=\"1\" w:styleId=\"InlineCode\"><w:name w:val=\"Inline Code\"/></w:style>"
@@ -92,7 +86,6 @@ fn add_style_and_setters_write_upstream_xml() {
     assert_eq!(info.priority, Some(5));
     let base = normal.base_style(&doc).unwrap().unwrap();
     assert_eq!(base, code);
-    // next_paragraph_style falls back to the style itself.
     assert_eq!(normal.next_paragraph_style(&doc).unwrap(), normal);
     normal
         .set(
@@ -248,7 +241,6 @@ fn latent_styles_add_set_delete() {
 
 #[test]
 fn missing_parts_and_elements_are_created_like_upstream() {
-    // No w:latentStyles: added before the first w:style.
     let mut doc = with_styles(NORMAL);
     doc.add_latent_style("Quote").unwrap();
     assert!(body(&doc).starts_with(
@@ -294,7 +286,6 @@ fn style_font_and_paragraph_format_read_back() {
     );
     let format = normal.paragraph_format(&doc).unwrap();
     assert_eq!(format.alignment, None);
-    // The new w:pPr goes before the existing w:rPr (CT_Style order).
     normal
         .set_paragraph_format(
             &mut doc,

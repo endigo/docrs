@@ -1,15 +1,3 @@
-//! Synthetic documents for M4 work package p3 (tableops, formatting,
-//! styles).
-//!
-//! Most documents start from the upstream `minimal.docx` fixture (the
-//! python-docx default template) with a replaced body and extra styles, so
-//! they reproduce the shapes upstream tests build with python-docx
-//! (`add_table`, `cell.text = …`, `add_style`, …). The two `p3-sty-*`
-//! documents carry the styles parts of upstream's Behave test files
-//! `sty-behav-props.docx` and `sty-known-styles.docx` (python-docx, MIT;
-//! see `NOTICE.md`), trimmed to the latent-style exceptions the scenarios
-//! use.
-
 use docrs::Limits;
 use docrs::package::zip_read::read_archive;
 
@@ -52,7 +40,6 @@ fn esc(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// `<w:r><w:t>text</w:t></w:r>` with `xml:space` as python-docx writes it.
 fn r(text: &str) -> String {
     let space = if text.trim() != text {
         " xml:space=\"preserve\""
@@ -82,7 +69,6 @@ fn pt(text: &str) -> String {
     p(&r(text))
 }
 
-/// A python-docx `add_table` cell: `tcW` then content.
 fn tc(inner: &str) -> String {
     format!("<w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"4320\"/></w:tcPr>{inner}</w:tc>")
 }
@@ -375,7 +361,6 @@ fn row_documents() -> Vec<(String, Vec<u8>)> {
             ],
         ),
     ];
-    // Complex later template cells (upstream `_make_complex_template_cell`).
     let control = |tag: &str, content: &str| {
         format!(
             "<w:sdt><w:sdtPr><w:tag w:val=\"{tag}\"/><w:text/></w:sdtPr><w:sdtContent>{content}</w:sdtContent></w:sdt>"
@@ -456,7 +441,6 @@ fn row_documents() -> Vec<(String, Vec<u8>)> {
             &[tr(&[tc(&pt(&format!("valid first {shape}"))), cell])],
         ));
     }
-    // Tracked revision metadata (upstream `_append_revision_marker`).
     let marker = |tag: &str, snapshot: Option<&str>| {
         let inner = snapshot.map(|s| format!("<w:{s}/>")).unwrap_or_default();
         format!("<w:{tag} w:id=\"77\" w:author=\"Reviewer\">{inner}</w:{tag}>")
@@ -567,7 +551,6 @@ fn row_documents() -> Vec<(String, Vec<u8>)> {
             )],
         ));
     }
-    // Omitted column without gridBefore/gridAfter.
     tables.push(tbl(
         3,
         &[tr(&[tc(&pt("short row a")), tc(&pt("short row b"))])],
@@ -711,9 +694,6 @@ const STY_HEAD: &str = "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\
 
 const STY_BUILTINS: &str = "  <w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\">\n    <w:name w:val=\"Normal\"/>\n    <w:qFormat/>\n  </w:style>\n  <w:style w:type=\"character\" w:default=\"1\" w:styleId=\"DefaultParagraphFont\">\n    <w:name w:val=\"Default Paragraph Font\"/>\n    <w:uiPriority w:val=\"1\"/>\n    <w:semiHidden/>\n    <w:unhideWhenUsed/>\n  </w:style>\n  <w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\">\n    <w:name w:val=\"Normal Table\"/>\n    <w:uiPriority w:val=\"99\"/>\n    <w:semiHidden/>\n    <w:unhideWhenUsed/>\n    <w:tblPr>\n      <w:tblInd w:w=\"0\" w:type=\"dxa\"/>\n      <w:tblCellMar>\n        <w:top w:w=\"0\" w:type=\"dxa\"/>\n        <w:left w:w=\"108\" w:type=\"dxa\"/>\n        <w:bottom w:w=\"0\" w:type=\"dxa\"/>\n        <w:right w:w=\"108\" w:type=\"dxa\"/>\n      </w:tblCellMar>\n    </w:tblPr>\n  </w:style>\n  <w:style w:type=\"numbering\" w:default=\"1\" w:styleId=\"NoList\">\n    <w:name w:val=\"No List\"/>\n    <w:uiPriority w:val=\"99\"/>\n    <w:semiHidden/>\n    <w:unhideWhenUsed/>\n  </w:style>\n";
 
-/// Drop the indentation between tags: python-docx parses with
-/// `remove_blank_text`, so upstream `patch_save` would rewrite any
-/// pretty-printed part it loaded, even unchanged.
 fn compact(xml: &str) -> String {
     let mut out = String::with_capacity(xml.len());
     let mut pending = String::new();
@@ -751,7 +731,6 @@ fn style_documents() -> Vec<(String, Vec<u8>)> {
     ]
 }
 
-/// `(name, bytes)` documents usable as `synthetic:<name>` fixtures.
 pub fn documents() -> Vec<(String, Vec<u8>)> {
     let mut out = table_documents();
     out.extend(row_documents());

@@ -1,8 +1,3 @@
-//! The built-in symbol font: a Type 3 font with the shapes of the
-//! converter's bullets and ballot boxes and of the symbols a run's font may
-//! lack, placed and sized as Word's fonts draw them, and a box for any
-//! other symbol nothing else draws.
-
 use std::f64::consts::PI;
 
 use super::to_unicode;
@@ -10,8 +5,6 @@ use crate::Result;
 use crate::layout::fonts::{SYNTHETIC_BOLD_SYMBOL_ADVANCE, fallback_symbol, gothic_advance};
 use crate::pdf::writer::{Dict, Object, Ref, Writer, name, write_number};
 
-/// The least ink-free margin a fitted fallback symbol keeps on each side,
-/// in thousandths of an em.
 const SIDE_BEARING: f64 = 50.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,20 +17,11 @@ pub(crate) enum Shape {
     BallotChecked,
     BallotCrossed,
     Unknown,
-    /// A space: nothing.
     Blank,
-    /// A fallback symbol as MS Gothic draws it, at an advance in
-    /// millionths of an em, emboldened for a bold run.
-    Fallback {
-        ch: char,
-        width: u32,
-        bold: bool,
-    },
+    Fallback { ch: char, width: u32, bold: bool },
 }
 
 impl Shape {
-    /// The converter's shape for `meaning`: its list bullets (Symbol's •,
-    /// Wingdings' ▪, Courier New's o and ◦) and its task-list boxes.
     pub(crate) fn of(meaning: char) -> Option<Shape> {
         Some(match meaning {
             '\u{2022}' => Shape::Bullet,
@@ -51,7 +35,6 @@ impl Shape {
         })
     }
 
-    /// MS Gothic's shape of fallback symbol `ch`, at `advance` (ems).
     pub(crate) fn fallback(ch: char, advance: f64, bold: bool) -> Option<Shape> {
         fallback_symbol(ch).then(|| Shape::Fallback {
             ch,
@@ -79,7 +62,6 @@ impl Shape {
         name.to_string()
     }
 
-    /// The advance in thousandths of an em.
     pub(crate) fn width(self) -> f64 {
         match self {
             Shape::Bullet => 460.0,
@@ -92,9 +74,6 @@ impl Shape {
         }
     }
 
-    /// The glyph's bounding box and outline in thousandths of an em, from
-    /// the glyphs of Word for Mac's fonts: Symbol U+F0B7, Wingdings U+F0A7,
-    /// Courier New `o` and U+25E6, MS Gothic U+2610-2612.
     fn outline(self) -> ([f64; 4], Vec<Path>) {
         let ballot = |outer: [f64; 4], inner: [f64; 4]| vec![Path::Rect(outer), Path::Rect(inner)];
         match self {
@@ -155,9 +134,6 @@ impl Shape {
         }
     }
 
-    /// The scale and shift that fit a fallback symbol's shape to its
-    /// advance: none at MS Gothic's own; else centred, and shrunk to keep
-    /// [`SIDE_BEARING`] on each side.
     fn fit(self) -> Option<(f64, f64)> {
         let Shape::Fallback { ch, .. } = self else {
             return None;
@@ -171,7 +147,6 @@ impl Shape {
         Some((scale, (width - (x1 - x0) * scale) / 2.0 - x0 * scale))
     }
 
-    /// The bounding box as drawn, fitted and emboldened.
     fn bbox(self) -> [f64; 4] {
         let ([x0, y0, x1, y1], _) = self.outline();
         let [x0, y0, x1, y1] = match self.fit() {
@@ -182,8 +157,6 @@ impl Shape {
         [x0, y0 - half, x1 + 2.0 * half, y1 + half]
     }
 
-    /// The ink a bold fallback symbol adds across and up, in thousandths of
-    /// an em: Word for Mac's extra advance.
     fn bold_ink(self) -> f64 {
         match self {
             Shape::Fallback { bold: true, .. } => 1000.0 * SYNTHETIC_BOLD_SYMBOL_ADVANCE,
@@ -191,9 +164,6 @@ impl Shape {
         }
     }
 
-    /// Where the shape is filled: once, or, emboldened, around a circle of
-    /// half [`Shape::bold_ink`] moved right by as much, so the ink widens
-    /// into the extra advance.
     fn offsets(self) -> Vec<(f64, f64)> {
         let half = self.bold_ink() / 2.0;
         if half == 0.0 {
@@ -207,12 +177,6 @@ impl Shape {
             .collect()
     }
 
-    /// The glyph procedure: `d1`, then at each of its [`Shape::offsets`]
-    /// its closed paths filled even-odd and the outlines of its lines filled
-    /// nonzero. A `d1` glyph takes the colour of its text (ISO 32000-1,
-    /// 9.6.5); a stroke here would take the stroking colour in some viewers,
-    /// and text rendering modes do not apply to it (9.3.6), so a bold one is
-    /// filled again, not stroked.
     fn procedure(self) -> Result<Vec<u8>> {
         let (_, paths) = self.outline();
         let mut out = Vec::new();
@@ -258,8 +222,6 @@ impl Shape {
     }
 }
 
-/// MS Gothic's glyph of fallback symbol `ch`, from its bounding box and
-/// stroke widths (Word for Mac's copy).
 fn gothic(ch: char) -> Vec<Path> {
     let line = |width, points: &[(f64, f64)]| Path::Line(width, points.to_vec());
     let ring = |outer: [f64; 4], inner| vec![Path::Ellipse(outer), Path::Ellipse(inner)];
@@ -343,7 +305,6 @@ fn gothic(ch: char) -> Vec<Path> {
     }
 }
 
-/// Two strokes of `width` across `[x0, y0, x1, y1]`.
 fn cross(width: f64, [x0, y0, x1, y1]: [f64; 4]) -> Vec<Path> {
     vec![
         Path::Line(width, vec![(x0, y0), (x1, y1)]),
@@ -351,13 +312,10 @@ fn cross(width: f64, [x0, y0, x1, y1]: [f64; 4]) -> Vec<Path> {
     ]
 }
 
-/// The corners of a square standing on its point, `half` from its centre
-/// to each.
 fn diamond(x: f64, y: f64, half: f64) -> Vec<(f64, f64)> {
     vec![(x - half, y), (x, y + half), (x + half, y), (x, y - half)]
 }
 
-/// A five-pointed star, point up, its outer points `radius` from the centre.
 fn star(x: f64, y: f64, radius: f64) -> Vec<(f64, f64)> {
     (0..10)
         .map(|at| {
@@ -368,8 +326,6 @@ fn star(x: f64, y: f64, radius: f64) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// An arrowhead's barbs, back from the tip along the shaft and out from its
-/// axis: the outer and inner corners, then where they meet the shaft.
 struct Head {
     outer: (f64, f64),
     inner: (f64, f64),
@@ -391,9 +347,6 @@ const SHORT_HEAD: Head = Head {
     half_shaft: 37.0,
 };
 
-/// The outline of an arrow from `tail` to `tip` along its axis, with a head
-/// at the tail too when `both`; `place` maps a point along and across the
-/// axis onto the glyph.
 fn arrow(
     tail: f64,
     tip: f64,
@@ -422,7 +375,6 @@ fn arrow(
     Path::Polygon(points.into_iter().map(|(u, v)| place(u, v)).collect())
 }
 
-/// The box around `paths`, a line's ends padded by half its width.
 fn bounds(paths: &[Path]) -> [f64; 4] {
     let mut bbox = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     let mut cover = |x: f64, y: f64, pad: f64| {
@@ -447,16 +399,12 @@ fn bounds(paths: &[Path]) -> [f64; 4] {
 }
 
 enum Path {
-    /// `[x0, y0, x1, y1]`.
     Rect([f64; 4]),
-    /// Inscribed in `[x0, y0, x1, y1]`.
     Ellipse([f64; 4]),
     Polygon(Vec<(f64, f64)>),
-    /// A polyline of a width, with butt caps and round joins.
     Line(f64, Vec<(f64, f64)>),
 }
 
-/// A quarter ellipse's control points lie this far along its radii.
 const KAPPA: f64 = 0.552_284_75;
 
 impl Path {
@@ -501,9 +449,6 @@ impl Path {
     }
 }
 
-/// The outline of the polyline through `points`, `half` to each side: a
-/// rectangle per segment and a disc per join, all counterclockwise, so a
-/// nonzero fill covers their union.
 fn outline_line(out: &mut Vec<u8>, half: f64, points: &[(f64, f64)]) -> Result<()> {
     for segment in points.windows(2) {
         let ((x0, y0), (x1, y1)) = (segment[0], segment[1]);
@@ -533,19 +478,14 @@ fn outline_line(out: &mut Vec<u8>, half: f64, points: &[(f64, f64)]) -> Result<(
     Ok(())
 }
 
-/// The codes drawn with the built-in fonts: each shape and the text it
-/// extracts as gets one, from 1, and every 255 codes start a font of their
-/// own.
 #[derive(Default)]
 pub(crate) struct Shapes {
     codes: Vec<(Shape, String)>,
 }
 
-/// One-byte codes from 1.
 const CODES_PER_FONT: usize = 255;
 
 impl Shapes {
-    /// The font (from 0) and code that draw `shape` and extract as `text`.
     pub(crate) fn code(&mut self, shape: Shape, text: &str) -> (usize, u8) {
         let at = match self
             .codes
@@ -561,12 +501,10 @@ impl Shapes {
         (at / CODES_PER_FONT, (at % CODES_PER_FONT + 1) as u8)
     }
 
-    /// How many fonts the codes take.
     pub(crate) fn fonts(&self) -> usize {
         self.codes.len().div_ceil(CODES_PER_FONT)
     }
 
-    /// Writes font `font`.
     pub(crate) fn write(&self, font: usize, writer: &mut Writer) -> Result<Ref> {
         let codes = self
             .codes
@@ -640,8 +578,6 @@ impl Shapes {
 mod tests {
     use super::*;
 
-    /// Each fallback symbol, regular and bold, at MS Gothic's advance and
-    /// at the narrowest and widest Word's cascade gives.
     fn fallback_shapes() -> impl Iterator<Item = Shape> {
         ('\u{2190}'..='\u{2718}').flat_map(|ch| {
             [gothic_advance(ch), 0.472, 1.0]
@@ -696,7 +632,6 @@ mod tests {
         assert!((x0 - (1000.0 - x1)).abs() < 1e-9);
     }
 
-    /// Viewers differ on the colour a stroke takes in a `d1` glyph.
     #[test]
     fn glyphs_only_fill_so_they_take_their_text_s_colour() {
         for shape in [

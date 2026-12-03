@@ -1,6 +1,3 @@
-//! Tracked-change primitives shared by the editing operations: revision ids,
-//! `w:ins`/`w:del` elements and the runs inside them, text pieces of a span.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::search::{Atom, slice_chars};
@@ -10,8 +7,6 @@ use crate::wml::{W, is_w, iter_nodes, leading_text, set_leading_text, w_attr, w_
 use crate::xml::{NodeId, XML_NS, XmlTree};
 use crate::{Document, Error, Result};
 
-/// Upstream `_next_revision_id`: one above the highest revision id in any
-/// story (staged trees take precedence over live ones).
 pub(crate) fn next_revision_id(
     document: &Document,
     overrides: &BTreeMap<String, XmlTree>,
@@ -19,7 +14,6 @@ pub(crate) fn next_revision_id(
     next_revision_id_staged(document, |part| overrides.get(part))
 }
 
-/// [`next_revision_id`] with the staged trees looked up by part name.
 pub(crate) fn next_revision_id_staged<'t>(
     document: &Document,
     staged: impl Fn(&str) -> Option<&'t XmlTree>,
@@ -59,7 +53,6 @@ pub(crate) fn next_revision_id_staged<'t>(
     Ok(highest + 1)
 }
 
-/// Upstream `_pieces_in_range`.
 pub(crate) fn pieces_in_range(
     pieces: &[(Option<NodeId>, String)],
     start: usize,
@@ -83,8 +76,6 @@ pub(crate) fn pieces_in_range(
     out
 }
 
-/// Upstream `_hollowed_bookmarks(atoms, end_offset)`: names of the
-/// bookmarks whose every text node the edit empties.
 pub(crate) fn hollowed_bookmarks(tree: &XmlTree, atoms: &[Atom], end_offset: usize) -> Vec<String> {
     let Some(paragraph) = atoms.first().and_then(|a| a.paragraph) else {
         return Vec::new();
@@ -135,8 +126,6 @@ pub(crate) fn hollowed_bookmarks(tree: &XmlTree, atoms: &[Atom], end_offset: usi
     hollowed
 }
 
-/// Upstream `_set_preserved_text`: the element's text, with `xml:space`
-/// kept only when an edge is whitespace.
 pub(crate) fn set_preserved_text(tree: &mut XmlTree, element: NodeId, text: &str) -> Result<()> {
     set_leading_text(tree, element, text)?;
     let edge = text.chars().next().is_some_and(is_py_space)
@@ -149,7 +138,6 @@ pub(crate) fn set_preserved_text(tree: &mut XmlTree, element: NodeId, text: &str
     Ok(())
 }
 
-/// Insert detached `node` right after `anchor`.
 pub(crate) fn insert_after(tree: &mut XmlTree, anchor: NodeId, node: NodeId) -> Result<()> {
     let parent = tree
         .parent(anchor)
@@ -158,7 +146,6 @@ pub(crate) fn insert_after(tree: &mut XmlTree, anchor: NodeId, node: NodeId) -> 
     tree.insert(parent, index, node)
 }
 
-/// Insert detached `node` right before `anchor`.
 pub(crate) fn insert_before(tree: &mut XmlTree, anchor: NodeId, node: NodeId) -> Result<()> {
     let parent = tree
         .parent(anchor)
@@ -167,8 +154,6 @@ pub(crate) fn insert_before(tree: &mut XmlTree, anchor: NodeId, node: NodeId) ->
     tree.insert(parent, index, node)
 }
 
-/// A detached `w:local` revision element (`ins`, `del`, ...) stamped with
-/// its id, author and date.
 pub(crate) fn new_revision(
     tree: &mut XmlTree,
     scope: NodeId,
@@ -184,8 +169,6 @@ pub(crate) fn new_revision(
     Ok(element)
 }
 
-/// Upstream `blocks._stamp_paragraph_mark`: a `w:local` revision on the
-/// paragraph mark (`w:pPr/w:rPr`).
 pub(crate) fn stamp_paragraph_mark(
     tree: &mut XmlTree,
     paragraph: NodeId,
@@ -207,8 +190,6 @@ pub(crate) fn stamp_paragraph_mark(
     tree.insert(rpr, 0, mark)
 }
 
-/// Upstream `blocks._named_bookmarks_in`: names of non-point, non-`_GoBack`
-/// bookmarks with a marker in `paragraph`.
 pub(crate) fn named_bookmarks_in(tree: &XmlTree, paragraph: NodeId) -> Vec<String> {
     let stream: Vec<NodeId> = iter_nodes(tree, paragraph).collect();
     let mut starts: HashMap<Option<String>, (usize, String)> = HashMap::new();
@@ -240,7 +221,6 @@ pub(crate) fn named_bookmarks_in(tree: &XmlTree, paragraph: NodeId) -> Vec<Strin
     named.into_iter().map(|(_, name)| name).collect()
 }
 
-/// Upstream `CT_RunTrackChange.add_tracked_run`.
 pub(crate) fn add_tracked_run(
     tree: &mut XmlTree,
     revision: NodeId,

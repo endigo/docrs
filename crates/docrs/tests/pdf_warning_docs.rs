@@ -1,5 +1,3 @@
-//! `docs/pdf-warnings.md` lists `pdf::WARNING_CODES` and `pdf::NOTE_CODES`.
-
 use std::path::Path;
 
 use docrs::pdf::{NOTE_CODES, WARNING_CODES};
@@ -12,7 +10,6 @@ fn table(codes: &[(&str, &str)]) -> String {
     format!("| Code | Meaning |\n| -- | -- |\n{rows}")
 }
 
-/// The table between `<!-- {marker} -->` and `<!-- end {marker} -->`.
 fn check_table(marker: &str, codes: &[(&str, &str)]) {
     let (start, end) = (
         format!("<!-- {marker} -->\n"),
@@ -56,7 +53,6 @@ fn docs(name: &str) -> String {
     .unwrap()
 }
 
-/// The `pdf_…` codes a page names in backticks.
 fn named_codes(page: &str) -> Vec<&str> {
     page.split('`')
         .skip(1)

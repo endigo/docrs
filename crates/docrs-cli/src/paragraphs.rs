@@ -3,7 +3,6 @@ use std::collections::HashSet;
 use docrs::wml::{W, is_w, w_attr};
 use docrs::xml::{NodeId, XmlTree};
 
-/// A paragraph's text as Word shows it: field results, not field codes.
 pub fn shown_text(tree: &XmlTree, paragraph: NodeId) -> String {
     let in_run = |node| {
         tree.parent(node)
@@ -28,15 +27,11 @@ fn w_local(tree: &XmlTree, node: NodeId) -> Option<&str> {
         .filter(|local| is_w(tree, node, local))
 }
 
-/// `w:sym`'s character, unless it is in the Private Use Area (a symbol
-/// font's own encoding).
 fn symbol(tree: &XmlTree, node: NodeId) -> Option<char> {
     let code = u32::from_str_radix(w_attr(tree, node, "char")?, 16).ok()?;
     char::from_u32(code).filter(|c| !('\u{E000}'..='\u{F8FF}').contains(c))
 }
 
-/// Paragraphs of a table of contents: inside a Table of Contents content
-/// control or a TOC field.
 pub fn contents_paragraphs(tree: &XmlTree, body: NodeId) -> HashSet<NodeId> {
     let mut out = HashSet::new();
     let mut fields: Vec<(String, bool)> = Vec::new();

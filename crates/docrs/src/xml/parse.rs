@@ -1,19 +1,3 @@
-//! Strict, namespace-aware XML 1.0 parser producing an [`XmlTree`].
-//!
-//! The parser enforces well-formedness and Namespaces-in-XML constraints at
-//! least as strictly as libxml2 (the upstream oracle's parser), with the
-//! security posture upstream relies on:
-//!
-//! * DOCTYPE declarations are refused outright (no DTD, no entity expansion,
-//!   no external fetches);
-//! * undeclared prefixes, reserved-namespace misuse, empty prefixed
-//!   declarations and duplicate attributes (lexical or expanded) are errors;
-//! * line endings are normalized and attribute values are whitespace-normalized
-//!   exactly as the XML specification requires, so decoded values match lxml.
-//!
-//! Resource budgets ([`Limits`]) are checked as content is consumed and
-//! surface as [`XmlError::Limit`], never as malformed input.
-
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -30,15 +14,10 @@ pub fn parse(bytes: &[u8], limits: &Limits) -> Result<XmlTree, XmlError> {
     parse_counted(bytes, limits, 0).map(|(tree, _)| tree)
 }
 
-/// Bytes of an element, prefix or attribute name counted as text: what is
-/// past the first 32, so a short name costs nothing and a long one costs as
-/// text does.
 fn charged_name(name: &str) -> usize {
     name.len().saturating_sub(32)
 }
 
-/// [`parse`] after `units_before` of `max_xml_units` were read elsewhere in
-/// the package; also returns the units this part reads.
 pub(crate) fn parse_counted(
     bytes: &[u8],
     limits: &Limits,
@@ -92,7 +71,6 @@ struct Parser<'a> {
     tree: XmlTree,
     nodes: u64,
     attributes: u64,
-    /// Bytes of text, comments, processing instructions and attribute values.
     value_bytes: u64,
     units_before: u64,
 }
@@ -150,8 +128,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Counts a node holding `bytes` of text toward `max_xml_nodes` and
-    /// `max_xml_units`.
     fn count_node(&mut self, bytes: usize) -> Result<(), XmlError> {
         self.nodes += 1;
         if self.nodes > self.limits.max_xml_nodes {
@@ -491,7 +467,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Parse a start tag; returns the new element and whether it was empty.
     fn start_tag(
         &mut self,
         parent: Option<NodeId>,
@@ -773,7 +748,6 @@ impl<'a> Parser<'a> {
     }
 
     fn attach(&mut self, parent: NodeId, node: NodeId) {
-        // Comments/PIs are created detached by `comment`/`pi`; link them here.
         self.tree.link_child(parent, node);
     }
 }

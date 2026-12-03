@@ -1,6 +1,3 @@
-//! `ext.p7_*` adapters: table, row, column and cell properties and cell
-//! merging (oracle helpers in `tools/oracle/p7_tables.py`).
-
 use docrs::authoring::{Cell, Table, TableDirection};
 use docrs::{Document, Result};
 use serde_json::{Value, json};
@@ -199,7 +196,6 @@ fn merge(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     })())
 }
 
-/// Adapter for an `ext.p7_*` tables name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     Some(match name {
         "ext.p7_table" => table_props,

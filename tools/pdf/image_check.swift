@@ -1,14 +1,3 @@
-// Compares each image test PDF, rendered by the system PDF renderer at one pixel per point,
-// with its source image decoded by the system image decoder, both over white in sRGB.
-//
-//   DOCRS_IMAGE_CASES=DIR cargo test -p docrs --test pdf_images
-//   swift tools/pdf/image_check.swift DIR [TOLERANCE]
-//
-// Prints one line per case: the largest channel difference, the mean, and
-// the share of pixels differing by more than TOLERANCE (default 2). Exits 1
-// when a case other than a profiled or CMYK one, whose colours are
-// expected to move, has such pixels.
-
 import AppKit
 import Foundation
 import ImageIO

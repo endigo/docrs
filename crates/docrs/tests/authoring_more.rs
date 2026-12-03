@@ -1,10 +1,3 @@
-//! The rest of the inherited authoring API (P7): paragraph format with line
-//! spacing rules, fonts with theme colors, tab stops, inline-shape sizes,
-//! tables (merge, rows, columns, cells, nested tables), comment ranges,
-//! pictures from a path, inner content and style objects. XML expectations
-//! were checked against the pinned oracle through the `m7-inherited-*` ops
-//! cases; every refusal is checked for atomicity with `patch_bytes`.
-
 mod support;
 
 use docrs::authoring::{
@@ -51,7 +44,6 @@ fn line_spacing_rules_follow_upstream() {
         p.format(&doc).unwrap().line_spacing,
         Some(LineSpacing::Exactly(360 * 635))
     );
-    // An exact length keeps an existing atLeast rule.
     p.set_format(
         &mut doc,
         &ParagraphFormat {
@@ -63,7 +55,6 @@ fn line_spacing_rules_follow_upstream() {
     assert!(document_xml(&doc).contains("<w:spacing w:line=\"280\" w:lineRule=\"atLeast\"/>"));
     set(&mut doc, None);
     assert!(document_xml(&doc).contains("<w:spacing w:line=\"280\"/>"));
-    // Only w:line present reads as MULTIPLE.
     assert_eq!(
         p.format(&doc).unwrap().line_spacing_rule,
         Some(LineSpacingRule::Multiple)
@@ -150,7 +141,6 @@ fn tab_stops_stay_in_position_order() {
     assert!(document_xml(&doc).contains(
         "<w:tabs><w:tab w:pos=\"1440\" w:val=\"center\" w:leader=\"dot\"/><w:tab w:pos=\"2880\" w:val=\"left\"/><w:tab w:pos=\"4320\" w:val=\"right\" w:leader=\"hyphen\"/></w:tabs>"
     ));
-    // Moving a tab stop replaces its element: the old handle goes stale.
     let moved = last.set_position(&mut doc, -INCH).unwrap();
     assert_eq!(moved.values(&doc).unwrap().position, -INCH);
     let err = last.values(&doc).unwrap_err();
@@ -224,7 +214,6 @@ fn merging_cells_spans_and_moves_content() {
         "{xml}"
     );
     assert!(xml.contains("<w:gridSpan w:val=\"2\"/><w:vMerge/>"));
-    // Widths of swallowed cells are added: 6 in / 3 columns = 2880 twips per cell.
     assert_eq!(merged.width(&doc).unwrap(), Some(2 * 1_828_800));
     let texts: Vec<String> = table
         .row_cells(&doc, 1)
@@ -237,7 +226,6 @@ fn merging_cells_spans_and_moves_content() {
         d.text(&doc).unwrap_err().refusal_kind(),
         Some(RefusalKind::TargetNotFound)
     );
-    // Same top, different bottoms: upstream's inverted-L check refuses the span.
     let before = snapshot(&doc);
     let top_right = table.cell(&doc, 0, 2).unwrap();
     let err = merged.merge(&mut doc, &top_right).unwrap_err();
@@ -308,7 +296,6 @@ fn nested_tables_and_cell_paragraphs() {
     let cell = table.cell(&doc, 0, 0).unwrap();
     let inner = cell.add_table(&mut doc, 2, 2).unwrap();
     assert_eq!(inner.column_count(&doc).unwrap(), 2);
-    // `_Cell.add_table` sizes from the cell width and appends a paragraph.
     let items = cell.container(&doc).unwrap().inner_content(&doc).unwrap();
     assert!(matches!(
         items.as_slice(),

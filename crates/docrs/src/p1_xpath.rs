@@ -1,36 +1,15 @@
-//! A self-contained XPath 1.0 evaluator over [`XmlTree`], used only to
-//! resolve `w:dataBinding/@w:xpath` in custom XML stores (upstream evaluates
-//! them with lxml).
-//!
-//! Supported: the full expression grammar (`or`, `and`, equality,
-//! relational, additive, multiplicative, unary minus, union, filter and
-//! location paths with abbreviations), the axes child, descendant,
-//! descendant-or-self, self, parent, ancestor, ancestor-or-self,
-//! following-sibling, preceding-sibling and attribute, node tests by name,
-//! `prefix:*`, `*`, `node()`, `text()`, `comment()` and
-//! `processing-instruction()`, and the core function library except `id`,
-//! `lang` and the namespace axis. Constructs outside that subset are
-//! reported as [`XError::Unsupported`]; syntax errors as
-//! [`XError::Syntax`]; undefined prefixes and unknown functions as
-//! [`XError::Eval`] (lxml raises `XPathEvalError` for those).
-
 use std::collections::HashMap;
 
 use crate::xml::chars::{is_name_char, is_name_start_char};
 use crate::xml::{NodeData, NodeId, XmlTree};
 
-/// One XPath node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum XNode {
-    /// The document node.
     Root,
-    /// An element, text, comment or processing-instruction node.
     Node(NodeId),
-    /// Attribute `index` of an element.
     Attr(NodeId, usize),
 }
 
-/// An XPath value.
 #[derive(Debug, Clone)]
 pub(crate) enum XValue {
     Nodes(Vec<XNode>),
@@ -40,7 +19,6 @@ pub(crate) enum XValue {
 }
 
 impl XValue {
-    /// Python type name lxml returns for a non-node-set result.
     pub(crate) fn python_type(&self) -> &'static str {
         match self {
             XValue::Nodes(_) => "list",
@@ -51,7 +29,6 @@ impl XValue {
     }
 }
 
-/// Evaluation failure.
 #[derive(Debug, Clone)]
 pub(crate) enum XError {
     Syntax(String),
@@ -82,11 +59,9 @@ enum Tok {
     Gt,
     Ge,
     Star,
-    /// Operator name (`and`, `or`, `mod`, `div`).
     OpName(String),
     Literal(String),
     Number(f64),
-    /// `NCName`, `prefix:local` or `prefix:*`.
     Name(Option<String>, String),
 }
 
@@ -109,8 +84,6 @@ fn lex(expr: &str) -> Result<Vec<Tok>, XError> {
             i += 1;
             continue;
         }
-        // An operator is expected when a preceding token exists that is not
-        // one of `@ :: ( [ ,` or an operator (XPath 1.0 §3.7).
         let operator_expected = match out.last() {
             None => false,
             Some(
@@ -265,7 +238,6 @@ enum Axis {
 
 #[derive(Debug, Clone)]
 enum NodeTest {
-    /// `(prefix, local)`; local `*` matches any name.
     Name(Option<String>, String),
     AnyNode,
     Text,
@@ -908,7 +880,6 @@ impl<'a> Ctx<'a> {
         Ok(out)
     }
 
-    /// Keep the nodes (in proximity order) for which `predicate` holds.
     fn filter(&self, nodes: Vec<XNode>, predicate: &Expr) -> Result<Vec<XNode>, XError> {
         let size = nodes.len();
         let mut kept = Vec::new();
@@ -1312,7 +1283,6 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// Evaluate `expr` with the document element of `tree` as context node.
 pub(crate) fn evaluate(
     tree: &XmlTree,
     expr: &str,

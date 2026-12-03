@@ -1,7 +1,3 @@
-//! Synthetic documents for M4 work package p1 (controls, bookmarks, links,
-//! notes). Each mirrors the inline XML upstream tests build on top of a
-//! blank document, gathered so one fixture serves many cases.
-
 use crate::hostile::build::{DECLS, RawMember, build_zip};
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -92,7 +88,6 @@ fn controls_body() -> String {
     let date = |t: &str, inner: &str| inline(&format!("{}<w:date>{inner}</w:date>", tag(t)), "old");
     [
         p(&r("First body paragraph with perfectly ordinary text.")),
-        // test_verbs placeholder control (PLACEHOLDER fixture shape)
         p(&format!(
             "{}{}",
             r("Client name: "),
@@ -274,8 +269,6 @@ fn controls_body() -> String {
     .concat()
 }
 
-/// A package whose document root declares only the `w` namespace (new
-/// `r:`/`w14:` markup must declare its own prefixes).
 fn w_only(body: &str) -> Vec<u8> {
     crate::hostile::build::minimal_package_with(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr/></w:body></w:document>"
@@ -614,7 +607,6 @@ fn with_footnotes(body: &str, extra: &str) -> Vec<u8> {
     )
 }
 
-/// `(name, bytes)` documents usable as `synthetic:<name>` fixtures.
 pub fn documents() -> Vec<(String, Vec<u8>)> {
     let simple = |body: String| package(&body, &[], Vec::new());
     vec![

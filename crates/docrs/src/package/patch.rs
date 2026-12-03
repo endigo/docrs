@@ -1,14 +1,3 @@
-//! Narrow "patch" saves (upstream `patch_save` and its comparison rules).
-//!
-//! * A save in which nothing changed returns the original archive bytes
-//!   verbatim (no-op round trip is byte-identical).
-//! * Otherwise every member keeps its original bytes unless it changed; a
-//!   modified XML part that is semantically identical to its original is
-//!   restored to the original bytes. Output is a deterministic ZIP in the
-//!   original member order with added members appended.
-//! * The finished output is re-read through the package guard before it is
-//!   returned, so a save never produces a package this crate would refuse.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
@@ -172,8 +161,6 @@ pub fn xml_equivalent(a: &[u8], b: &[u8], limits: &Limits) -> Option<bool> {
 
 type RelTuple = (String, String, String, String);
 
-/// Sorted multiset of `(Id, Type, Target, TargetMode)` over every
-/// `Relationship` element at any depth.
 fn relationship_multiset(data: &[u8], limits: &Limits) -> Option<Vec<RelTuple>> {
     let tree = xml::parse(data, limits).ok()?;
     let mut out: Vec<RelTuple> = tree
@@ -194,9 +181,6 @@ fn relationship_multiset(data: &[u8], limits: &Limits) -> Option<Vec<RelTuple>> 
 
 pub(crate) type EffectiveTypes = (BTreeMap<String, String>, BTreeMap<String, String>);
 
-/// `(active defaults, overrides)`; defaults are restricted to extensions in
-/// use, computed exactly as upstream does (`name.rsplit(".", 1)[-1].lower()`
-/// over member names containing a dot).
 pub(crate) fn effective_content_types(
     data: &[u8],
     names: &[&str],

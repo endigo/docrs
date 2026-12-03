@@ -1,8 +1,3 @@
-//! Block-operation contracts (upstream `blocks.py`): section and rich block
-//! insertion, tracked paragraph delete/replace, anchor authority, refusal
-//! atomicity and the changed-part budget. Expected values are frozen from
-//! the pinned oracle.
-
 mod support;
 
 use docrs::anchor::BlockTarget;
@@ -520,7 +515,6 @@ fn inserts_paragraphs_lists_and_tables() {
         .find(|b| b.kind == docrs::BlockKind::Table)
         .unwrap();
     assert!(table.text.contains("Uptime"));
-    // Section width rule: 12240 - 1800 - 1800 twips over two columns.
     assert!(document_xml(&reopened).contains(r#"<w:gridCol w:w="4320"/><w:gridCol w:w="4320"/>"#));
     let numbered = reopened.list_numbering().unwrap().numbered_paragraphs;
     assert_eq!(numbered.len(), 2);
@@ -615,11 +609,9 @@ fn tables_are_padded_where_word_would_fuse_them() {
             None,
         )
         .unwrap();
-    // table, pad, table, pad (story end)
     assert_eq!(result.inserted_blocks, 4);
     let xml = document_xml(&doc);
     assert!(xml.contains("</w:tbl><w:p/><w:tbl>"));
     assert!(xml.ends_with("</w:tbl><w:p/></w:body></w:document>"));
-    // no sections: 6 inches over one column
     assert!(xml.contains(r#"<w:gridCol w:w="8640"/>"#));
 }

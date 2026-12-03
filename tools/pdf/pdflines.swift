@@ -1,5 +1,3 @@
-// Each page's text lines as JSON, in points from the top-left (tools/pdf/README.md).
-// Baselines come from the content stream's text matrix, since the system PDF renderer gives none.
 import CoreGraphics
 import Foundation
 import PDFKit
@@ -142,9 +140,6 @@ func lines(_ page: PDFPage) -> [Line] {
     }
 }
 
-/// The line's baseline: the commonest text origin in the lower half of its
-/// box, the lowest on a tie. Also every distinct origin in the box, since
-/// The system PDF renderer can merge several lines into one.
 func baselines(in b: CGRect, origins: [CGPoint]) -> (CGFloat?, [CGFloat]) {
     let near = origins
         .filter { $0.x >= b.minX - b.height && $0.x <= b.maxX && $0.y >= b.minY - 2 && $0.y <= b.maxY }

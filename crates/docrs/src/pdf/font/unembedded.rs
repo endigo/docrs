@@ -1,8 +1,3 @@
-//! Fonts referenced by name and not embedded (`allow_unembedded`): simple
-//! TrueType fonts in `WinAnsiEncoding` whose `/Widths` are the measuring
-//! face's advances, so a viewer that has the font draws each glyph where
-//! layout placed it, and one that lacks it substitutes.
-
 use std::sync::Arc;
 
 use super::face::FaceInfo;
@@ -16,18 +11,15 @@ pub(crate) struct Unembedded {
     bold: bool,
     italic: bool,
     face: Arc<Face>,
-    /// The face's program, when it has one, for its descriptor.
     info: Option<FaceInfo>,
 }
 
-/// `WinAnsiEncoding` codes 0x80-0x9F (ISO 32000-1 Annex D); 0: none.
 const WIN_ANSI_HIGH: [u16; 32] = [
     0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039,
     0x0152, 0, 0x017D, 0, 0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC,
     0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
 ];
 
-/// `ch`'s code in `WinAnsiEncoding`.
 pub(crate) fn code(ch: char) -> Option<u8> {
     let value = ch as u32;
     match value {
@@ -73,13 +65,10 @@ impl Unembedded {
         self.family == family && self.bold == bold && self.italic == italic
     }
 
-    /// The width a code is drawn with, in thousandths of an em.
     pub(crate) fn width(&self, code: u8) -> f64 {
         char_of(code).map_or(0.0, |ch| (self.face.advance(ch) * 1000.0).round())
     }
 
-    /// ISO 32000-1 9.6.3: a TrueType font's name with its spaces removed,
-    /// then a comma and its style.
     fn base_font(&self) -> String {
         let family: String = self.family.chars().filter(|c| !c.is_whitespace()).collect();
         match (self.bold, self.italic) {
@@ -90,7 +79,6 @@ impl Unembedded {
         }
     }
 
-    /// The face's own descriptor values, else estimates from its metrics.
     fn descriptor(&self, base_font: &str) -> Dict {
         let flags = if self.italic {
             NONSYMBOLIC | ITALIC

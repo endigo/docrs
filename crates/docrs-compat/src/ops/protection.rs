@@ -1,5 +1,3 @@
-//! Ops adapters for upstream `docx.protection`.
-
 use docrs::{Document, Result};
 use serde_json::Value;
 
@@ -30,7 +28,6 @@ fn acknowledge_protection(doc: &mut Document, _step: &Step<'_>) -> Result<Value>
     doc.acknowledge_protection().map(status_json)
 }
 
-/// Adapter for an upstream `protection.*` name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "protection.set_protection" => Some(set_protection),

@@ -1,23 +1,3 @@
-//! Core document properties (`docProps/core.xml`; python-docx
-//! `opc/coreprops.py`, `oxml/coreprops.py`, `opc/parts/coreprops.py` and
-//! `OpcPackage._core_properties_part`; MIT, see `NOTICE.md`).
-//!
-//! [`Document::core_properties`] reads all fifteen Dublin Core properties
-//! with upstream's semantics: text properties are the element's leading
-//! text (lxml `.text`) or `""`, dates are parsed as W3CDTF (invalid strings
-//! read as `None`), `revision` is a non-negative integer (anything else
-//! reads as `0`). Reading never creates a part: for a package without core
-//! properties it reports the values upstream's default part would hold
-//! (`title` "Word Document", `last_modified_by` "python-docx", revision
-//! one) with `modified` `None` and `part` `None` (upstream creates the part on
-//! first access and stamps `modified` with the current time).
-//!
-//! [`Document::set_core_properties`] applies assignments atomically. When
-//! the package has no core-properties part it first creates
-//! `docProps/core.xml` exactly like `CorePropertiesPart.default` (with the
-//! caller's `now`, or the current time, as `modified`) and relates it from
-//! the package root.
-
 use crate::clock::Timestamp;
 use crate::package::ct;
 use crate::package::rels::rt;
@@ -197,7 +177,7 @@ impl CorePropertyChange {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CoreProperties {
     /// Package member read; `None` when the package has no core-properties
-    /// part (the values are then upstream's defaults, see the module docs).
+    /// part (the values are then upstream's defaults).
     pub part: Option<String>,
     /// `author`.
     pub author: String,
@@ -297,7 +277,6 @@ fn revision_of(tree: &XmlTree) -> i64 {
         .unwrap_or(0)
 }
 
-/// Snapshot of a `cp:coreProperties` tree.
 pub(crate) fn read_core_properties(tree: &XmlTree, part: Option<String>) -> CoreProperties {
     CoreProperties {
         part,
@@ -319,8 +298,6 @@ pub(crate) fn read_core_properties(tree: &XmlTree, part: Option<String>) -> Core
     }
 }
 
-/// A field of a `strptime` template: alternatives tried in order, each a
-/// sequence of character classes (CPython `_strptime` regexes).
 type Alternatives = &'static [&'static [&'static str]];
 
 const DIGITS: &str = "0123456789";
@@ -342,24 +319,18 @@ enum Token {
     Literal(char),
 }
 
-/// `re.match` of `tokens` at the start of `text` (backtracking into
-/// earlier alternatives only when a later token fails; no end anchor).
-/// Records the field values and the consumed length.
 fn match_tokens(tokens: &[Token], text: &[char], out: &mut Vec<i64>, end: &mut usize) -> bool {
     let Some((first, rest)) = tokens.split_first() else {
         *end = text.len();
         return true;
     };
     match first {
-        Token::Literal(lit) => {
-            // CPython compiles the format with re.IGNORECASE.
-            match text.first() {
-                Some(c) if c.to_lowercase().eq(lit.to_lowercase()) => {
-                    match_tokens(rest, &text[1..], out, end)
-                }
-                _ => false,
+        Token::Literal(lit) => match text.first() {
+            Some(c) if c.to_lowercase().eq(lit.to_lowercase()) => {
+                match_tokens(rest, &text[1..], out, end)
             }
-        }
+            _ => false,
+        },
         Token::Field(alternatives) => {
             for alternative in alternatives.iter() {
                 if text.len() < alternative.len() {
@@ -388,8 +359,6 @@ fn match_tokens(tokens: &[Token], text: &[char], out: &mut Vec<i64>, end: &mut u
     }
 }
 
-/// `datetime.strptime(text, template)` for the four W3CDTF templates;
-/// `None` on `ValueError`.
 fn strptime(text: &[char], template: &str) -> Option<Timestamp> {
     let tokens: Vec<Token> = match template {
         "datetime" => vec![
@@ -417,14 +386,12 @@ fn strptime(text: &[char], template: &str) -> Option<Timestamp> {
     };
     let mut fields = Vec::new();
     let mut remaining = 0;
-    // "unconverted data remains" is a ValueError.
     if !match_tokens(&tokens, text, &mut fields, &mut remaining) || remaining != 0 {
         return None;
     }
     let get = |i: usize, default: i64| fields.get(i).copied().unwrap_or(default);
     let (year, month, day) = (get(0, 1900), get(1, 1), get(2, 1));
     let (hour, minute, second) = (get(3, 0), get(4, 0), get(5, 0));
-    // `datetime(...)` rejects year 0 and leap seconds (60/61).
     if year < 1 || second > 59 {
         return None;
     }
@@ -446,7 +413,6 @@ pub fn parse_w3cdtf(text: &str) -> Option<Timestamp> {
     let split = chars.len().min(19);
     let (parseable, offset) = chars.split_at(split);
     let mut parsed = None;
-    // Every template is tried; a later success wins (no `break` upstream).
     for template in ["datetime", "date", "month", "year"] {
         if let Some(ts) = strptime(parseable, template) {
             parsed = Some(ts);
@@ -456,7 +422,6 @@ pub fn parse_w3cdtf(text: &str) -> Option<Timestamp> {
     if offset.len() != 6 {
         return Some(parsed);
     }
-    // `([+-])(\d\d):(\d\d)` matched at the start; the sign is inverted.
     let digit = |i: usize| offset[i].to_digit(10).map(i64::from);
     if !matches!(offset[0], '+' | '-') || offset[3] != ':' {
         return None;
@@ -465,7 +430,6 @@ pub fn parse_w3cdtf(text: &str) -> Option<Timestamp> {
     let minutes = digit(4)? * 10 + digit(5)?;
     let sign = if offset[0] == '+' { -1 } else { 1 };
     let shifted = parsed.unix() + sign * (hours * 3600 + minutes * 60);
-    // `datetime + timedelta` overflows outside years 1..=9999.
     let min = Timestamp::from_utc(1, 1, 1, 0, 0, 0).ok()?.unix();
     let max = Timestamp::from_utc(9999, 12, 31, 23, 59, 59).ok()?.unix();
     if shifted < min || shifted > max {
@@ -474,20 +438,17 @@ pub fn parse_w3cdtf(text: &str) -> Option<Timestamp> {
     Some(Timestamp::from_unix(shifted))
 }
 
-/// Text characters lxml accepts (XML 1.0 `Char`).
 fn xml_compatible(text: &str) -> bool {
     text.chars().all(|c| {
         matches!(c, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
     })
 }
 
-/// Python `str(datetime)` of an aware UTC instant.
 fn py_str_datetime(ts: Timestamp) -> String {
     let xml = ts.to_xml();
     format!("{} {}+00:00", &xml[..10], &xml[11..19])
 }
 
-/// The XML text a change writes, validated like the upstream setter.
 fn rendered(change: &CorePropertyChange) -> Result<String> {
     let property = change.property;
     match property.kind() {
@@ -535,14 +496,12 @@ fn rendered(change: &CorePropertyChange) -> Result<String> {
     }
 }
 
-/// `_get_or_add` + `.text = value` (+ the `xsi:type` of created/modified).
 pub(crate) fn write(tree: &mut XmlTree, property: CoreProperty, text: &str) -> Result<()> {
     let root = tree.root();
     let (ns, local) = property.element();
     let element = match tree.first_child_named(root, ns, local) {
         Some(existing) => existing,
         None => {
-            // ZeroOrOne with no successors: appended.
             let element = tree.create_element(root, ns, local)?;
             let end = tree.children(root).len();
             tree.insert(root, end, element)?;
@@ -561,8 +520,6 @@ pub(crate) fn write(tree: &mut XmlTree, property: CoreProperty, text: &str) -> R
     Ok(())
 }
 
-/// `CT_CoreProperties.new()` followed by `CorePropertiesPart.default`'s
-/// assignments.
 fn default_part(now: Timestamp) -> Result<XmlTree> {
     let mut tree = xml::parse_str(&format!(
         "<cp:coreProperties xmlns:cp=\"{CP}\" xmlns:dc=\"{DC}\" xmlns:dcterms=\"{DCTERMS}\"/>"
@@ -579,7 +536,6 @@ fn existing_part(txn: &Txn<'_>) -> Result<Option<String>> {
     txn.part_related_by("/", rt::CORE_PROPERTIES)
 }
 
-/// Upstream `OpcPackage._core_properties_part` inside `txn`.
 pub(crate) fn ensure_part(txn: &mut Txn<'_>, now: Option<Timestamp>) -> Result<String> {
     if let Some(part) = existing_part(txn)? {
         return Ok(part);
@@ -593,9 +549,6 @@ pub(crate) fn ensure_part(txn: &mut Txn<'_>, now: Option<Timestamp>) -> Result<S
             ),
         ));
     }
-    // A stale `Override` for the missing part (Word leaves them behind)
-    // would become ambiguous next to the new one; python-docx rewrites the
-    // content types from the parts it holds, so it keeps exactly one.
     txn.drop_content_type_override(PART_NAME)?;
     let tree = default_part(now.unwrap_or_else(Timestamp::now))?;
     txn.add_xml_part(PART_NAME, ct::OPC_CORE_PROPERTIES, tree)?;
@@ -603,7 +556,7 @@ pub(crate) fn ensure_part(txn: &mut Txn<'_>, now: Option<Timestamp>) -> Result<S
     Ok(PART_NAME.to_string())
 }
 
-/// The document's core properties (see the module docs).
+/// The document's core properties.
 pub fn core_properties(document: &Document) -> Result<CoreProperties> {
     let package = document.package();
     match package.part_related_by("/", rt::CORE_PROPERTIES)? {
@@ -629,7 +582,7 @@ pub fn core_properties(document: &Document) -> Result<CoreProperties> {
     }
 }
 
-/// Assign core properties in order, atomically (see the module docs).
+/// Assign core properties in order, atomically.
 /// `now` stamps `modified` of a newly created part (`None`: the current
 /// time). Every value is validated before anything is staged.
 pub fn set_core_properties(

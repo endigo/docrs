@@ -1,32 +1,3 @@
-//! Unambiguous ZIP reads for OPC packages (upstream `_zipguard.py`).
-//!
-//! This is a self-contained central-directory parser rather than a wrapper
-//! over a general ZIP crate: every structural rule is enforced here, so the
-//! guarantee does not depend on what a third-party reader tolerates.
-//!
-//! Rules (all refusals are `malformed_package`):
-//!
-//! * exactly one end-of-central-directory record accounting for the file's
-//!   end; consistent ZIP64 records; single-disk only; a central directory that
-//!   is exactly one region whose record count matches;
-//! * the archive begins at byte 0 (no prefixed bytes);
-//! * member names are canonical OPC part names: no duplicates, no
-//!   case-ambiguous pairs (Python `casefold`), no file/directory prefix
-//!   collisions, URI-legal ASCII with canonical percent escapes;
-//! * stored or deflated only, no encryption or patched data, regular files;
-//! * local headers agree with the central directory (flags, method, name,
-//!   CRC and sizes, data descriptors); no overlapping or trailing data;
-//! * every member is inflated from raw bytes so the actual inflated length,
-//!   deflate end-of-stream and CRC are checked even when metadata lies.
-//!
-//! Directory records (names ending in `/`) are validated as inert and then
-//! ignored, as OPC readers do. `[Content_Types].xml` is inflated and validated
-//! first so a broken content-types item is diagnosed before other members are
-//! inflated.
-//!
-//! Budgets from [`Limits`] are applied to declared sizes before allocation and
-//! to actual sizes while inflating.
-
 use std::collections::{HashMap, HashSet};
 
 use flate2::{Decompress, FlushDecompress, Status};
@@ -57,7 +28,6 @@ const FLAG_UTF8_NAME: u16 = 0x0800;
 
 const METHOD_STORED: u16 = 0;
 const METHOD_DEFLATED: u16 = 8;
-/// CPython `zipfile.MAX_EXTRACT_VERSION`.
 const MAX_EXTRACT_VERSION: u8 = 63;
 
 pub(crate) const CONTENT_TYPES_NAME: &str = "[Content_Types].xml";
@@ -122,7 +92,6 @@ impl ZipContents {
 #[derive(Debug, Clone)]
 struct Entry {
     orig_name: String,
-    /// Name after CPython's sanitization (NUL truncation, Unicode-path field).
     name: String,
     raw_name_crc: u32,
     flags: u16,
@@ -134,8 +103,6 @@ struct Entry {
     external_attr: u32,
 }
 
-/// Bytes of a member's name under every profile. Names are copied for each
-/// object and location that refers to the part; Word's are a few dozen.
 const MAX_PART_NAME: usize = 1_024;
 
 fn malformed(reason: &'static str, message: impl Into<String>) -> Error {
@@ -188,9 +155,6 @@ fn read_archive_keeping(
 
     let (central_offset, central_size, total_entries) = preflight(archive, limits)?;
 
-    // Word refuses a package that does not begin at the start of the file.
-    // Runs after structural checks so a malformed archive keeps its own,
-    // more specific diagnosis.
     let leading = &archive[..archive.len().min(4)];
     if leading != SIG_LOCAL && leading != SIG_END {
         return Err(malformed(
@@ -266,7 +230,6 @@ fn read_archive_keeping(
     })
 }
 
-/// End-record discovery and central-directory envelope checks.
 fn preflight(archive: &[u8], limits: &Limits) -> Result<(u64, u64, u64)> {
     let candidates = end_record_offsets(archive);
     if candidates.is_empty() {
@@ -536,7 +499,6 @@ fn parse_central_directory(
     Ok(entries)
 }
 
-/// CPython `ZipInfo._decodeExtra`: ZIP64 sizes and the Unicode path field.
 fn decode_extra(entry: &mut Entry, mut extra: &[u8]) -> Result<()> {
     while extra.len() >= 4 {
         let kind = u16_at(extra, 0);
@@ -601,7 +563,6 @@ fn decode_extra(entry: &mut Entry, mut extra: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// CPython `_sanitize_filename` on POSIX: truncate at the first NUL.
 fn sanitize(name: &str) -> String {
     match name.find('\0') {
         Some(index) => name[..index].to_string(),
@@ -668,9 +629,6 @@ fn validate_metadata(
     limits: &Limits,
     trash: &dyn Fn(&Entry) -> bool,
 ) -> Result<()> {
-    // Directory-prefix collisions: a name cannot denote both a file and a
-    // directory. Checked over the whole name set first so the diagnosis does
-    // not depend on archive order.
     let names: HashSet<&str> = members
         .iter()
         .map(|entry| entry.orig_name.as_str())
@@ -1096,9 +1054,6 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// Offsets of every end record whose comment length reaches exactly to the
-/// end of the file, scanning the last `END_RECORD_SIZE + MAX_END_COMMENT`
-/// bytes in order.
 fn end_record_offsets(archive: &[u8]) -> Vec<usize> {
     let tail_size = archive.len().min(END_RECORD_SIZE + MAX_END_COMMENT);
     let tail_start = archive.len() - tail_size;

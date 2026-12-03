@@ -1,10 +1,5 @@
-//! `Drawing.has_picture` / `image` / `replace_picture` regressions
-//! (upstream `tests/paper/test_missing_apis.py::DescribePictureReplace` and
-//! the protection matrix row "picture"), oracle-independent.
-
 use docrs::{Document, ErrorKind, Limits, RefusalKind};
 
-/// `_bmp(r, g, b)` from upstream `test_missing_apis.py`.
 fn bmp(red: u8, green: u8, blue: u8) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"BM");

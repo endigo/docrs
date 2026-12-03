@@ -1,9 +1,3 @@
-//! Propose a tracked change with a comment, then list pending revisions.
-//!
-//! ```text
-//! cargo run -p docrs --example review -- in.docx "payment terms" "payment schedule" out.docx
-//! ```
-
 use docrs::{Document, FindOptions, Limits, ReplaceOptions};
 
 fn main() -> docrs::Result<()> {
@@ -21,7 +15,6 @@ fn main() -> docrs::Result<()> {
         Some("R"),
         None,
     )?;
-    // The span was consumed by the comment's commit; locate the text again.
     let span = document.find_one(find, &FindOptions::default())?;
     let options = ReplaceOptions {
         tracked: true,

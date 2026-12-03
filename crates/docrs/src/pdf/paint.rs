@@ -1,6 +1,3 @@
-//! The painter: a layout sink that draws each line where layout placed it,
-//! every glyph at the x layout measured, in the face that measured it.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,14 +21,10 @@ use crate::layout::strokes::{Stroke, drawn_strokes};
 use crate::txn::Txn;
 use crate::{Error, Result};
 
-/// Word for Mac's synthesized styles (measured): a bold face drawn from a
-/// regular one is stroked size / 32.3 wide and scaled to 0.98 of its height
-/// (layout adds its wider advance), and an italic one is sheared 87/256.
 const SYNTHETIC_STROKE: f64 = 1.0 / 32.3;
 const SYNTHETIC_HEIGHT: f64 = 0.98;
 const SYNTHETIC_SHEAR: f64 = 87.0 / 256.0;
 
-/// A page: its size and its content stream.
 pub(super) struct Page {
     pub size: (f64, f64),
     pub contents: Ref,
@@ -43,45 +36,28 @@ pub(super) struct Painter<'m, 't, 'c, 'b> {
     chain: &'c mut Chain<'b>,
     pub writer: Writer,
     pub fonts: FontResources,
-    /// The resource of each face drawn with, by address.
     faces: HashMap<usize, FaceRef>,
-    /// Font programs read from the document's parts, by face file.
     programs: HashMap<usize, Arc<[u8]>>,
     pub pictures: Pictures,
     pub pages: Vec<Page>,
     pub places: Places,
     page: Option<PageStart>,
-    /// Table cells' fills and border lines, the body's and the headers'
-    /// and footers' apart: the fills under the text, the lines over it.
     cells: [Vec<u8>; 2],
     strokes: [Vec<Stroke>; 2],
-    /// Paragraph boxes' shading, the body's and the headers' and footers'
-    /// apart, each over its cells' fills and under its text.
     fills: [Vec<u8>; 2],
     content: Vec<u8>,
-    /// Where the body's text starts in `content`, after the headers' and
-    /// footers'.
     body_at: Option<usize>,
     placer: Placer,
     state: TextState,
     max_pages: u32,
-    /// Content-stream bytes of the closed pages before compression, and
-    /// their cap: a leader draws many glyphs for one tab, and a header
-    /// anchors any number of pictures on every page.
     drawn: u64,
     max_drawn: u64,
-    /// Draws, for tests, what no font program draws (a space for what it
-    /// lacks), at the positions layout gives.
     stand_in: Option<Arc<Face>>,
-    /// Each note's mark, as pagination numbers it.
     note_marks: HashMap<NoteId, String>,
     text_box: Option<OpenTextBox>,
-    /// A leader draws one glyph thousands of times.
     last_glyph: Option<LastGlyph>,
 }
 
-/// The glyph drawn last, by look, character and label, with the warning it
-/// counts.
 #[derive(Clone, Copy)]
 struct LastGlyph {
     key: (u32, char, bool),
@@ -89,26 +65,18 @@ struct LastGlyph {
     glyphed: Glyphed,
 }
 
-/// The font, code and advance (in thousandths of an em) that draw a
-/// character, and whether its bold and italic are synthesized.
 type Glyphed = (PdfFont, u16, f64, (bool, bool));
 
-/// A text box whose lines are being drawn into its own layer.
 struct OpenTextBox {
-    /// The page's content, set aside.
     outer: Vec<u8>,
-    /// Its fill, outline and clip.
     frame: Vec<u8>,
-    /// Its paragraphs' shading, under its text.
     fills: Vec<u8>,
     state: TextState,
-    /// Its fill, under paragraphs without shading.
     fill: Option<Rgb>,
     behind: bool,
     order: u32,
 }
 
-/// The text and graphics state a content stream carries between runs.
 #[derive(Clone, Copy, PartialEq)]
 struct TextState {
     fill: [u8; 3],
@@ -122,38 +90,26 @@ const PAGE_START: TextState = TextState {
     stroke: None,
 };
 
-/// One glyph to draw: its code and the x layout gives its origin.
 struct Glyph {
     code: u16,
     x: f64,
-    /// Its advance in the embedded font, in thousandths of an em.
     advance: f64,
 }
 
-/// A character to draw in a look, `x` from the page's left edge.
 #[derive(Clone, Copy)]
 struct Mark {
     ch: char,
     look: u32,
     x: f64,
-    /// In the paragraph's list label.
     label: bool,
 }
 
-/// Content streams compress well; uncompressed, they may be this many times
-/// the output's byte cap.
 const MAX_CONTENT_RATIO: u64 = 16;
 
-/// Word for Mac strokes a bar tab 0.24 pt wide, its left edge at the stop.
 const BAR_WIDTH: f64 = 0.24;
 
-/// Word for Mac sets lines on a 1/300-inch grid: a note separator's rule is
-/// its run's strikeout, rounded to whole steps of this (0.72 pt in Calibri 10 and
-/// 11 pt, 0.48 in Times New Roman, Arial, Cambria, Georgia and Helvetica
-/// at 10 to 12 pt, all 42 memo and showcase corpus PDFs).
 const SEPARATOR_STEP: f64 = 0.24;
 
-/// Glyphs of one font and look, drawn with one `TJ`.
 struct Run<'a> {
     font: PdfFont,
     look: &'a Appearance,
@@ -200,7 +156,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         })
     }
 
-    /// Writes the open page's content stream.
     pub(super) fn close_page(&mut self) -> Result<()> {
         let Some(page) = self.page.take() else {
             return Ok(());
@@ -237,8 +192,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         self.model.sections[page.section].page.on(page.odd)
     }
 
-    /// The line's inline objects at their origins, `left` from the page's
-    /// left edge, shown only within `clip`'s top and height.
     fn objects(
         &mut self,
         pieces: &[Piece],
@@ -280,7 +233,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(())
     }
 
-    /// The paragraph's anchors whose piece is on `line`.
     fn anchors(&mut self, at: Point, para: &Para, line: &Line, origins: &[f64]) -> Result<()> {
         let Some(page) = self.page else {
             return Err(no_page());
@@ -313,7 +265,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(self.geometry(page).height)
     }
 
-    /// The face whose metrics decorate `model.faces[index]`.
     fn drawing(&self, index: u32) -> &Arc<Face> {
         let face = &self.model.faces[index as usize].face;
         match &self.stand_in {
@@ -339,7 +290,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(resource)
     }
 
-    /// How `ch` in the model's look `index` is drawn.
     fn glyph(&mut self, index: u32, ch: char, label: bool) -> Result<Glyphed> {
         let model = self.model;
         let look = &model.looks[index as usize];
@@ -348,7 +298,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             self.chain.paint_again(last.warning);
             return Ok(last.glyphed);
         }
-        // A header's or footer's page fields are first shown here.
         let drawn = match self.chain.paint(model, look, ch, label) {
             Some(drawn) => drawn,
             None => {
@@ -387,8 +336,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             }
             Draw::Shape(shape) => {
                 let (font, code, advance) = self.fonts.use_shape(shape, &drawn.text);
-                // A bold fallback symbol is filled emboldened; it takes the
-                // synthesized bold's height.
                 let bold = matches!(shape, Shape::Fallback { bold: true, .. });
                 return Ok((font, u16::from(code), advance, (bold, false)));
             }
@@ -418,7 +365,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         ))
     }
 
-    /// The bytes of `file`; a font the document embeds is read once.
     fn program(&mut self, file: &FontFile, family: &str) -> Result<Arc<[u8]>> {
         if let Some(bytes) = file.bytes() {
             return Ok(bytes.clone());
@@ -440,7 +386,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(data)
     }
 
-    /// The glyphs of `marks` grouped into runs; `None` ends a run.
     fn runs(&mut self, marks: &[Option<Mark>]) -> Result<Vec<Run<'m>>> {
         let model = self.model;
         let mut runs: Vec<Run<'m>> = Vec::new();
@@ -477,9 +422,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(runs)
     }
 
-    /// A vertical rule for each bar tab of `para`, from the line's top to
-    /// its bottom, and on the paragraph's last line through its space after
-    /// (Word for Mac, measured).
     fn bars(&mut self, at: Point, para: &Para, line: &Line) -> Result<()> {
         let height = self.page_height()?;
         let after = if line.pieces.end as usize >= para.pieces.len() {
@@ -506,7 +448,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(())
     }
 
-    /// The rule of each note separator on `line`, in its run's colour.
     fn separators(&mut self, at: Point, para: &Para, line: &Line, origins: &[f64]) -> Result<()> {
         let height = self.page_height()?;
         let first = line.pieces.start as usize;
@@ -547,7 +488,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         self.content_cap().check(self.content.len())
     }
 
-    /// What the cap leaves for the open page's `content`.
     fn content_cap(&self) -> Cap {
         let layers: usize = self.cells.iter().chain(&self.fills).map(Vec::len).sum();
         let other = layers + self.pictures.layered();
@@ -557,11 +497,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         }
     }
 
-    /// The decorations' view of `pieces` at `origins`, `left` from the
-    /// page's left edge, `tab_end` giving the stop each tab moves to; none
-    /// when no piece is decorated. Ordinary spaces after the last drawn
-    /// piece trail, before a line break too, as Word leaves them; tabs and
-    /// no-break spaces do not.
     fn spans(
         &self,
         pieces: &[Piece],
@@ -615,8 +550,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         spans
     }
 
-    /// The decorations' view of `line`: its label, then its pieces, each
-    /// tab to its stop.
     fn line_spans(&self, left: f64, para: &Para, line: &Line) -> Vec<Span<'m>> {
         let (origins, label_origins) = line.origins(para);
         let mut spans = Vec::new();
@@ -634,7 +567,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         spans
     }
 
-    /// The paragraph's shading, else the fill of the text box it is in.
     fn under(&self, para: &Para) -> Option<Rgb> {
         para.shade
             .or_else(|| self.text_box.as_ref().and_then(|open| open.fill))
@@ -686,8 +618,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         } else {
             1.0
         };
-        // The rise is in the matrix, not `Ts`, so a synthesized style shears
-        // and scales about the raised baseline.
         let y = height - baseline + look.rise;
         for value in [1.0, 0.0, shear, vertical, first, y] {
             write_number(out, value)?;
@@ -706,14 +636,8 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
     }
 }
 
-/// Shifts smaller than this, in thousandths of an em, are left out: they
-/// only undo the rounding of `/W`, and the pen keeps the error bounded.
 const MIN_SHIFT: f64 = 0.01;
 
-/// The `TJ` array that sets each glyph at its x: after a glyph, the
-/// pen moves by the advance `/W` gives it, and a number moves it on to
-/// the next glyph's x. The pen is followed as a reader computes it, from
-/// the numbers as written, so no rounding accumulates.
 fn tj(out: &mut Vec<u8>, glyphs: &[Glyph], em: f64, bytes: usize) -> Result<()> {
     out.push(b'[');
     let mut pen = glyphs.first().map_or(0.0, |glyph| glyph.x);
@@ -738,7 +662,6 @@ fn no_page() -> Error {
     Error::internal("pdf_no_page", "a line before the first page")
 }
 
-/// A number as [`write_number`] writes it.
 fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
 }
@@ -771,7 +694,6 @@ impl Sink for Painter<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// Word never splits a note holding a table across pages.
     fn note_unplaced(&mut self, note: NoteId) -> Result<()> {
         Err(Error::unsupported(
             super::FOOTNOTE_LAYOUT_UNSUPPORTED,
@@ -824,7 +746,6 @@ impl Sink for Painter<'_, '_, '_, '_> {
         self.check_drawn()?;
         let (origins, _) = line.origins(para);
         self.separators(at, para, line, &origins)?;
-        // Word for Mac clips a picture to a line of exact height (measured).
         let clip = matches!(para.line, LineSpacing::Exact(_)).then_some((at.y, line.height));
         self.objects(line_pieces(para, line), &origins, at.x, baseline, clip)?;
         self.anchors(at, para, line, &origins)?;
@@ -884,9 +805,6 @@ fn line_pieces<'p>(para: &'p Para, line: &Line) -> &'p [Piece] {
         .unwrap_or_default()
 }
 
-/// What `line` draws, in reading order: its label, then its characters,
-/// each note's mark as `layout --lines` places it, and each tab's leader in
-/// its place. A tab ends a run, as the label does.
 fn marks(
     model: &Model,
     note_marks: &HashMap<NoteId, String>,
@@ -920,7 +838,6 @@ fn marks(
     let pieces = line.drawn(para);
     for (at, (piece, x)) in pieces.iter().zip(&origins).enumerate() {
         match piece {
-            // One not broken at: nothing to draw, and the word stays one run.
             Piece::SoftHyphen { .. } => {}
             Piece::NoteRef {
                 note, width, look, ..
@@ -954,10 +871,6 @@ fn marks(
     out
 }
 
-/// Where a line's highlight and shading start below its top, and how tall
-/// they are. Word for Mac 16.115 leaves unfilled what at-least spacing adds
-/// above the text, and what multiple spacing, or a cell's taller paragraph
-/// mark, adds below the descent; an exact line is filled whole.
 fn filled(para: &Para, line: &Line) -> (f64, f64) {
     let bottom = match para.line {
         LineSpacing::Exact(_) => line.height,

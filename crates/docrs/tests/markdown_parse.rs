@@ -1,10 +1,3 @@
-//! Markdown, HTML and math parsing under hostile input: misnested and
-//! unclosed inline HTML, non-ASCII front matter indentation, nesting past
-//! [`MAX_NESTING_DEPTH`], tables wider than Word's 63 columns and HTML
-//! elements browsers do not display. Nothing may panic or overflow the
-//! stack (test threads have 2 MB, so a recursive regression fails loudly),
-//! refusals are typed, and text is not lost.
-
 use docrs::markdown::{
     MAX_NESTING_DEPTH, MarkdownOptions, MarkdownReport, convert, insert_html, insert_tiptap,
 };
@@ -30,7 +23,6 @@ impl Converted {
         let mut rest = body.as_str();
         while let Some(start) = rest.find("<w:t") {
             rest = &rest[start + 4..];
-            // `<w:t>` or `<w:t xml:space=…>`, not `<w:tbl>`, `<w:tc>`, ….
             if !rest.starts_with('>') && !rest.starts_with(' ') {
                 continue;
             }
@@ -141,7 +133,6 @@ fn nested_lists_stop_at_the_cap() {
 
 #[test]
 fn nested_emphasis_stops_at_the_cap() {
-    // `*a _a *a … x … a* a_ a*`: one emphasis level per delimiter pair.
     let build = |n: usize| {
         let delimiter = |i: usize| if i.is_multiple_of(2) { '*' } else { '_' };
         let mut source = String::new();
@@ -162,7 +153,6 @@ fn nested_emphasis_stops_at_the_cap() {
 
 #[test]
 fn nested_images_and_links_stop_at_the_cap() {
-    // An image's description may hold images; the innermost is a link.
     assert_depth_cap(
         "images",
         |n| {
@@ -203,8 +193,6 @@ fn nested_html_elements_stop_at_the_cap() {
         },
         true,
     );
-    // Tables in cells nest three elements (and three Word elements) a
-    // level: the deepest that fits still reopens under the default limits.
     let tables = |n: usize| {
         format!(
             "{}x{}",
@@ -216,7 +204,6 @@ fn nested_html_elements_stop_at_the_cap() {
     let converted = html(&tables(fits));
     assert_eq!(converted.body().matches("<w:tbl>").count(), fits);
     assert_too_deep(html_result(&tables(fits + 1)), "tables");
-    // An HTML block in Markdown nests inside the Markdown around it.
     assert_depth_cap(
         "HTML block in a quote",
         |n| format!("> {}x{}\n", "<div>".repeat(n - 1), "</div>".repeat(n - 1)),
@@ -236,7 +223,6 @@ fn nested_math_groups_stop_at_the_cap() {
         |n| format!("$${}x{}$$\n", "{".repeat(n), "}".repeat(n)),
         false,
     );
-    // Math nests on top of the Markdown around it.
     assert_depth_cap(
         "math in quotes",
         |n| format!("{} ${{x}}$\n", ">".repeat(n - 1)),
@@ -246,9 +232,6 @@ fn nested_math_groups_stop_at_the_cap() {
 
 #[test]
 fn deep_equations_count_their_word_structure() {
-    // A root nests two equation elements and its group one more level:
-    // 42 roots fit, 43 do not, and the deepest equation reopens under the
-    // default XML depth limit.
     let roots = |n: usize| format!("$${}x{}$$\n", "\\sqrt{".repeat(n), "}".repeat(n));
     let fits = MAX_NESTING_DEPTH / 3;
     let converted = markdown(&roots(fits));
@@ -257,8 +240,6 @@ fn deep_equations_count_their_word_structure() {
         convert(&roots(fits + 1), None, &MarkdownOptions::default()),
         "roots",
     );
-    // Operators taking operators without braces count too; braces must
-    // balance for the parser to read `$…$` as math.
     for (open, close) in [
         ("\\sqrt", ""),
         ("\\sum", ""),
@@ -330,7 +311,6 @@ fn inline_html_closing_across_emphasis_keeps_the_text() {
 
 #[test]
 fn unclosed_inline_html_ends_with_its_block() {
-    // A tight list item's unclosed tag used to swallow the nested list.
     let converted = markdown("- <b>a\n  - b\n");
     assert_eq!(converted.texts(), vec!["a", "b"]);
     assert_eq!(converted.report.counts.list_items, 2);
@@ -364,9 +344,6 @@ proptest! {
         let source: String = pieces.concat();
         let converted = markdown(&source);
         let written = source.matches('x').count();
-        // Image descriptions become alt text, not body text, and a fence's
-        // info string is not text at all (```x opens a code block named x),
-        // so those sources are not checked.
         if !source.contains("![") && !source.contains("```") && !source.contains("~~~") {
             prop_assert_eq!(
                 converted.text().matches('x').count(),
@@ -430,8 +407,6 @@ fn wide_colspans_are_cut_to_word_columns() {
 
 #[test]
 fn row_spans_and_ragged_rows_stay_within_word_columns() {
-    // Each row's cell spans every row below: a staircase that used to add
-    // a column per row.
     let rows: String = (0..200)
         .map(|i| format!("<tr><td rowspan=\"1000\">r{i}</td></tr>"))
         .collect();
@@ -441,7 +416,6 @@ fn row_spans_and_ragged_rows_stay_within_word_columns() {
     for i in 0..200 {
         assert!(text.contains(&format!("r{i}")), "r{i} lost");
     }
-    // One very long row over many short ones: the grid was rows x cells.
     let long: String = (0..2_000).map(|i| format!("<td>l{i}</td>")).collect();
     let short: String = (0..2_000).map(|_| "<tr><td>s</td></tr>").collect();
     let converted = html(&format!("<table><tr>{long}</tr>{short}</table>"));
@@ -475,8 +449,6 @@ fn html_elements_browsers_do_not_display_are_dropped() {
     assert_eq!(converted.texts(), vec!["hi"]);
     assert_eq!(converted.warnings("html_element_skipped"), 3);
     assert_eq!(converted.warnings("raw_html_dropped"), 0);
-    // The head goes with everything in it, one warning per element kind, and
-    // script text is not read as markup.
     let converted = html(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>T</title>\
          <style>p { color: red }</style></head><body><p>one</p>\
@@ -502,11 +474,8 @@ fn html_elements_browsers_do_not_display_are_dropped() {
 
 #[test]
 fn a_long_row_over_many_short_rows_is_narrowed_cheaply() {
-    // Cells past the 63rd move into it before the grid is laid out. Laying
-    // out the raw rows first cost rows × cells slots: 30 million here.
     let long: String = (0..5000).map(|i| format!("<td>c{i}</td>")).collect();
     let short = "<tr><td>s</td></tr>".repeat(6000);
-    // The 378,000 cells written are over the default `max_xml_units`.
     let converted = reopen_within(
         html_result(&format!("<table><tr>{long}</tr>{short}</table>")),
         "a long row",
@@ -520,8 +489,6 @@ fn a_long_row_over_many_short_rows_is_narrowed_cheaply() {
 
 #[test]
 fn characters_xml_cannot_carry_are_dropped_with_a_warning() {
-    // Tab, line breaks and the characters XML allows but discourages (U+007F,
-    // U+FEFF) stay.
     let markdown_source = "# T\u{0}itle\n\na\u{0}b\u{1}c\ttab \u{7f}\u{feff}[d\u{fffe}](https://e.org/x \"t\")\n\n```\nx\u{0}y\n```\n\n$a\u{1f}b$\n\nf[^n]\n\n[^n]: no\u{0}te\n";
     let html_source = "<h1 id=\"i\u{1}d\">T&#0;itle</h1><p>a&#0;b\u{1}c\ttab \u{7f}\u{feff}<a href=\"https://e.org/\u{0}x\" title=\"t\u{0}\">d\u{fffe}</a></p><pre>x\u{0}y</pre>";
     let tiptap_source = "{\"type\":\"doc\",\"content\":[\
@@ -540,7 +507,6 @@ fn characters_xml_cannot_carry_are_dropped_with_a_warning() {
         ("html", html(html_source)),
         ("tiptap", reopen(tiptap(tiptap_source), "tiptap")),
     ] {
-        // Reopening under the default limits is the proof the XML is clean.
         let text = converted.text();
         for piece in ["Title", "abc", "tab ", "\u{7f}\u{feff}d", "xy"] {
             assert!(text.contains(piece), "{what}: {piece:?} in {text:?}");

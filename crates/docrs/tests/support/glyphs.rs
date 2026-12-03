@@ -1,7 +1,3 @@
-//! The glyphs a PDF's pages draw, followed through `Tm`, `Tf`, `Tz` and
-//! `TJ` and read back through each font's codes, widths and `ToUnicode`,
-//! and the file checked with qpdf.
-
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -11,13 +7,10 @@ use docrs::txn::Txn;
 
 use crate::reader::{Dict, Pdf, Value, tokenize_content};
 
-/// Whether a resource name is one of the built-in symbol fonts.
 pub fn built_in(font: &str) -> bool {
     font.starts_with('S')
 }
 
-/// One glyph as the reader sees it: its text, its origin in points from
-/// the page's top-left corner, and the resource name of its font.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Glyph {
     pub text: String,
@@ -26,17 +19,13 @@ pub struct Glyph {
     pub font: String,
 }
 
-/// A font as the reader uses it.
 pub struct Font {
     pub subtype: String,
-    /// Bytes per code: 2 for `Type0`, else 1.
     pub bytes: usize,
     pub texts: BTreeMap<u16, String>,
-    /// In thousandths of the font size.
     pub widths: BTreeMap<u16, f64>,
 }
 
-/// Every glyph each page draws.
 pub fn glyphs(pdf: &Pdf) -> Vec<Vec<Glyph>> {
     let heights: Vec<f64> = pdf.media_boxes().unwrap().iter().map(|b| b[3]).collect();
     pdf.pages()
@@ -165,7 +154,6 @@ pub fn to_unicode(pdf: &Pdf, font: &Dict, bytes: usize) -> BTreeMap<u16, String>
     out
 }
 
-/// `/W` of a `Type0` font's descendant: `c [w1 w2 …]` runs.
 fn cid_widths(pdf: &Pdf, font: &Dict) -> BTreeMap<u16, f64> {
     let Value::Array(descendants) = pdf.get(font, "DescendantFonts") else {
         panic!("no DescendantFonts");
@@ -187,7 +175,6 @@ fn cid_widths(pdf: &Pdf, font: &Dict) -> BTreeMap<u16, f64> {
     out
 }
 
-/// `/Widths` from `/FirstChar`, scaled by a `Type3` font's `/FontMatrix`.
 fn simple_widths(pdf: &Pdf, font: &Dict) -> BTreeMap<u16, f64> {
     let first = pdf.get(font, "FirstChar").number().unwrap() as u16;
     let Value::Array(widths) = pdf.get(font, "Widths") else {
@@ -204,12 +191,10 @@ fn simple_widths(pdf: &Pdf, font: &Dict) -> BTreeMap<u16, f64> {
         .collect()
 }
 
-/// Every line layout records for `document`'s body, and each look's rise.
 pub fn records(document: &Document, fonts: &FontSet) -> (Vec<LineRecord>, Vec<f64>) {
     records_for(document, fonts, LayoutTarget::Word)
 }
 
-/// [`records`], laid out for `target`.
 pub fn records_for(
     document: &Document,
     fonts: &FontSet,
@@ -238,9 +223,6 @@ pub fn records_for(
     (out, rises)
 }
 
-/// The glyphs each page should draw, as layout records them: each line's
-/// label, then its characters, each tab replaced by its leader, on its
-/// baseline raised by the run's rise.
 pub fn expected((records, rises): &(Vec<LineRecord>, Vec<f64>)) -> Vec<Vec<Glyph>> {
     let pages = records.iter().map(|line| line.page).max().unwrap_or(0) as usize;
     let mut out = vec![Vec::new(); pages];
@@ -270,8 +252,6 @@ pub fn expected((records, rises): &(Vec<LineRecord>, Vec<f64>)) -> Vec<Vec<Glyph
     out
 }
 
-/// Each glyph at layout's place with layout's text, except a symbol the
-/// built-in font draws, which extracts as what it stands for.
 pub fn assert_same_places(name: &str, drawn: &[Vec<Glyph>], expected: &[Vec<Glyph>]) {
     assert_same_positions(name, drawn, expected);
     for (glyph, want) in drawn.iter().flatten().zip(expected.iter().flatten()) {
@@ -282,7 +262,6 @@ pub fn assert_same_places(name: &str, drawn: &[Vec<Glyph>], expected: &[Vec<Glyp
     }
 }
 
-/// Each glyph at layout's place, within 0.001 pt.
 pub fn assert_same_positions(name: &str, drawn: &[Vec<Glyph>], expected: &[Vec<Glyph>]) {
     assert_eq!(drawn.len(), expected.len(), "{name}: pages");
     for (page, (drawn, expected)) in drawn.iter().zip(expected).enumerate() {
@@ -298,7 +277,6 @@ pub fn assert_same_positions(name: &str, drawn: &[Vec<Glyph>], expected: &[Vec<G
     }
 }
 
-/// `qpdf --check` passes; skipped where qpdf is missing, except in CI.
 pub fn qpdf_check(name: &str, bytes: &[u8]) {
     let found = Command::new("qpdf")
         .arg("--version")

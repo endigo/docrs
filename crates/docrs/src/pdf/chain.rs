@@ -1,9 +1,3 @@
-//! How each character is drawn, decided once for the check before painting
-//! and the painter alike: in the face that measured it when that face has
-//! the glyph in a program the PDF may embed; else in the next face of the
-//! chain, the built-in symbol font, a font referenced by name
-//! (`allow_unembedded`), or not at all (a refusal naming what is missing).
-
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -24,35 +18,27 @@ use crate::{Error, ErrorDetails, MissingFont, Result};
 
 #[derive(Clone)]
 pub(super) enum Draw {
-    /// The glyph of the character from the face's program.
     Face(Arc<Face>, char),
     Shape(Shape),
-    /// Referenced by name, at this `WinAnsiEncoding` code.
     Named(u8),
-    /// The tests' stand-in face.
     StandIn,
 }
 
 #[derive(Clone)]
 pub(super) struct Drawn {
     pub draw: Draw,
-    /// The text it extracts as.
     pub text: String,
-    /// For each character drawn so.
     warning: Option<Noted>,
 }
 
 impl Drawn {
-    /// Into the warnings, the one each character drawn so earns.
     pub(super) fn warning(&self) -> Option<usize> {
         self.warning.as_ref().map(|noted| noted.at)
     }
 }
 
-/// A warning a character earns, and what its message quotes for it.
 #[derive(Clone)]
 struct Noted {
-    /// Into the warnings.
     at: usize,
     item: Arc<str>,
 }
@@ -62,29 +48,22 @@ struct Warning {
     subject: &'static str,
     items: Vec<Arc<str>>,
     count: usize,
-    /// The items of what the painter drew, which a warning only painting
-    /// earned quotes.
     painted_items: Vec<Arc<str>>,
-    /// Glyphs the painter drew so.
     painted: usize,
 }
 
-/// Items quoted in a warning's message.
 const MAX_ITEMS: usize = 5;
 
 pub(super) struct Chain<'b> {
     book: &'b mut FontBook,
     allow_unembedded: bool,
     stand_in: bool,
-    /// By face index, character, the character drawn, and label.
     decided: HashMap<(u32, char, char, bool), Option<Drawn>>,
-    /// By name and style, the family it is drawn under.
     missing: BTreeMap<(String, bool, bool), String>,
     restricted: BTreeSet<String>,
     no_glyph: BTreeSet<String>,
     warnings: Vec<Warning>,
     fonts: Vec<PdfFontUse>,
-    /// By kind of note, every character a mark of that kind can show.
     mark_alphabets: HashMap<NoteKind, BTreeSet<char>>,
 }
 
@@ -104,11 +83,6 @@ impl<'b> Chain<'b> {
         }
     }
 
-    /// Decides every character of the body, the headers and footers some
-    /// page shows and the notes, marks and page field values included,
-    /// counting what the report states; refuses a family and style without
-    /// a program, naming every one (`pdf_font_program_missing`), and a
-    /// character nothing draws (`pdf_glyph_missing`).
     pub(super) fn check(&mut self, model: &Model) -> Result<()> {
         let formats = number_formats(model);
         each_drawn_para(model, &mut |para, _| {
@@ -120,7 +94,6 @@ impl<'b> Chain<'b> {
         self.refusal(model).map_or(Ok(()), Err)
     }
 
-    /// Every face layout measured, as an empty line takes its height too.
     fn count_line_boxes(&mut self, model: &Model) {
         for run in &model.faces {
             if run.face.line_box_unmeasured() {
@@ -131,8 +104,6 @@ impl<'b> Chain<'b> {
         }
     }
 
-    /// An empty paragraph is as tall as its mark's face, which draws no
-    /// character to report a substitute by.
     fn count_empty_line(&mut self, model: &Model, para: &Para) {
         let run = &model.faces[para.mark_face as usize];
         let substitute = matches!(
@@ -145,8 +116,6 @@ impl<'b> Chain<'b> {
         }
     }
 
-    /// Decides the characters of `para`: its label, its text and its tab
-    /// leaders. Paragraphs outside the body are checked through this too.
     pub(super) fn count_para(&mut self, model: &Model, para: &Para) {
         each_char(para, &mut |g| self.count(model, g.look, g.ch, g.label));
         for piece in &para.pieces {
@@ -156,18 +125,12 @@ impl<'b> Chain<'b> {
         }
     }
 
-    /// Decides every character `para`'s live fields can show, in the face
-    /// the layout writes it in, since pagination writes their values. Only
-    /// painting counts what they show.
     fn decide_fields(&mut self, model: &Model, para: &Para, formats: &[NumberFormat]) {
         for (look, ch) in field_chars(para, formats).into_iter().flatten() {
             self.drawn(model, &model.looks[look as usize], ch, false);
         }
     }
 
-    /// Decides every character a mark of `note`'s kind can show, since
-    /// pagination numbers the marks; counts those of the mark layout
-    /// measures.
     fn count_mark(&mut self, model: &Model, note: NoteId, look: u32) {
         let Some(shown) = model.notes.note(note).filter(|n| !n.custom) else {
             return;
@@ -181,7 +144,6 @@ impl<'b> Chain<'b> {
         }
     }
 
-    /// Decides `ch` in look `look`, counting its warning.
     pub(super) fn count(&mut self, model: &Model, look: u32, ch: char, label: bool) {
         let look = &model.looks[look as usize];
         if let Some(noted) = self.drawn(model, look, ch, label).and_then(|d| d.warning) {
@@ -189,7 +151,6 @@ impl<'b> Chain<'b> {
         }
     }
 
-    /// [`Self::drawn`] for a glyph the painter draws.
     pub(super) fn paint(
         &mut self,
         model: &Model,
@@ -206,7 +167,6 @@ impl<'b> Chain<'b> {
         drawn
     }
 
-    /// Counts a glyph [`Self::paint`] gave, with `warning`, drawn again.
     pub(super) fn paint_again(&mut self, warning: Option<usize>) {
         if let Some(at) = warning {
             self.warnings[at].painted += 1;
@@ -262,7 +222,6 @@ impl<'b> Chain<'b> {
         })
     }
 
-    /// How `ch` in `look` is drawn; `None` when nothing draws it.
     pub(super) fn drawn(
         &mut self,
         model: &Model,
@@ -283,7 +242,6 @@ impl<'b> Chain<'b> {
 
     fn decide(&mut self, run: &RunFace, drawn: char, ch: char, label: bool) -> Option<Drawn> {
         let face = &run.face;
-        // A substitute is not a symbol font; the run's code stays its own.
         let drawn = if drawn == '\u{AD}' && symbol_encoded(&run.family) {
             drawn
         } else {
@@ -333,7 +291,6 @@ impl<'b> Chain<'b> {
             return None;
         }
         if blank_in_symbol_font(drawn) {
-            // A space inks nothing, so it needs no program.
             return Some(self.shape(run, Shape::Blank, ch.to_string(), None));
         }
         if run.restricted {
@@ -353,7 +310,6 @@ impl<'b> Chain<'b> {
         }
     }
 
-    /// What drawing in the run's own face states.
     fn own_face(&mut self, run: &RunFace, drawn: char) -> Option<Noted> {
         let face = &run.face;
         let style = style_name(run.bold, run.italic);
@@ -399,17 +355,10 @@ impl<'b> Chain<'b> {
         warning.map(|(code, subject, item)| self.warn(code, subject, item))
     }
 
-    /// A character of a symbol font drawn without its program, a bullet in
-    /// Courier New the converter writes, or a space with no font: the
-    /// built-in font draws the converter's own shapes; another symbol is
-    /// drawn as what it stands for by a declared fallback, else as a box
-    /// (`pdf_symbol_substituted`).
-    /// MS Gothic's other text takes a declared fallback, else nothing here.
     fn symbol(&mut self, run: &RunFace, drawn: char, ch: char, label: bool) -> Option<Drawn> {
         let meant = meaning(&run.family, drawn);
         let text = meant.map_or_else(|| ch.to_string(), String::from);
         if let Some(shape) = own_shape(run, drawn, label) {
-            // Word sets the space in the family's own width.
             let measured_elsewhere =
                 run.source == FaceSource::Substitute && !unicode_symbol_font(&run.family);
             let warning = measured_elsewhere
@@ -421,8 +370,6 @@ impl<'b> Chain<'b> {
         }
         let style = Style::of(run.bold, run.italic);
         if unicode_symbol_font(&run.family) {
-            // Layout gives the body's characters such a face; this is for
-            // what it does not measure one by one, as a tab's leader.
             let face = self.book.declared_drawing(style, FontKind::Sans, drawn)?;
             let item = format!(
                 "{} {} (drawn in {})",
@@ -454,7 +401,6 @@ impl<'b> Chain<'b> {
         text: String,
         warning: Option<Noted>,
     ) -> Drawn {
-        // A fallback symbol is measured in the face of Word's cascade.
         let selected = (run.source == FaceSource::Symbols).then(|| run.face.family.clone());
         let entry = PdfFontUse {
             requested_family: run.family.clone(),
@@ -513,14 +459,11 @@ impl<'b> Chain<'b> {
         Noted { at, item }
     }
 
-    /// The warnings and the fonts drawn with.
     pub(super) fn report(&self) -> (Vec<PdfWarning>, Vec<PdfFontUse>) {
         let warnings = self.warnings_counting(|w| (w.count, &w.items));
         (warnings, self.fonts.clone())
     }
 
-    /// The warnings only painting earned: what a page field or a note mark
-    /// shows that no checked character does.
     pub(super) fn painted_only(&self) -> Vec<PdfWarning> {
         self.warnings_counting(|w| {
             let painted = if w.count == 0 { w.painted } else { 0 };
@@ -548,27 +491,22 @@ impl<'b> Chain<'b> {
     }
 }
 
-/// Adds `item` to the items a message quotes, while there is room.
 fn quote(items: &mut Vec<Arc<str>>, item: &Arc<str>) {
     if items.len() < MAX_ITEMS && !items.contains(item) {
         items.push(item.clone());
     }
 }
 
-/// `run`'s family named with the face standing in for it.
 fn substituted(run: &RunFace, licence: &str) -> String {
     let style = style_name(run.bold, run.italic);
     let face = &run.face.family;
     format!("{} {style} ({licence}drawn in {face})", run.family)
 }
 
-/// Each section's page number format.
 pub(super) fn number_formats(model: &Model) -> Vec<NumberFormat> {
     model.sections.iter().map(|s| s.number_format).collect()
 }
 
-/// For each of `para`'s live page fields, every character pagination can
-/// write into it, with the look of the face that writes it.
 pub(super) fn field_chars(para: &Para, formats: &[NumberFormat]) -> Vec<Vec<(u32, char)>> {
     para.fields
         .iter()
@@ -584,7 +522,6 @@ pub(super) fn field_chars(para: &Para, formats: &[NumberFormat]) -> Vec<Vec<(u32
         .collect()
 }
 
-/// The characters of every mark of `kind`, kept in `known`.
 pub(super) fn alphabet_of<'a>(
     known: &'a mut HashMap<NoteKind, BTreeSet<char>>,
     model: &Model,
@@ -595,10 +532,6 @@ pub(super) fn alphabet_of<'a>(
         .or_insert_with(|| mark_alphabet(model, kind))
 }
 
-/// The converter's own shape for `drawn` set in `run`'s family, which the
-/// built-in font draws: a list bullet in Symbol or Wingdings, or a label's
-/// `o` or ◦ in Courier New, a fallback symbol in MS Gothic, and a space in
-/// MS Gothic or a family with no font.
 pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape> {
     let courier = courier_bullet(run, drawn, label);
     let no_program = run.source == FaceSource::Substitute || unicode_symbol_font(&run.family);
@@ -619,9 +552,6 @@ pub(super) fn own_shape(run: &RunFace, drawn: char, label: bool) -> Option<Shape
         .filter(|shape| courier || *shape != Shape::Ring)
 }
 
-/// Whether `drawn` set in `run` is drawn with no program for its face: a
-/// space, the converter's own shape, or a symbol of Word's cascade the
-/// built-in font draws.
 pub(super) fn needs_no_program(run: &RunFace, drawn: char, label: bool) -> bool {
     let cascaded = || {
         run.source == FaceSource::Symbols
@@ -630,18 +560,12 @@ pub(super) fn needs_no_program(run: &RunFace, drawn: char, label: bool) -> bool 
     blank_in_symbol_font(drawn) || own_shape(run, drawn, label).is_some() || cascaded()
 }
 
-/// Word's second-level bullet `o`, or the converter's ◦.
 fn courier_bullet(run: &RunFace, drawn: char, label: bool) -> bool {
     label && matches!(drawn, 'o' | '\u{25E6}') && run.family.eq_ignore_ascii_case("courier new")
 }
 
-/// Consecutive numbers that show every character a longer run of a note
-/// format shows (roman numerals reach `m` at 1000).
 const MARK_RUN: u32 = 1000;
 
-/// The characters of every mark of `kind` a section's numbering gives,
-/// from each number its marks run from to one past as many as there are
-/// notes.
 fn mark_alphabet(model: &Model, kind: NoteKind) -> BTreeSet<char> {
     let count = (model.notes.story(kind).notes.len() as u32).min(MARK_RUN - 1);
     let numberings = model.sections.iter().map(|s| s.notes.get(kind));
@@ -654,10 +578,6 @@ fn mark_alphabet(model: &Model, kind: NoteKind) -> BTreeSet<char> {
     alphabet
 }
 
-/// Each section's numbering with every number its marks can run from, once
-/// per format: its own start and, unless it restarts each section, the
-/// number the section before ran from, which carries over (onto its first
-/// page, for one that restarts each page).
 fn mark_runs<'a>(
     numberings: impl Iterator<Item = &'a NoteNumbering>,
 ) -> Vec<(&'a NoteNumbering, u32)> {
@@ -697,10 +617,6 @@ fn each_para(blocks: &[Block], visit: &mut dyn FnMut(&Para)) {
     }
 }
 
-/// Every paragraph a PDF draws: the body, the headers and footers some
-/// page shows with their text boxes, and the notes the body references with
-/// their separators, with whether it is surely drawn: a header or footer
-/// only the first page is sure to show, a continuation separator never.
 pub(super) fn each_drawn_para(model: &Model, f: &mut dyn FnMut(&Para, bool)) {
     let mut referenced: HashSet<NoteId> = HashSet::new();
     for (story, blocks) in model.texts().filter(|(story, _)| model.shows(*story)) {
@@ -736,20 +652,14 @@ fn note_refs(para: &Para) -> impl Iterator<Item = NoteId> + '_ {
     })
 }
 
-/// A character a paragraph can draw.
 #[derive(Clone, Copy)]
 pub(super) struct Glyph {
     pub(super) look: u32,
     pub(super) ch: char,
-    /// In the list label.
     pub(super) label: bool,
-    /// Drawn wherever the paragraph is: not a tab's leader nor a soft
-    /// hyphen's hyphen, which only some line breaks draw.
     pub(super) sure: bool,
 }
 
-/// Every character `para` can draw but its note marks: its tabs' leaders
-/// and its soft hyphens' hyphens included.
 pub(super) fn each_char(para: &Para, f: &mut dyn FnMut(Glyph)) {
     let glyph = |look: &u32, ch: char, label: bool, sure: bool| Glyph {
         look: *look,

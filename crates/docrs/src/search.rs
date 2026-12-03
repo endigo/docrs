@@ -1,17 +1,3 @@
-//! Exact and normalized text search over visibility-complete traversal
-//! (upstream `search.py`, read side).
-//!
-//! Search assembles text across fragmented runs and paragraph boundaries
-//! (each boundary is one `"\n"`). A [`Span`] maps a visible-text interval
-//! back to the concrete text atoms that hold it and carries *local freshness
-//! evidence*: the atoms' node identities and structural generations, their
-//! edit-sensitive context (run, paragraph, revision/control/hyperlink/field
-//! scopes and attributes) and the atom sequence of the captured interval.
-//! Offsets are Unicode scalar positions, matching Python string indexing.
-//!
-//! Unknown visible run content becomes a barrier (`U+FFFC`) so a match can
-//! never silently jump across an unmodeled object.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -84,11 +70,9 @@ impl Default for FindOptions {
     }
 }
 
-/// One text node in search space with its structural context.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Atom {
     pub element: NodeId,
-    /// Clark tag of the run child (or `#comment` / `#pi`).
     pub tag: String,
     pub block_index: usize,
     pub paragraph: Option<NodeId>,
@@ -144,7 +128,6 @@ struct WalkContext {
     in_field: bool,
 }
 
-/// Upstream `_collect_block_atoms` (field depth shared across a story).
 pub(crate) fn collect_block_atoms(
     tree: &XmlTree,
     block_index: usize,
@@ -244,7 +227,6 @@ pub(crate) fn collect_block_atoms(
     }
 }
 
-/// Every atom of one story, in document order (upstream `_story_atoms`).
 pub(crate) fn story_atoms(tree: &XmlTree, story: &str) -> Result<Vec<Atom>> {
     let mut atoms = Vec::new();
     let mut field_depth = 0u64;
@@ -262,7 +244,6 @@ pub(crate) fn story_atoms(tree: &XmlTree, story: &str) -> Result<Vec<Atom>> {
     Ok(atoms)
 }
 
-/// Upstream `_include_atom`.
 pub(crate) fn include_atom(atom: &Atom, view: View) -> bool {
     if atom.is_synthetic() {
         return match view {
@@ -278,8 +259,6 @@ pub(crate) fn include_atom(atom: &Atom, view: View) -> bool {
     }
 }
 
-/// Assembled story text with a per-scalar `(atom index, offset)` map;
-/// paragraph separators have offset `-1`.
 pub(crate) fn assemble(tree: &XmlTree, atoms: &[&Atom]) -> (String, Vec<(usize, isize)>) {
     let mut text = String::new();
     let mut map = Vec::new();
@@ -316,7 +295,6 @@ fn match_space(value: &str, policy: MatchPolicy, limits: &Limits) -> Result<(Str
     }
 }
 
-/// Scalar-indexed substring.
 pub(crate) fn slice_chars(text: &str, start: usize, end: usize) -> String {
     text.chars()
         .skip(start)
@@ -326,16 +304,12 @@ pub(crate) fn slice_chars(text: &str, start: usize, end: usize) -> String {
 
 static NEXT_SPAN_TOKEN: AtomicU64 = AtomicU64::new(1);
 
-/// A fresh consumption token for an independently created span.
 pub(crate) fn new_span_token() -> u64 {
     NEXT_SPAN_TOKEN.fetch_add(1, Ordering::Relaxed)
 }
 
-/// One edit-sensitive ancestor: identity, tag, sorted attributes and (for
-/// content controls) the serialized `w:sdtPr`.
 type Scope = (NodeId, String, Vec<(String, String)>, String);
 
-/// Edit-sensitive structural context of one atom.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Signature {
     tag: String,
@@ -441,18 +415,13 @@ pub struct Span {
     pub(crate) match_start: usize,
     pub(crate) match_policy: Option<MatchPolicy>,
     pub(crate) view: View,
-    /// [`XmlTree::incarnation`] of the story part when the span was found.
     pub(crate) incarnation: u32,
     pub(crate) signatures: Vec<Signature>,
     pub(crate) atom_sequence: Vec<NodeId>,
-    /// `None`: the sequence covers every atom (search-produced spans).
     pub(crate) sequence_view: Option<View>,
 }
 
 impl Span {
-    /// A span over `atoms` holding `text`, with the context flags, signatures
-    /// and anchor derived from the atoms; the location fields (offsets, atom
-    /// sequence, policy, view) default and are set by the caller.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_atoms(
         tree: &XmlTree,
@@ -583,8 +552,6 @@ impl Span {
         })
     }
 
-    /// `(atom index or None for a paragraph separator, text)` pieces
-    /// reconstituting the span text from the current tree.
     pub(crate) fn pieces(&self, tree: &XmlTree) -> Vec<(Option<usize>, String)> {
         let mut out = Vec::new();
         let last = self.atoms.len().saturating_sub(1);
@@ -617,8 +584,6 @@ impl Span {
     }
 }
 
-/// The spans of one story, plus the story's policy-space text and map (for
-/// `near` ranking).
 #[allow(clippy::too_many_arguments)]
 fn spans_for_story(
     document: &Document,
@@ -794,7 +759,6 @@ pub fn find_text(document: &Document, needle: &str, options: &FindOptions) -> Re
             ranked.push((span, distance));
         }
     }
-    // Stable: unranked keep document order after ranked ones.
     ranked.sort_by_key(|(_, distance)| (distance.is_none(), distance.unwrap_or(0)));
     let mut spans: Vec<Span> = ranked.into_iter().map(|(span, _)| span).collect();
     if let Some(nth) = options.nth {

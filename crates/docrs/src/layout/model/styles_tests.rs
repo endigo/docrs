@@ -13,8 +13,6 @@ fn styles(body: &str) -> Styles {
     Styles::read(Some(&tree), &read_theme(None), false)
 }
 
-/// A table style resolved for a table holds its chain's formats, not
-/// copies of them, unless two styles of the chain set the same part.
 #[test]
 fn a_resolved_table_style_shares_its_bases_formats() {
     let mut styles = styles(concat!(
@@ -46,8 +44,6 @@ fn a_resolved_table_style_shares_its_bases_formats() {
     );
 }
 
-/// A format that clears a stop the table style sets leaves the stop, as
-/// before formats were shared: only a style below it holds the clear.
 #[test]
 fn a_formats_clear_tab_stop_keeps_the_table_styles_stop() {
     let mut styles = styles(concat!(
@@ -65,8 +61,6 @@ fn a_formats_clear_tab_stop_keeps_the_table_styles_stop() {
     );
 }
 
-/// Styles based on one share its font name and tab stops; a font name
-/// longer than any font's is not read.
 #[test]
 fn derived_styles_share_their_bases_font_name_and_tab_stops() {
     let long = "F".repeat(256);
@@ -88,8 +82,6 @@ fn derived_styles_share_their_bases_font_name_and_tab_stops() {
     assert_eq!(a.1.hansi, None);
 }
 
-/// A font name of 255 bytes is read, in a style or the theme; one longer
-/// is not.
 #[test]
 fn font_names_are_read_up_to_255_bytes() {
     let [fits, long] = [255, 256].map(|len| "F".repeat(len));

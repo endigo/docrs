@@ -1,6 +1,3 @@
-//! PDF output (experimental): `toPdf`, the `pdf` option of the conversions
-//! and `usedFonts`.
-
 use docrs::layout::FontSet;
 use docrs::pdf::{PdfLimits, PdfOptions};
 use docrs::{Document, Error};
@@ -14,7 +11,6 @@ use crate::{
     open_reference, options_with, profile, redact_of, timestamp_from_millis, to_js,
 };
 
-/// The `pdf` option: `true`, or the PDF's own options.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum PdfChoice {
@@ -39,12 +35,9 @@ impl PdfChoice {
     }
 }
 
-/// How to draw the PDF. A cap lowers the `limits` profile's and never
-/// raises it.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct PdfSettings {
-    /// Refuse on any PDF warning (default: the conversion's `strict`).
     pub strict: Option<bool>,
     pub max_pages: Option<u32>,
     pub max_output_bytes: Option<u64>,
@@ -65,14 +58,12 @@ impl PdfSettings {
     }
 }
 
-/// A drawn PDF and its report (`PdfReport::to_json`).
 #[derive(Debug)]
 pub struct Pdf {
     pub bytes: Vec<u8>,
     pub report: serde_json::Value,
 }
 
-/// `document` as a PDF in `fonts`, under `limits` lowered by `settings`.
 pub fn render(
     document: &Document,
     settings: &PdfSettings,
@@ -95,7 +86,6 @@ pub fn render(
     })
 }
 
-/// What a conversion's `pdf` and `docx` options ask for.
 pub struct Export {
     settings: Option<PdfSettings>,
     pub docx: bool,
@@ -119,7 +109,6 @@ impl Export {
         })
     }
 
-    /// The PDF of `document`, when one was asked for.
     pub fn draw(&self, document: &Document, options: &Options) -> Result<Option<Pdf>, Error> {
         self.settings
             .as_ref()
@@ -137,14 +126,12 @@ impl Export {
     }
 }
 
-/// The options `value` gives, and the font set its `fonts` names.
 pub fn options_from<T: DeserializeOwned + Serialize + Default>(
     value: Option<js_sys::Object>,
 ) -> Result<(T, Option<LoadedFonts>), JsValue> {
     options_with(value, &["fonts"], take_fonts)
 }
 
-/// Remove `fonts`, a registry id, from `given` and return its set.
 fn take_fonts(given: &js_sys::Object, redact: bool) -> Result<Option<LoadedFonts>, JsValue> {
     let key = JsValue::from_str("fonts");
     let fonts = match js_sys::Reflect::get(given, &key) {
@@ -159,8 +146,6 @@ fn take_fonts(given: &js_sys::Object, redact: bool) -> Result<Option<LoadedFonts
     Ok(fonts)
 }
 
-/// Options of `toPdf`, camelCase in JavaScript: the PDF's own and how to
-/// read the `.docx`.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct ToPdfOptions {
@@ -188,14 +173,12 @@ impl ToPdfOptions {
     }
 }
 
-/// A `.docx` drawn as a PDF.
 #[derive(Debug)]
 pub struct ToPdf {
     pub pdf: Pdf,
     pub reference_set_aside: Vec<String>,
 }
 
-/// `docx` as a PDF, as `docrs pdf` draws it.
 pub fn to_pdf(docx: Vec<u8>, options: ToPdfOptions) -> Result<ToPdf, Error> {
     let (limits, input) = profile(options.limits.as_deref())?;
     check_sizes(&limits, &input, 0, docx.len() as u64, 0)?;
@@ -217,8 +200,6 @@ pub fn to_pdf(docx: Vec<u8>, options: ToPdfOptions) -> Result<ToPdf, Error> {
     })
 }
 
-/// A family and style a PDF of the document draws with no font program
-/// the document embeds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UsedFont {
     pub family: String,
@@ -229,7 +210,6 @@ pub struct UsedFont {
     pub possible: bool,
 }
 
-/// The families and styles `document` needs font programs for, sorted.
 pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>, Error> {
     let mut needed: Vec<UsedFont> = docrs::pdf::used_fonts(document)?
         .into_iter()
@@ -247,7 +227,6 @@ pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>, Error> {
     Ok(needed)
 }
 
-/// Options of `usedFonts` for a `.docx`.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct DocxOptions {
@@ -264,8 +243,6 @@ fn docx_fonts(docx: Vec<u8>, options: &DocxOptions) -> Result<Vec<UsedFont>, Err
     used_fonts(&document)
 }
 
-/// The families and styles converting `source` would draw with no font
-/// program its reference embeds.
 pub fn source_fonts(
     source: &str,
     format: InputFormat,
@@ -375,7 +352,6 @@ pub fn used_fonts_js(input: JsValue, options: Option<js_sys::Object>) -> Result<
         .map_err(|err| js_error_with(&err, redact))
 }
 
-/// What `pdfrs-wasm` declares besides `crate::TYPINGS`.
 pub const TYPINGS: &str = r#"
 export interface FromMarkdownOptions {
   /** Fonts to measure the contents page numbers with, and to draw a PDF in, for the families and styles the template embeds no font for (experimental). */
@@ -848,14 +824,6 @@ pub(crate) mod tests {
         assert!(to_pdf(docx, roomy).unwrap().pdf.report["pages"].as_u64() > Some(1));
     }
 
-    /// The `docrs` command `cargo test --workspace` builds in this test's
-    /// profile directory: the nearest directory above the test binary that
-    /// holds it (`target/debug/deps/..` before Cargo's build-dir layout,
-    /// `target/debug/build/docrs-wasm/<hash>/../../..` since). The search
-    /// stops below the target directory, the one Cargo tags with
-    /// `CACHEDIR.TAG`, so a `docrs` elsewhere on the disk is never taken.
-    /// Under `cargo test -p docrs-wasm` the binary may be older than the
-    /// tree: build docrs-cli first.
     fn cli() -> PathBuf {
         let exe = std::env::current_exe().unwrap();
         let name = format!("docrs{}", std::env::consts::EXE_SUFFIX);

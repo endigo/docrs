@@ -1,50 +1,3 @@
-//! Markdown → DOCX: render Markdown into a document, styled by a reference
-//! document (the reference-document model of Markdown converters).
-//!
-//! The reference document supplies every style, the list and page setup,
-//! headers and footers, the theme and the settings; the Markdown supplies
-//! the body. Elements take styles by *role* ([`Role`]) — the style names
-//! Markdown converters use first, then Word's built-ins — so a reference
-//! document made for such a converter and an ordinary Word template both
-//! work. A conversion is one transaction: it commits completely or, on any
-//! refusal or error, not at all.
-//!
-//! Supported: CommonMark plus GitHub tables, task lists, strikethrough,
-//! footnotes and alerts; definition lists, heading ids (`{#id}`),
-//! super/subscript, inline HTML spans (`<u>`, `<sup>`, `<br>`, …), front
-//! matter (title block and core properties), internal links to headings
-//! (bookmarks), local and `data:` images, page breaks (`\newpage`,
-//! `<!-- pagebreak -->`), a table of contents (`[TOC]` or `toc: true`) and
-//! LaTeX math as native Word equations. Remote images are not fetched and
-//! math commands outside the supported subset stay as text; both are
-//! reported as warnings.
-//!
-//! Untrusted input: the source decides which images and links the output
-//! carries, so the conversion confines both. Local images are read only
-//! from [`MarkdownOptions::resource_dir`] (by default nothing is read from
-//! disk), and no picture larger than the document's
-//! [`Limits::max_part_bytes`](crate::Limits) is taken. Links keep their
-//! target only for `http`, `https`, `mailto`, `tel`, `#fragment` and
-//! relative references; any other scheme (`javascript:`, `file:`, …) keeps
-//! the text without the link (`link_scheme_skipped`). Warnings quote the
-//! source as written, never a resolved path or an operating system error.
-//!
-//! Editor HTML is a second source format ([`insert_html`]): the HTML subset
-//! rich-text editors emit, including text and highlight colours, fonts,
-//! paragraph and cell alignment, `colgroup` widths, `colspan`/`rowspan`,
-//! picture sizes and alignment, and page-break markers. CSS without a Word
-//! equivalent is reported (`html_style_dropped`).
-//!
-//! TipTap document JSON (`editor.getJSON()`) is a third source format
-//! ([`insert_tiptap`]): the nodes and marks of Tiptap's own extensions
-//! convert as the same document's HTML does, from the JSON directly, with
-//! the editor's default alignment left to the reference document's styles.
-//! Node, mark and attribute types with no Word equivalent are reported
-//! (`tiptap_node_dropped`, `tiptap_mark_dropped`,
-//! `tiptap_attribute_dropped`); `docs/tiptap.md` in the repository lists
-//! every node and mark with what Word gets. [`inspect`] reports what a
-//! conversion will take from a reference document.
-
 mod ast;
 mod frontmatter;
 mod html;
@@ -395,16 +348,17 @@ impl MarkdownReport {
 /// The source format of a conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum InputFormat {
-    /// CommonMark with the extensions listed in the module docs.
+    /// CommonMark with GitHub tables, task lists, strikethrough, footnotes
+    /// and alerts, definition lists, heading ids, math and front matter.
     #[default]
     Markdown,
-    /// HTML as rich-text editors emit it (see the module docs).
+    /// HTML as rich-text editors emit it.
     Html,
-    /// TipTap document JSON, `editor.getJSON()` (see the module docs).
+    /// TipTap document JSON, `editor.getJSON()`.
     Tiptap,
 }
 
-/// Render `markdown` into `document` (see the module docs). Atomic.
+/// Render `markdown` into `document`. Atomic.
 pub fn insert_markdown(
     document: &mut Document,
     markdown: &str,
@@ -448,7 +402,6 @@ pub fn insert_source(
     insert_source_with(document, source, format, options, &FontSet::default())
 }
 
-/// The error a strict conversion with `warnings` gives.
 #[doc(hidden)]
 pub fn strict_refusal(warnings: &[MarkdownWarning]) -> Error {
     let summary: Vec<String> = warnings
@@ -514,8 +467,6 @@ fn insert_with(
         InputFormat::Html => ast::parse_html(markdown),
         InputFormat::Tiptap => tiptap::parse(markdown),
     }?;
-    // Word refuses a file holding a character XML cannot carry; the source
-    // loses it, not the conversion.
     let dropped = ast::drop_illegal_chars(&mut parsed);
     if dropped > 0 {
         ast::warn_once(
@@ -591,8 +542,6 @@ pub const REFERENCE_SAMPLE: &str = include_str!("reference_sample.md");
 /// A starter reference document: the bundled blank document with every
 /// role's style present and demonstrated.
 pub fn reference_document() -> Result<Document> {
-    // Stamped with the bundled blank document's own date: the starter is
-    // the same every time, and WebAssembly has no clock.
     let options = MarkdownOptions {
         toc: Some(true),
         now: Some(crate::clock::Timestamp::from_utc(2013, 12, 23, 23, 15, 0)?),

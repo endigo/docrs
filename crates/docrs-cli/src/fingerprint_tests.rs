@@ -1,9 +1,5 @@
-//! `fingerprint`'s unit tests, apart so that the parity test, which
-//! includes `fingerprint.rs`, does not run them again.
-
 use crate::fingerprint::{DIGITS, Salt, hmac_sha256, normalise};
 
-/// The salt read from a file holding `bytes`.
 fn salt_of(bytes: &[u8]) -> Salt {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("salt");
@@ -15,7 +11,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// RFC 4231 test cases 2 and 6 (a key longer than a block).
 #[test]
 fn hmac_matches_rfc_4231() {
     assert_eq!(

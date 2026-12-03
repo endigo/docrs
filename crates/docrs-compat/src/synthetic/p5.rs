@@ -1,10 +1,3 @@
-//! Synthetic documents for work package p5 (M5 review workflows).
-//!
-//! Each document reproduces, as a file, the in-memory XML an upstream test
-//! builds before resolving revisions or operating on comments (the tests
-//! named next to each document). Derived documents edit an upstream fixture
-//! textually and keep every other member byte-identical.
-
 use crate::hostile::build::{CT_XML, ROOT_RELS, RawMember, build_zip};
 use crate::hostile::fixtures_dir;
 use docrs::Limits;
@@ -59,8 +52,6 @@ fn xml_part(name: &'static str, content_type: &'static str, xml: String) -> Part
     }
 }
 
-/// A package: `body` inside `w:document/w:body`, extra parts, and main-part
-/// relationships `(id, type suffix or full URI, target, external)`.
 fn package(
     body: &str,
     parts: Vec<Part>,
@@ -125,8 +116,6 @@ fn body_only(body: &str) -> Vec<u8> {
     package(body, Vec::new(), &[], &[])
 }
 
-/// An upstream fixture with textual edits `(member, from, to)` applied (each
-/// `from` must occur) and extra members appended.
 fn derive(fixture: &str, edits: &[(&str, &str, &str)], extra: Vec<(String, Vec<u8>)>) -> Vec<u8> {
     let bytes =
         std::fs::read(fixtures_dir().join(fixture)).unwrap_or_else(|e| panic!("{fixture}: {e}"));
@@ -254,7 +243,6 @@ const COMMENT_RELS: &[(&str, &str, &str, bool)] = &[
     ("rId4", RT_EXTENSIBLE, "commentsExtensible.xml", false),
 ];
 
-/// A one-pixel 24-bit BMP.
 fn bmp(red: u8, green: u8, blue: u8) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"BM");
@@ -301,7 +289,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
     let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     let mut add = |name: &str, bytes: Vec<u8>| out.push((name.to_string(), bytes));
 
-    // test_revisions.py::it_keeps_story_level_section_changes_as_inert_evidence
     add(
         "p5-sect-change",
         body_only(&format!(
@@ -309,7 +296,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             p(&r("Body text"))
         )),
     );
-    // test_resolution.py::DescribeExoticTypesStayRefused (one doc per type)
     let cell = p(&r("cell"));
     add(
         "p5-exotic-tblpr",
@@ -332,7 +318,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             "<w:tr><w:tc><w:tcPr><w:tcW w:w=\"4675\" w:type=\"dxa\"/><w:cellMerge w:id=\"902\" w:author=\"A\" w:date=\"2026-06-01T09:30:00Z\"/></w:tcPr>{cell}</w:tc></w:tr>"
         )])),
     );
-    // Every remaining exotic type in one document (census and refusal).
     add(
         "p5-exotic-mix",
         body_only(&format!(
@@ -352,8 +337,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/></w:sectPr>"
         )),
     );
-    // Upstream classifies any w:trPr child revision as a row marker, so a
-    // w:trPrChange resolves like a row deletion (parity quirk, pinned).
     add(
         "p5-trprchange",
         body_only(&format!(
@@ -368,7 +351,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             ])
         )),
     );
-    // test_revisions.py::it_reports_a_census... (moves + a tblPrChange)
     add(
         "p5-moves-plus-tblpr",
         derive(
@@ -381,7 +363,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             Vec::new(),
         ),
     );
-    // test_audit_revisions.py::it_refuses_stale_revision_and_revisions_snapshots
     add(
         "p5-two-insertions",
         body_only(&p(&format!(
@@ -390,7 +371,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             rev("ins", 11, "Audit", &r("second"))
         ))),
     );
-    // test_audit_revisions.py::it_prevalidates_malformed_comment_reference_ids
     add(
         "p5-malformed-ref-accept",
         body_only(&p(&format!(
@@ -417,7 +397,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             )
         ))),
     );
-    // ...::it_prevalidates_malformed_comment_range_ids
     add(
         "p5-malformed-range-id",
         body_only(&p(&format!(
@@ -430,7 +409,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             )
         ))),
     );
-    // ...::it_refuses_a_mixed_author_move_unit_before_mutation
     add(
         "p5-mixed-author-move",
         derive(
@@ -450,7 +428,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             Vec::new(),
         ),
     );
-    // test_resolution.py::it_refuses_an_orphaned_move_atomically
     add(
         "p5-orphan-move",
         derive(
@@ -463,7 +440,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             Vec::new(),
         ),
     );
-    // test_resolution.py::it_refuses_a_cross_story_move
     add(
         "p5-cross-story-move",
         derive(
@@ -483,7 +459,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             Vec::new(),
         ),
     );
-    // test_resolution.py::it_removes_the_whole_table_when_its_last_row_resolves_away
     add(
         "p5-rows-deleted-only",
         derive(
@@ -503,8 +478,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             Vec::new(),
         ),
     );
-    // A single-row table that is its cell's only block: an empty paragraph
-    // takes its place when the row resolves away.
     add(
         "p5-nested-only-table",
         body_only(&table(&[row(
@@ -515,8 +488,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             )]),
         )])),
     );
-    // test_audit_revision_compounds.py::DescribeIndividualDestructiveClosure /
-    // DescribeFilteredDestructiveClosure
     add(
         "p5-outer-del-nested-ins",
         body_only(&p(&rev(
@@ -572,7 +543,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             p("")
         )),
     );
-    // DescribeMoveAndParagraphCompounds
     add(
         "p5-marker-only-move",
         body_only(&p(
@@ -598,7 +568,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
         "p5-join-across-table",
         join(&table(&[row("", &p(&r("cell")))])),
     );
-    // Orphan and fallback refusals of `_refuse_unaccounted_markup`.
     add(
         "p5-fallback-markup",
         body_only(&format!(
@@ -637,7 +606,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             rev("moveTo", 72, "A", &r("overlapped"))
         ))),
     );
-    // Paragraph marks: empty last block stays; content before a table stays.
     add(
         "p5-mark-edges",
         body_only(&format!(
@@ -652,7 +620,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             "<w:p><w:pPr><w:rPr><w:del w:id=\"76\" w:author=\"A\"/></w:rPr></w:pPr></w:p>"
         )),
     );
-    // Format changes with stamps kept on reject and empty-container cleanup.
     add(
         "p5-format-edges",
         body_only(&format!(
@@ -664,7 +631,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             p(&r("after"))
         )),
     );
-    // Revisions inside text boxes, content controls, headers and comments.
     add(
         "p5-stories-and-containers",
         derive(
@@ -684,7 +650,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             Vec::new(),
         ),
     );
-    // test_audit_revisions.py::it_drops_unreferenced_relationships_and_payloads_but_keeps_shared_ones
     add(
         "p5-discard-rels",
         package(
@@ -728,8 +693,6 @@ fn revision_documents() -> Vec<(String, Vec<u8>)> {
             &[("bmp", "image/bmp")],
         ),
     );
-    // test_audit_revisions.py note-body cleanup and
-    // test_audit_revision_compounds.py note preflights.
     let fn_run = "<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:footnoteReference w:id=\"1\"/></w:r>";
     let en_run = "<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:endnoteReference w:id=\"1\"/></w:r>";
     let wrap =
@@ -832,7 +795,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
     let mut add = |name: &str, bytes: Vec<u8>| out.push((name.to_string(), bytes));
     let tail = "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/></w:sectPr>";
 
-    // A plain target document (comment flows build on it step by step).
     add(
         "p5-comment-target",
         body_only(&format!(
@@ -848,7 +810,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
             tail
         )),
     );
-    // A document with an empty comments part ("Comments object with 0 comments").
     add(
         "p5-empty-comments",
         package(
@@ -858,7 +819,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
             &[],
         ),
     );
-    // test_audit_revisions.py::it_removes_only_matching_comments_extended_entries
     let commented = |id: &str, text: &str, wrap_ref: Option<u32>| {
         let reference_run = reference(id);
         let reference_run = match wrap_ref {
@@ -902,7 +862,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
             &[],
         ),
     );
-    // ...::it_removes_identity_rows_keyed_on_a_nested_last_paragraph
     add(
         "p5-comments-nested-last",
         package(
@@ -916,7 +875,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
             &[],
         ),
     );
-    // ...::it_removes_an_entire_discarded_comment_thread
     add(
         "p5-comments-thread-deleted",
         package(
@@ -940,7 +898,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
             &[],
         ),
     );
-    // test_audit_revision_compounds.py comment preflights
     let one_comment = |extra_body: &str, wrap_ref: Option<u32>| {
         package(
             &format!("{}{extra_body}", commented("0", "commented", wrap_ref)),
@@ -985,7 +942,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
             &[],
         ),
     );
-    // test_practical_review_hardening.py
     add(
         "p5-field-boundary",
         body_only(&format!(
@@ -1052,7 +1008,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
             &[],
         ),
     );
-    // test_audit_commentops.py::it_compares_anchor_marker_ids_numerically
     add(
         "p5-numeric-anchor-ids",
         package(
@@ -1066,7 +1021,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
             &[],
         ),
     );
-    // ...::it_refuses_invalid_anchor_marker_ids_atomically
     for marker in ["commentRangeStart", "commentRangeEnd", "commentReference"] {
         for (suffix, replacement) in [
             ("missing", String::new()),
@@ -1093,7 +1047,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
             );
         }
     }
-    // test_audit_text_atomicity.py::it_refuses_a_colliding_comments_extended_part_before_resolution
     add(
         "p5-collision-extended",
         package(
@@ -1112,8 +1065,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
             &[],
         ),
     );
-    // ...::it_refuses_malformed_existing_comment_ids_before_splitting_runs /
-    // it_refuses_malformed_unrelated_comment_ids_before_reply_metadata
     add(
         "p5-broken-comment-id",
         package(
@@ -1132,7 +1083,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
             &[],
         ),
     );
-    // Span.comment on a locked or data-bound control surface.
     add(
         "p5-control-surfaces",
         body_only(&format!(
@@ -1146,7 +1096,6 @@ fn comment_documents() -> Vec<(String, Vec<u8>)> {
     out
 }
 
-/// `(name, bytes)` documents usable as `synthetic:<name>` fixtures.
 pub fn documents() -> Vec<(String, Vec<u8>)> {
     let mut out = revision_documents();
     out.extend(comment_documents());

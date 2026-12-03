@@ -57,8 +57,6 @@ def fill(count):
 
 THIN = "".join(side(s, "single", 4, "BFBFBF") for s in ["top", "left", "bottom", "right"])
 
-# Left cell's right edge against the right cell's left edge; the expected
-# winner is in the label.
 CONFLICTS = [
     ("Width: single 1.5 pt beats single 0.5 pt", side("right", "single", 4, "C00000"), side("left", "single", 12, "0070C0")),
     ("Style weight: double 0.5 pt (12) beats single 1 pt (8)", side("right", "double", 4, "C00000"), side("left", "single", 8, "0070C0")),

@@ -1,5 +1,3 @@
-//! Command implementations.
-
 use std::io::Write;
 use std::path::Path;
 
@@ -53,7 +51,6 @@ fn emit_composition(
     });
 }
 
-/// `--cover-page` / `--no-cover-page`; `None` lets the conversion detect one.
 fn cover_page_option(cover_page: bool, no_cover_page: bool) -> Option<bool> {
     match (cover_page, no_cover_page) {
         (true, _) => Some(true),
@@ -62,7 +59,6 @@ fn cover_page_option(cover_page: bool, no_cover_page: bool) -> Option<bool> {
     }
 }
 
-/// `ROLE=Style Name` pairs.
 fn style_map(
     pairs: &[String],
 ) -> Result<std::collections::BTreeMap<docrs::markdown::Role, String>> {
@@ -231,7 +227,6 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 };
                 let report = document.replace_all(find, with_text, &options)?;
                 if report.replaced_count == 0 {
-                    // Nothing to write: refuse like a single replace does.
                     return Err(nothing_replaced(find, &report.refused));
                 }
                 (
@@ -544,7 +539,6 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                     &fonts.set,
                     target,
                     |looks, links| {
-                        // One value at a time: a document can have a look for every run.
                         let out = &mut *out.borrow_mut();
                         json_list(out, "{\"links\":", links.iter().map(link_json))
                             .and_then(|()| {
@@ -746,7 +740,6 @@ struct PdfFlags {
     links: bool,
 }
 
-/// Renders `document` as PDF with `fonts` and writes it to `out` atomically.
 fn write_pdf(
     document: &Document,
     fonts: &fonts::Loaded,
@@ -768,11 +761,8 @@ fn write_pdf(
     Ok(report)
 }
 
-/// Refuses an output that is one of `inputs`, through a symbolic or hard
-/// link, or a directory the write would create, too. Creates nothing.
 fn refuse_overwriting(out: &Path, inputs: &[&Path]) -> Result<()> {
     let destination = docrs::package::save::destination(out)?;
-    // `is_same_file` opens both paths, which blocks on a named pipe.
     let Some(target) = landing(&destination).filter(|path| is_regular(path)) else {
         return Ok(());
     };
@@ -795,9 +785,6 @@ fn is_regular(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
 }
 
-/// Where a write to `path` lands once it has created the directories it
-/// needs: its longest existing ancestor resolved, then the rest applied
-/// as names, since a directory the write creates is no symbolic link.
 fn landing(path: &Path) -> Option<std::path::PathBuf> {
     use std::path::Component;
     let absolute = std::path::absolute(path).ok()?;
@@ -857,11 +844,6 @@ fn preflight_text(report: &docrs::pdf::PdfReport, set_aside: &[String]) -> Strin
     lines.join("\n")
 }
 
-/// The refusal for a `replace --all` that replaced nothing: no match, or
-/// every match refused (the first refusal's kind and reason).
-/// The format `from-markdown` reads: what the hidden `--from` names, else
-/// HTML for an .html/.htm file and TipTap JSON for a .json file, as before
-/// `from-html` and `from-json` existed, else Markdown.
 fn markdown_input_format(input: &Path, from: Option<&str>) -> Result<InputFormat> {
     let extension = input
         .extension()
@@ -883,8 +865,6 @@ fn markdown_input_format(input: &Path, from: Option<&str>) -> Result<InputFormat
     }
 }
 
-/// `from-markdown`, `from-html` and `from-json`: `source` read as `format`
-/// into the reference document, reported under `schema`.
 fn convert(
     source: &ConvertArgs,
     format: InputFormat,
@@ -938,9 +918,6 @@ fn convert(
             )
         })?
     };
-    // The library reads no image file without a directory; the
-    // command reads them beside the source file (standard input: the
-    // current directory).
     let resource_dir = resource_path.clone().or_else(|| {
         Some(if input.as_os_str() == "-" {
             std::path::PathBuf::from(".")
@@ -1057,7 +1034,6 @@ fn convert(
     Ok(0)
 }
 
-/// Each file's faces, a line each, then the files skipped.
 fn fonts_text(loaded: &fonts::Loaded) -> String {
     let mut text = String::new();
     for (path, faces) in &loaded.files {
@@ -1131,8 +1107,6 @@ fn nothing_replaced(find: &str, refused: &[docrs::replace::RefusedMatch]) -> Err
     )
 }
 
-/// Open a Markdown reference document. It is only read, so irregularities
-/// Word tolerates are set aside unless `strict` asks for the guarded refusal.
 fn open_reference(
     path: Option<&Path>,
     limits: &Limits,
@@ -1149,7 +1123,6 @@ fn open_reference(
     }
 }
 
-/// A `layout --lines` line, or a row part (with a `row` key).
 fn record_json(record: &docrs::layout::Record, round: impl Fn(f64) -> f64) -> serde_json::Value {
     match record {
         docrs::layout::Record::Line(line) => {
@@ -1230,27 +1203,18 @@ fn record_json(record: &docrs::layout::Record, round: impl Fn(f64) -> f64) -> se
     }
 }
 
-/// Bytes of compact page text `layout --stories` keeps before it refuses,
-/// under every limits profile: each page repeats its header's and
-/// footer's part names and objects, so a page count alone bounds nothing.
 const MAX_STORIES_BYTES: u64 = 256 << 20;
 
-/// The fewest compact bytes a line, an object and a polygon point print
-/// as, to refuse a page before it is built.
 const LINE_BYTES: u64 = 100;
 const OBJECT_BYTES: u64 = 200;
 const POINT_BYTES: u64 = 10;
 
-/// A `layout --stories` report: its fields before and after `pages`, and
-/// each page as compact text.
 pub(crate) struct Stories {
     before: Value,
     after: Value,
     pages: Vec<Box<str>>,
 }
 
-/// The `layout --stories` report of `main`, refused once its pages' compact
-/// text would pass `budget` bytes.
 pub(crate) fn stories_report(
     txn: &docrs::txn::Txn<'_>,
     main: &str,
@@ -1302,8 +1266,6 @@ pub(crate) fn stories_report(
     })
 }
 
-/// Writes `stories` as one JSON object with its keys in order, compact
-/// with `schema_version` under `json_mode`, pretty otherwise.
 pub(crate) fn write_stories(
     out: &mut impl Write,
     stories: &Stories,
@@ -1345,8 +1307,6 @@ pub(crate) fn write_stories(
     writeln!(out, "{close},\n{after}\n}}")
 }
 
-/// Writes `compact`, JSON as `serde_json` prints it compact, as its pretty
-/// printer would at the depth of a page in `pages`, without building it.
 pub(crate) fn write_pretty(out: &mut impl Write, compact: &str) -> std::io::Result<()> {
     let indent = |depth: usize| "  ".repeat(depth);
     let mut depth = 2;
@@ -1400,9 +1360,6 @@ pub(crate) fn write_pretty(out: &mut impl Write, compact: &str) -> std::io::Resu
     out.write_all(text.as_bytes())
 }
 
-/// A `layout --stories` page; with `salt`, its lines' letters and
-/// fingerprints, and `previous`, the last body line's before it, which it
-/// moves on.
 fn page_text(
     page: &docrs::layout::PageRecord,
     salt: Option<&crate::fingerprint::Salt>,
@@ -1511,8 +1468,6 @@ fn page_text(
     serde_json::to_string(&stream::object(head, "objects", objects)).unwrap_or_default()
 }
 
-/// A `layout --stories` object, its polygon written from the record
-/// without a JSON value a point.
 struct ObjectJson<'a>(&'a docrs::layout::ObjectRecord);
 
 impl serde::Serialize for ObjectJson<'_> {
@@ -1560,8 +1515,6 @@ impl<I: Iterator<Item = [f64; 2]>> serde::Serialize for Points<I> {
     }
 }
 
-/// `text`'s `letters` and `fingerprint`, and `word_fingerprint` for
-/// `word`, the text as Word's PDF carries it when that differs.
 fn prints(
     salt: &crate::fingerprint::Salt,
     text: &str,
@@ -1577,9 +1530,6 @@ fn prints(
     fields
 }
 
-/// The body's table lines joined across a row as a PDF's text extraction
-/// and the PDF tool read it: lines whose boxes share at least half the
-/// smaller height, in x order.
 fn table_lines(
     salt: &crate::fingerprint::Salt,
     lines: &[docrs::layout::StoryLine],
@@ -1637,7 +1587,6 @@ fn look_json(look: &docrs::layout::Appearance, round: impl Fn(f64) -> f64) -> se
     })
 }
 
-/// `key` and a JSON array of `values`, written as each is made.
 fn json_list(
     out: &mut impl Write,
     key: &str,

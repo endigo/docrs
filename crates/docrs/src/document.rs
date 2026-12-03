@@ -1,5 +1,3 @@
-//! The document handle.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,8 +9,6 @@ use crate::{Error, Limits, Result};
 
 static NEXT_DOCUMENT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// The blank-document package: upstream `templates/default.docx` (MIT) with
-/// docrs's bullet numbering; see `NOTICE.md`.
 const DEFAULT_DOCX: &[u8] = include_bytes!("../assets/default.docx");
 
 /// Session-local identity of one opened document.
@@ -28,11 +24,8 @@ pub struct Document {
     id: DocumentId,
     package: Package,
     source_path: Option<PathBuf>,
-    /// Consumption tokens of spans used by successful text-changing edits.
     consumed: HashSet<u64>,
-    /// In-memory protection override (never persisted).
     protection_acknowledged: bool,
-    /// The page number `w:t`s of the contents the last conversion wrote.
     converted_toc: Vec<crate::xml::NodeId>,
 }
 
@@ -166,7 +159,6 @@ impl Document {
         Ok(status)
     }
 
-    /// Raw package mutation for tests only (`test-support` feature).
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn package_mut_for_tests(&mut self) -> &mut Package {

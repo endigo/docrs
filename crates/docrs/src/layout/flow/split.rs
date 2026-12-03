@@ -1,6 +1,3 @@
-//! Rows across pages: each cell continues from its own cut, page after
-//! page, and a nested table splits with the cell holding it.
-
 use std::ops::Range;
 
 use super::boxes::BoxIndex;
@@ -14,31 +11,18 @@ use crate::Result;
 use crate::layout::model::NoteId;
 use crate::layout::model::{Cell, Row};
 
-/// What is left of a cell's content: from `start`, the content offset at
-/// the top of this page's part.
 struct Rest<'a, 'm> {
     part: &'a CellPart<'m>,
-    /// Where the content ends with the space after its last paragraph and
-    /// the cell's bottom margin, which the last line needs room for; none
-    /// in a vertical merge's part.
     end_room: Option<f64>,
-    /// The row's bottom margin, which a part needs below its last line.
     below: f64,
-    /// Holds a vertical merge going on below the row.
     runs_on: bool,
-    /// Compatibility mode under 15, or none.
     legacy: bool,
-    /// Where the content starts on a later page: below the border drawn at
-    /// the cut and the cell's top margin.
     continued_top: f64,
     start: f64,
-    /// The next of the cell's lines, drawn items and top-down paragraphs.
     line: usize,
     item: usize,
     para: usize,
-    /// Into the cell's paragraphs, top down.
     paras: Vec<usize>,
-    /// Nested rows begun above `start` that end below it.
     open: Vec<usize>,
     done: bool,
     boxes: BoxIndex,
@@ -73,10 +57,6 @@ impl<'a, 'm> Rest<'a, 'm> {
         }
     }
 
-    /// The first line that moves to the next page when this part's top is
-    /// `top` below a slice of `available` points, widow control applied;
-    /// none when the rest fits. Also the lines looked at. Before Word 2013,
-    /// Word for Mac 16.115 applies no widow control here.
     fn cut(&self, top: f64, available: f64) -> (Option<usize>, u64) {
         if self.done {
             return (None, 0);
@@ -88,8 +68,6 @@ impl<'a, 'm> Rest<'a, 'm> {
             let line = &lines[k];
             over(line.offset + line.height + line.after + self.below)
         });
-        // Word for Mac 16.115 also moves the last line when only what follows
-        // it does not fit.
         let trailing =
             found.is_none() && self.line < lines.len() && self.end_room.is_some_and(over);
         let Some(k) = found.or_else(|| trailing.then(|| lines.len() - 1)) else {
@@ -98,8 +76,6 @@ impl<'a, 'm> Rest<'a, 'm> {
         (Some(self.widowed(k)), (k + 1 - self.line) as u64)
     }
 
-    /// The first line to move when line `k` is the first that does not
-    /// fit: an earlier one under widow control.
     fn widowed(&self, k: usize) -> usize {
         let lines = &self.part.layout.lines;
         let at = lines[k]
@@ -109,7 +85,6 @@ impl<'a, 'm> Rest<'a, 'm> {
         self.line + lines[self.line..k].partition_point(|l| l.offset < at - EPSILON)
     }
 
-    /// The content's top below the part's top.
     fn top(&self, first: bool) -> f64 {
         if first {
             self.part.top
@@ -118,15 +93,10 @@ impl<'a, 'm> Rest<'a, 'm> {
         }
     }
 
-    /// What sits above the open nested rows' content on a later page: the
-    /// borders drawn at the cut and their cells' top margins.
     fn open_borders(&self) -> f64 {
         self.open.iter().map(|&index| self.cut_top(index)).sum()
     }
 
-    /// A nested row's border at the cut and its top margin, which Word
-    /// keeps above its content on a later page (`beta-docs/probe-nested-565`:
-    /// 5.65 pt side and 2.85 pt top margins at both levels).
     fn cut_top(&self, index: usize) -> f64 {
         match &self.part.layout.drawn[index].item {
             Item::Row(table, row, _) => {
@@ -137,8 +107,6 @@ impl<'a, 'm> Rest<'a, 'm> {
         }
     }
 
-    /// Whether nothing of this cell keeps the row from splitting at `cut`:
-    /// it places a line there, or has none left.
     fn lets_split(&self, cut: Option<usize>) -> bool {
         self.done || self.line >= self.part.layout.lines.len() || self.places_a_line(cut)
     }
@@ -151,7 +119,6 @@ impl<'a, 'm> Rest<'a, 'm> {
             })
     }
 
-    /// The next line fits in `room` when this part's top is `top` below it.
     fn fits_in(&self, top: f64, room: f64) -> bool {
         self.part
             .layout
@@ -160,15 +127,12 @@ impl<'a, 'm> Rest<'a, 'm> {
             .is_none_or(|line| top - self.start + line.offset + line.height <= room + EPSILON)
     }
 
-    /// The first cut below the next line.
     fn forced(&self) -> Option<usize> {
         let lines = &self.part.layout.lines;
         let from = lines.get(self.line).filter(|_| !self.done)?.cut;
         (self.line + 1..lines.len()).find(|&k| lines[k].cut > from + EPSILON)
     }
 
-    /// The bottom of the last line kept above `cut` when this part's top is
-    /// `top`; none when no line is kept.
     fn kept_bottom(&self, top: f64, cut: Option<usize>) -> Option<f64> {
         let lines = &self.part.layout.lines;
         let end = cut.unwrap_or(lines.len());
@@ -176,9 +140,6 @@ impl<'a, 'm> Rest<'a, 'm> {
         Some(top - self.start + line.offset + line.height)
     }
 
-    /// Moves `cut` up to the first line ending below `limit`; true where no
-    /// line is left, which Word's rows close up after and these do not
-    /// (`leftovers-c1`), or widow control moves one more (unmeasured).
     fn cut_below(&self, top: f64, limit: f64, cut: &mut Option<usize>) -> bool {
         let lines = &self.part.layout.lines;
         let shift = top - self.start;
@@ -192,8 +153,6 @@ impl<'a, 'm> Rest<'a, 'm> {
         moved != k || moved == self.line
     }
 
-    /// The drawn items in this page's part up to `cut`, which the cell's
-    /// order by offset keeps together.
     fn held(&self, cut: Option<usize>) -> Range<usize> {
         if self.done {
             return 0..0;
@@ -208,15 +167,12 @@ impl<'a, 'm> Rest<'a, 'm> {
         cut.map_or(self.part.layout.content, |k| self.part.layout.lines[k].cut)
     }
 
-    /// A later page's part holding all that is left: at least the next
-    /// line, which a merged cell's content need not reach the bottom of.
     fn height(&self, cell: &Cell) -> f64 {
         let next = self.part.layout.lines.get(self.line);
         let bottom = next.map_or(0.0, |line| line.offset + line.height);
         self.top(false) + self.part.layout.content.max(bottom) - self.start + cell.margins[1]
     }
 
-    /// Paragraphs above `end`, in document order.
     fn take_paras(&mut self, end: f64) -> Vec<ParaOffset> {
         let offsets = &self.part.layout.paras;
         let from = self.para;
@@ -251,10 +207,6 @@ fn rests<'a, 'm>(
         .collect()
 }
 
-/// Where a row splits, a merge going on below it keeps no line ending below
-/// what the other cells keep, even if it then keeps none (Word for Mac
-/// 16.115, `leftovers-t1` E and F, `leftovers-c1`); one ending in the row
-/// keeps what fits (`row-move/q7`). True where that is not followed.
 fn cut_running_merges(rests: &[Rest<'_, '_>], cuts: &mut [Option<usize>], first: bool) -> bool {
     let others = || {
         rests
@@ -276,7 +228,6 @@ fn cut_running_merges(rests: &[Rest<'_, '_>], cuts: &mut [Option<usize>], first:
     unmeasured
 }
 
-/// The row's bottom margin, which all its cells share.
 fn bottom_margin(rests: &[Rest<'_, '_>]) -> f64 {
     rests.first().map_or(0.0, |rest| rest.below)
 }
@@ -288,8 +239,6 @@ fn any_places_a_line(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
         .any(|(rest, cut)| rest.places_a_line(*cut))
 }
 
-/// Word for Mac 16.115 splits a row between lines only where every cell
-/// with a line left places one; else it moves the row whole.
 fn every_cell_lets_split(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool {
     rests
         .iter()
@@ -298,14 +247,10 @@ fn every_cell_lets_split(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool
 }
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
-    /// Word for Mac moves, not splits, a row whose set height does not fit
-    /// below `y`.
     fn set_height_overflows(&self, row: &Row, y: f64) -> bool {
         matches!(row.height, Some((set, false)) if y + set + row.border_close > self.bottom + EPSILON)
     }
 
-    /// Whether [`Self::split_row`] would place a part of the row at `y`
-    /// below other content, leaving the rest for the next page.
     pub(super) fn splits_at(
         &mut self,
         table: &Table,
@@ -324,11 +269,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(every_cell_lets_split(&rests, &cuts) && cuts.iter().any(Option::is_some))
     }
 
-    /// Split a row between lines, page after page until all of it is
-    /// placed; false, with nothing placed, when no line of it fits here
-    /// or all of them do. `top` is drawn above its first part, and each
-    /// part a page ends with keeps room for the table's bottom border.
-    /// Below other content it starts only where every cell lets it.
     pub(super) fn split_row(
         &mut self,
         table: &'m Table,
@@ -349,10 +289,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let available = self.bottom - self.y - row.border_close;
             let mut cuts = self.cuts_with_notes(layout, &rests, first, (self.y, available))?;
             if self.at_top {
-                // Headers and footers leave each page its own room. A line
-                // taller than any page's room is placed now; else, as a
-                // paragraph's line, one is placed only when no cell can
-                // place one, so each page places a line and the loop ends.
                 let page = &self.model.sections[self.section()].page;
                 let most = available + page.height - page.top - page.bottom - self.body_height();
                 for (rest, cut) in rests.iter().zip(cuts.iter_mut()) {
@@ -366,35 +302,26 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             } else if !every_cell_lets_split(&rests, &cuts) {
                 return Ok(false);
             }
-            // Not before the row is known to split: a merge it leaves no
-            // line does not move it whole.
             let unmeasured = cut_running_merges(&rests, &mut cuts, first);
             let last = cuts.iter().all(Option::is_none);
             if first && last {
-                // No line can move on, only padding: Word moves the row whole.
                 return Ok(false);
             }
             let (refs, looked) = notes::row_refs(layout, |cell, _| rests[cell].held(cuts[cell]));
             self.charge(looked)?;
             let kept = slice_bottom(layout, &rests, &cuts, first);
             self.reserve(&refs, self.y + kept)?;
-            // An earlier row's merged line reaches below all this part
-            // keeps, where the page ends.
             if !last && (unmeasured || self.hanging > self.y + kept + EPSILON) {
                 self.doubt_table(table, HANGING_LINE);
             }
             self.hanging = self.hanging.max(self.y + kept);
             let mut height = if last {
-                // With the table's bottom border, below its last row.
                 let content = rests
                     .iter()
                     .zip(&row.cells)
                     .filter(|(rest, _)| !rest.done)
                     .map(|(rest, cell)| rest.height(cell))
                     .fold(0.0, f64::max);
-                // A continued part is at least the row's set height
-                // (measured), no further than the page's bottom, which
-                // Word was not measured against.
                 let room = self.bottom - self.y - closing(table, row_index);
                 let set = match row.height {
                     Some((set, false)) if !first => {
@@ -410,7 +337,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             } else if row.height.is_some() {
                 self.bottom - self.y
             } else {
-                // Word closes the part a bottom margin below its content.
                 let bottom = self.hanging.max(self.y + kept + bottom_margin(&rests));
                 (bottom - self.y + row.border_close).min(self.bottom - self.y)
             };
@@ -429,8 +355,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             if first && layout.overrun {
                 self.doubt_table(table, "text below an exact-height row");
             }
-            // The last part's own height has no room for the border yet,
-            // which goes below every line, a merged one hanging included.
             let closed = match closing(table, row_index) {
                 closing if last && ends_page && closing > 0.0 => {
                     let unclosed = height;
@@ -462,7 +386,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 if rest.done {
                     continue;
                 }
-                // Only the row's last part aligns its content vertically.
                 let shift = if last && cell.vmerge == 0 {
                     let room = height - closed - row.border_bottom - rest.height(cell);
                     cell.valign.share() * room.max(0.0)
@@ -502,7 +425,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 self.y += height;
                 break;
             }
-            // The part goes on below the objects blocking its first line.
             let headed = self.continue_table(table, headers, MIN_SKIP)?;
             top = if headed {
                 TopEdge::Header
@@ -515,10 +437,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(true)
     }
 
-    /// Each cell's cut for a slice at `y` of `available` points, moved up until
-    /// the notes of what it keeps fit: each retry drops the deepest kept
-    /// line, until none is kept. When a note goes on to the next page, the
-    /// slice ends at the line citing it, as a paragraph's page does.
     fn cuts_with_notes(
         &mut self,
         layout: &RowLayout<'m>,
@@ -563,8 +481,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// Draw a cell's items from `rest.start` to `end`, the content offset 0
-    /// at `origin`: nested rows begun above first, as parts.
     fn draw_rest(&mut self, rest: &mut Rest<'_, 'm>, origin: Point, end: f64) -> Result<()> {
         let drawn = &rest.part.layout.drawn;
         let start = if rest.start > 0.0 {
@@ -607,9 +523,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// Draw the part of the nested row `drawn[index]` between `rest.start`
-    /// and `end`, `above` points of cut borders over its content; it stays
-    /// open when it continues below `end`.
     fn draw_part(
         &mut self,
         rest: &mut Rest<'_, 'm>,
@@ -638,8 +551,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 }
 
-/// Where the slice ends above its notes: its deepest kept line, or a line
-/// citing a footnote with its paragraph's space after.
 fn slice_bottom(
     layout: &RowLayout<'_>,
     rests: &[Rest<'_, '_>],
@@ -653,8 +564,6 @@ fn slice_bottom(
         .fold(0.0, f64::max)
 }
 
-/// The bottom of the deepest line the cells keep above their cuts, from
-/// the slice's top; none when no cell keeps one.
 fn kept_bottom(rests: &[Rest<'_, '_>], cuts: &[Option<usize>], first: bool) -> Option<f64> {
     rests
         .iter()
@@ -663,8 +572,6 @@ fn kept_bottom(rests: &[Rest<'_, '_>], cuts: &[Option<usize>], first: bool) -> O
         .reduce(f64::max)
 }
 
-/// The footnotes the kept lines cite, each with its line's bottom above the
-/// notes, from the slice's top.
 fn citations(
     layout: &RowLayout<'_>,
     rests: &[Rest<'_, '_>],

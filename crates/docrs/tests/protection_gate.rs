@@ -1,8 +1,3 @@
-//! Restrict Editing gates every inherited writer (authoring, sections,
-//! styles, core properties): a forbidden edit refuses `document_protected`
-//! and leaves the package byte-identical; acknowledging protection lets it
-//! through.
-
 mod support;
 
 use docrs::authoring::{
@@ -16,7 +11,6 @@ use docrs::{Document, ErrorKind, RefusalKind, Result};
 use support::{DOCUMENT_XML, open_bytes, package_with_settings, png_150dpi};
 
 const INCH: i64 = 914_400;
-/// A document with something for every writer to touch, under `edit`.
 fn protected(edit: &str) -> Vec<u8> {
     let mut doc = Document::new();
     let p = doc.add_paragraph("alpha beta", None).unwrap();
@@ -49,7 +43,6 @@ fn picture_path() -> tempfile::TempPath {
     file.into_temp_path()
 }
 
-/// A writer is body content unless it is listed as a comment edit.
 type Writer = fn(&mut Document) -> Result<()>;
 
 fn writers() -> Vec<(&'static str, bool, Writer)> {

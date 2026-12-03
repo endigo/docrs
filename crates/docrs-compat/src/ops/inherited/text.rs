@@ -1,7 +1,3 @@
-//! `ext.p7_*` adapters: paragraph format, tab stops, fonts, inline shapes,
-//! comment ranges and pictures from a path (oracle helpers in
-//! `tools/oracle/p7_text.py`).
-
 use docrs::authoring::{
     Length, ParagraphFragment, ParagraphItem, RgbColor, RunItem, TabStop, TabStopValues,
 };
@@ -292,7 +288,6 @@ fn length(_doc: &mut Document, step: &Step<'_>) -> Result<Value> {
         "Length" => Length(value.as_i64().ok_or_else(|| bad("Length needs an int"))?),
         other => return Err(bad(format!("unknown unit {other}"))),
     };
-    // Floats as IEEE-754 bit patterns (`p7_text._bits`).
     let bits = |value: f64| value.to_bits() as i64;
     Ok(json!({
         "emu": length.emu(),
@@ -324,7 +319,6 @@ fn paragraph_add_run(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(json!({"text": run.text(doc)?}))
 }
 
-/// Adapter for an `ext.p7_*` text name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     Some(match name {
         "ext.p7_parfmt" => parfmt,

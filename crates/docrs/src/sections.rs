@@ -1,25 +1,3 @@
-//! Sections, headers and footers (upstream python-docx `section.py`,
-//! `oxml/section.py`, `parts/hdrftr.py`, `parts/document.py`,
-//! `settings.py` / `oxml/settings.py`; MIT, see `NOTICE.md`).
-//!
-//! [`Section`] is a live handle on a `w:sectPr` of the main document
-//! (`Document::sections`, upstream `Sections`). Page setup is read with
-//! [`Section::setup`] and written with [`Section::set`], a batch of
-//! [`SectionChange`]s applied in order exactly like the upstream setters.
-//!
-//! [`HeaderFooter`] mirrors upstream `_Header` / `_Footer`: it is a
-//! (section, header-or-footer, type) triple, not an element handle.
-//! `is_linked_to_previous` reports whether the section has its own
-//! definition; assigning `false` adds a definition part (from upstream's
-//! `default-header.xml` / `default-footer.xml` at the next free
-//! `word/header%d.xml` / `word/footer%d.xml`), assigning `true` removes the
-//! reference and drops the relationship. Content access goes through
-//! [`HeaderFooter::definition`] (upstream `_get_or_add_definition`, which
-//! follows prior sections and creates a definition on the first section
-//! when none exists) and [`crate::authoring::BlockContainer`].
-//!
-//! Every write validates first, stages in a [`Txn`] and commits last.
-
 use crate::authoring::{
     BlockContainer, BlockItem, ContainerKind, Handle, SECT_PR_SEQ, SectionStart, on_off_val,
     parse_signed_twips, parse_twips_measure, remove, remove_all, section_properties, set_on_off,
@@ -249,7 +227,6 @@ fn read_setup(tree: &XmlTree, sect: NodeId) -> Result<SectionSetup> {
     })
 }
 
-/// `./w:{role}Reference[@w:type='{kind}']` (first match).
 pub(crate) fn reference(
     tree: &XmlTree,
     sect: NodeId,
@@ -260,8 +237,6 @@ pub(crate) fn reference(
         .find(|r| w_attr(tree, *r, "type") == Some(kind.as_str()))
 }
 
-/// `./preceding::w:sectPr[1]`: the nearest `w:sectPr` before `sect` in
-/// document order that is not an ancestor.
 fn preceding_sect_pr(tree: &XmlTree, sect: NodeId) -> Option<NodeId> {
     let mut last = None;
     for node in tree.descendants(tree.root()) {
@@ -350,8 +325,6 @@ fn apply_change(tree: &mut XmlTree, sect: NodeId, change: &SectionChange) -> Res
     }
 }
 
-/// `w:{role}Reference` with `w:type` and `r:id`, inserted before the first
-/// `CT_SectPr._tag_seq` child (after existing references).
 fn add_reference(
     tree: &mut XmlTree,
     sect: NodeId,
@@ -366,7 +339,6 @@ fn add_reference(
     Ok(())
 }
 
-/// `DocumentPart.add_header_part()` / `add_footer_part()` + reference.
 pub(crate) fn add_definition(
     txn: &mut Txn<'_>,
     sect: NodeId,
@@ -385,10 +357,6 @@ pub(crate) fn add_definition(
     Ok(name)
 }
 
-/// `Part.drop_rel(rId)`: remove the relationship when fewer than two
-/// `r:id` references to it remain in the part. Upstream drops it even when
-/// another section still references the definition, leaving that reference
-/// dangling; this keeps a relationship that is still referenced.
 fn drop_rel(txn: &mut Txn<'_>, source: &str, r_id: &str) -> Result<()> {
     let references = {
         let tree = txn.tree(source)?;
@@ -415,7 +383,6 @@ fn drop_rel(txn: &mut Txn<'_>, source: &str, r_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// The part a reference's `r:id` targets (`related_parts[rId]`).
 fn referenced_part(txn: &Txn<'_>, reference_el: NodeId) -> Result<String> {
     let main = main_part(txn.document());
     let tree = txn.tree(&main)?;
@@ -506,8 +473,6 @@ impl Document {
     }
 }
 
-/// `CT_Settings` child order from `w:trackRevisions` on (with
-/// namespaces; `m:mathPr` and `sl:schemaLibrary` are not `w:`).
 pub(crate) const SETTINGS_SEQ: &[(&str, &str)] = &[
     (W, "trackRevisions"),
     (W, "doNotTrackMoves"),
@@ -581,8 +546,6 @@ pub(crate) const SETTINGS_SEQ: &[(&str, &str)] = &[
     (W, "listSeparator"),
 ];
 
-/// Insert the new `w:local` settings child `element` before the first child
-/// that follows it in [`SETTINGS_SEQ`], else last.
 pub(crate) fn insert_settings_child(
     tree: &mut XmlTree,
     root: NodeId,
@@ -649,8 +612,6 @@ impl Section {
             })?;
         let in_and_above = |sect: NodeId| -> Vec<NodeId> {
             let parent = tree.parent(sect);
-            // p-based section: the paragraph holding the sectPr and the p/tbl
-            // before it; body-based: the p/tbl before the sectPr.
             let anchor = match parent {
                 Some(ppr) if tree.is(ppr, W, "pPr") => {
                     tree.parent(ppr).filter(|p| tree.is(*p, W, "p"))

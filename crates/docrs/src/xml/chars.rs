@@ -1,5 +1,3 @@
-//! XML 1.0 (Fifth Edition) character and name productions.
-
 /// `Char ::= #x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]`
 pub fn is_xml_char(c: char) -> bool {
     matches!(c,

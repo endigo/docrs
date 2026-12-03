@@ -1,8 +1,3 @@
-//! Field authoring contracts (upstream `fields.py`, `_fieldcode.py`):
-//! placeholders, update-on-open, TOC structure, self-consistency with the
-//! in-field guard, refusal atomicity. Expected values are frozen from the
-//! pinned oracle.
-
 mod support;
 
 use docrs::anchor::BlockTarget;

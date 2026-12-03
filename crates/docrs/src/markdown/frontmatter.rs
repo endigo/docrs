@@ -1,13 +1,7 @@
-//! Front matter: the YAML (`---`) or TOML (`+++`) block at the top of a
-//! Markdown file. Only the subset documents use for metadata is read —
-//! scalars, quoted strings, block scalars and flat lists; anything else is
-//! ignored rather than guessed at.
-
 use std::collections::BTreeMap;
 
 use super::ast::MetadataKind;
 
-/// A front-matter value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Value {
     Scalar(String),
@@ -23,7 +17,6 @@ impl Value {
     }
 }
 
-/// Document metadata recognized from front matter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Metadata {
     pub title: Option<String>,
@@ -122,8 +115,6 @@ fn unescape(inner: &str) -> String {
     out
 }
 
-/// The characters of `text` outside quoted strings; `\"` does not close a
-/// double-quoted one.
 fn unquoted(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     let mut quote: Option<char> = None;
     let mut escaped = false;
@@ -146,7 +137,6 @@ fn unquoted(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     })
 }
 
-/// `line` up to its comment.
 fn code(line: &str) -> &str {
     match unquoted(line).find(|&(_, c)| c == '#') {
         Some((index, _)) => line[..index].trim_end(),
@@ -154,7 +144,6 @@ fn code(line: &str) -> &str {
     }
 }
 
-/// A plain (unquoted) scalar ends at ` #`.
 fn strip_comment(raw: &str) -> &str {
     match raw.find(" #") {
         Some(index) => raw[..index].trim_end(),
@@ -176,14 +165,10 @@ fn inline_list(raw: &str) -> Option<Vec<String>> {
     Some(items.into_iter().filter(|i| !i.is_empty()).collect())
 }
 
-/// Leading ASCII spaces: YAML indents with spaces only, so a tab or a
-/// non-ASCII space (U+00A0, U+3000, …) starts the content. Always a char
-/// boundary of `line`.
 fn indent_of(line: &str) -> usize {
     line.len() - line.trim_start_matches(' ').len()
 }
 
-/// Top-level keys of a YAML mapping.
 pub(crate) fn parse_yaml(text: &str) -> BTreeMap<String, Value> {
     let lines: Vec<&str> = text.lines().collect();
     let mut fields = BTreeMap::new();
@@ -213,8 +198,6 @@ pub(crate) fn parse_yaml(text: &str) -> BTreeMap<String, Value> {
                 .map(|l| indent_of(l))
                 .min()
                 .unwrap_or(0);
-            // Blank lines may be shorter than the indentation, or blank with
-            // other white space, so each drops at most its own spaces.
             let body: Vec<&str> = block
                 .iter()
                 .map(|l| &l[indent_of(l).min(indent)..])
@@ -229,7 +212,6 @@ pub(crate) fn parse_yaml(text: &str) -> BTreeMap<String, Value> {
                 .filter_map(|l| l.trim_start().strip_prefix('-'))
                 .map(|item| {
                     let item = item.trim();
-                    // `- name: X` (a mapping item): keep the name.
                     match item.split_once(':') {
                         Some((k, v)) if k.trim() == "name" => unquote(v),
                         _ => unquote(item),
@@ -256,7 +238,6 @@ pub(crate) fn parse_yaml(text: &str) -> BTreeMap<String, Value> {
     fields
 }
 
-/// YAML `>` folding: single newlines become spaces, blank lines newlines.
 fn fold(lines: &[&str]) -> String {
     let mut out = String::new();
     let mut previous_blank = true;
@@ -275,7 +256,6 @@ fn fold(lines: &[&str]) -> String {
     out
 }
 
-/// Top-level `key = value` pairs of TOML front matter.
 pub(crate) fn parse_toml(text: &str) -> BTreeMap<String, Value> {
     let mut fields = BTreeMap::new();
     let mut lines = text.lines();

@@ -1,10 +1,7 @@
-//! The `ToUnicode` CMap: each code to the text it was drawn for.
-
 #[cfg(test)]
 use super::Cid;
 use crate::pdf::writer::write_hex;
 
-/// ISO 32000-1 9.10.3 caps a `beginbfchar` block at 100 entries.
 const BLOCK: usize = 100;
 
 const HEAD: &str = "/CIDInit /ProcSet findresource begin\n\
@@ -17,9 +14,6 @@ begincmap\n\
 
 const TAIL: &str = "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
 
-/// Entries in code order, each code `bytes` long (1 or 2); empty texts
-/// are left out. Text is UTF-16BE, so a supplementary character is a
-/// surrogate pair and a cluster maps to all of its characters.
 pub(super) fn cmap<'a>(entries: impl Iterator<Item = (u16, &'a str)>, bytes: usize) -> Vec<u8> {
     let entries: Vec<(u16, &str)> = entries.filter(|(_, text)| !text.is_empty()).collect();
     let code = |out: &mut Vec<u8>, value: u16| write_hex(out, &value.to_be_bytes()[2 - bytes..]);
@@ -42,8 +36,6 @@ pub(super) fn cmap<'a>(entries: impl Iterator<Item = (u16, &'a str)>, bytes: usi
     out
 }
 
-/// `text` in UTF-16BE, cut after the last whole character that fits a
-/// CMap destination string (512 bytes, Adobe Technical Note #5014).
 fn utf16(text: &str) -> Vec<u8> {
     let mut out = Vec::new();
     for c in text.chars() {

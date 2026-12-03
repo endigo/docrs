@@ -1,8 +1,3 @@
-//! Table operations (upstream `tableops.py`): oracle-independent
-//! regressions with expected values frozen from the pinned oracle, refusal
-//! atomicity (the package is byte-identical after every refusal) and live
-//! table-handle freshness.
-
 mod support;
 
 use docrs::clock::Timestamp;
@@ -14,7 +9,6 @@ use support::*;
 const MINIMAL: &str = "generated/minimal-clean/minimal.docx";
 const MERGED: &str = "generated/feature-isolated/table-merged-nested.docx";
 
-/// `minimal.docx` with its body content replaced (sectPr kept).
 fn with_body(body: &str) -> Vec<u8> {
     let bytes = fixture(MINIMAL);
     let archive = read_archive(&bytes, &Limits::default()).unwrap();
@@ -63,7 +57,6 @@ fn tbl(columns: usize, rows: &[Vec<String>]) -> String {
     )
 }
 
-/// The python-docx `_doc_with_simple_table()` shape.
 fn simple() -> Document {
     let table = tbl(
         2,
@@ -137,7 +130,6 @@ fn find_table_matches_one_physical_cell_and_refuses_ambiguity() {
 #[test]
 fn merged_grid_matches_python_docx_row_cells() {
     let doc = open_bytes(&fixture(MERGED));
-    // Frozen from the oracle: `[[c.text for c in row.cells] for row in rows]`.
     assert_eq!(
         grid(&doc, "R1C0"),
         strings(&[
@@ -203,7 +195,6 @@ fn tracked_update_authors_deletion_and_insertion_as_upstream() {
     let report = doc
         .update_cell(&table, 1, 0, "cell 99", &tracked("Carol QA"))
         .unwrap();
-    // Frozen from the oracle (`update_cell(..., tracked=True)`).
     assert_eq!(report.deleted_text, "10");
     assert_eq!(report.inserted_text, "99");
     assert_eq!(report.revision_ids, vec![1, 2]);
@@ -242,7 +233,6 @@ fn tracked_update_keeps_each_source_runs_formatting() {
         ("beta", "BETA")
     );
     assert_eq!(report.revision_ids, vec![1, 2]);
-    // Frozen from the oracle.
     let xml = document_xml(&doc);
     assert!(xml.contains(
         "<w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">alpha </w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t></w:t></w:r>\
@@ -584,7 +574,6 @@ fn table_handles_are_document_bound_and_go_stale() {
     assert_eq!(err.reason(), "foreign_table");
 
     let table = doc.find_table("cell 10", MatchPolicy::Exact).unwrap();
-    // Detach and reinsert the w:tbl behind the handle's back.
     let mut tree = doc.package().xml("word/document.xml").unwrap().clone();
     let body = tree.child_elements(tree.root()).next().unwrap();
     let tbl = tree

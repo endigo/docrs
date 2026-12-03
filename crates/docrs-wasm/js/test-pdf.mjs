@@ -1,5 +1,3 @@
-// Node tests of pdfrs-wasm beside test.mjs: font sets, PDF output,
-// instance recycling and the typings.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,13 +27,10 @@ test("inspectReference and markdownStyles refuse pdf and docx", () => {
   assert.throws(() => lib.markdownStyles(undefined, undefined, { docx: false }), refused);
 });
 
-// Font sets (experimental).
 const fontFile = (path) => readBytes(join(root, "tests", "fixtures", "fonts", path));
 const INTER = fontFile("inter/Inter[opsz,wght].ttf");
 const SERIF = fontFile("liberation/LiberationSerif-Regular.ttf");
 const INTER_REFERENCE = readBytes(join(root, "tests", "fixtures", "pdf", "references", "inter.docx"));
-// Inter sets wider than Calibri, which measures a missing font: with Inter
-// supplied the later headings move to later pages.
 const WIDE =
   Array.from({ length: 8 }, (_, i) => `# Section ${i + 1}\n\n`).join(
     "Inter sets wider than the substitute Word uses when the font is missing, so each of these paragraphs wraps onto more lines and the later headings move to later pages.\n\n".repeat(6),
@@ -174,7 +169,6 @@ test("a set loaded under default budgets is checked against each call's", () => 
   many.free();
   const sets = Array.from({ length: 8 }, () => lib.loadFonts([SERIF], { limits: "serverless" }));
   assert.throws(() => lib.loadFonts([SERIF], { limits: "serverless" }), limited("max_font_sets"));
-  // Handles count across instances: a reset frees no room.
   assert.throws(trapInside, WebAssembly.RuntimeError);
   assert.throws(() => lib.loadFonts([SERIF], { limits: "serverless" }), limited("max_font_sets"));
   for (const set of sets) assert.ok(isZip(lib.fromHtml("<p>x</p>", { fonts: set, limits: "serverless" }).docx));
@@ -182,7 +176,6 @@ test("a set loaded under default budgets is checked against each call's", () => 
   sets.push(lib.loadFonts([SERIF], { limits: "serverless" }));
   assert.throws(trapInside, WebAssembly.RuntimeError);
   for (const set of sets) assert.ok(isZip(lib.fromHtml("<p>x</p>", { fonts: set, limits: "serverless" }).docx));
-  // Under the default budgets more handles live, and every one still converts after a reset.
   const more = Array.from({ length: 12 }, () => lib.loadFonts([SERIF]));
   assert.throws(trapInside, WebAssembly.RuntimeError);
   for (const set of [...sets, ...more]) assert.ok(isZip(lib.fromHtml("<p>x</p>", { fonts: set }).docx));
@@ -190,7 +183,6 @@ test("a set loaded under default budgets is checked against each call's", () => 
   assert.throws(() => lib.loadFonts([SERIF], { limits: 1 }), (err) => err.reason === "invalid_options");
 });
 
-// A black PNG `side` pixels square, stored uncompressed.
 const blackPng = (side) => {
   const { deflateSync, crc32 } = require("node:zlib");
   const chunk = (type, data) => {
@@ -225,7 +217,6 @@ test("a large call is followed by a fresh instance, and alternating tenants keep
   assert.equal(lib.fromMarkdown(large, { images, fonts: inter }).report.counts.images, 24);
   assert.notEqual(wasmOf(lib), instance, "the instance past the high-water mark was replaced");
   assert.ok(wasmOf(lib).memory.buffer.byteLength < 32 << 20);
-  // Every hundredth call measures its contents with the tenant's font.
   const failing = { images, strict: true };
   const before = wasmOf(lib);
   assert.throws(() => lib.fromMarkdown(`${large}![x](missing.png)\n`, failing), (err) => err.refusal === true);
@@ -245,7 +236,6 @@ test("a large call is followed by a fresh instance, and alternating tenants keep
   serif.free();
 });
 
-// A fetch that serves `files` (URL → bytes) and counts what it was asked for.
 const server = (files, { delay = 0, headers = {} } = {}) => {
   const asked = [];
   const fetch = async (url, { signal }) => {
@@ -298,7 +288,6 @@ test("a font manifest fetches over https only and names the entry in errors", as
     );
   }
   assert.ok(inits.every((init) => init.redirect === "error"));
-  // A fragment is not sent, so a response without it is no redirect.
   const asks = [];
   const plain = async (url) => {
     asks.push(url);
@@ -333,7 +322,6 @@ test("a font manifest caps each file and the set in bytes", async () => {
     lib.loadFontManifest([entry("m2-declared", "https://fonts.example/inter.ttf")], { fetch: declared.fetch, limits: "serverless" }),
     (err) => limited("max_font_file_bytes")(err) && err.limit.observed === 64 << 20,
   );
-  // A response without a stream (node-fetch 2) is capped by its length.
   const buffered = (headers) => async () => ({ ok: true, status: 200, headers: new Headers(headers), arrayBuffer: async () => INTER.slice().buffer });
   await assert.rejects(
     lib.loadFontManifest([entry("m2-buffered", "https://fonts.example/inter.ttf")], { fetch: buffered({}), maxBytes: 1000 }),
@@ -372,8 +360,6 @@ test("a font manifest caps each file and the set in bytes", async () => {
   );
 });
 
-// A collection of `faces` faces that all read `ttf`'s tables, each through a
-// directory of its own, followed by `padding` bytes no face reads.
 function collection(ttf, faces, padding) {
   const view = new DataView(ttf.buffer, ttf.byteOffset, ttf.byteLength);
   const tables = view.getUint16(4);
@@ -418,7 +404,6 @@ test("a collection is capped by the bytes its faces read, and whole by its own c
     lib.loadFontManifest([serif], { fetch, maxBytes: large.byteLength - 1 }),
     (err) => limited("max_font_collection_bytes")(err) && err.limit.allowed === large.byteLength - 1,
   );
-  // A declared length between the two caps is refused once the first bytes show a single face.
   const declared = server({ "https://fonts.example/serif.ttf": SERIF }, { headers: { "content-length": String(10 << 20) } });
   await assert.rejects(
     lib.loadFontManifest([{ ...serif, url: "https://fonts.example/serif.ttf" }], { fetch: declared.fetch, limits: "serverless" }),
@@ -504,7 +489,6 @@ test("a font manifest caches files by id in the caller's cache, never by URL", a
   );
   assert.deepEqual(asked.slice(1), ["https://a.example/inter.ttf", "https://a.example/inter.ttf"]);
   assert.equal(two.faces.length, 2);
-  // Another tenant's cache, or none, shares nothing.
   const other = await lib.loadFontManifest([entry("m4-inter", "https://b.example/inter.ttf")], { fetch, cache: lib.createFontCache() });
   const uncached = await lib.loadFontManifest([entry("m4-inter", "https://b.example/inter.ttf")], { fetch });
   assert.deepEqual(asked.slice(3), ["https://b.example/inter.ttf", "https://b.example/inter.ttf"]);
@@ -530,7 +514,6 @@ test("a manifest's data is copied, and its file must hold the declared family an
       (err) => err.reason === "font_face_mismatch" && err.id === "m5-wrong" && err.style === style && /Liberation Serif/.test(err.message),
     );
   }
-  // A variable face covers both weights, not italics.
   const bold = await lib.loadFontManifest([{ id: "m5-inter-bold", family: "inter", bold: true, data: INTER }]);
   bold.free();
   await assert.rejects(
@@ -539,9 +522,7 @@ test("a manifest's data is copied, and its file must hold the declared family an
   );
 });
 
-// PDF output (experimental).
 const NOW = 1_700_000_000_000;
-// Inter from the template, and Times New Roman spans in Liberation Serif.
 const ADVICE =
   "<h1>Statement of Advice</h1><p>Prepared for <strong>Jo Citizen</strong> on 28 November 2026.</p>" +
   "<ol><li><p>Consolidate your super into one fund.</p></li><li><p>Increase your contributions.</p></li></ol>" +
@@ -570,7 +551,6 @@ test("toPdf and every conversion with pdf draw a PDF, with or without the docx",
   assert.deepEqual(both.docx, plain.docx);
   assert.deepEqual(both.report, plain.report);
   assert.ok(isPdf(both.pdf));
-  // Times New Roman through the tested Liberation Serif alias is silent.
   const used = (requested_family, bold, selected_family, source) =>
     ({ requested_family, bold, italic: false, selected_family, source, synthesized: false });
   assert.deepEqual(both.pdfReport, {
@@ -670,7 +650,6 @@ test("a freed font set cannot draw a PDF, after a reset too", () => {
   assert.throws(() => lib.fromHtml(ADVICE, { reference: INTER_REFERENCE, fonts, pdf: true }), disposed);
 });
 
-// Each section about one page in Inter.
 const SECTION =
   "<h2>Section</h2>" +
   "<p>Prepared for <strong>Jo Citizen</strong>, this advice sets out our recommendations on superannuation, insurance and the home loan, and the reasons for them, in the detail the law requires.</p>".repeat(12);
@@ -680,10 +659,8 @@ test("the serverless profile caps a PDF, and an option's cap only lowers it", ()
   const fonts = tenantFonts();
   const draw = (source, options) => lib.fromHtml(source, { reference: INTER_REFERENCE, fonts, pdf: options, docx: false, ...options.call });
   assert.throws(() => draw(sections(3), { maxPages: 1 }), (err) => limited("max_pdf_pages")(err) && err.limit.allowed === 1);
-  // The output cap bounds the content streams before they are compressed too.
   assert.throws(() => draw(sections(3), { maxOutputBytes: 1000 }), limited("max_pdf_content_bytes"));
   const serverless = { fonts, limits: "serverless", maxPages: 100_000 };
-  // 534 pages of one letter each, inside the serverless XML budget.
   const { docx } = lib.fromHtml("<p>x</p>".repeat(16_000), { reference: INTER_REFERENCE });
   assert.throws(() => lib.toPdf(docx, serverless), (err) => limited("max_pdf_pages")(err) && err.limit.allowed === 500);
   assert.ok(lib.toPdf(docx, { fonts, maxPages: 100_000 }).pdfReport.pages > 500);
@@ -701,7 +678,6 @@ test("a large PDF is followed by a fresh instance, and small PDFs after it keep 
   const small = (i) => lib.fromHtml(ADVICE, { reference: INTER_REFERENCE, fonts: fonts[i % 2], pdf: true, docx: false, now: NOW }).pdf;
   const before = [small(0), small(1)];
   const instance = wasmOf(lib);
-  // About 1,000 pages: past the high-water mark.
   const large = lib.fromHtml(sections(1000), { reference: INTER_REFERENCE, fonts: fonts[0], pdf: true, docx: false });
   assert.ok(large.pdfReport.pages > 900);
   assert.notEqual(wasmOf(lib), instance, "the instance past the high-water mark was replaced");
@@ -714,7 +690,6 @@ test("a large PDF is followed by a fresh instance, and small PDFs after it keep 
   for (const set of fonts) set.free();
 });
 
-// Tools that read a PDF as others will: qpdf, and the system PDF renderer on macOS.
 const { execFileSync } = require("node:child_process");
 const has = (tool) => {
   try {
@@ -729,7 +704,6 @@ let pdf = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[1]))!
 print(pdf.pageCount)
 print(pdf.string ?? "")
 `;
-// On CI qpdf is installed, so a missing one fails rather than skips.
 const reader = { skip: has("qpdf") || process.env.CI ? false : "needs qpdf" };
 
 test("the PDF passes qpdf --check and its text extracts", reader, async () => {

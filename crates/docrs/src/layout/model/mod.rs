@@ -1,14 +1,3 @@
-//! The document as layout sees it: paragraphs with resolved formatting and
-//! measured text, tables with their grids, and the page geometry.
-//!
-//! Formatting is resolved as Word does: document defaults, then the table
-//! style (in tables), the paragraph style chain, the numbering level's
-//! paragraph properties and direct formatting; run properties likewise
-//! through the character style. Within one style chain the nearest value
-//! wins; the toggle properties (bold, italic, caps, small caps, strike,
-//! hidden) XOR across the document defaults and the table, paragraph and
-//! character styles, and direct formatting is absolute.
-
 mod build;
 mod cascade;
 mod colour;
@@ -81,8 +70,6 @@ pub(crate) use table::{TableCtx, cell_deleted, header_rows, row_deleted, unmeasu
 pub use text_box::{BoxAlign, BoxFrame, TextBox};
 pub use theme::FontTable;
 
-/// Page geometry in points, the gutter in its margins: the left and right
-/// as on a page showing an odd number.
 #[derive(Debug, Clone, Copy)]
 #[allow(dead_code, reason = "the PDF painter reads them")]
 pub struct Page {
@@ -90,25 +77,18 @@ pub struct Page {
     pub height: f64,
     pub top: f64,
     pub bottom: f64,
-    /// `w:top` (`w:bottom`) is negative: the margin is its absolute value
-    /// and the header (footer) never moves the body.
     pub exact_top: bool,
     pub exact_bottom: bool,
     pub header: f64,
     pub footer: f64,
     pub left: f64,
     pub right: f64,
-    /// The left and right margins of a page showing an even number.
     pub even: (f64, f64),
-    /// Text width between the margins.
     pub text_width: f64,
-    /// The body's column width: `text_width`, or the one column's own
-    /// width when the section lists it with `w:equalWidth` off.
     pub column: f64,
 }
 
 impl Page {
-    /// The geometry of a page showing an odd, else an even, number.
     pub(crate) fn on(&self, odd: bool) -> Page {
         if odd {
             *self
@@ -121,8 +101,6 @@ impl Page {
         }
     }
 
-    /// Where the body starts below a header whose lines take `height` from
-    /// the header distance, or with no header.
     pub(crate) fn body_top(&self, header: Option<f64>) -> f64 {
         match header {
             Some(height) if !self.exact_top => self.top.max(self.header + height),
@@ -130,9 +108,6 @@ impl Page {
         }
     }
 
-    /// How far above the paper's bottom edge the body ends above a footer
-    /// whose lines take `height` from the footer distance, or with no
-    /// footer.
     pub(crate) fn body_bottom(&self, footer: Option<f64>) -> f64 {
         match footer {
             Some(height) if !self.exact_bottom => self.bottom.max(self.footer + height),
@@ -141,7 +116,6 @@ impl Page {
     }
 }
 
-/// The document's settings that place the margins and the gutter.
 #[derive(Debug, Clone, Copy)]
 struct Binding {
     mirror: bool,
@@ -162,7 +136,6 @@ impl Binding {
     }
 }
 
-/// Node ids are local to a part's tree. Headers and footers count from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum StoryId {
     #[default]
@@ -174,7 +147,6 @@ pub enum StoryId {
 }
 
 impl StoryId {
-    /// `body`, `header`, `footer`, `footnotes` or `endnotes`.
     pub(crate) fn kind(self) -> &'static str {
         match self {
             StoryId::Body => "body",
@@ -186,7 +158,6 @@ impl StoryId {
     }
 }
 
-/// Paragraph alignment (`w:jc`). Right-to-left paragraphs are not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Align {
     #[default]
@@ -216,7 +187,6 @@ impl Align {
         }
     }
 
-    /// Word lets the spaces of a justified line shrink to fit it.
     pub fn justified(self) -> bool {
         !matches!(self, Align::Left | Align::Center | Align::Right)
     }
@@ -238,19 +208,14 @@ impl Align {
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum LineRule {
-    /// `line` is 240ths of the single line height.
     #[default]
     Auto,
-    /// Exactly `line` twips.
     Exact,
-    /// At least `line` twips.
     AtLeast,
 }
 
-/// A paragraph's line spacing, resolved to points.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LineSpacing {
-    /// A multiple of the single line height.
     Multiple(f64),
     Exact(f64),
     AtLeast(f64),
@@ -268,12 +233,10 @@ pub enum TabKind {
     Right,
     Center,
     Decimal,
-    /// Not a stop: a vertical rule on every line.
     Bar,
     Clear,
 }
 
-/// What fills the space a tab moves over (`w:leader`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Leader {
     #[default]
@@ -297,8 +260,6 @@ impl Leader {
         }
     }
 
-    /// The character repeated: a heavy leader is the plain underscore, as in
-    /// Word for Mac.
     pub fn char(self) -> Option<char> {
         match self {
             Leader::None => None,
@@ -310,8 +271,6 @@ impl Leader {
     }
 }
 
-/// A positional tab's stop (`w:ptab`): its alignment's place between the
-/// margins, or between the indents.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Positional {
     pub kind: TabKind,
@@ -333,9 +292,6 @@ impl Positional {
         }
     }
 
-    /// The stop in `para`'s column `width` points wide. Word centres one
-    /// relative to the indents between the left indent and the right
-    /// margin (`probe1-ptab` P3).
     pub(crate) fn stop(self, para: &Para, width: f64) -> TabStop {
         let (from, to) = if self.indent {
             (para.left, width - para.right)
@@ -355,7 +311,6 @@ impl Positional {
     }
 }
 
-/// A tab stop (`w:tab`), points from the text area's left edge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TabStop {
     pub pos: f64,
@@ -363,27 +318,21 @@ pub struct TabStop {
     pub leader: Leader,
 }
 
-/// Positions are finite.
 impl Eq for TabStop {}
 
 impl Hash for TabStop {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        // Adding zero makes -0.0, equal to 0.0, hash alike.
         (self.pos + 0.0).to_bits().hash(state);
         (self.kind, self.leader).hash(state);
     }
 }
 
-/// Font metrics of a text piece, shared by index.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metric {
-    /// Single line height in points.
     pub height: f64,
-    /// Ascent plus line gap in points.
     pub ascent: f64,
 }
 
-/// `metric` indexes `Model.metrics`, `look` `Model.looks`.
 #[derive(Debug, Clone)]
 pub enum Piece {
     Char {
@@ -403,25 +352,18 @@ pub enum Piece {
         look: u32,
     },
     PageBreak,
-    /// A soft hyphen: `width` is its hyphen's, taken only where a line
-    /// breaks at it.
     SoftHyphen {
         width: f64,
         metric: u32,
         look: u32,
     },
-    /// A note's reference, or its mark in its own text.
     NoteRef {
         note: NoteId,
         width: f64,
         metric: u32,
         look: u32,
     },
-    /// The rule above the notes (`w:separator`), or above a note continued
-    /// from the page before (`w:continuationSeparator`).
     Separator {
-        /// The continuation separator below compatibility mode 15, which
-        /// spans the column wherever it stands.
         full: bool,
         metric: u32,
         #[cfg_attr(
@@ -430,11 +372,9 @@ pub enum Piece {
         )]
         look: u32,
     },
-    /// An inline drawing's box: its extent and effect extent.
     Object {
         width: f64,
         height: f64,
-        /// Into `Model.objects`.
         #[cfg_attr(
             not(feature = "pdf"),
             allow(dead_code, reason = "the PDF painter reads it")
@@ -445,14 +385,11 @@ pub enum Piece {
 
 pub(crate) const SOFT_HYPHEN: char = '\u{AD}';
 
-/// What the text of a PDF or of `layout --lines` reads for a drawn `ch`: a
-/// literal U+00AD is a hyphen-minus, as in Word for Mac's PDFs.
 pub(crate) fn read_as(ch: char) -> char {
     if ch == SOFT_HYPHEN { '-' } else { ch }
 }
 
 impl Piece {
-    /// The soft hyphen of a hyphen's character piece.
     fn into_soft_hyphen(self) -> Piece {
         match self {
             Piece::Char {
@@ -472,22 +409,15 @@ impl Piece {
 
 #[derive(Debug, Clone, Default)]
 pub struct Label {
-    /// The label's characters (`Piece::Char`), as the paragraph's are.
     pub pieces: Vec<Piece>,
     pub width: f64,
-    /// `None`: hidden (`w:vanish`), so it takes no height either.
     pub metric: Option<u32>,
-    /// What follows the label: a tab (true) or a space/nothing.
     pub tab: bool,
     pub space: f64,
-    /// `w:lvlJc`: the label and its suffix space start at, are centred on,
-    /// or end at the first-line indent.
     pub align: Align,
 }
 
 impl Label {
-    /// How far the label starts before the first-line indent. Word for Mac
-    /// centres the label with its suffix space, measured at the label's size.
     pub(crate) fn lead(&self) -> f64 {
         let extent = self.width + self.space;
         match self.align {
@@ -498,8 +428,6 @@ impl Label {
     }
 }
 
-/// An equation's pieces and its linear text, which a PDF gives them as
-/// `ActualText` so that the equation copies as `a^2+b^2=c^2`.
 #[derive(Debug, Clone)]
 #[allow(dead_code, reason = "the PDF painter reads them")]
 pub struct Equation {
@@ -519,9 +447,7 @@ pub struct Para {
     pub line: LineSpacing,
     pub left: f64,
     pub right: f64,
-    /// First-line indent (negative: hanging).
     pub first: f64,
-    /// `w:framePr`'s placement, but for a drop cap.
     pub frame: Option<FramePlace>,
     pub keep_next: bool,
     pub keep_lines: bool,
@@ -529,48 +455,32 @@ pub struct Para {
     pub widow_control: bool,
     pub contextual: bool,
     pub align: Align,
-    /// A justified line ending in a line break is spread too, unless the
-    /// document sets `w:doNotExpandShiftReturn`.
     pub spread_breaks: bool,
-    /// The space after above it and its space before add up, under
-    /// `w:doNotUseHTMLParagraphAutoSpacing` (Word for Mac, `an19`, `an23`).
     pub adds_spacing: bool,
-    /// Compatibility mode 15 or later: a justified line may shrink its
-    /// spaces to fit a word, and a space hangs beside a picture wider than
-    /// its line.
     pub mode_15: bool,
     pub style: Arc<str>,
     pub tabs: Arc<[TabStop]>,
     pub label: Option<Label>,
-    /// The paragraph mark's metric (empty paragraphs, the last line).
     pub mark: u32,
-    /// Its face, into `Model.faces`.
     #[cfg_attr(
         not(feature = "pdf"),
         allow(dead_code, reason = "the PDF painter reads it")
     )]
     pub mark_face: u32,
     pub bookmarks: Vec<Bookmark>,
-    /// `w:outlineLvl` through the style chain, 0 the top; body text is
-    /// `None`.
     #[cfg_attr(
         not(feature = "pdf"),
         allow(dead_code, reason = "the PDF painter reads it")
     )]
     pub outline: Option<u8>,
-    /// Fields layout computes, in order, none inside another.
     pub fields: Vec<FieldSpan>,
     pub equations: Vec<Equation>,
-    /// Ends a section (`w:sectPr` in its properties): the next section's
-    /// index.
     pub section_break: Option<usize>,
     pub shade: Option<Rgb>,
-    /// `None` when it has none.
     pub borders: Option<Box<ParaBorders>>,
     pub anchors: Vec<Anchor>,
 }
 
-/// A `w:bookmarkStart` in a paragraph, before its piece `piece`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bookmark {
     pub name: String,
@@ -582,15 +492,10 @@ pub struct Cell {
     pub width: f64,
     pub margins: [f64; 4],
     pub blocks: Vec<Block>,
-    /// 0: none, 1: restart, 2: continue.
     pub vmerge: u8,
-    /// The first grid column it covers.
     pub column: usize,
-    /// A merge's continuation takes the fill and alignment of its first cell.
     pub fill: Option<Rgb>,
     pub valign: VAlign,
-    /// How far down a merge's content is drawn, where a page break falls
-    /// inside it; else its whole box says.
     pub merge_shift: Option<f64>,
 }
 
@@ -598,13 +503,8 @@ pub struct Cell {
 pub struct Row {
     pub cells: Vec<Cell>,
     pub height: Option<(f64, bool)>,
-    /// Width of the border above the row (the table's top border, else
-    /// the inside one), and below it for the last row: Word adds both to
-    /// the row's height.
     pub border_top: f64,
     pub border_bottom: f64,
-    /// The border above the row's part on a page it continues on, and
-    /// below its part where a page break ends the table's share of a page.
     pub border_cut: f64,
     pub border_close: f64,
     pub cant_split: bool,
@@ -612,25 +512,15 @@ pub struct Row {
     pub node: Option<NodeId>,
 }
 
-/// Where a frame (`w:framePr`) or a floating table (`w:tblpPr`) is placed,
-/// as written; docrs lays both out in the text's flow, but for a footer's
-/// frame [`Beside`] its lines.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FramePlace {
-    /// `text`, `margin` or `page`.
     pub from_y: Option<&'static str>,
-    /// Points.
     pub y: Option<f64>,
-    /// `inline`, `top`, `center`, `bottom`, `inside` or `outside`.
     pub y_align: Option<&'static str>,
     pub from_x: Option<&'static str>,
     pub x: Option<f64>,
-    /// `left`, `center`, `right`, `inside` or `outside`.
     pub x_align: Option<&'static str>,
-    /// A frame's `w:wrap`: `auto`, `notBeside`, `around`, `tight`,
-    /// `through` or `none`.
     pub wrap: Option<&'static str>,
-    /// A frame's `w:w` or `w:h` is written.
     pub sized: bool,
 }
 
@@ -640,10 +530,6 @@ const X_ALIGNS: &[&str] = &["left", "center", "right", "inside", "outside"];
 const FRAME_WRAPS: &[&str] = &["auto", "notBeside", "around", "tight", "through", "none"];
 
 impl FramePlace {
-    /// A frame from the text with no wrap, which a footer places beside
-    /// its lines ([`Beside`]).
-    /// One with a written size or a vertical alignment is not: unmeasured
-    /// (`fr08`).
     pub(crate) fn beside_footer_lines(&self) -> bool {
         self.from_y == Some("text")
             && self.wrap == Some("none")
@@ -692,7 +578,6 @@ impl FramePlace {
     }
 }
 
-/// `node`'s `name` when one of `known`, `other` when another value.
 fn written(
     tree: &XmlTree,
     node: NodeId,
@@ -708,7 +593,6 @@ fn written(
     })
 }
 
-/// A table's horizontal alignment (`w:jc` in `w:tblPr`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TableAlign {
     #[default]
@@ -721,20 +605,12 @@ pub enum TableAlign {
 pub struct Table {
     pub story: StoryId,
     pub rows: Vec<Row>,
-    /// Grid line x positions from the table's left edge: one more than
-    /// its columns.
     pub grid: Vec<f64>,
-    /// `w:tblInd`; before Word 2013 less the first cell's left margin and
-    /// `shift`, so that its text lines up with the body's.
     pub indent: f64,
-    /// Half the left border. Word centres a vertical border on its grid
-    /// line, drawn here to the right of ours, so cell text sits this far in.
     pub shift: f64,
     pub align: TableAlign,
-    /// Neither a fixed layout nor a preferred width.
     pub auto_width: bool,
     pub edges: Edges,
-    /// `w:tblpPr`'s placement down the page.
     pub floating: Option<FramePlace>,
 }
 
@@ -743,12 +619,10 @@ impl Table {
         self.grid.last().copied().unwrap_or(0.0)
     }
 
-    /// Its left edge from the left of a column `room` wide.
     pub fn left(&self, room: f64) -> f64 {
         match self.align {
             TableAlign::Left => self.indent,
             TableAlign::Center => (room - self.width()) / 2.0 - self.shift,
-            // The right line's outer edge is on the column's.
             TableAlign::Right => room - self.width() - self.shift - self.right_half(),
         }
     }
@@ -760,8 +634,6 @@ impl Table {
             .map_or(0.0, |border| border.thickness() / 2.0)
     }
 
-    /// Each cell's left edge in `row`, from the table's: its grid line, or
-    /// the previous cell's right edge past the grid's last column.
     pub fn cell_lefts(&self, row: usize) -> impl Iterator<Item = f64> + '_ {
         self.rows[row].cells.iter().scan(0.0, |x, cell| {
             let left = self.grid.get(cell.column).copied().unwrap_or(*x);
@@ -771,18 +643,14 @@ impl Table {
     }
 }
 
-/// What writes a field's value: its result's font and look.
 #[derive(Debug, Clone)]
 pub struct FieldPen {
     pub measurer: Measurer,
     pub look: u32,
-    /// Each character the value can show that the face lacks, with the
-    /// measurer and look of the face of the chain that draws it.
     pub glyphs: Vec<(char, Measurer, u32)>,
 }
 
 impl FieldPen {
-    /// `ch` of the value, in the face of the chain that draws it.
     pub(crate) fn piece(&self, ch: char) -> Piece {
         if ch == SOFT_HYPHEN {
             return self.piece('-').into_soft_hyphen();
@@ -811,14 +679,9 @@ pub enum Block {
     Table(Table),
 }
 
-/// `w:pgNumType w:start` is kept within 0 and the largest 32-bit integer,
-/// so page numbers stay small to write.
 const MAX_PAGE_START: i64 = i32::MAX as i64;
-/// Word for Mac saves no PDF of a document numbering pages from further on.
 const MAX_PAGE_START_WORD_EXPORTS: i64 = 780;
 
-/// A section's headers or footers: indices into `Model.stories`, each
-/// inherited from the previous section when the section names none.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Slots {
     pub default: Option<usize>,
@@ -829,39 +692,23 @@ pub struct Slots {
 #[derive(Debug, Clone)]
 pub struct Story {
     pub id: StoryId,
-    /// Its part (`word/header1.xml`, …).
     pub part: String,
     pub blocks: Vec<Block>,
-    /// A footer's frames placed beside its lines, out of `blocks`.
     pub beside: Vec<Beside>,
-    /// A footer frame that would be placed beside its lines is laid out in
-    /// them, as where Word places it is unmeasured.
     pub frames_flowed: bool,
-    /// Holds a field whose value depends on the page, so it is laid out
-    /// for each page; its property fields are shown already.
     pub fields: bool,
 }
 
-/// A footer's frame (`w:framePr`) from the text with no wrap, of one
-/// paragraph or several in a row with the same `w:framePr`: Word for Mac
-/// places it `w:y` below where the paragraph before it ends with its space
-/// after, or where the block after it starts, and it takes no room (`ff01`
-/// to `ff03`, `fp04`, `fr01` to `fr03`, `fr05` to `fr07`, `fr09`).
 #[derive(Debug, Clone)]
 pub struct Beside {
-    /// Its paragraphs.
     pub blocks: Vec<Block>,
     pub place: FramePlace,
     pub from: BesideFrom,
 }
 
-/// What a [`Beside`] frame is placed from, into the story's blocks.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BesideFrom {
-    /// The end of this paragraph and its space after.
     After(usize),
-    /// The top of this block with no space before, or the story's end
-    /// when it is the blocks' count.
     Before(usize),
 }
 
@@ -873,12 +720,10 @@ impl BesideFrom {
     }
 }
 
-/// A footer's top-level block, as far as placing its frames goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum FooterBlock {
     Para {
         frame: Option<FramePlace>,
-        /// It opens with space before.
         spaced: bool,
     },
     Table,
@@ -893,11 +738,6 @@ impl FooterBlock {
     }
 }
 
-/// Each run of blocks framed alike that a footer places beside its lines,
-/// with its place and what it is placed from (into the blocks left in the flow), or
-/// `None` where Word's place is unmeasured and it stays in the flow: after
-/// a table or a framed paragraph, before a framed paragraph, or first with
-/// space before the paragraph after it (`fr04`).
 pub(crate) fn beside_runs(
     blocks: &[FooterBlock],
 ) -> Vec<(Range<usize>, FramePlace, Option<BesideFrom>)> {
@@ -933,8 +773,6 @@ pub(crate) fn beside_runs(
     runs
 }
 
-/// Takes the frames placed beside a footer's lines out of `blocks`; gives
-/// them, and whether one is left in them ([`beside_runs`]).
 fn take_beside(blocks: &mut Vec<Block>) -> (Vec<Beside>, bool) {
     let kinds: Vec<FooterBlock> = blocks
         .iter()
@@ -977,26 +815,16 @@ pub struct Section {
     pub page: Page,
     pub headers: Slots,
     pub footers: Slots,
-    /// A distinct first page (`w:titlePg`).
     pub title_page: bool,
-    /// `w:pgNumType w:start`.
     pub page_start: Option<i64>,
-    /// `w:pgNumType w:fmt`.
     pub number_format: NumberFormat,
     pub notes: NoteSettings,
-    /// `w:type`; a column break starts a page, as one column is laid out.
     pub start: SectionStart,
-    /// `w:vAlign`: where the body sits between the margins; `both` is top.
     pub valign: VAlign,
-    /// Page numbers are written otherwise than Word writes them: a
-    /// format layout does not write, or chapter numbers (`w:chapStyle`).
     pub number_approximated: bool,
-    /// `w:chapStyle`: Word prefixes a chapter number to every page number,
-    /// whatever its format.
     pub chapter_numbers: bool,
 }
 
-/// A face a run asks for, and the face that measures it.
 #[derive(Debug, Clone)]
 #[cfg_attr(
     not(feature = "pdf"),
@@ -1004,30 +832,20 @@ pub struct Section {
 )]
 pub struct RunFace {
     pub family: String,
-    /// The font as the document names it, which [`Self::family`] is read
-    /// as.
     pub name: String,
-    /// Named by the theme or the default: read as a direct name is, but a
-    /// face of its own beside a direct run of the same name.
     pub theme: bool,
     pub bold: bool,
     pub italic: bool,
     pub face: Arc<Face>,
     pub source: FaceSource,
-    /// The family has this style in Word's fonts, but `face` is another.
     pub style_missing: bool,
-    /// The family's own face was passed over: its licence forbids
-    /// embedding it in a PDF.
     pub restricted: bool,
 }
 
 pub struct Model {
     pub sections: Vec<Section>,
     pub blocks: Vec<Block>,
-    /// Headers and footers, each once however many sections show it.
     pub stories: Vec<Story>,
-    /// Even pages show the even headers and footers
-    /// (`w:evenAndOddHeaders`).
     pub even_and_odd: bool,
     pub metrics: Vec<Metric>,
     pub looks: Vec<Appearance>,
@@ -1040,30 +858,19 @@ pub struct Model {
     pub objects: Vec<Object>,
     pub default_tab: f64,
     pub warnings: Vec<LayoutWarning>,
-    /// Before Word 2013 (compatibility mode under 15, or none), a paragraph
-    /// `pageBreakBefore` moves to a new page keeps some space before.
     pub page_break_keeps_space: bool,
-    /// The settings' `w:compatSetting compatibilityMode`.
     pub compatibility_mode: Option<i64>,
     pub notes: Notes,
     pub font_table: FontTable,
-    /// With a page background (`w:background`), the header and footer a
-    /// page with none of its own shows.
     pub background_header: Option<usize>,
     pub background_footer: Option<usize>,
-    /// Lines one pagination may build: the package's `max_xml_units`, as
-    /// text broken a character a line makes many lines of few units.
     pub max_lines: u64,
 }
 
-/// Bytes of property text one document's fields show.
 const MAX_PROPERTY_TEXT: u64 = 1_000_000;
 
-/// Characters of list labels in one document: each is kept as a piece.
 const MAX_LABEL_TEXT: u64 = 1_000_000;
 
-/// Bytes of a document's distinct link targets: each is kept, and a
-/// bookmark joined to a relationship's target makes a new one.
 const MAX_LINK_TEXT: u64 = 4_000_000;
 
 pub(super) struct Builder<'a> {
@@ -1072,54 +879,36 @@ pub(super) struct Builder<'a> {
     pub fonts: &'a mut FontBook,
     pub metrics: Vec<Metric>,
     metric_index: HashMap<(u64, u64), u32>,
-    /// Each look and its index.
     looks: HashMap<Appearance, u32>,
     faces: Vec<RunFace>,
-    /// By the family asked for, the style, and the measuring face.
     face_index: HashMap<(build::FontName, Style, usize), u32>,
-    /// A look's measurer and look in a face that draws what its own lacks.
     glyph_pens: HashMap<(u32, usize), (build::Measurer, u32)>,
-    /// Each list of tab stops a paragraph has.
     tabs: HashSet<Arc<[TabStop]>>,
     links: Vec<Link>,
     link_index: HashMap<Link, u32>,
     hyperlinks: Hyperlinks,
-    /// The story part's internal relationships: id to the part named.
     parts: HashMap<String, Arc<str>>,
     objects: Vec<Object>,
-    /// The link of the `w:hyperlink` or `w:fldSimple` being read.
     link: Option<u32>,
-    /// Where the result of the `w:fldSimple` being read starts, when layout
-    /// computes it.
     simple_field: Option<u32>,
-    /// Bookmarks read outside a paragraph, for the next one.
     loose: Vec<String>,
     sections_seen: usize,
     story: StoryId,
     notes: notes::NoteState<'a>,
     depth: usize,
     properties: Properties,
-    /// Of the body's fields.
     unmeasured: Unmeasured,
-    /// Bytes of property text the fields read so far show.
     property_text: u64,
     label_text: u64,
     link_text: u64,
-    /// Rows times grid columns (and one) of the tables built.
     grid_slots: u64,
     max_grid_slots: u64,
-    /// `MAX_LABEL_TEXT` and `MAX_LINK_TEXT`, unbounded for trusted input.
     max_label_text: u64,
     max_link_text: u64,
     warnings: Vec<LayoutWarning>,
-    /// Compatibility mode under 15, or none: before Word 2013.
     legacy: bool,
     spread_breaks: bool,
-    /// Automatic (HTML) paragraph spacing applies: without
-    /// `w:doNotUseHTMLParagraphAutoSpacing`, under which Word takes the
-    /// written space (`an06`, `an12`).
     html_spacing: bool,
-    /// The last display equation of the paragraph being read.
     display: Option<equation::Display>,
 }
 
@@ -1130,8 +919,6 @@ fn part<'t>(txn: &'t Txn<'_>, main: &str, rel: &str) -> Result<Option<&'t XmlTre
     readable(txn.tree(&name))
 }
 
-/// What a part layout reads gives, `None` when it cannot be read; a budget
-/// it passes refuses the layout instead of leaving the part out.
 pub(crate) fn readable<T>(read: Result<T>) -> Result<Option<T>> {
     match read {
         Ok(found) => Ok(Some(found)),
@@ -1140,7 +927,6 @@ pub(crate) fn readable<T>(read: Result<T>) -> Result<Option<T>> {
     }
 }
 
-/// Writes the values a story has before layout: document properties.
 fn show_properties(blocks: &mut [Block]) {
     let values = Values::default();
     let context = Context {
@@ -1174,7 +960,6 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     let styles = part(txn, main, rt::STYLES)?;
     let mut table = FontTable::read(part(txn, main, rt::FONT_TABLE)?);
     if styles.is_none() {
-        // The Aptos such a package gets is a sans face, listed or not.
         table.kind_unless_listed("Aptos", FontKind::Sans);
     }
     let trusted = *txn.document().package().limits() == crate::Limits::trusted();
@@ -1421,8 +1206,6 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
 }
 
 impl Model {
-    /// A page number in a section's format, or with a chapter number,
-    /// that layout writes in decimal.
     fn warn_number_format(&mut self) {
         if !self.sections.iter().any(|s| s.number_approximated) {
             return;
@@ -1445,8 +1228,6 @@ impl Model {
         self.warnings.extend(warnings);
     }
 
-    /// The body's blocks, then each header's and footer's, each followed by
-    /// the text of the text boxes anchored in it.
     pub(crate) fn texts(&self) -> impl Iterator<Item = (StoryId, &[Block])> {
         let furniture = self.stories.iter().flat_map(|story| {
             let boxes = story
@@ -1470,12 +1251,8 @@ impl Model {
         std::iter::once((StoryId::Body, self.blocks.as_slice())).chain(furniture)
     }
 
-    /// Whether some page shows `story`: the body, and each section's
-    /// default header and footer, its first-page ones with `w:titlePg` and
-    /// its even-page ones with `w:evenAndOddHeaders`.
     pub(crate) fn shows(&self, story: StoryId) -> bool {
         let Some(index) = self.stories.iter().position(|s| s.id == story) else {
-            // The body and the notes it references are not section stories.
             return matches!(
                 story,
                 StoryId::Body | StoryId::Footnotes | StoryId::Endnotes
@@ -1490,8 +1267,6 @@ impl Model {
         })
     }
 
-    /// Whether the first page shows `story`, as pagination picks its
-    /// header and footer; the body and notes count as shown.
     #[cfg(feature = "pdf")]
     pub(crate) fn shows_first(&self, story: StoryId) -> bool {
         let Some(index) = self.stories.iter().position(|s| s.id == story) else {
@@ -1514,14 +1289,7 @@ impl Model {
     }
 }
 
-/// With a page background, Word for Mac 16.115 lays out each header the
-/// first section names with an empty paragraph after its own, but not a
-/// later section's (`bq02`); a page with no header shows an empty paragraph
-/// in the style named `header` and that one, and a page with no footer one
-/// in the style named `footer` (`hm45` to `hm57`, `bq01` to `bq09`, modes
-/// 12 to 15).
 impl Builder<'_> {
-    /// One empty paragraph, in the style `style` (its id) when given.
     fn background_paragraphs(&mut self, style: Option<&str>) -> Vec<Block> {
         let mut tree = crate::xml::parse_str(&format!(
             r#"<w:hdr xmlns:w="{W}"><w:p><w:pPr><w:pStyle w:val=""/></w:pPr></w:p></w:hdr>"#
@@ -1543,8 +1311,6 @@ impl Builder<'_> {
     }
 }
 
-/// The id of the paragraph style Word names `name` (any case), which Word
-/// takes for its header and footer whatever the id (`bq07`, `bq08`).
 fn paragraph_style_named<'t>(tree: &'t XmlTree, name: &str) -> Option<&'t str> {
     crate::wml::w_children(tree, tree.root(), "style")
         .filter(|&style| w_attr(tree, style, "type").is_none_or(|kind| kind == "paragraph"))
@@ -1568,12 +1334,9 @@ fn in_order<T>(indexed: HashMap<T, u32>) -> Vec<T> {
     items.into_iter().map(|(item, _)| item).collect()
 }
 
-/// A story part's hyperlink relationships, and the links made from them.
 #[derive(Default)]
 struct Hyperlinks {
-    /// Id to target.
     targets: HashMap<String, String>,
-    /// By relationship id and bookmark.
     made: HashMap<(String, Option<String>), Option<u32>>,
 }
 
@@ -1598,8 +1361,6 @@ fn section_start(tree: &XmlTree, sect: NodeId) -> SectionStart {
     }
 }
 
-/// A story part's relationships: id to the part named, which every picture
-/// of it shares.
 fn related_parts(txn: &Txn<'_>, part: &str) -> Result<HashMap<String, Arc<str>>> {
     Ok(readable(txn.resolved_relationships(part))?
         .unwrap_or_default()
@@ -1608,8 +1369,6 @@ fn related_parts(txn: &Txn<'_>, part: &str) -> Result<HashMap<String, Arc<str>>>
         .collect())
 }
 
-/// Section properties in body order: those ending a section inside a
-/// paragraph, then the body's own (the last section).
 pub(crate) fn section_properties(tree: &XmlTree, body: NodeId) -> Vec<NodeId> {
     tree.descendants(body)
         .filter(|&node| {
@@ -1621,11 +1380,8 @@ pub(crate) fn section_properties(tree: &XmlTree, body: NodeId) -> Vec<NodeId> {
         .collect()
 }
 
-/// A section's header or footer reference that resolves to a part.
 pub(crate) struct StoryRef<'r> {
-    /// `header` or `footer`.
     pub kind: &'static str,
-    /// `default`, `first` or `even`.
     pub which: String,
     pub part: &'r str,
 }
@@ -1677,9 +1433,6 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
             (left + gutter, right)
         }
     };
-    // Word for Mac 16.115 (`mm01` to `mm13`): a gutter at the top stops the
-    // margins mirroring; with distinct even headers alone the gutter goes
-    // to the other side on even pages.
     let (exact_top, exact_bottom) = (top < 0.0, bottom < 0.0);
     let top = top.abs();
     let (top, odd, even) = if binding.gutter_at_top {
@@ -1710,10 +1463,6 @@ fn page_of(tree: &XmlTree, sect: Option<NodeId>, binding: Binding) -> Page {
     }
 }
 
-/// The width of a section's one column when its `w:cols` turns
-/// `w:equalWidth` off: the first `w:col` when `w:num` is 1, else the only one
-/// listed. Word ignores `w:col` otherwise (Word for Mac 16.115, `cw01` to
-/// `cw05`, `rv178-col-two-listed`).
 fn unequal_column(tree: &XmlTree, sect: NodeId) -> Option<f64> {
     let cols = w_child(tree, sect, "cols")?;
     if !w_attr(tree, cols, "equalWidth").is_some_and(|v| matches!(v, "0" | "false" | "off")) {

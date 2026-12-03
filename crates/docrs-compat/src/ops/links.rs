@@ -1,5 +1,3 @@
-//! Ops adapters for upstream `docx.links`.
-
 use docrs::{Document, Result};
 use serde_json::Value;
 
@@ -15,8 +13,6 @@ fn add_hyperlink(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(doc.add_hyperlink(&span, &address)?.to_json())
 }
 
-/// `ext.p1_link_stale_span`: a span captured before another edit of the
-/// same text is refused as stale.
 fn link_stale_span(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     let span = super::span(doc, step.arg(0))?;
     let other = super::span(doc, step.arg(0))?;
@@ -26,7 +22,6 @@ fn link_stale_span(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     Ok(doc.add_hyperlink(&span, address)?.to_json())
 }
 
-/// Adapter for an upstream `links.*` name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "links.add_hyperlink" => Some(add_hyperlink),

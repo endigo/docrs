@@ -1,15 +1,3 @@
-//! DrawingML drawings (upstream `docx/drawing/__init__.py`, MIT; see
-//! `NOTICE.md`): picture detection, the embedded image, and picture
-//! replacement.
-//!
-//! A [`Drawing`] is a live handle on one `w:drawing` element (document
-//! identity, member, node id, freshness evidence) like the authoring
-//! handles. [`Drawing::replace_picture`] keeps upstream's checks and their
-//! order — no picture (`invalid_argument`), linked picture
-//! (`unsupported_structure`), then the body-content protection gate — and
-//! always writes a new image part, so other drawings sharing the old part
-//! keep it; the old relationship stays behind.
-
 use crate::authoring::{A, Handle, PIC, R, Run, WP, add_image_part};
 use crate::image::Image;
 use crate::package::rels::{base_uri, rt};
@@ -44,7 +32,6 @@ fn children_named<'a>(
         .filter(move |c| tree.is(*c, ns, local))
 }
 
-/// `./wp:inline|./wp:anchor` `/a:graphic/a:graphicData/pic:pic` exists.
 fn has_picture_xml(tree: &XmlTree, drawing: NodeId) -> bool {
     tree.child_elements(drawing)
         .filter(|c| tree.is(*c, WP, "inline") || tree.is(*c, WP, "anchor"))
@@ -53,7 +40,6 @@ fn has_picture_xml(tree: &XmlTree, drawing: NodeId) -> bool {
         .any(|data| children_named(tree, data, PIC, "pic").next().is_some())
 }
 
-/// `.//pic:blipFill/a:blip` in document order.
 fn blips(tree: &XmlTree, drawing: NodeId) -> Vec<NodeId> {
     tree.descendants(drawing)
         .filter(|node| *node != drawing && tree.is(*node, PIC, "blipFill"))

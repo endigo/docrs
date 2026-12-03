@@ -1,6 +1,3 @@
-//! WordprocessingML vocabulary and small tree helpers shared by the story,
-//! search and editing layers.
-
 use crate::xml::{NodeData, NodeId, XmlTree};
 
 /// `w:` namespace.
@@ -63,7 +60,7 @@ pub fn w_children<'a>(
         .filter(move |child| tree.is(*child, W, local))
 }
 
-/// Child nodes lxml iterates for an element: elements, comments and
+/// Child nodes the upstream XML library iterates for an element: elements, comments and
 /// processing instructions (character data is `.text`/`.tail`).
 pub fn node_children(tree: &XmlTree, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
     tree.children(id)
@@ -72,7 +69,7 @@ pub fn node_children(tree: &XmlTree, id: NodeId) -> impl Iterator<Item = NodeId>
         .filter(|child| !matches!(tree.data(*child), NodeData::Text(_)))
 }
 
-/// lxml `element.text`: character data before the first child node.
+/// Upstream XML `element.text`: character data before the first child node.
 pub fn leading_text(tree: &XmlTree, id: NodeId) -> String {
     let mut out = String::new();
     for child in tree.children(id) {
@@ -84,7 +81,7 @@ pub fn leading_text(tree: &XmlTree, id: NodeId) -> String {
     out
 }
 
-/// python-docx `CT_R.text`: the run's text with tabs, breaks and hyphens as
+/// upstream `CT_R.text`: the run's text with tabs, breaks and hyphens as
 /// characters.
 pub fn run_text(tree: &XmlTree, run: NodeId) -> String {
     let mut out = String::new();
@@ -108,7 +105,7 @@ pub fn run_text(tree: &XmlTree, run: NodeId) -> String {
     out
 }
 
-/// python-docx `CT_P.text`: the direct runs' and hyperlink runs' text.
+/// upstream `CT_P.text`: the direct runs' and hyperlink runs' text.
 pub fn paragraph_text(tree: &XmlTree, paragraph: NodeId) -> String {
     let mut out = String::new();
     for child in tree.child_elements(paragraph) {
@@ -123,7 +120,7 @@ pub fn paragraph_text(tree: &XmlTree, paragraph: NodeId) -> String {
     out
 }
 
-/// Descendant-or-self elements in document order (lxml `iter()` over
+/// Descendant-or-self elements in document order (upstream XML `iter()` over
 /// elements, comments and PIs).
 pub fn iter_nodes(tree: &XmlTree, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
     tree.descendants(id)
@@ -171,7 +168,6 @@ fn choice_is_supported(tree: &XmlTree, choice: NodeId) -> bool {
     let prefixes: Vec<&str> = requires.split_whitespace().collect();
     !prefixes.is_empty()
         && prefixes.iter().all(|prefix| {
-            // lxml's nsmap never contains the implicit `xml` binding.
             if *prefix == "xml" {
                 return false;
             }
@@ -182,12 +178,10 @@ fn choice_is_supported(tree: &XmlTree, choice: NodeId) -> bool {
         })
 }
 
-/// The settings part's `w:compatSetting compatibilityMode`, when it has one.
 pub(crate) fn compatibility_mode(settings: &XmlTree) -> Option<i64> {
     compat_setting(settings, "compatibilityMode").and_then(|v| v.parse().ok())
 }
 
-/// The value of the settings part's `w:compatSetting` named `name`.
 pub(crate) fn compat_setting<'t>(settings: &'t XmlTree, name: &str) -> Option<&'t str> {
     w_child(settings, settings.root(), "compat")
         .into_iter()
@@ -196,8 +190,6 @@ pub(crate) fn compat_setting<'t>(settings: &'t XmlTree, name: &str) -> Option<&'
         .and_then(|s| w_attr(settings, s, "val"))
 }
 
-/// lxml `element.text = value`: replace the character data before the first
-/// child node (creating or removing the text node as needed).
 pub(crate) fn set_leading_text(tree: &mut XmlTree, id: NodeId, value: &str) -> crate::Result<()> {
     let leading: Vec<NodeId> = tree
         .children(id)

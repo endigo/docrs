@@ -1,6 +1,3 @@
-//! Ops adapters for upstream `docx.fields` (and `_fieldcode` through the
-//! `ext.p2_fieldcode` oracle helper).
-
 use docrs::fields::fieldcode::{self, FieldOperand};
 use docrs::{Document, Result};
 use serde_json::{Value, json};
@@ -120,7 +117,6 @@ fn fieldcode_op(_doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     }
 }
 
-/// Adapter for an upstream `fields.*` name.
 pub fn lookup(name: &str) -> Option<OpFn> {
     match name {
         "fields.add_page_number_field" => Some(page_number),

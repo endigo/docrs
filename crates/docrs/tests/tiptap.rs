@@ -1,10 +1,3 @@
-//! TipTap document JSON (`editor.getJSON()`) as a source: the fixtures a
-//! Tiptap 3 editor produced (`tests/fixtures/markdown/tiptap`, generated
-//! through Tiptap's own schema) render as the same document from their JSON
-//! as from their HTML; nodes the HTML only hints at (math, details,
-//! mentions) come through from the JSON; what has no Word equivalent is
-//! reported; what is not a document is refused with nothing changed.
-
 mod support;
 
 use std::path::PathBuf;
@@ -24,8 +17,6 @@ fn fixture(name: &str) -> String {
     .unwrap_or_else(|err| panic!("{name}: {err}"))
 }
 
-/// The attached example reference document (restyled starter, A4, header
-/// and footer).
 fn reference() -> Document {
     Document::open_path(
         repo_root().join("examples/markdown/reference.docx"),
@@ -191,8 +182,6 @@ fn the_json_renders_the_same_document_as_the_editors_html() {
         json.part("word/_rels/document.xml.rels")
             .contains("Target=\"https://example.org/advice\" TargetMode=\"External\"")
     );
-    // The editor's default alignment is not written: only the three asked
-    // for, the cell's and the centred picture's.
     assert_eq!(count(&body, "<w:jc w:val=\"left\"/>"), 0);
     assert_eq!(count(&body, "<w:jc "), 5);
     let logo = paragraph_holding(&body, "<wp:extent cx=\"1905000\" cy=\"762000\"/>");
@@ -229,8 +218,6 @@ fn the_json_renders_the_same_document_as_the_editors_html() {
     assert!(texts.iter().any(|t| t.starts_with("Plain bold italic underlined struck code sub sup a bold link red mono large shaded yellow pale.")), "{texts:?}");
     let numbering = json.part("word/numbering.xml");
     assert!(numbering.contains("<w:startOverride w:val=\"3\"/>"));
-    // The second table: the column the editor sized at 120 px keeps it;
-    // the two it left alone share the rest by their text.
     let (_, grid) = grids(&body);
     assert_eq!(grid.len(), 6, "{grid:?}");
     assert!((grid[3] - 1800).abs() <= 1, "{grid:?}");
@@ -312,8 +299,6 @@ fn a_picture_standing_alone_aligns_its_paragraph_by_its_own_text_align() {
     assert_eq!(count(&body, "<w:jc w:val=\"left\"/>"), 0, "{body}");
     assert_eq!(out.paragraphs().len(), 7);
 
-    // The same picture from the editor's HTML: an app's `div` around it, or
-    // Tiptap's own `text-align` on the `img`.
     let json = tiptap_with(
         "32-tiptap-picture-json",
         &doc(&format!(
@@ -412,8 +397,6 @@ fn unknown_nodes_marks_and_attributes_are_reported_and_the_text_kept() {
     ] {
         assert!(messages.contains(needle), "{needle}: {messages}");
     }
-    // An unknown attribute that is not formatting (`letterSpacing`) is an
-    // app's own and not reported.
     assert!(!messages.contains("letterSpacing"), "{messages}");
     assert_eq!(out.report.counts.images, 1);
     assert!(out.body().contains("cy=\"190500\""), "20px high");
@@ -502,7 +485,6 @@ fn lists_tables_images_and_breaks_map_from_hand_written_nodes() {
         body.contains("<w:jc w:val=\"right\"/>"),
         "the cell's alignment"
     );
-    // The picture at 150 px wide, its height from the file's proportions.
     assert!(
         body.contains("<wp:extent cx=\"1428750\" cy=\"952500\"/>"),
         "{body}"
@@ -519,7 +501,6 @@ fn lists_tables_images_and_breaks_map_from_hand_written_nodes() {
             .any(|(s, t)| s == "Block Text" && t == "centred quote")
     );
     assert!(body.contains("<w:jc w:val=\"center\"/>"));
-    // A paragraph of spaces stays: the editor wrote it.
     let texts: Vec<&str> = paragraphs.iter().map(|(_, t)| t.as_str()).collect();
     assert!(texts.contains(&"  "), "{texts:?}");
     assert_eq!(*texts.last().unwrap(), "loose text joins");
@@ -580,7 +561,6 @@ fn a_rule_is_one_plain_line_from_every_source() {
     for shape in ["<v:rect", "o:hr=", "<w:pict>", "<w:drawing>"] {
         assert!(!body.contains(shape), "{shape} in {body}");
     }
-    // Inside a list item the line starts at the item's indent.
     let nested = tiptap(
         "40-rule-in-item",
         &doc(concat!(
@@ -596,7 +576,6 @@ fn a_rule_is_one_plain_line_from_every_source() {
 
 #[test]
 fn a_table_of_contents_is_words_content_control() {
-    // Titled as the example reference document's own contents is.
     let open = "<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val=\"Table of Contents\"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"TOCHeading\"/></w:pPr><w:r><w:t>Contents</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"TOC1\"/>";
     let headings = concat!(
         "{\"type\":\"heading\",\"attrs\":{\"level\":1},\"content\":[{\"type\":\"text\",\"text\":\"One\"}]},",
@@ -682,8 +661,6 @@ fn what_is_not_a_document_is_refused_with_nothing_changed() {
 
 #[test]
 fn nesting_past_the_cap_is_refused_before_parsing() {
-    // A quote is two levels (the node and its content); the document, the
-    // paragraph and its text make the rest.
     let quotes = |n: usize| {
         let mut source = String::from("{\"type\":\"doc\",\"content\":[");
         for _ in 0..n {
@@ -713,7 +690,6 @@ fn nesting_past_the_cap_is_refused_before_parsing() {
             MAX_NESTING_DEPTH as u64
         );
     }
-    // Brackets inside strings do not nest.
     let out = tiptap(
         "36-tiptap-brackets",
         &doc(&format!(
@@ -838,27 +814,20 @@ fn a_partly_resized_table_keeps_the_widths_the_editor_set() {
         let (html, json) = resized_table(&ASSETS, widths);
         render(name, &html, &json)
     };
-    // The first column dragged to 120 px stays 120 px (1800 twips); the
-    // others share the rest by their text.
     let (width, first) = resized("38-tiptap-first-column", &[Some(120), None, None]);
     assert!((first[0] - 1800).abs() <= 1, "{first:?}");
     assert!(first[1] > 2 * first[2], "{first:?}");
     let (_, middle) = resized("38-tiptap-middle-column", &[None, Some(200), None]);
     assert!((middle[1] - 3000).abs() <= 1, "{middle:?}");
     assert!(middle[0] < middle[2], "{middle:?}");
-    // Sized columns wider than the text: everything scaled down in
-    // proportion, the unsized column from the editor's 25 px minimum.
     let (_, over) = resized("38-tiptap-over-width", &[Some(600), Some(400), None]);
     assert!(over[0] < 9000, "{over:?}");
     assert!((over[0] * 2 - over[1] * 3).abs() <= 3, "{over:?}");
     assert!(over[2] > 0 && over[2] < 375, "{over:?}");
-    // Every column sized, or none, renders as before.
     let (_, all) = resized("38-tiptap-all-columns", &[Some(120), Some(420), Some(160)]);
     assert_eq!(all, [1613, 5647, 2152]);
     let (_, none) = resized("38-tiptap-no-columns", &[None, None, None]);
     assert_eq!(none, [1464, 5438, 2510]);
-    // A spanning cell with no `colwidth` sizes nothing: the column keeps
-    // the width a cell below it carries.
     let (_, spanned) = render(
         "38-tiptap-null-span",
         concat!(
@@ -878,10 +847,6 @@ fn a_partly_resized_table_keeps_the_widths_the_editor_set() {
 
 #[test]
 fn a_header_several_rows_deep_keeps_its_spans_and_the_resized_columns() {
-    // `nested.{json,html}`: a five-row header over eight leaf columns, the
-    // first dragged to 180 px and the fourth to 140 px, which the editor
-    // writes onto every cell of those columns, as zero-filled lists on the
-    // spanning ones.
     let json = tiptap("39-tiptap-nested", &fixture("nested.json"));
     let html = html_with(
         "39-tiptap-nested-html",
@@ -902,14 +867,10 @@ fn a_header_several_rows_deep_keeps_its_spans_and_the_resized_columns() {
     assert_eq!(grid.iter().sum::<i64>(), widths[0], "{grid:?}");
     assert!((grid[0] - 2700).abs() <= 1, "{grid:?}");
     assert!((grid[3] - 2100).abs() <= 1, "{grid:?}");
-    // The other seven share the rest by their text, a header by its
-    // longest word: "Residents" over "Total", none down at the floor.
     assert!(grid[1] > grid[4], "{grid:?}");
     assert_eq!(grid[1], grid[5], "{grid:?}");
     assert!(grid[1] < grid[0], "{grid:?}");
     assert!(grid.iter().all(|w| *w > 375), "{grid:?}");
-    // The same table before any column was dragged: by text alone, the
-    // control points' column is the widest.
     fn unsize(value: &mut serde_json::Value) {
         match value {
             serde_json::Value::Object(map) => {

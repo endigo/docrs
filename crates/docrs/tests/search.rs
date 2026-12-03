@@ -1,6 +1,3 @@
-//! M2 read/locate regressions (values frozen from the pinned oracle; the
-//! full cross-check is `docrs-compat m2-parity`).
-
 mod support;
 
 use docrs::{Document, ErrorKind, FindOptions, Limits, MatchPolicy, RefusalKind, View};
@@ -49,7 +46,6 @@ fn normalized_search_maps_expansions_back_to_source() {
     let spans = doc.find_text("strasse", &normalized()).unwrap();
     let texts: Vec<&str> = spans.iter().map(|s| s.text()).collect();
     assert_eq!(texts, vec!["Straße", "STRASSE"]);
-    // A needle covering half of an expansion is not source-aligned.
     assert!(doc.find_text("stras", &normalized()).unwrap().len() == 1);
     assert!(doc.find_text("Straße", &exact()).unwrap().len() == 1);
     assert!(doc.find_text("strasse", &exact()).unwrap().is_empty());
@@ -73,9 +69,7 @@ fn paragraph_boundaries_are_single_newlines() {
     ));
     let span = doc.find_one("one\nstart", &exact()).unwrap();
     assert!(span.crosses_paragraphs());
-    // Exact needles cannot begin or end on a separator.
     assert!(doc.find_text("\nstart", &exact()).unwrap().is_empty());
-    // Normalized matching collapses the separator into whitespace.
     assert_eq!(doc.find_text("ONE START", &normalized()).unwrap().len(), 1);
 }
 

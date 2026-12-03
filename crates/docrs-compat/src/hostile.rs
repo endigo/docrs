@@ -1,5 +1,3 @@
-//! Named hostile/edge archives shared with the Rust test suite's builder.
-
 #[path = "../../docrs/tests/support/mod.rs"]
 mod support;
 
@@ -8,8 +6,6 @@ use std::path::{Path, PathBuf};
 use support::*;
 pub use support::{all_fixtures, fixtures_dir};
 
-/// `(name, path)` of every upstream fixture whose path contains none of
-/// `skip`.
 pub fn fixture_inputs(skip: &[&str]) -> Vec<(String, PathBuf)> {
     all_fixtures()
         .into_iter()
@@ -21,8 +17,6 @@ pub fn fixture_inputs(skip: &[&str]) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// Write `documents` into `dir` as `<case-safe name>.docx`: `(name, path)`
-/// for each.
 pub fn materialize(
     dir: &Path,
     documents: impl IntoIterator<Item = (String, Vec<u8>)>,
@@ -40,7 +34,6 @@ pub fn materialize(
         .collect()
 }
 
-/// `(name, bytes)` for every generated case.
 pub fn corpus() -> Vec<(String, Vec<u8>)> {
     let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     let mut add = |name: &str, bytes: Vec<u8>| out.push((name.to_string(), bytes));
@@ -382,7 +375,6 @@ xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\" 
 xmlns:x=\"urn:unknown\" \
 xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
 
-/// Synthetic documents exercising Unicode and structural search edges.
 pub fn synthetic_documents() -> Vec<(String, Vec<u8>)> {
     let body = |inner: &str| {
         minimal_package_with(&format!(
@@ -462,7 +454,6 @@ pub fn synthetic_documents() -> Vec<(String, Vec<u8>)> {
     out
 }
 
-/// Synthetic documents targeting M3 replacement rules.
 pub fn m3_documents() -> Vec<(String, Vec<u8>)> {
     let doc = |inner: &str| {
         format!(
@@ -519,7 +510,6 @@ pub fn m3_documents() -> Vec<(String, Vec<u8>)> {
     ]
 }
 
-/// Hand-written cases for the M3 documents.
 pub fn m3_extra_cases(name: &str) -> Vec<serde_json::Value> {
     use serde_json::json;
     match name {
@@ -577,9 +567,6 @@ pub fn m3_extra_cases(name: &str) -> Vec<serde_json::Value> {
     }
 }
 
-/// A `synthetic:<name>` document's bytes. The builders are deterministic,
-/// so the whole catalogue is built once and shared (the first of a
-/// repeated name wins, as a linear search would find it).
 pub fn synthetic_document(name: &str) -> Option<&'static [u8]> {
     static ALL: std::sync::OnceLock<std::collections::HashMap<String, Vec<u8>>> =
         std::sync::OnceLock::new();
@@ -598,13 +585,11 @@ pub fn synthetic_document(name: &str) -> Option<&'static [u8]> {
     .map(Vec::as_slice)
 }
 
-/// Shared builders for synthetic documents.
 #[allow(unused_imports, dead_code)]
 pub mod build {
     pub use super::support::{
         CT_XML, DOCUMENT_XML, ROOT_RELS, RawMember, build_zip, minimal_members,
         minimal_package_with, package_with_settings,
     };
-    /// Namespace declarations used by the synthetic documents.
     pub const DECLS: &str = super::W_NS_DECLS;
 }

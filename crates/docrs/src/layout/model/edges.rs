@@ -1,40 +1,26 @@
-//! Table borders on the grid: each cell's candidate edges, then Word's
-//! conflict resolution between neighbours (MS-OI29500 §2.1.169).
-
 use std::cmp::Ordering;
 
 use super::colour::{Colour, Rgb};
 use super::look::{Border, BorderStyle, Edge};
 
-/// A cell's candidate edges and where it sits on the grid.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct GridCell {
     pub(super) column: usize,
     pub(super) span: usize,
-    /// Continues the vertical merge of the cell above.
     pub(super) merged_up: bool,
-    /// Top, left, bottom, right.
     pub(super) edges: [Edge; 4],
-    /// Top and bottom where a page break cuts the table: the cell's as if
-    /// its row were the table's first, or last.
     pub(super) cut: [Edge; 2],
 }
 
-/// A table's borders after conflicts. Experimental.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Edges {
     columns: usize,
-    /// Grid lines above each row and below the last, `columns` segments
-    /// each.
     horizontal: Vec<Option<Border>>,
-    /// Per row and grid column, the top and bottom at a page break.
     cut: Vec<[Option<Border>; 2]>,
-    /// Per row, the grid lines left of each column and right of the last.
     vertical: Vec<Option<Border>>,
 }
 
 impl Edges {
-    /// Grid line `line` (0: the table's top) over grid column `column`.
     pub fn horizontal(&self, line: usize, column: usize) -> Option<Border> {
         self.horizontal
             .get(line * self.columns + column)
@@ -42,16 +28,12 @@ impl Edges {
             .flatten()
     }
 
-    /// Where a page break cuts row `row`, over grid column `column`: the
-    /// table's top border on the page after (`top`), else its bottom
-    /// border on the page before, closing a vertical merge there too.
     pub fn cut(&self, row: usize, column: usize, top: bool) -> Option<Border> {
         self.cut
             .get(row * self.columns + column)
             .and_then(|edges| edges[usize::from(!top)])
     }
 
-    /// Vertical grid line `line` (0: the table's left) beside row `row`.
     pub fn vertical(&self, row: usize, line: usize) -> Option<Border> {
         self.vertical
             .get(row * (self.columns + 1) + line)
@@ -59,8 +41,6 @@ impl Edges {
             .flatten()
     }
 
-    /// A double or triple border meets a border unlike it, which Word for
-    /// Mac was not measured to draw: only two doubles of one width were.
     pub(super) fn unmeasured_join(&self, rows: usize) -> bool {
         (0..=rows).any(|line| {
             (0..=self.columns).any(|column| {
@@ -123,8 +103,6 @@ impl Edges {
     }
 }
 
-/// Whether borders cross at a junction, one of them compound and another of
-/// a different style or width, or a triple at all.
 fn unlike_compound(horizontal: &[Option<Border>], vertical: &[Option<Border>]) -> bool {
     let present = || horizontal.iter().chain(vertical).flatten();
     let crossing = horizontal.iter().any(Option::is_some) && vertical.iter().any(Option::is_some);
@@ -136,8 +114,6 @@ fn unlike_compound(horizontal: &[Option<Border>], vertical: &[Option<Border>]) -
         })
 }
 
-/// Per row, the cell over each of `width` columns: the grid's and one past
-/// them, which only a cell past the grid covers.
 fn covering(rows: &[Vec<GridCell>], width: usize) -> Vec<Option<&GridCell>> {
     let mut out = vec![None; rows.len() * width];
     for (row, cells) in out.chunks_mut(width).zip(rows) {
@@ -151,9 +127,6 @@ fn covering(rows: &[Vec<GridCell>], width: usize) -> Vec<Option<&GridCell>> {
     out
 }
 
-/// The border drawn between two candidates, the first in reading order
-/// winning ties. `nil` and `none` both yield: Word for Mac 16.115 draws the
-/// other cell's line beside a `nil` one.
 fn conflict(first: Option<Edge>, second: Option<Edge>) -> Option<Border> {
     let line = |edge: Option<Edge>| match edge {
         Some(Edge::Line(border)) => Some(border),
@@ -165,9 +138,6 @@ fn conflict(first: Option<Edge>, second: Option<Edge>) -> Option<Border> {
     }
 }
 
-/// Word's ranking: the heavier border, then the earlier style, then the
-/// darker colour. Word for Mac 16.115 draws a double 0.5 point over a single
-/// 1.5 point of the same weight, and under a single 2.25 point.
 pub(crate) fn rank(a: &Border, b: &Border) -> Ordering {
     let precedence = |style: BorderStyle| match style {
         BorderStyle::Double => 0,
@@ -179,7 +149,6 @@ pub(crate) fn rank(a: &Border, b: &Border) -> Ordering {
         .then(brightness(b.colour).cmp(&brightness(a.colour)))
 }
 
-/// Width in eighths of a point times the style's number.
 fn weight(border: &Border) -> u32 {
     border
         .style
@@ -187,7 +156,6 @@ fn weight(border: &Border) -> u32 {
         .map_or(1, |number| (border.width * 8.0).round() as u32 * number)
 }
 
-/// Compared in turn: R + B + 2G, then B + 2G, then G.
 fn brightness(colour: Colour) -> (u32, u32, u32) {
     let Rgb { r, g, b } = match colour {
         Colour::Rgb(rgb) => rgb,
@@ -221,14 +189,11 @@ mod tests {
         use BorderStyle::*;
         let red = Colour::Rgb(Rgb::hex("FF0000").unwrap());
         let cases = [
-            // Weight is eighths times the style's number: 12 beats 4.
             (
                 line(Single, 4.0, "000000"),
                 line(Single, 12.0, "000000"),
                 (Single, 12.0),
             ),
-            // A double 4 weighs 12: it beats a single 8 and, as Word draws
-            // it, a single 12 of the same weight, but not a single 18.
             (
                 line(Double, 4.0, "000000"),
                 line(Single, 8.0, "000000"),
@@ -244,13 +209,11 @@ mod tests {
                 line(Single, 18.0, "000000"),
                 (Single, 18.0),
             ),
-            // Dotted weighs 1 at any width.
             (
                 line(Dotted, 24.0, "000000"),
                 line(Single, 2.0, "000000"),
                 (Single, 2.0),
             ),
-            // Equal weight and style: thick 4 and single 8 weigh 8; single first.
             (
                 line(Thick, 4.0, "000000"),
                 line(Single, 8.0, "000000"),
@@ -261,7 +224,6 @@ mod tests {
             let (got_style, got_eighths, _) = winner(a, b).unwrap();
             assert_eq!((got_style, got_eighths), (style, eighths), "{a:?} {b:?}");
         }
-        // Red and blue tie on R + B + 2G; red is darker on B + 2G.
         assert_eq!(
             winner(line(Single, 8.0, "0000FF"), line(Single, 8.0, "FF0000")).map(|w| w.2),
             Some(red)
@@ -308,9 +270,6 @@ mod tests {
             edges: [single; 4],
             cut: [single, Edge::None],
         };
-        // Row 0: a cell over columns 0–1, then column 2. Row 1: column 0
-        // continues nothing, columns 1–2 merge with nothing; column 2
-        // continues the cell above.
         let rows = [
             vec![cell(0, 2, false), cell(2, 1, false)],
             vec![cell(0, 2, false), cell(2, 1, true)],

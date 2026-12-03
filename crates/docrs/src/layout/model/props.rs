@@ -10,19 +10,12 @@ use crate::xml::{NodeId, XmlTree};
 
 const TWIP: f64 = 1.0 / TWIPS_PER_PT as f64;
 
-/// Word clamps lengths to ±22 inches.
 const MAX_LENGTH: f64 = 22.0 * 72.0;
-/// Word clamps font sizes to 1–1,638 points.
 const FONT_SIZES: (f64, f64) = (1.0, 1638.0);
-/// Line spacing in 240ths of a line or twips: 132 lines, or 22 inches.
 const MAX_LINE: f64 = 31680.0;
-/// Tab stops one paragraph sets, and clears: `cTabs` in [MS-DOC] 2.9.179.
 const MAX_TABS: usize = 64;
-/// Bytes of a font name read: Word's own are at most 31 characters, and
-/// every style based on one shares it.
 pub(super) const MAX_FONT_NAME: usize = 255;
 
-/// A paragraph frame (`w:framePr`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Frame {
     Frame(FramePlace),
@@ -33,8 +26,6 @@ pub(crate) enum Frame {
 pub(crate) struct PPr {
     pub(super) before: Option<f64>,
     pub(super) after: Option<f64>,
-    /// `w:beforeLines` and `w:afterLines` in points, cascaded apart from
-    /// the points.
     pub(super) before_lines: Option<f64>,
     pub(super) after_lines: Option<f64>,
     pub(super) before_auto: Option<bool>,
@@ -42,8 +33,6 @@ pub(crate) struct PPr {
     pub(super) line: Option<(f64, LineRule)>,
     pub(super) left: Option<f64>,
     pub(super) right: Option<f64>,
-    /// `w:startChars` and `w:endChars` (or `w:leftChars`, `w:rightChars`):
-    /// hundredths of a character unit.
     pub(super) left_chars: Option<f64>,
     pub(super) right_chars: Option<f64>,
     pub(super) first: Option<f64>,
@@ -53,34 +42,22 @@ pub(crate) struct PPr {
     pub(super) widow_control: Option<bool>,
     pub(super) contextual: Option<bool>,
     pub(super) align: Option<Align>,
-    /// Shared with the styles that inherit them.
     pub(super) tabs: Rc<[TabStop]>,
     pub(crate) num: Option<(Rc<str>, Option<u8>)>,
     pub(super) ilvl: Option<u8>,
-    /// `Some(None)`: no fill.
     pub(super) shd: Option<Option<Rgb>>,
-    /// `ParaBorders::SIDES`; `Some(None)`: `none` or `nil`.
     pub(super) borders: [Option<Option<Border>>; 5],
-    /// The bar beside facing pages (`w:bar`), read for the PDF preflight
-    /// only.
     pub(super) bar: Option<Option<Border>>,
     pub(crate) frame: Option<Frame>,
     pub(crate) bidi: Option<bool>,
-    /// Text not laid out left to right, top to bottom (`w:textDirection`).
     pub(crate) rotated: Option<bool>,
-    /// `w:mirrorIndents`, read for the PDF preflight only.
     pub(crate) mirror: Option<bool>,
-    /// `w:outlineLvl`: 0 to 8, or [`BODY_TEXT`].
     pub(super) outline: Option<u8>,
 }
 
-/// The outline level of body text.
 pub(super) const BODY_TEXT: u8 = 9;
 
 impl PPr {
-    /// It opens a story with space before: written, or automatic only
-    /// when `html_spacing` is off (`w:doNotUseHTMLParagraphAutoSpacing`),
-    /// as [`Para::opening_spacing`](super::Para::opening_spacing) gives it.
     #[cfg_attr(
         not(feature = "pdf"),
         expect(dead_code, reason = "only PDF preflight reads it")
@@ -89,8 +66,6 @@ impl PPr {
         !(html_spacing && self.before_auto.unwrap_or(false)) && self.space_before() > 0.0
     }
 
-    /// The space before: the resolved lines unless zero, else the resolved
-    /// points, whichever level set each (Word for Mac 16.115, `rv178-lines`).
     pub(super) fn space_before(&self) -> f64 {
         in_lines_or(self.before_lines, self.before)
     }
@@ -148,8 +123,6 @@ impl PPr {
     }
 }
 
-/// Whether merging `tabs` over none keeps them as they are: no clear, and
-/// no two at one place.
 pub(super) fn settled(tabs: &[TabStop]) -> bool {
     tabs.iter()
         .enumerate()
@@ -164,7 +137,6 @@ impl TabStop {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum FontRef {
-    /// Shared with the styles and runs that inherit it.
     Name(Rc<str>),
     Theme(bool),
 }
@@ -182,20 +154,14 @@ pub(crate) struct RPr {
     pub(super) spacing: Option<f64>,
     pub(super) scale: Option<f64>,
     pub(super) vert: Option<VertAlign>,
-    /// Kerning from this size (points) up; 0 is off.
     pub(super) kern: Option<f64>,
     pub(super) colour: Option<Colour>,
-    /// `Some(None)`: `none`.
     pub(super) underline: Option<Option<Underline>>,
     pub(super) strike: Option<bool>,
     pub(super) dstrike: Option<bool>,
-    /// `Some(None)`: `none`.
     pub(super) highlight: Option<Option<Rgb>>,
-    /// `Some(None)`: no fill.
     pub(super) shd: Option<Option<Rgb>>,
-    /// Points raised (`w:position`).
     pub(super) position: Option<f64>,
-    /// `w:bdr`; `Some(None)`: `none` or `nil`.
     pub(super) bdr: Option<Option<Border>>,
     pub(crate) rtl: Option<bool>,
 }
@@ -211,8 +177,6 @@ impl RPr {
         );
     }
 
-    /// Style layering: toggles XOR with `other`'s (a `false` changes
-    /// nothing), the rest is replaced.
     pub(super) fn layer(&mut self, other: &RPr) {
         let xor = |mine: Option<bool>, theirs: Option<bool>| match (mine, theirs) {
             (Some(a), Some(b)) => Some(a ^ b),
@@ -238,7 +202,6 @@ impl RPr {
     }
 }
 
-/// Each side `other` sets replaces `mine`'s.
 pub(super) fn merge_sides<const N: usize>(
     mine: &mut [Option<Option<Border>>; N],
     other: &[Option<Option<Border>>; N],
@@ -250,31 +213,25 @@ pub(super) fn merge_sides<const N: usize>(
     }
 }
 
-/// A border element's side by its name, or its logical name.
 pub(super) fn side(tree: &XmlTree, borders: NodeId, [name, logical]: [&str; 2]) -> Option<NodeId> {
     w_child(tree, borders, name).or_else(|| w_child(tree, borders, logical))
 }
 
 #[cfg(feature = "pdf")]
 impl PPr {
-    /// Justified other than `both`: distributed, kashida or Thai.
     pub(crate) fn justified_otherwise(&self) -> bool {
         self.align
             .is_some_and(|align| align.justified() && align != Align::Both)
     }
 
-    /// The bar beside facing pages draws a line.
     pub(crate) fn barred(&self) -> bool {
         matches!(self.bar, Some(Some(_)))
     }
 
-    /// Has a border or shading.
     pub(crate) fn boxed(&self) -> bool {
         self.shd.flatten().is_some() || self.borders.iter().flatten().flatten().next().is_some()
     }
 
-    /// Some edge, each inherited on its own, has a style the PDF draws as
-    /// a single line.
     pub(crate) fn border_approximated(&self) -> bool {
         self.borders
             .iter()
@@ -291,7 +248,6 @@ impl RPr {
     }
 }
 
-/// `w:textDirection` values that keep text horizontal.
 pub(crate) fn horizontal(value: Option<&str>) -> bool {
     matches!(value, None | Some("lrTb" | "tb" | "lrTbV" | "tbV"))
 }
@@ -317,8 +273,6 @@ pub(super) fn twips(tree: &XmlTree, node: NodeId, name: &str) -> Option<f64> {
         .map(|v| length(v * TWIP))
 }
 
-/// `w:beforeLines` or `w:afterLines` in points: hundredths of a 12 pt line
-/// whatever the font and line spacing (Word for Mac 16.115, `bl01`-`bl14`).
 fn lines(tree: &XmlTree, node: NodeId, name: &str) -> Option<f64> {
     w_attr(tree, node, name)
         .and_then(number)
@@ -338,8 +292,6 @@ fn half_points(tree: &XmlTree, node: NodeId, min: f64) -> Option<f64> {
         .map(|half| (half / 2.0).clamp(min, FONT_SIZES.1))
 }
 
-/// An indent in points: its characters of `unit` points when set and not
-/// zero, over its twips at any level (`g3a-i03`, `g3a-i04` G).
 pub(super) fn indent(twips: Option<f64>, chars: Option<f64>, unit: f64) -> f64 {
     match chars {
         Some(chars) if chars != 0.0 => length(chars / 100.0 * unit),
@@ -383,8 +335,6 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
                 }
             }
             "ind" => {
-                // Word for Mac 16.115 takes `w:start` and `w:end` over `w:left`
-                // and `w:right` (`g3a-i01`, `g3a-i02`).
                 let value = |name| w_attr(tree, child, name).and_then(number);
                 let side = |logical, physical| value(logical).or_else(|| value(physical));
                 out.left = side("start", "left").map(|v| length(v * TWIP));

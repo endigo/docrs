@@ -1,5 +1,3 @@
-//! Footnotes and endnotes through model and pagination.
-
 use super::flow::Sink;
 use super::model::{NoteId, NoteKind};
 use super::*;
@@ -8,10 +6,8 @@ use crate::txn::RelTarget;
 use crate::wml::{R, W};
 use crate::xml::parse_str;
 
-/// Arial 11 body text (12.65 points a line), Arial 10 notes (11.5).
 const STYLES: &str = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:rPr><w:sz w:val="20"/></w:rPr></w:style><w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>"#;
 
-/// A 216-point page with half-inch margins: a body from 36 to 180.
 const SECT: &str = r#"<w:sectPr>{footer}<w:pgSz w:w="12240" w:h="4320"/><w:pgMar w:top="720" w:right="1440" w:bottom="720" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>"#;
 const BODY_BOTTOM: f64 = 180.0;
 
@@ -27,7 +23,6 @@ fn reference(local: &str, id: u32) -> String {
     )
 }
 
-/// A paragraph ending in references to these footnotes.
 fn cited(text: &str, ids: &[u32]) -> String {
     let refs: String = ids
         .iter()
@@ -45,7 +40,6 @@ fn note_para(text: &str, mark: Option<&str>) -> String {
     )
 }
 
-/// A footnote of these paragraphs, the first with the note's mark.
 fn footnote(id: u32, paras: &[&str]) -> String {
     let body: String = paras
         .iter()
@@ -60,9 +54,7 @@ struct Parts<'a> {
     footnotes: &'a str,
     endnotes: &'a str,
     settings: &'a str,
-    /// The default footer's paragraphs.
     footer: &'a str,
-    /// Styles besides [`STYLES`].
     styles: &'a str,
 }
 
@@ -173,7 +165,6 @@ fn find<'r>(records: &'r [LineRecord], text: &str) -> &'r LineRecord {
         .unwrap_or_else(|| panic!("no line {text:?} in {records:#?}"))
 }
 
-/// One-line paragraphs filling `count` lines.
 fn filler(count: usize) -> String {
     (1..=count).map(|n| para(&format!("Line {n}"))).collect()
 }
@@ -243,8 +234,6 @@ fn estimate(doc: &Document) -> Layout {
 
 #[test]
 fn a_reference_line_that_fits_without_its_note_moves_with_it() {
-    // Ten lines leave 17.5 points: room for the line, not for the
-    // separator and the note too.
     let body = filler(10) + &cited("Cited", &[1]);
     let doc = document(Parts {
         body: &body,
@@ -259,9 +248,6 @@ fn a_reference_line_that_fits_without_its_note_moves_with_it() {
     assert_eq!(notes.len(), 2);
 }
 
-/// The page of `line` after a citing line and seven fillers, under a
-/// one-line note: its single-height separator starts at 155.85, and `line`
-/// at 137.2.
 fn page_above_the_note(settings: &str, separator_ppr: &str, line: &str) -> u32 {
     let separator = format!(
         r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr>{separator_ppr}</w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>"#
@@ -277,9 +263,7 @@ fn page_above_the_note(settings: &str, separator_ppr: &str, line: &str) -> u32 {
 }
 
 const MODE_15: &str = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
-/// Double spacing: the text ends at 149.85, the line at 162.5.
 const DOUBLE: &str = r#"<w:spacing w:line="480"/>"#;
-/// The line ends at 149.85, its 8 points after it at 157.85.
 const SPACED: &str = r#"<w:spacing w:after="160"/>"#;
 
 #[test]
@@ -297,8 +281,6 @@ fn in_mode_15_a_line_under_footnotes_stays_above_them_with_its_space_after() {
     assert_eq!(page_above_the_note(MODE_15, "", less), 1);
 }
 
-/// The pages of the lines after a citing line and `above` fillers, under a
-/// one-line note in mode 15: the notes start at 155.85.
 fn pages_above_the_note(above: usize, tested: &str, texts: &[&str]) -> Vec<u32> {
     let doc = document(Parts {
         body: &(cited("Cited", &[1]) + &filler(above) + tested),
@@ -312,7 +294,6 @@ fn pages_above_the_note(above: usize, tested: &str, texts: &[&str]) -> Vec<u32> 
 
 #[test]
 fn keep_lines_counts_the_space_after_above_footnotes() {
-    // Four lines end at 149.85, their 8 points after at 157.85.
     let pages = |keep: &str| {
         let tested = format!(
             r#"<w:p><w:pPr>{keep}{SPACED}</w:pPr><w:r><w:t>One</w:t><w:br/><w:t>Two</w:t><w:br/><w:t>Three</w:t><w:br/><w:t>Four</w:t></w:r></w:p>"#
@@ -335,9 +316,6 @@ fn keep_with_next_counts_the_space_after_above_footnotes() {
     assert_eq!(pages(160), [2, 2]);
 }
 
-/// `heading_2line_15spaced_nowidow` and `heading_5line_15spaced` (Word for
-/// Mac 16.115): the last line taken with the heading fits above the notes
-/// but its 1.5 spacing does not, and Word moves the heading with it.
 #[test]
 fn keep_with_next_counts_multiple_spacing_s_extra_above_footnotes() {
     let pages = |above: usize, before: u32, count: usize, widow: u32, mode: &str| {
@@ -359,7 +337,6 @@ fn keep_with_next_counts_multiple_spacing_s_extra_above_footnotes() {
     };
     assert_eq!(pages(6, 0, 2, 0, MODE_15), (2, vec![2; 2]));
     assert_eq!(pages(4, 160, 5, 1, MODE_15), (2, vec![2; 5]));
-    // Below mode 15 the extra runs into the notes.
     assert_eq!(pages(6, 0, 2, 0, "").0, 1);
     assert_eq!(pages(4, 160, 5, 1, "").0, 1);
 }
@@ -401,7 +378,6 @@ fn a_long_note_goes_on_under_the_continuation_separator_each_line_once() {
             "page {page} opens with the continuation separator"
         );
     }
-    // Page 2 holds only the note; the body goes on above its end on page 3.
     assert!(of_story(&records, "body").iter().all(|r| r.page != 2));
     let after = find(&records, "After");
     let last = notes.last().unwrap();
@@ -484,7 +460,6 @@ fn endnotes_follow_the_last_block_numbered_in_roman() {
     assert_eq!(estimate(&doc).placed.len(), 1);
 }
 
-/// A note paragraph with automatic (HTML) space before.
 fn auto_spaced(para: String) -> String {
     para.replace(
         "<w:pPr>",
@@ -492,7 +467,6 @@ fn auto_spaced(para: String) -> String {
     )
 }
 
-/// The gaps above each note line after the first.
 fn gaps(lines: &[&LineRecord]) -> Vec<f64> {
     lines
         .windows(2)
@@ -500,8 +474,6 @@ fn gaps(lines: &[&LineRecord]) -> Vec<f64> {
         .collect()
 }
 
-/// `an03`, `an09`, `an14`: the first endnote opens without automatic (HTML)
-/// space before; the later ones keep it.
 #[test]
 fn only_the_first_endnote_opens_without_automatic_space_before() {
     let refs: String = (1..=3)
@@ -525,8 +497,6 @@ fn only_the_first_endnote_opens_without_automatic_space_before() {
     assert_eq!(gaps(&endnotes), [0.0, 14.0, 14.0]);
 }
 
-/// The first endnote is the first the body cites, wherever the part lists
-/// it.
 #[test]
 fn the_first_endnote_cited_opens_without_automatic_space_before() {
     let body = format!(
@@ -552,8 +522,6 @@ fn the_first_endnote_cited_opens_without_automatic_space_before() {
     assert_eq!(gaps(&endnotes), [0.0, 14.0]);
 }
 
-/// `an02`, `an08`, `an13`, `an21`: the first footnote of a page opens without
-/// automatic (HTML) space before; the later ones keep it.
 #[test]
 fn only_a_page_s_first_footnote_opens_without_automatic_space_before() {
     let footnotes: String = (1..=4)
@@ -603,8 +571,6 @@ fn footnote_numbers_restart_on_each_page_when_settings_say_so() {
     assert_eq!(find(&records, "a Second.").page, 2);
 }
 
-/// Word reads `w:numStart` as an unsignedShort: a larger start is kept at
-/// 65535, which a format past its longest mark counts over from.
 #[test]
 fn a_note_mark_at_an_extreme_start_stays_short() {
     let formats = [
@@ -659,7 +625,6 @@ fn a_note_mark_at_an_extreme_start_stays_short() {
             .unwrap()
             .text
     };
-    // (65535 - 1) mod 120 is 14: the third symbol, four times.
     assert_eq!(
         marks("chicago", "4294967295"),
         format!("One{}", "\u{2021}".repeat(4))
@@ -667,7 +632,6 @@ fn a_note_mark_at_an_extreme_start_stays_short() {
     assert_eq!(marks("lowerLetter", "-1"), "One ");
 }
 
-/// Word for Mac's note marks past each format's longest, and its 0.
 #[test]
 fn note_marks_start_over_and_write_0_as_in_word() {
     let marks = |format: &str, start: u32| {
@@ -802,7 +766,6 @@ fn notes_count_toward_the_work_budget() {
     assert_eq!(error.reason(), "max_layout_work");
 }
 
-/// The least work budget `doc` lays out within.
 fn least_work(doc: &Document) -> u64 {
     let (mut low, mut high) = (0, 1 << 24);
     while low + 1 < high {
@@ -817,7 +780,6 @@ fn least_work(doc: &Document) -> u64 {
 
 #[test]
 fn a_note_split_over_many_pages_takes_work_by_its_lines() {
-    // Bordered paragraphs, alternating so that each draws a box of its own.
     let split = |lines: usize| {
         let paras: String = (0..lines)
             .map(|line| {
@@ -838,14 +800,11 @@ fn a_note_split_over_many_pages_takes_work_by_its_lines() {
     };
     let (once, twice) = (split(400), split(800));
     assert!(twice < once * 21 / 10, "{once} {twice}");
-    // Each part's lines and boxes are charged: about three a line.
     assert!(twice - once > 2_000, "{once} {twice}");
 }
 
 #[test]
 fn notes_sit_on_the_body_bottom_a_tall_footer_raises() {
-    // Four footer lines (50.6 pt) pass the 36 pt margin: the body ends at
-    // 165.4, and the note with it.
     let doc = document(Parts {
         body: &cited("Text", &[1]),
         footnotes: &footnote(1, &["Above the footer."]),
@@ -870,8 +829,6 @@ fn heading(bookmark: &str, text: &str) -> String {
 
 #[test]
 fn notes_move_the_pages_bookmarks_report() {
-    // Without its note the cited line and the bookmark after it fit on
-    // page 1.
     let body = filler(9) + &cited("Cited", &[1]) + &heading("After", "After");
     let with_note = document(Parts {
         body: &body,
@@ -886,9 +843,6 @@ fn notes_move_the_pages_bookmarks_report() {
     assert_eq!(estimate(&without).bookmark_page("After"), Some(1));
 }
 
-/// `w5-head-keeplines`, `w6-head-widow3` and `w7-head-note` (Word for Mac
-/// 16.115): a heading moves with a paragraph that moves whole, or that its
-/// own note moves.
 #[test]
 fn keep_with_next_counts_what_moves_the_next_paragraph() {
     let pages = |above: usize, next: &str, notes: &str| {
@@ -907,20 +861,14 @@ fn keep_with_next_counts_what_moves_the_next_paragraph() {
         format!("<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>Next</w:t>{rest}</w:r></w:p>")
     };
     let widow = r#"<w:widowControl/>"#;
-    // The heading and two lines fit; the whole paragraph does not.
     assert_eq!(pages(8, &lines(4, "<w:keepLines/>"), ""), (2, 2));
     assert_eq!(pages(8, &lines(3, widow), ""), (2, 2));
     assert_eq!(pages(8, &lines(4, widow), ""), (1, 1));
-    // The heading and the citing line fit, its note does not.
     let citing = cited("Next", &[1]);
     let note = footnote(1, &["The note."]);
     assert_eq!(pages(9, &citing, &note), (2, 2));
 }
 
-/// One cell of eight one-line paragraphs with 18 points after each, the
-/// one at `cited` (from 1) citing `note`, after one body line: the cell's
-/// lines end 12.65, 43.3, 73.95, 104.6 and 135.25 points below its top,
-/// so four fit on the page, leaving 26.75 points.
 fn spaced_cell(cited: usize, note: &str) -> Vec<LineRecord> {
     let spaced = |text: &str, refs: &str| {
         format!(
@@ -941,7 +889,6 @@ fn spaced_cell(cited: usize, note: &str) -> Vec<LineRecord> {
     records(&doc)
 }
 
-/// Footnote 1: three paragraphs of `size` half-points.
 fn sized_note(size: u32) -> String {
     let lines: String = (1..=3)
         .map(|n| {
@@ -953,7 +900,6 @@ fn sized_note(size: u32) -> String {
     format!(r#"<w:footnote w:id="1">{lines}</w:footnote>"#)
 }
 
-/// The page of each of the cell's lines, the cited one as `0`.
 fn cell_pages(records: &[LineRecord]) -> Vec<(u32, u32)> {
     records
         .iter()
@@ -969,7 +915,6 @@ fn cell_pages(records: &[LineRecord]) -> Vec<(u32, u32)> {
 
 #[test]
 fn a_splitting_cell_keeps_its_lines_when_their_note_fits() {
-    // The separator and the one-line note (24.15) fit under four lines.
     let records = spaced_cell(2, &footnote(1, &["Note line 1."]));
     let pages = cell_pages(&records);
     assert_eq!(pages[..5], [(1, 1), (0, 1), (3, 1), (4, 1), (5, 2)]);
@@ -978,8 +923,6 @@ fn a_splitting_cell_keeps_its_lines_when_their_note_fits() {
 
 #[test]
 fn a_splitting_cell_gives_up_its_cited_last_line_with_its_note() {
-    // A 16.1-point note line does not fit under the separator below four
-    // lines: one retry drops the fourth, which cites it.
     let records = spaced_cell(4, &sized_note(28));
     let pages = cell_pages(&records);
     assert_eq!(pages[..4], [(1, 1), (2, 1), (3, 1), (0, 2)]);
@@ -989,8 +932,6 @@ fn a_splitting_cell_gives_up_its_cited_last_line_with_its_note() {
 
 #[test]
 fn a_splitting_cell_gives_up_lines_until_its_note_starts() {
-    // A 46-point note line fits under two lines, not three or four: two
-    // retries, and the cited second line stays with the note's start.
     let records = spaced_cell(2, &sized_note(80));
     let pages = cell_pages(&records);
     assert_eq!(pages[..3], [(1, 1), (0, 1), (3, 2)]);
@@ -1001,9 +942,6 @@ fn a_splitting_cell_gives_up_lines_until_its_note_starts() {
 
 #[test]
 fn a_splitting_row_ends_at_the_line_whose_note_goes_on() {
-    // As Word lays out pr68-flag.docx (pr-proof/pr68/word): the cell's
-    // lines below the citing line wait for the page after the note's
-    // continuation, and the cell beside keeps its line.
     let cell = |content: String| {
         format!(r#"<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>{content}</w:tc>"#)
     };
@@ -1061,20 +999,16 @@ fn below_mode_15_a_separator_s_spacing_counts_only_above_a_note_going_on() {
         (notes[0].page, notes[0].y, notes[1].y)
     };
     let mode_15 = r#"<w:footnotePr><w:footnote w:id="-1"/></w:footnotePr><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
-    // A whole one-line note ends at 180, its 12.65-point separator above
-    // it: in mode 15 the separator's own 12 points go below the rule.
     let (_, separator, note) = tops(mode_15, 1);
     assert!(
         close(note, 168.5) && close(separator, 143.85),
         "{separator} {note}"
     );
-    // Below mode 15 they count nothing while the notes fit whole.
     let (_, separator, note) = tops("", 1);
     assert!(
         close(note, 168.5) && close(separator, 155.85),
         "{separator} {note}"
     );
-    // Above a note going on, they count in either mode.
     for settings in ["", mode_15] {
         let (page, separator, note) = tops(settings, 20);
         assert_eq!(page, 1);
@@ -1094,7 +1028,6 @@ fn an_unlisted_separator_s_spacing_goes_above_its_line() {
     });
     let records = records(&doc);
     let notes = of_story(&records, "footnotes");
-    // The line's single height ends on the note.
     assert!(
         close(notes[1].y - notes[0].y, 12.65),
         "{} {}",
@@ -1103,7 +1036,6 @@ fn an_unlisted_separator_s_spacing_goes_above_its_line() {
     );
 }
 
-/// Each paragraph box with its page.
 #[derive(Default)]
 struct Boxes {
     page: u32,
@@ -1122,7 +1054,6 @@ impl Sink for Boxes {
     }
 }
 
-/// A shaded paragraph with a bottom border taking 3 + 12 points below it.
 fn boxed_cited(text: &str, ids: &[u32]) -> String {
     cited(text, ids).replacen(
         "<w:p>",
@@ -1133,8 +1064,6 @@ fn boxed_cited(text: &str, ids: &[u32]) -> String {
 
 #[test]
 fn a_paragraph_box_ends_above_the_footnote_area() {
-    // The cited line fits above its note; its bottom border would reach
-    // into the note area.
     let doc = document(Parts {
         body: &(filler(8) + &boxed_cited("Boxed", &[1])),
         footnotes: &footnote(1, &["Note one."]),
@@ -1220,8 +1149,6 @@ fn bordered_endnote_paragraphs_join_among_themselves_and_not_the_body() {
     assert!(close(first.fill.unwrap().bottom, second.top), "{first:?}");
 }
 
-/// A note holding twenty rows, the first column merged down them all with
-/// its content aligned `valign`.
 fn merged_note(tag: &str, valign: &str) -> String {
     let cell = |pr: &str, text: &str| {
         format!(
@@ -1272,8 +1199,6 @@ fn an_aligned_merge_a_note_breaks_across_pages_is_aligned_to_the_top() {
     }
 }
 
-/// A note's anchored object is reported, as the painter draws it, and the
-/// document's compatibility mode with it.
 #[test]
 fn page_records_report_a_note_s_object_and_the_compatibility_mode() {
     let logo = r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0" simplePos="0" behindDoc="0" relativeHeight="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="127000" cy="127000"/><wp:wrapNone/><wp:docPr id="9" name="Mark"/></wp:anchor></w:drawing></w:r>"#;
@@ -1317,7 +1242,6 @@ fn page_records_report_a_note_s_object_and_the_compatibility_mode() {
     );
 }
 
-/// The lines `doc` had counted when refused under a budget of `most`.
 fn lines_at_refusal(doc: &Document, most: u64) -> u64 {
     let txn = Txn::new(doc);
     let main = doc.package().main_part_name();
@@ -1330,7 +1254,6 @@ fn lines_at_refusal(doc: &Document, most: u64) -> u64 {
 
 #[test]
 fn every_layout_stops_breaking_lines_just_past_the_budget() {
-    // 2,000 hyphens with no width for text: a line each, two in a column.
     let long = format!(
         r#"<w:p><w:pPr><w:ind w:left="12000"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
         "-".repeat(2_000)
@@ -1420,9 +1343,7 @@ fn every_layout_stops_breaking_lines_just_past_the_budget() {
     ];
     for (shape, parts) in cases {
         let observed = lines_at_refusal(&document(parts), 1_000);
-        // A nested table's lines count once more copied up: half again.
         let most = if shape == "nested rows" { 1_520 } else { 1_020 };
-        // Fifty more short paragraphs, cells or rows would pass it by 90.
         assert!(observed < most, "{shape}: {observed}");
     }
 }

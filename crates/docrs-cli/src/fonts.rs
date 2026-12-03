@@ -1,5 +1,3 @@
-//! Font files given with `--font` and `--font-dir`.
-
 use std::path::{Path, PathBuf};
 
 use docrs::layout::{FontInfo, FontKind, FontSet};
@@ -8,7 +6,6 @@ use serde_json::{Value, json};
 
 use crate::FontArgs;
 
-/// The fonts read, each file's faces, and the directory files skipped.
 pub struct Loaded {
     pub set: FontSet,
     pub files: Vec<(PathBuf, Vec<FontInfo>)>,
@@ -16,7 +13,6 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    /// The `fonts_skipped` JSON entries.
     pub fn skipped_json(&self) -> Vec<Value> {
         self.skipped
             .iter()
@@ -26,7 +22,6 @@ impl Loaded {
             .collect()
     }
 
-    /// One line per skipped file.
     pub fn skipped_text(&self) -> String {
         self.skipped
             .iter()
@@ -36,7 +31,6 @@ impl Loaded {
             .collect()
     }
 
-    /// Adds `fonts_skipped` to a JSON report when a file was skipped.
     pub fn report_skipped(&self, value: &mut Value) {
         if !self.skipped.is_empty() {
             value["fonts_skipped"] = json!(self.skipped_json());
@@ -44,14 +38,10 @@ impl Loaded {
     }
 }
 
-/// A `--font-dir` file larger than this is skipped unread.
 const MAX_DIR_FONT_BYTES: u64 = 64 << 20;
 
 const FONT_EXTENSIONS: [&str; 4] = ["ttf", "otf", "ttc", "otc"];
 
-/// Reads `--font` files, failing on the first bad one, and the font files
-/// of each `--font-dir`, skipping those that cannot be read, are too large
-/// or are not supported.
 pub fn load(args: &FontArgs) -> Result<Loaded> {
     let mut builder = FontSet::builder();
     let mut loaded = Loaded {
@@ -100,7 +90,6 @@ pub fn load(args: &FontArgs) -> Result<Loaded> {
     Ok(loaded)
 }
 
-/// `KIND=FAMILY` of `--fallback`.
 fn fallback_of(arg: &str) -> Result<(FontKind, &str)> {
     let (kind, family) = arg.split_once('=').unwrap_or((arg, ""));
     let kind = match kind.trim() {
@@ -151,7 +140,6 @@ fn read_font(path: &Path) -> Result<Vec<u8>> {
     })
 }
 
-/// The directory's font files by extension, sorted, hidden files left out.
 fn dir_files(dir: &Path) -> Result<Vec<PathBuf>> {
     let unreadable = |err| {
         let message = format!("reading font directory {}: {err}", dir.display());
@@ -174,7 +162,6 @@ fn dir_files(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-/// `regular`, `bold`, `italic` or `bold italic`.
 pub fn style(face: &FontInfo) -> &'static str {
     match (face.bold, face.italic) {
         (false, false) => "regular",

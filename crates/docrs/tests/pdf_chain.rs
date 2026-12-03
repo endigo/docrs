@@ -1,6 +1,3 @@
-//! The font chain: which face draws each character, the fidelity each
-//! source gives, symbols, licences, and what the report and refusals say.
-
 #[allow(dead_code)]
 #[path = "support/pdf.rs"]
 mod reader;
@@ -43,7 +40,6 @@ fn font(path: &str) -> Vec<u8> {
     std::fs::read(fixtures().join("fonts").join(path)).unwrap()
 }
 
-/// The fonts at `files`, configured by `with`.
 fn set(files: Vec<Vec<u8>>, with: impl FnOnce(&mut FontSetBuilder)) -> FontSet {
     let mut builder = FontSet::builder();
     for file in files {
@@ -57,7 +53,6 @@ fn fonts(paths: &[&str]) -> FontSet {
     set(paths.iter().map(|path| font(path)).collect(), |_| {})
 }
 
-/// `source` converted into the reference `reference`, at a fixed time.
 fn convert(source: &str, format: InputFormat, reference: &str) -> Document {
     let path = fixtures().join("pdf/references").join(reference);
     let mut document = Document::open_path_with(&path, &Limits::default(), Tolerance::word())
@@ -75,7 +70,6 @@ fn html(body: &str) -> Document {
     convert(body, InputFormat::Html, "inter.docx")
 }
 
-/// A paragraph of `text` in `family`.
 fn para(family: &str, text: &str) -> String {
     format!(r#"<p><span style="font-family: '{family}'">{text}</span></p>"#)
 }
@@ -86,7 +80,6 @@ fn options(fonts: &FontSet) -> PdfOptions {
     options
 }
 
-/// The PDF, its report, and its glyphs, which are where layout placed them.
 fn pdf(document: &Document, options: &PdfOptions) -> (Vec<u8>, PdfReport, Vec<Glyph>) {
     let (bytes, report) = render(document, options).unwrap();
     qpdf_check("chain.pdf", &bytes);
@@ -103,7 +96,6 @@ fn codes(report: &PdfReport) -> Vec<(&'static str, usize)> {
     report.warnings.iter().map(|w| (w.code, w.count)).collect()
 }
 
-/// Each font entry as (requested, selected, source).
 fn sources(report: &PdfReport) -> Vec<(String, Option<String>, &'static str)> {
     report
         .fonts
@@ -118,7 +110,6 @@ fn sources(report: &PdfReport) -> Vec<(String, Option<String>, &'static str)> {
         .collect()
 }
 
-/// Each line's text and character origins, laid out for `target`.
 fn breaks(document: &Document, fonts: &FontSet, target: LayoutTarget) -> Vec<(String, Vec<f64>)> {
     records_for(document, fonts, target)
         .0
@@ -177,7 +168,6 @@ fn a_metric_alias_breaks_lines_as_words_font_does() {
     );
 }
 
-/// What the READMEs say of `--metric-aliases` and `--trusted`.
 #[test]
 fn times_is_a_metric_alias_and_trusted_output_stays_capped() {
     let aliased = set(vec![font(SERIF)], |b| {
@@ -201,8 +191,6 @@ fn a_tested_pair_declared_as_an_alias_is_silent_but_where_it_differs_from_words_
     let mut strict = options(&declared);
     strict.strict = true;
     render(&document, &strict).unwrap();
-    // Word's Times New Roman draws U+2010 HYPHEN wider than Liberation
-    // Serif does: each one drawn through the alias is reported.
     let hyphens = "Co\u{2010}operation and re\u{2010}entry.\n";
     let document = convert(hyphens, InputFormat::Markdown, "times-new-roman.docx");
     for aliased in [
@@ -366,7 +354,6 @@ fn a_common_symbol_its_face_lacks_is_measured_in_words_cascade_and_drawn_by_the_
     ));
     let serif = fonts(&[SERIF]);
     let (lines, _) = records_for(&document, &serif, PDF);
-    // Segoe UI Symbol's and the emoji font's lines are taller.
     assert!(lines[1].height > lines[0].height + 1.0);
     let mut strict = options(&serif);
     strict.strict = true;
@@ -374,7 +361,6 @@ fn a_common_symbol_its_face_lacks_is_measured_in_words_cascade_and_drawn_by_the_
     assert_eq!(codes(&report), []);
     let at = |text: &str| drawn.iter().position(|g| g.text == text).unwrap();
     let advance = |symbol| drawn[at(symbol) + 1].x - drawn[at(symbol)].x;
-    // Word for Mac's faces: the emoji font, Segoe UI Symbol, Cambria Math.
     let size = 11.0;
     for (symbol, ems, face) in [
         ("\u{2714}", 1.0, "Apple Color Emoji"),
@@ -399,14 +385,12 @@ fn contents_numbers_measure_a_symbol_the_bundled_family_lacks_in_words_cascade()
         para("Cambria", "Key \u{25CF} risk \u{25AA} low")
     ));
     let (lines, _) = records_for(&document, &FontSet::default(), WORD);
-    // The emoji font's line is taller.
     assert!(lines[1].height > lines[0].height);
     let (text, origins) = &breaks(&document, &FontSet::default(), WORD)[1];
     let advance = |symbol| {
         let at = text.chars().position(|ch| ch == symbol).unwrap();
         origins[at + 1] - origins[at]
     };
-    // Times New Roman's ●, the emoji font's ▪ (Word for Mac).
     assert!((advance('\u{25CF}') - 1237.0 / 2048.0 * 11.0).abs() < 1e-3);
     assert!((advance('\u{25AA}') - 11.0).abs() < 1e-3);
 }
@@ -448,7 +432,6 @@ fn a_supplied_cascade_face_of_colour_bitmaps_leaves_the_symbol_to_the_built_in_f
         (built_in(&implies.font), selected.unwrap())
     };
     assert_eq!(render(emoji.clone()), (false, "Apple Color Emoji".into()));
-    // Word for Mac's emoji font lacks ⇒; Cambria Math has it.
     assert_eq!(
         render(retagged(emoji, b"GPOS", b"sbix")),
         (true, "Cambria Math".into())
@@ -470,7 +453,6 @@ fn a_declared_fallback_draws_a_common_symbol_only_after_words_cascade() {
     assert!(report.warnings[0].message.contains("U+2318"));
 }
 
-/// `font` with its table `from` renamed `to`.
 fn retagged(mut font: Vec<u8>, from: &[u8; 4], to: &[u8; 4]) -> Vec<u8> {
     let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
     let record = (0..tables)
@@ -481,7 +463,6 @@ fn retagged(mut font: Vec<u8>, from: &[u8; 4], to: &[u8; 4]) -> Vec<u8> {
     font
 }
 
-/// `font` with its OS/2 `fsType` set to `fs_type`.
 fn with_fs_type(font: &[u8], fs_type: u16) -> Vec<u8> {
     let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);
     let os2 = (0..be(4, 2))
@@ -495,7 +476,6 @@ fn with_fs_type(font: &[u8], fs_type: u16) -> Vec<u8> {
     out
 }
 
-/// `font` claiming the Japanese code page (`OS/2` `ulCodePageRange1` bit 17).
 fn japanese(mut font: Vec<u8>) -> Vec<u8> {
     let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);
     let os2 = (0..be(4, 2))
@@ -523,12 +503,10 @@ fn a_font_claiming_an_east_asian_code_page_takes_words_line_under_strict() {
     let ratio = pitch(japanese(latin.clone())) / pitch(latin.clone());
     let face = docrs::layout::Face::parse_file(&latin).remove(0);
     let with_gap = face.line_height();
-    // Liberation Serif: ascender 1825, descender 443, line gap 87.
     let expected = 1.3 * (with_gap - 87.0 / 2048.0) / with_gap;
     assert!((ratio - expected).abs() < 1e-3, "{ratio} {expected}");
 }
 
-/// `font` (TrueType) whose `cmap` also maps U+4E00, to glyph 1.
 fn with_han(font: &[u8]) -> Vec<u8> {
     let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);
     let segments: [(u16, u16, u16); 3] = [
@@ -569,7 +547,6 @@ fn an_east_asian_font_claiming_no_code_page_refuses_strict() {
     assert!(render(&document, &options).is_err());
 }
 
-/// `font` with its subfamily (name id 2) renamed Bold.
 fn as_bold(font: &[u8]) -> Vec<u8> {
     let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);
     let name = (0..be(4, 2))
@@ -693,7 +670,6 @@ fn allow_unembedded_references_a_font_by_name_with_layouts_widths() {
     let Value::Array(bbox) = pdf.get(descriptor, "FontBBox") else {
         panic!("no FontBBox");
     };
-    // Liberation Serif's own head bbox and hhea ascent, in thousandths.
     assert!(bbox[0].number().unwrap() < 0.0, "{bbox:?}");
     assert_eq!((number("Ascent"), number("ItalicAngle")), (891.0, 0.0));
     let missing = html(&para("Calibri", "Calibri by name"));
@@ -754,8 +730,6 @@ fn a_style_the_family_has_but_nobody_supplied_is_substituted() {
 
 const LISTS: &str = "- first\n- second\n- third\n\n- [ ] open task\n- [x] done task\n";
 
-/// The converter's lists, the second and third items moved to levels 1
-/// and 2 of the library's bullet list (Courier New `o`, Wingdings ▪).
 fn lists() -> Document {
     let mut document = convert(LISTS, InputFormat::Markdown, "inter.docx");
     let bullets = document.ensure_bullet_definition().unwrap();
@@ -875,7 +849,6 @@ fn a_supplied_courier_new_draws_its_own_white_bullet() {
     assert_eq!(white, [("\u{25E6}", false); 3]);
 }
 
-/// A document of `body`'s runs, each `(rFonts, content)`.
 fn runs(runs: &[(&str, &str)]) -> Document {
     let body: String = runs
         .iter()
@@ -947,7 +920,6 @@ fn one_character_running_on_in_another_look_is_drawn_in_that_look() {
     assert_eq!(texts, ["p", "p", "\u{3C0}"]);
 }
 
-/// The glyphs' texts, each with whether a built-in font drew it.
 fn drawn_by(glyphs: &[Glyph]) -> Vec<(&str, bool)> {
     glyphs
         .iter()
@@ -986,7 +958,6 @@ fn ms_gothic_text_without_its_font_is_never_drawn_as_boxes() {
         let used = used_fonts(&document).unwrap();
         assert!(used.iter().any(|u| u.family == "MS Gothic" && !u.optional));
     }
-    // A fallback without the character is no help.
     let document = html(&para("MS Gothic", "\u{65E5}"));
     let fallback = set(vec![font(INTER)], |b| {
         b.fallback(FontKind::Sans, "Inter");
@@ -1030,7 +1001,6 @@ fn ms_gothic_text_takes_a_declared_fallback_which_measures_it() {
             ("w", false)
         ]
     );
-    // The letters advance as they do set in Inter.
     let inter = html(&para("Inter", "Now"));
     let (_, _, set_in_inter) = pdf(&inter, &options(&fallback));
     let advances = |glyphs: &[Glyph]| [glyphs[1].x - glyphs[0].x, glyphs[2].x - glyphs[1].x];
@@ -1044,7 +1014,6 @@ fn a_note_mark_in_ms_gothic_is_measured_by_the_fallback_that_draws_it() {
     let fallback = set(vec![font(SERIF), font(INTER)], |b| {
         b.fallback(FontKind::Sans, "Inter");
     });
-    // How far the letter after the mark stands from it.
     let after_mark = |family: &str| {
         let body = format!(
             r#"<w:p>{}{}</w:p><w:sectPr>{LETTER}</w:sectPr>"#,
@@ -1101,7 +1070,6 @@ fn a_tab_leader_in_ms_gothic_takes_a_declared_fallback() {
     assert!(drawn.iter().all(|g| !built_in(&g.font)));
 }
 
-/// `font` with every family name record rewritten to `family`.
 fn renamed(mut font: Vec<u8>, family: &str) -> Vec<u8> {
     let be16 = |f: &[u8], at: usize| usize::from(u16::from_be_bytes([f[at], f[at + 1]]));
     let record = (0..be16(&font, 4))
@@ -1111,7 +1079,6 @@ fn renamed(mut font: Vec<u8>, family: &str) -> Vec<u8> {
     let table = be16(&font, record + 8) << 16 | be16(&font, record + 10);
     let count = be16(&font, table + 2);
     let strings = table + be16(&font, table + 4);
-    // A new name table at the end of the file, so a longer name fits.
     let mut records = Vec::new();
     let mut storage = Vec::new();
     for n in 0..count {
@@ -1173,7 +1140,6 @@ const MAIN: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingm
 const WML: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml";
 const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-/// A run in `family` (the document default, Liberation Serif, when empty).
 fn run(family: &str, rpr: &str, content: &str) -> String {
     let fonts = if family.is_empty() {
         String::new()
@@ -1186,8 +1152,6 @@ fn run(family: &str, rpr: &str, content: &str) -> String {
 const LETTER: &str = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
 const SUPERSCRIPT: &str = r#"<w:vertAlign w:val="superscript"/>"#;
 
-/// "Plain line" citing footnote 1, whose mark is in `body_mark`; the note's
-/// own mark is in `note_mark` and its text, `text`, in `note_text`.
 fn noted(body_mark: &str, note_mark: &str, note_text: &str, text: &str) -> Document {
     let body = format!(
         r#"<w:p>{}{}</w:p><w:sectPr>{LETTER}</w:sectPr>"#,
@@ -1206,8 +1170,6 @@ fn noted(body_mark: &str, note_mark: &str, note_text: &str, text: &str) -> Docum
     with_footnotes(&body, &note)
 }
 
-/// A document of `body`, in Liberation Serif, with `notes` after the
-/// footnote separators.
 fn with_footnotes(body: &str, notes: &str) -> Document {
     use support::{ROOT_RELS, RawMember, build_zip};
     let body = format!(r#"<w:document {MAIN}><w:body>{body}</w:body></w:document>"#);
@@ -1268,8 +1230,6 @@ fn a_note_character_its_face_lacks_is_drawn_by_the_next_face_and_counted() {
     assert_eq!(drawn.iter().filter(|g| g.text == "1").count(), 2);
 }
 
-/// A second section numbering its notes afresh in roman from 3888: the
-/// marks counted are those it shows, not the first section's.
 #[test]
 fn note_marks_are_counted_as_each_section_numbers_them() {
     let cite = |id: u32| {
@@ -1313,8 +1273,6 @@ fn note_marks_are_counted_as_each_section_numbers_them() {
     assert_eq!(codes(&report), [("pdf_font_substituted", marks)]);
 }
 
-/// Word reads `w:numStart` as an unsignedShort: chicago marks from the
-/// largest 32-bit start are drawn from 65535, counted over from `*`.
 #[test]
 fn note_marks_from_an_extreme_start_are_drawn_short() {
     let cite = |id: u32| {
@@ -1351,8 +1309,6 @@ fn note_marks_from_an_extreme_start_are_drawn_short() {
     assert!(texts.contains(&format!("One{marks}")), "{texts}");
 }
 
-/// "Plain line", an upright equation of `equation`, and a `KEYWORDS` field showing
-/// `title`, all in Liberation Serif.
 fn equation_and_title(equation: &str, title: &str) -> Document {
     use support::{RawMember, build_zip};
     let math = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;

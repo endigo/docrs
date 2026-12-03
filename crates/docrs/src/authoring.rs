@@ -1,21 +1,3 @@
-//! The inherited python-docx authoring API (upstream `document.py`,
-//! `blkcntnr.py`, `text/paragraph.py`, `text/run.py`, `text/parfmt.py`,
-//! `text/font.py`, `table.py`, `parts/story.py`, `package.py`,
-//! `oxml/*`; python-docx, MIT, see `NOTICE.md`).
-//!
-//! Handles ([`Paragraph`], [`Run`], [`Table`], [`Cell`]) are live and local:
-//! each carries the document identity, the package member, the element's
-//! node id and freshness evidence (root, parent and structural generation).
-//! Every operation re-validates its handle, stages its writes in a
-//! [`crate::txn::Txn`] and commits last, so a refusal or error leaves the
-//! document and every other handle unchanged.
-//!
-//! XML effects follow upstream exactly, including lxml's text semantics:
-//! removing an element removes its tail text, and `insert(0, …)` (used for
-//! `w:pPr`, `w:rPr`, `w:tcPr`) lands after an element's leading text.
-//! Like upstream, these inherited operations are not gated by document
-//! protection (only paper-docx's own operations are).
-
 use crate::image::Image;
 use crate::links::append_moving;
 use crate::oxml::{
@@ -32,7 +14,6 @@ use crate::{Document, DocumentId, Error, RefusalKind, Result};
 
 pub use crate::wml::{A, PIC, R, WP};
 
-/// Freshness evidence shared by every live authoring handle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Handle {
     pub document: DocumentId,
@@ -57,7 +38,6 @@ impl Handle {
         }
     }
 
-    /// Validate against the live document; returns the live tree.
     pub(crate) fn check<'d>(
         &self,
         doc: &'d Document,
@@ -67,7 +47,6 @@ impl Handle {
         self.check_in(doc, W, local, what)
     }
 
-    /// [`Handle::check`] for an element in namespace `ns`.
     pub(crate) fn check_in<'d>(
         &self,
         doc: &'d Document,
@@ -217,8 +196,6 @@ pub enum BreakType {
     LineClearAll,
 }
 
-/// lxml `parent.insert(0, child)`: before the first non-text child, i.e.
-/// after the parent's leading text.
 pub(crate) fn insert_first(tree: &mut XmlTree, parent: NodeId, child: NodeId) -> Result<()> {
     let index = tree
         .children(parent)
@@ -228,7 +205,6 @@ pub(crate) fn insert_first(tree: &mut XmlTree, parent: NodeId, child: NodeId) ->
     tree.insert(parent, index, child)
 }
 
-/// lxml `parent.remove(element)`: the element and its tail text go.
 pub(crate) fn remove(tree: &mut XmlTree, element: NodeId) -> Result<()> {
     if let Some(parent) = tree.parent(element) {
         let children = tree.children(parent).to_vec();
@@ -245,7 +221,6 @@ pub(crate) fn remove(tree: &mut XmlTree, element: NodeId) -> Result<()> {
     tree.detach(element)
 }
 
-/// xmlchemy `_remove_<tag>`: every direct `w:local` child.
 pub(crate) fn remove_all(tree: &mut XmlTree, parent: NodeId, local: &str) -> Result<()> {
     let doomed: Vec<NodeId> = w_children(tree, parent, local).collect();
     for node in doomed {
@@ -254,7 +229,6 @@ pub(crate) fn remove_all(tree: &mut XmlTree, parent: NodeId, local: &str) -> Res
     Ok(())
 }
 
-/// `./*[not(self::w:<keep>)]` removal (`clear_content`).
 pub(crate) fn clear_except(tree: &mut XmlTree, parent: NodeId, keep: &str) -> Result<()> {
     let doomed: Vec<NodeId> = tree
         .child_elements(parent)
@@ -283,7 +257,6 @@ fn get_or_add_rpr(tree: &mut XmlTree, r: NodeId) -> Result<NodeId> {
     get_or_add_first(tree, r, "rPr")
 }
 
-/// `CT_Style` child order (upstream `CT_Style._tag_seq`).
 pub(crate) const STYLE_SEQ: &[&str] = &[
     "name",
     "aliases",
@@ -309,18 +282,12 @@ pub(crate) const STYLE_SEQ: &[&str] = &[
     "tblStylePr",
 ];
 
-/// The element whose `w:pPr` / `w:rPr` a `ParagraphFormat` or `Font`
-/// edits: a paragraph or run (`insert(0, …)`, upstream `CT_P` / `CT_R`) or a
-/// style definition (schema order, upstream `CT_Style`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Host {
-    /// `w:p` or `w:r`.
     Text,
-    /// `w:style`.
     Style,
 }
 
-/// `get_or_add_pPr` for `host`.
 pub(crate) fn host_ppr(tree: &mut XmlTree, element: NodeId, host: Host) -> Result<NodeId> {
     match host {
         Host::Text => get_or_add_ppr(tree, element),
@@ -328,7 +295,6 @@ pub(crate) fn host_ppr(tree: &mut XmlTree, element: NodeId, host: Host) -> Resul
     }
 }
 
-/// `get_or_add_rPr` for `host`.
 pub(crate) fn host_rpr(tree: &mut XmlTree, element: NodeId, host: Host) -> Result<NodeId> {
     match host {
         Host::Text => get_or_add_rpr(tree, element),
@@ -336,7 +302,6 @@ pub(crate) fn host_rpr(tree: &mut XmlTree, element: NodeId, host: Host) -> Resul
     }
 }
 
-/// `insert_element_before(*successors)` for a new `w:local` child.
 pub(crate) fn add_w(
     tree: &mut XmlTree,
     parent: NodeId,
@@ -365,14 +330,12 @@ fn run_child_text(tree: &XmlTree, node: NodeId) -> Option<String> {
     })
 }
 
-/// Upstream `CT_R.text`.
 pub(crate) fn run_text(tree: &XmlTree, r: NodeId) -> String {
     tree.child_elements(r)
         .filter_map(|child| run_child_text(tree, child))
         .collect()
 }
 
-/// Upstream `CT_P.text` (runs and hyperlink runs).
 pub(crate) fn paragraph_text(tree: &XmlTree, p: NodeId) -> String {
     let mut out = String::new();
     for child in tree.child_elements(p) {
@@ -397,19 +360,16 @@ pub(crate) fn check_range(value: i64, low: i128, high: i128, what: &str) -> Resu
     Ok(())
 }
 
-/// `ST_TwipsMeasure.to_xml` (XsdUnsignedLong validation on the EMU value).
 pub(crate) fn twips_measure(emu: i64, what: &str) -> Result<String> {
     check_range(emu, 0, u64::MAX as i128, what)?;
     Ok(emu_to_twips(emu).to_string())
 }
 
-/// `ST_SignedTwipsMeasure.to_xml` (XsdInt validation on the EMU value).
 pub(crate) fn signed_twips_measure(emu: i64, what: &str) -> Result<String> {
     check_range(emu, i32::MIN as i128, i32::MAX as i128, what)?;
     Ok(emu_to_twips(emu).to_string())
 }
 
-/// `ST_TwipsMeasure.convert_from_xml` → EMU.
 pub(crate) fn parse_twips_measure(value: &str) -> Result<i64> {
     if value.contains('i') || value.contains('m') || value.contains('p') {
         return parse_universal_measure(value);
@@ -423,8 +383,6 @@ pub(crate) fn parse_twips_measure(value: &str) -> Result<i64> {
     Ok(twips * 635)
 }
 
-/// Python `float(text)`: surrounding whitespace, `_` between digits,
-/// `inf`/`nan` spellings.
 pub(crate) fn py_float(text: &str) -> Option<f64> {
     let trimmed = crate::unicode::py_strip(text);
     if trimmed.is_empty() {
@@ -531,10 +489,6 @@ pub(crate) fn on_off(value: &str) -> Result<bool> {
     }
 }
 
-/// Upstream `StoryPart.get_style_id(style_or_name, style_type)`: `None` for
-/// `None` or the default style of the type. Like upstream (which evaluates
-/// `DocumentPart.styles` first), the styles part is created from the default
-/// template when missing, even for `None`.
 pub(crate) fn resolve_style_id(
     txn: &mut Txn<'_>,
     name: Option<&str>,
@@ -597,7 +551,6 @@ pub(crate) fn resolve_style_id(
     Ok(w_attr(tree, style, "styleId").map(str::to_string))
 }
 
-/// `CT_R.text = text` (`clear_content` + `_RunContentAppender`).
 fn set_run_text(tree: &mut XmlTree, r: NodeId, text: &str) -> Result<()> {
     clear_except(tree, r, "rPr")?;
     append_run_content(tree, r, text)
@@ -630,7 +583,6 @@ pub(crate) fn append_run_content(tree: &mut XmlTree, r: NodeId, text: &str) -> R
     flush(tree, &mut buffer)
 }
 
-/// `CT_R.style = style_id`.
 fn set_run_style(tree: &mut XmlTree, r: NodeId, style_id: Option<&str>) -> Result<()> {
     let rpr = get_or_add_rpr(tree, r)?;
     match (style_id, w_child(tree, rpr, "rStyle")) {
@@ -643,7 +595,6 @@ fn set_run_style(tree: &mut XmlTree, r: NodeId, style_id: Option<&str>) -> Resul
     }
 }
 
-/// `CT_P.style = style_id`.
 fn set_paragraph_style_id(tree: &mut XmlTree, p: NodeId, style_id: Option<&str>) -> Result<()> {
     let ppr = get_or_add_ppr(tree, p)?;
     match style_id {
@@ -655,7 +606,6 @@ fn set_paragraph_style_id(tree: &mut XmlTree, p: NodeId, style_id: Option<&str>)
     }
 }
 
-/// Upstream `Paragraph.add_run(text, style)` within a transaction.
 fn add_run_in(
     txn: &mut Txn<'_>,
     part: &str,
@@ -681,7 +631,6 @@ fn add_run_in(
     Ok(r)
 }
 
-/// `paragraph.add_run(text)` + `paragraph.style = style` for a new paragraph.
 pub(crate) fn fill_paragraph(
     txn: &mut Txn<'_>,
     part: &str,
@@ -710,7 +659,6 @@ pub(crate) fn body(tree: &XmlTree) -> Result<NodeId> {
     })
 }
 
-/// `CT_Body.add_p()` (before `w:sectPr`).
 fn add_body_paragraph(tree: &mut XmlTree) -> Result<NodeId> {
     let body = body(tree)?;
     let p = w_el(tree, body, "p")?;
@@ -718,7 +666,6 @@ fn add_body_paragraph(tree: &mut XmlTree) -> Result<NodeId> {
     Ok(p)
 }
 
-/// Finish the transaction, commit it, then yield `value`.
 macro_rules! commit {
     ($doc:expr, $txn:expr, $value:expr) => {{
         let staged = $txn.finish()?;
@@ -727,20 +674,15 @@ macro_rules! commit {
     }};
 }
 
-/// Capture a handle for `element` from a staged tree.
 pub(crate) fn staged_handle(txn: &Txn<'_>, part: &str, element: NodeId) -> Result<Handle> {
     let tree = txn.tree(part)?;
     Ok(Handle::capture(txn.document(), part, tree, element))
 }
 
-/// `ImageParts._add_image_part(image)`: a new part at the next
-/// `word/media/image%d.<ext>`.
 pub(crate) fn add_image_part(txn: &mut Txn<'_>, image: &Image) -> Result<String> {
     add_image_part_ext(txn, image, image.ext())
 }
 
-/// [`add_image_part`] with an explicit extension (`Image.ext` is the file
-/// name's extension for an image loaded from a path).
 fn add_image_part_ext(txn: &mut Txn<'_>, image: &Image, ext: &str) -> Result<String> {
     let n = txn.next_image_number()?;
     let name = format!("word/media/image{n}.{ext}");
@@ -757,8 +699,6 @@ fn add_image_part_ext(txn: &mut Txn<'_>, image: &Image, ext: &str) -> Result<Str
     Ok(name)
 }
 
-/// `ImageParts.get_or_add_image_part`: reuse a part with the same SHA-1.
-/// Returns the part and whether it already existed.
 pub(crate) fn get_or_add_image_part(
     txn: &mut Txn<'_>,
     image: &Image,
@@ -774,13 +714,10 @@ pub(crate) fn get_or_add_image_part(
     Ok((part, false))
 }
 
-/// `StoryPart.next_id`: one more than the largest all-digit `@id`.
 fn next_id(tree: &XmlTree) -> u128 {
     next_id_in(tree, tree.root())
 }
 
-/// Python `int(value)` for a `str.isdigit()` id, saturating. Upstream's
-/// `int()` raises on digits that are not decimal (`²`); those are skipped.
 fn py_decimal_int(value: &str) -> Option<u128> {
     if value.is_empty() {
         return None;
@@ -791,7 +728,6 @@ fn py_decimal_int(value: &str) -> Option<u128> {
     })
 }
 
-/// [`next_id`] over the subtree at `top`.
 pub(crate) fn next_id_in(tree: &XmlTree, top: NodeId) -> u128 {
     let mut max: Option<u128> = None;
     for node in tree.descendants(top) {
@@ -836,8 +772,6 @@ fn child(
     Ok(node)
 }
 
-/// `CT_Inline.new_pic_inline(shape_id, rId, filename, cx, cy)` built under
-/// `scope` (detached).
 fn new_pic_inline(
     tree: &mut XmlTree,
     scope: NodeId,
@@ -879,7 +813,6 @@ fn new_pic_inline(
     Ok(inline)
 }
 
-/// Upstream `Run.add_picture` (`StoryPart.new_pic_inline` + `add_drawing`).
 fn add_picture_in(
     txn: &mut Txn<'_>,
     part: &str,
@@ -891,8 +824,6 @@ fn add_picture_in(
     add_picture_named(txn, part, r, image, None, width, height)
 }
 
-/// [`add_picture_in`] with an explicit file name (`Image.from_file(path)`
-/// names the picture after the file's base name).
 pub(crate) fn add_picture_named(
     txn: &mut Txn<'_>,
     part: &str,
@@ -906,8 +837,6 @@ pub(crate) fn add_picture_named(
     add_picture_with_id(txn, part, r, image, filename, (width, height), shape_id)
 }
 
-/// [`add_picture_named`] with the shape id the caller knows [`next_id`]
-/// gives for `part`.
 pub(crate) fn add_picture_with_id(
     txn: &mut Txn<'_>,
     part: &str,
@@ -933,9 +862,6 @@ pub(crate) fn add_picture_with_id(
     }
     let tree = txn.tree_mut(part)?;
     let drawing = w_el(tree, r, "drawing")?;
-    // Upstream names the picture after the reused part's `Image`, which is
-    // `image.<ext>` for a part loaded from the package; a fresh part keeps
-    // the file name it was created from.
     let name = match filename {
         Some(name) if !reused => name.to_string(),
         _ => image.filename(),
@@ -973,8 +899,6 @@ fn twips_attr(tree: &XmlTree, element: Option<NodeId>, local: &str) -> Result<Op
     }
 }
 
-/// `Document._block_width`: page width minus left and right margins of the
-/// last section (8.5in / 1in defaults for missing or zero values).
 pub(crate) fn block_width(tree: &XmlTree) -> Result<i64> {
     let Some(sect_pr) = section_properties(tree)?.last().copied() else {
         return Err(Error::refusal(
@@ -1178,8 +1102,6 @@ impl Document {
     }
 }
 
-/// `CT_Tbl.new_tbl(rows, cols, width)` (`_tbl_xml`): `width // cols` per
-/// column, in twips, on every `w:gridCol` and `w:tcW`.
 pub(crate) fn new_tbl(
     tree: &mut XmlTree,
     scope: NodeId,
@@ -1213,8 +1135,6 @@ pub(crate) fn new_tbl(
         set_w(tree, look, name, value)?;
     }
     append(tree, pr, look)?;
-    // Upstream parses a text template with `remove_blank_text`, which keeps
-    // the indentation of an element that ends up with no children.
     let blank = |tree: &mut XmlTree, parent: NodeId| -> Result<()> {
         if cols == 0 {
             let text = tree.create_text("\n  ");
@@ -1261,7 +1181,6 @@ fn add_break_xml(tree: &mut XmlTree, r: NodeId, kind: BreakType) -> Result<()> {
     };
     let br = w_el(tree, r, "br")?;
     append(tree, r, br)?;
-    // `w:type` defaults to "textWrapping": assigning the default writes nothing.
     if let Some(type_) = type_.filter(|t| *t != "textWrapping") {
         set_w(tree, br, "type", type_)?;
     }
@@ -1337,7 +1256,6 @@ pub(crate) fn set_table_style_id(
     Ok(())
 }
 
-/// `CT_Tc.width = emu` (`w:tcPr/w:tcW` with `w:type="dxa"`).
 fn set_cell_width(tree: &mut XmlTree, tc: NodeId, emu: i64) -> Result<()> {
     let tc_pr = get_or_add_first(tree, tc, "tcPr")?;
     let tc_w = get_or_add(tree, tc_pr, "tcW", TCPR_SEQ)?;
@@ -1347,7 +1265,6 @@ fn set_cell_width(tree: &mut XmlTree, tc: NodeId, emu: i64) -> Result<()> {
     set_w(tree, tc_w, "w", &value.to_string())
 }
 
-/// `CT_Row.add_tc()` (`<w:tc><w:p/></w:tc>` appended).
 fn add_tc(tree: &mut XmlTree, tr: NodeId) -> Result<NodeId> {
     let tc = w_el(tree, tr, "tc")?;
     let p = w_el(tree, tc, "p")?;
@@ -1366,7 +1283,6 @@ fn tbl_grid(tree: &XmlTree, tbl: NodeId) -> Result<NodeId> {
     })
 }
 
-/// Upstream `Table._cells`: the layout grid with spans repeated.
 fn table_cells(tree: &XmlTree, tbl: NodeId) -> Result<Vec<NodeId>> {
     let col_count = w_children(tree, tbl_grid(tree, tbl)?, "gridCol").count() as i64;
     let mut cells: Vec<NodeId> = Vec::new();
@@ -1572,7 +1488,6 @@ fn validate_alignment(value: &str) -> Result<()> {
     }
 }
 
-/// `CT_PPr.jc_val = value` (after `get_or_add_pPr`).
 fn set_alignment_xml(tree: &mut XmlTree, p: NodeId, host: Host, value: Option<&str>) -> Result<()> {
     let ppr = host_ppr(tree, p, host)?;
     match value {
@@ -1584,7 +1499,6 @@ fn set_alignment_xml(tree: &mut XmlTree, p: NodeId, host: Host, value: Option<&s
     }
 }
 
-/// CT_OnOff `val`: `True` is the default (no attribute), `False` is `"0"`.
 pub(crate) fn set_on_off(tree: &mut XmlTree, element: NodeId, value: bool) -> Result<()> {
     if value {
         tree.remove_attr(element, Some(W), "val");
@@ -1594,7 +1508,6 @@ pub(crate) fn set_on_off(tree: &mut XmlTree, element: NodeId, value: bool) -> Re
     }
 }
 
-/// `CT_OnOff.val` of `element` (`True` when `w:val` is absent).
 pub(crate) fn on_off_val(tree: &XmlTree, element: NodeId) -> Result<bool> {
     match w_attr(tree, element, "val") {
         None => Ok(true),
@@ -1612,7 +1525,6 @@ fn set_ppr_on_off(tree: &mut XmlTree, ppr: NodeId, local: &str, value: Option<bo
     }
 }
 
-/// OptionalAttribute assignment: `None` removes, else sets.
 pub(crate) fn set_opt(
     tree: &mut XmlTree,
     element: NodeId,
@@ -1628,7 +1540,6 @@ pub(crate) fn set_opt(
     }
 }
 
-/// `CT_PPr.spacing_line = value` (EMU; `None` removes).
 fn set_spacing_line(tree: &mut XmlTree, ppr: NodeId, line: Option<i64>) -> Result<()> {
     if line.is_none() && w_child(tree, ppr, "spacing").is_none() {
         return Ok(());
@@ -1640,7 +1551,6 @@ fn set_spacing_line(tree: &mut XmlTree, ppr: NodeId, line: Option<i64>) -> Resul
     set_opt(tree, spacing, "line", xml)
 }
 
-/// `CT_PPr.spacing_lineRule = value` (XML token; `None` removes).
 fn set_spacing_line_rule(tree: &mut XmlTree, ppr: NodeId, rule: Option<&str>) -> Result<()> {
     if rule.is_none() && w_child(tree, ppr, "spacing").is_none() {
         return Ok(());
@@ -1649,8 +1559,6 @@ fn set_spacing_line_rule(tree: &mut XmlTree, ppr: NodeId, rule: Option<&str>) ->
     set_opt(tree, spacing, "lineRule", rule.map(str::to_string))
 }
 
-/// Upstream `ParagraphFormat` setters on `element` (`w:p` or `w:style`),
-/// applied in [`ParagraphFormat`] field order.
 pub(crate) fn apply_format(
     tree: &mut XmlTree,
     p: NodeId,
@@ -1716,13 +1624,11 @@ pub(crate) fn apply_format(
             }
             Some(LineSpacing::Exactly(emu)) => {
                 set_spacing_line(tree, ppr, Some(emu))?;
-                // `if pPr.spacing_lineRule != AT_LEAST: … = EXACTLY`
                 if spacing_line_rule(tree, ppr)? != Some(LineSpacingRule::AtLeast) {
                     set_spacing_line_rule(tree, ppr, Some("exact"))?;
                 }
             }
             Some(LineSpacing::Multiple(lines)) => {
-                // `Emu(value * Twips(240))`: int() truncation of the float.
                 let emu = lines * 152_400.0;
                 if !emu.is_finite() {
                     return Err(Error::invalid_argument(
@@ -1770,8 +1676,6 @@ pub(crate) fn apply_format(
     Ok(())
 }
 
-/// `ST_SignedTwipsMeasure.convert_from_xml` → EMU (`int(round(float(s)))`
-/// twips, or a universal measure).
 pub(crate) fn parse_signed_twips(value: &str) -> Result<i64> {
     if value.contains('i') || value.contains('m') || value.contains('p') {
         return parse_universal_measure(value);
@@ -1804,7 +1708,6 @@ fn opt_twips_attr(
     }
 }
 
-/// `CT_PPr.spacing_lineRule` (MULTIPLE when only `w:line` is present).
 fn spacing_line_rule(tree: &XmlTree, ppr: NodeId) -> Result<Option<LineSpacingRule>> {
     let Some(spacing) = w_child(tree, ppr, "spacing") else {
         return Ok(None);
@@ -1823,7 +1726,6 @@ fn ppr_on_off(tree: &XmlTree, ppr: NodeId, local: &str) -> Result<Option<bool>> 
     }
 }
 
-/// Upstream `ParagraphFormat` getters for `element` (`w:p` or `w:style`).
 pub(crate) fn read_format(tree: &XmlTree, element: NodeId) -> Result<ParagraphFormatValues> {
     let Some(ppr) = w_child(tree, element, "pPr") else {
         return Ok(ParagraphFormatValues::default());
@@ -2213,7 +2115,6 @@ fn validate_font_change(change: &FontChange) -> Result<()> {
     }
 }
 
-/// Upstream `Font` setter for one change on `r` (`w:r` or `w:style`).
 pub(crate) fn apply_font(
     tree: &mut XmlTree,
     r: NodeId,
@@ -2307,7 +2208,6 @@ pub(crate) fn apply_font(
                 let color = match w_child(tree, rpr, "color") {
                     Some(existing) => existing,
                     None => {
-                        // `CT_RPr._new_color`: `<w:color w:val="000000"/>`.
                         let color = rpr_get_or_add(tree, rpr, "color")?;
                         set_w(tree, color, "val", "000000")?;
                         color
@@ -2352,7 +2252,6 @@ pub(crate) fn apply_font(
     }
 }
 
-/// `ST_HpsMeasure.convert_from_xml` → EMU.
 fn parse_hps_measure(value: &str) -> Result<i64> {
     if value.contains('m') || value.contains('n') || value.contains('p') {
         return parse_universal_measure(value);
@@ -2363,11 +2262,9 @@ fn parse_hps_measure(value: &str) -> Result<i64> {
             format!("invalid literal for int() with base 10: {value:?}"),
         )
     })?;
-    // `Pt(int(s) / 2.0)` = `int(points * 12700)`.
     Ok((half_points as f64 / 2.0 * 12_700.0) as i64)
 }
 
-/// Upstream `Font` getters for `element` (`w:r` or `w:style`).
 pub(crate) fn read_font(tree: &XmlTree, element: NodeId) -> Result<FontValues> {
     let Some(rpr) = w_child(tree, element, "rPr") else {
         return Ok(FontValues {
@@ -2735,7 +2632,6 @@ impl Cell {
     }
 }
 
-/// `StoryPart.get_style(style_id, style_type)` on a read-only snapshot.
 fn style_of(
     doc: &Document,
     style_id: Option<&str>,
@@ -2916,7 +2812,6 @@ pub(crate) fn block_items(
         .collect()
 }
 
-/// `_element.add_p()`: before `w:sectPr` in the body, appended elsewhere.
 fn add_container_paragraph(
     txn: &mut Txn<'_>,
     part: &str,
@@ -2933,7 +2828,6 @@ fn add_container_paragraph(
     Ok(p)
 }
 
-/// `CT_Tbl.new_tbl(rows, cols, width)` + `_element._insert_tbl(tbl)`.
 fn add_container_table(
     txn: &mut Txn<'_>,
     part: &str,
@@ -2972,7 +2866,7 @@ impl Document {
 
     /// Upstream `_Body.clear_content()`: every child element of `w:body`
     /// but `w:sectPr` goes (comments and processing instructions stay, as
-    /// lxml's `./*` selects elements only).
+    /// the upstream XML library's `./*` selects elements only).
     pub fn clear_body_content(&mut self) -> Result<()> {
         let part = self.package().main_part_name().to_string();
         refuse_if_protected(self, "clear the body content", OperationClass::BodyContent)?;
@@ -3056,8 +2950,6 @@ impl Length {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct RgbColor(pub u8, pub u8, pub u8);
 
-/// Python `int(text, 16)`: whitespace, a sign, an optional `0x` prefix and
-/// `_` between digits.
 fn py_int_hex(text: &str) -> Option<i64> {
     let trimmed = crate::unicode::py_strip(text);
     let (negative, rest) = match trimmed.as_bytes().first() {
@@ -3173,7 +3065,6 @@ fn decimal_attr(tree: &XmlTree, element: Option<NodeId>, local: &str) -> Result<
     }
 }
 
-/// `CT_Row.get_or_add_trPr()`: after `w:tblPrEx`, else first.
 fn get_or_add_trpr(tree: &mut XmlTree, tr: NodeId) -> Result<NodeId> {
     if let Some(existing) = w_child(tree, tr, "trPr") {
         return Ok(existing);
@@ -3196,7 +3087,6 @@ fn grid(tree: &XmlTree, tbl: NodeId) -> Result<(Vec<NodeId>, usize)> {
     Ok((table_cells(tree, tbl)?, cols))
 }
 
-/// Merge geometry over one table (upstream `CT_Tc` positional helpers).
 struct MergeGeometry<'t> {
     tree: &'t XmlTree,
     tbl: NodeId,
@@ -3333,7 +3223,6 @@ impl MergeGeometry<'_> {
         Ok(self.grid_offset(tc)? + self.grid_span(tc)?)
     }
 
-    /// `CT_Tc._span_dimensions`.
     fn span_dimensions(&self, a: NodeId, b: NodeId) -> Result<(usize, i64, usize, i64)> {
         let (a_top, a_bottom, a_left, a_right) =
             (self.top(a)?, self.bottom(a)?, self.left(a)?, self.right(a)?);
@@ -3369,7 +3258,6 @@ impl MergeGeometry<'_> {
     }
 }
 
-/// `CT_Tc.iter_block_items()`: direct `w:p`, `w:tbl`, `w:sdt` children.
 fn tc_block_items(tree: &XmlTree, tc: NodeId) -> Vec<NodeId> {
     tree.child_elements(tc)
         .filter(|n| tree.is(*n, W, "p") || tree.is(*n, W, "tbl") || tree.is(*n, W, "sdt"))
@@ -3380,20 +3268,17 @@ fn index_error(message: &str) -> Error {
     Error::invalid_argument("index_out_of_range", message.to_string())
 }
 
-/// `CT_Tc._move_content_to(other_tc)`.
 fn move_content_to(tree: &mut XmlTree, tc: NodeId, other: NodeId) -> Result<()> {
     if tc == other {
         return Ok(());
     }
     let items = tc_block_items(tree, tc);
-    // `_is_empty`
     let first = *items
         .first()
         .ok_or_else(|| index_error("list index out of range"))?;
     if items.len() == 1 && tree.is(first, W, "p") && w_children(tree, first, "r").next().is_none() {
         return Ok(());
     }
-    // `other_tc._remove_trailing_empty_p()`
     let other_items = tc_block_items(tree, other);
     let last = *other_items
         .last()
@@ -3408,7 +3293,6 @@ fn move_content_to(tree: &mut XmlTree, tc: NodeId, other: NodeId) -> Result<()> 
     append(tree, tc, p)
 }
 
-/// `CT_Tc.width` (dxa only).
 fn tc_width(tree: &XmlTree, tc: NodeId) -> Result<Option<i64>> {
     let Some(tc_w) = w_child(tree, tc, "tcPr").and_then(|pr| w_child(tree, pr, "tcW")) else {
         return Ok(None);
@@ -3419,7 +3303,6 @@ fn tc_width(tree: &XmlTree, tc: NodeId) -> Result<Option<i64>> {
     Ok(decimal_attr(tree, Some(tc_w), "w")?.map(|twips| twips * 635))
 }
 
-/// `CT_TcPr.grid_span = value`.
 fn set_grid_span(tree: &mut XmlTree, tc: NodeId, value: i64) -> Result<()> {
     let tc_pr = get_or_add_first(tree, tc, "tcPr")?;
     remove_all(tree, tc_pr, "gridSpan")?;
@@ -3430,13 +3313,11 @@ fn set_grid_span(tree: &mut XmlTree, tc: NodeId, value: i64) -> Result<()> {
     Ok(())
 }
 
-/// `CT_Tc.vMerge = value`.
 fn set_v_merge(tree: &mut XmlTree, tc: NodeId, value: Option<&str>) -> Result<()> {
     let tc_pr = get_or_add_first(tree, tc, "tcPr")?;
     remove_all(tree, tc_pr, "vMerge")?;
     if let Some(value) = value {
         let vm = add_w(tree, tc_pr, "vMerge", successors(TCPR_SEQ, "vMerge"))?;
-        // `continue` is the attribute default and is not written.
         if value != "continue" {
             set_w(tree, vm, "val", value)?;
         }
@@ -3444,7 +3325,6 @@ fn set_v_merge(tree: &mut XmlTree, tc: NodeId, value: Option<&str>) -> Result<()
     Ok(())
 }
 
-/// `CT_Tc._span_to_width` / `_swallow_next_tc` / `_grow_to`.
 fn grow_to(
     tree: &mut XmlTree,
     tbl: NodeId,
@@ -3482,7 +3362,6 @@ fn grow_to(
             return Err(invalid_span("span is not rectangular"));
         }
         move_content_to(tree, next, top_tc)?;
-        // `_add_width_of`
         if let (Some(a), Some(b)) = (tc_width(tree, tc)?, tc_width(tree, next)?)
             && a != 0
             && b != 0
@@ -4175,7 +4054,6 @@ impl InlineShapeRef {
         let tree = txn.tree_mut(&self.h.part)?;
         let text = value.to_string();
         tree.set_attr(extent, None, attr, &text)?;
-        // `spPr.cx = value`: get_or_add_xfrm, then get_or_add_ext.
         let xfrm = match tree.first_child_named(sp_pr, A, "xfrm") {
             Some(existing) => existing,
             None => {
@@ -4271,7 +4149,6 @@ fn tab_values(tree: &XmlTree, tab: NodeId) -> Result<TabStopValues> {
     })
 }
 
-/// `CT_TabStops.insert_tab_in_order(pos, align, leader)`.
 fn insert_tab_in_order(
     tree: &mut XmlTree,
     tabs: NodeId,
@@ -4618,7 +4495,6 @@ pub enum RunItem {
 }
 
 fn lrpbs_of(tree: &XmlTree, p: NodeId) -> Vec<NodeId> {
-    // `./w:r/w:lastRenderedPageBreak | ./w:hyperlink/w:r/w:lastRenderedPageBreak`
     let mut out = Vec::new();
     for child in tree.child_elements(p) {
         let runs: Vec<NodeId> = if tree.is(child, W, "r") {
@@ -4758,7 +4634,6 @@ impl RenderedPageBreak {
         let lrpb = self.h.element;
         if hyperlink.is_none() {
             let last_run = w_children(tree, p, "r").last();
-            // `(./w:r)[last()]/w:lastRenderedPageBreak[not(following-sibling::*[inner])]`
             let follows_all = last_run.is_some_and(|last| {
                 w_children(tree, last, "lastRenderedPageBreak").any(|candidate| {
                     tree.child_elements(last)
@@ -4815,7 +4690,7 @@ impl HyperlinkRef {
     /// Upstream `Hyperlink.address = value`: point the hyperlink at a new
     /// external URL and clear its `w:anchor` (an internal jump becomes an
     /// external link). The old relationship is dropped when this hyperlink
-    /// was its only `r:id` reference (python-docx `Part.drop_rel`). Refuses a
+    /// was its only `r:id` reference (upstream `Part.drop_rel`). Refuses a
     /// protected document and an empty address.
     pub fn set_address(&self, doc: &mut Document, value: &str) -> Result<()> {
         self.live(doc)?;
@@ -4831,18 +4706,16 @@ impl HyperlinkRef {
             .tree(&self.h.part)?
             .attr(self.h.element, Some(R), "id")
             .map(str::to_string);
-        if let Some(old) = &old_r_id {
-            // `del self.rels[rId]` raises for a missing relationship.
-            if !txn
+        if let Some(old) = &old_r_id
+            && !txn
                 .relationships(&self.h.part)?
                 .iter()
                 .any(|rel| &rel.id == old)
-            {
-                return Err(Error::invalid_argument(
-                    "missing_key",
-                    format!("no relationship {old:?} in /{}", self.h.part),
-                ));
-            }
+        {
+            return Err(Error::invalid_argument(
+                "missing_key",
+                format!("no relationship {old:?} in /{}", self.h.part),
+            ));
         }
         let new_r_id = txn.relate_to(&self.h.part, rt::HYPERLINK, RelTarget::External(value))?;
         if let Some(old) = old_r_id.filter(|old| *old != new_r_id) {

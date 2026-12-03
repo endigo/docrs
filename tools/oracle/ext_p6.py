@@ -46,7 +46,6 @@ def _normalized(spec):
 def _path(fixture):
     if fixture == "new" or fixture.startswith("synthetic:"):
         name = "new" if fixture == "new" else fixture.split(":", 1)[1]
-        # Same stem as the Rust `case_safe_file_stem` (case-insensitive FS).
         stem = "".join("^" + c.lower() if "A" <= c <= "Z" else c for c in name)
         path = os.path.join(_MATERIALIZED, stem + ".docx")
         if not os.path.exists(path):

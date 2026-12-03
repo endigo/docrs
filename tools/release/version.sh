@@ -1,7 +1,4 @@
 #!/bin/sh
-# Print the release version (Cargo.toml [workspace.package]) after checking
-# that the library dependency the CLI publishes with and, when given, a tag
-# (v0.1.0) agree with it:  tools/release/version.sh [TAG]
 set -e
 root=$(cd "$(dirname "$0")/../.." && pwd)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)

@@ -1,6 +1,3 @@
-//! OPC part-name legality for ZIP member names (upstream
-//! `_zipguard._validate_member_name`).
-
 use crate::unicode::{casefold, is_py_alpha};
 use crate::{Error, Result};
 
@@ -53,7 +50,6 @@ pub fn validate_member_name(name: &str) -> Result<()> {
         )));
     }
     if casefold(name) == "[content_types].xml" {
-        // Reserved package item (case variants reach their own diagnosis).
         return Ok(());
     }
     let bytes = name.as_bytes();

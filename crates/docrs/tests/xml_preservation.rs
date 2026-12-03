@@ -1,6 +1,3 @@
-//! Namespace-scope, QName and unknown-content preservation (no upstream test
-//! covers XML namespace collisions; these are port-owned regressions).
-
 mod support;
 
 use docrs::xml::{self, NodeData, XmlError, parse_str, serialize, trees_equivalent};
@@ -82,8 +79,6 @@ fn equivalence_is_prefix_insensitive_and_uri_sensitive() {
     ));
 }
 
-/// Deliberate correction over upstream: QName-valued attribute values are
-/// compared by resolved namespace.
 #[test]
 fn qname_valued_attributes_compare_by_resolved_namespace() {
     let base = r#"<r xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:p="urn:A"><e xsi:type="p:T"/></r>"#;
@@ -155,7 +150,6 @@ fn new_elements_take_in_scope_prefixes() {
         "{out}"
     );
     assert!(trees_equivalent(&tree, &parse_str(&out).unwrap()));
-    // With w as the default namespace, attributes get a declared w prefix.
     let mut tree = parse_str(&format!(r#"<p xmlns="{W}"/>"#)).unwrap();
     let root = tree.root();
     tree.set_attr(root, Some(W), "val", "1").unwrap();

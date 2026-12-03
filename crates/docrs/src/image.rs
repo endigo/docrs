@@ -1,17 +1,3 @@
-//! Image characterization (upstream `docx/image/*`, python-docx, MIT; see
-//! `NOTICE.md`).
-//!
-//! [`Image::from_blob`] recognizes BMP, GIF, JPEG (JFIF and Exif), PNG and
-//! TIFF by the same signatures, at the same offsets and in the same order as
-//! upstream `docx.image.SIGNATURES`, and reads pixel size and resolution with
-//! the same header walks (`bmp.py`, `gif.py`, `jpeg.py`, `png.py`,
-//! `tiff.py`), including Python's `round` (ties to even) and `int()`
-//! truncation in the derived values.
-//!
-//! Failures are [`crate::ErrorKind::InvalidArgument`] (the caller supplied
-//! unusable image bytes) with a stable reason; [`upstream_exception`] names
-//! the exception class upstream raises for the same input.
-
 use serde::Serialize;
 
 use crate::{Error, Result};
@@ -46,7 +32,6 @@ fn eof() -> Error {
     )
 }
 
-/// Python `round()` for floats (ties to even), then `int()`.
 pub(crate) fn py_round(value: f64) -> i64 {
     value.round_ties_even() as i64
 }
@@ -160,7 +145,6 @@ impl Image {
             )
         })?;
         let mut image = Image::from_vec(blob)?;
-        // The platform's base name, as `os.path.basename` (`ntpath` on Windows).
         image.filename = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
@@ -244,11 +228,8 @@ impl Image {
         scale(width, height, || self.width(), || self.height())
     }
 
-    /// [`Image::scaled_dimensions`] for laying a picture out rather than
-    /// matching upstream: a resolution of zero (or below) counts as 96 dpi,
-    /// the Windows default Word assumes for an image without a usable one,
-    /// where upstream raises `ZeroDivisionError`. A zero pixel size is
-    /// still refused (`zero_division`) when the other side has to be
+    /// [`Image::scaled_dimensions`] for laying a picture out: a resolution of
+    /// zero (or below) counts as 96 dpi. A zero pixel size is still refused (`zero_division`) when the other side has to be
     /// scaled from it.
     pub fn layout_dimensions(&self, width: Option<i64>, height: Option<i64>) -> Result<(i64, i64)> {
         let usable = |dpi: i64| if dpi > 0 { dpi } else { DEFAULT_DPI };
@@ -278,8 +259,6 @@ impl Image {
     }
 }
 
-/// `os.path.splitext(filename)[1][1:]` (leading dots do not start an
-/// extension).
 pub(crate) fn py_splitext_ext(filename: &str) -> &str {
     let stem_start = filename.len() - filename.trim_start_matches('.').len();
     match filename[stem_start..].rfind('.') {
@@ -288,12 +267,8 @@ pub(crate) fn py_splitext_ext(filename: &str) -> &str {
     }
 }
 
-/// Resolution assumed for an image whose header gives none usable (BMP's
-/// zero pixels per metre, and [`Image::layout_dimensions`]).
 const DEFAULT_DPI: i64 = 96;
 
-/// Upstream `scaled_dimensions` over the native size `native_width` and
-/// `native_height` give.
 fn scale(
     width: Option<i64>,
     height: Option<i64>,
@@ -335,7 +310,6 @@ fn native(px: Option<i64>, dpi: i64) -> Result<i64> {
     Ok(((px as f64 / dpi as f64) * EMUS_PER_INCH) as i64)
 }
 
-/// Upstream `SIGNATURES`, checked in order against the first 32 bytes.
 fn detect(blob: &[u8]) -> Result<ImageFormat> {
     let header = &blob[..blob.len().min(32)];
     let signatures: &[(ImageFormat, usize, &[u8])] = &[
@@ -368,7 +342,6 @@ struct Header {
     vert_dpi: i64,
 }
 
-/// Upstream `StreamReader`: reads at `base_offset + base + offset`.
 #[derive(Clone, Copy)]
 struct Reader<'a> {
     data: &'a [u8],
@@ -530,7 +503,6 @@ fn jpeg_eof() -> Error {
     )
 }
 
-/// `_MarkerFinder.next(start)`: `(marker_code, segment_offset)`.
 fn next_marker(blob: &[u8], start: u64) -> Result<(u8, u64)> {
     let read = |position: u64| -> Result<u8> {
         usize::try_from(position)
@@ -598,8 +570,6 @@ fn jpeg(blob: &[u8], format: ImageFormat) -> Result<Header> {
                     },
                 )
             } else {
-                // `stream.read(segment_length - 8)`: a negative count reads
-                // the rest of the stream.
                 let from = usize::try_from(offset + 8).unwrap_or(usize::MAX);
                 let rest = blob.get(from..).unwrap_or(&[]);
                 let wanted = i64::from(length) - 8;
@@ -687,7 +657,6 @@ const TAG_X_RESOLUTION: u16 = 0x011A;
 const TAG_Y_RESOLUTION: u16 = 0x011B;
 const TAG_RESOLUTION_UNIT: u16 = 0x0128;
 
-/// A parsed IFD entry value (Python int, float or str).
 #[derive(Debug, Clone, PartialEq)]
 enum TiffValue {
     Int(i64),
@@ -779,7 +748,6 @@ impl Tiff {
         self.dimension(TAG_IMAGE_LENGTH)
     }
 
-    /// `_TiffParser._dpi`.
     fn dpi(&self, tag: u16) -> Result<i64> {
         let Some(dots) = self.get(tag) else {
             return Ok(72);

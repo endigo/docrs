@@ -1,6 +1,3 @@
-//! Shared test helpers: fixture access and a raw ZIP builder able to emit
-//! deliberately inconsistent archives.
-
 #![allow(dead_code)]
 
 use std::io::Write;
@@ -22,7 +19,6 @@ pub fn fixture(rel: &str) -> Vec<u8> {
     std::fs::read(fixtures_dir().join(rel)).unwrap_or_else(|err| panic!("fixture {rel}: {err}"))
 }
 
-/// Every `.docx` under the upstream corpus, relative paths, sorted.
 pub fn all_fixtures() -> Vec<String> {
     let manifest = std::fs::read_to_string(fixtures_dir().join("MANIFEST.sha256")).unwrap();
     let mut out: Vec<String> = manifest
@@ -38,7 +34,6 @@ pub fn is_corrupt_fixture(rel: &str) -> bool {
     rel.contains("/corrupt/")
 }
 
-/// A fixture opened with the default budgets.
 pub fn open_fixture(rel: &str) -> Document {
     open_bytes(&fixture(rel))
 }
@@ -47,7 +42,6 @@ pub fn open_bytes(bytes: &[u8]) -> Document {
     Document::open_bytes(bytes, &Limits::default()).unwrap()
 }
 
-/// The package as a patch-save writes it.
 pub fn snapshot(doc: &Document) -> Vec<u8> {
     doc.patch_bytes().unwrap().0
 }
@@ -56,7 +50,6 @@ pub fn reopen(doc: &Document) -> Document {
     open_bytes(&snapshot(doc))
 }
 
-/// A part serialized back to text.
 pub fn part_xml(doc: &Document, part: &str) -> String {
     String::from_utf8(docrs::xml::serialize(doc.package().xml(part).unwrap())).unwrap()
 }
@@ -65,8 +58,6 @@ pub fn document_xml(doc: &Document) -> String {
     part_xml(doc, "word/document.xml")
 }
 
-/// `(bookmark, number shown)` of each contents entry: a hyperlink to the
-/// bookmark holding a PAGEREF field, its number the last text in it.
 pub fn toc_entries(doc: &Document) -> Vec<(String, String)> {
     let xml = document_xml(doc);
     xml.split("<w:hyperlink w:anchor=\"")
@@ -81,10 +72,8 @@ pub fn toc_entries(doc: &Document) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A 3×2 PNG at 150 dpi, as hex.
 pub const PNG_150DPI: &str = "89504e470d0a1a0a0000000d49484452000000030000000208020000001216f14d0000000970485973000017120000171201679fd2520000000b49444154789c6360800100000a00017f80745e0000000049454e44ae426082";
 
-/// Bytes from a hex string.
 pub fn hex(text: &str) -> Vec<u8> {
     (0..text.len())
         .step_by(2)
@@ -96,7 +85,6 @@ pub fn png_150dpi() -> Vec<u8> {
     hex(PNG_150DPI)
 }
 
-/// One raw member for [`build_zip`].
 #[derive(Clone)]
 pub struct RawMember {
     pub name: Vec<u8>,
@@ -153,7 +141,6 @@ pub fn deflate(data: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-/// Archive-level knobs for [`build_zip_with`].
 #[derive(Default, Clone)]
 pub struct ArchiveOptions {
     pub prefix: Vec<u8>,
@@ -262,7 +249,6 @@ pub fn build_zip_with(members: &[RawMember], options: &ArchiveOptions) -> Vec<u8
     end.extend_from_slice(&(options.comment.len() as u16).to_le_bytes());
     end.extend_from_slice(&options.comment);
     if options.duplicate_end_record {
-        // A second complete end record embedded in the comment of the first.
         let mut first = end.clone();
         let mut comment = end.clone();
         comment.truncate(22);
@@ -288,7 +274,6 @@ pub const ROOT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="
 pub const DOCUMENT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>"#;
 
-/// A minimal valid package built member-by-member.
 pub fn minimal_members() -> Vec<RawMember> {
     vec![
         RawMember::new("[Content_Types].xml", CT_XML.as_bytes()),
@@ -303,7 +288,6 @@ pub fn minimal_package_with(document_xml: &str) -> Vec<u8> {
     build_zip(&members)
 }
 
-/// A package whose main part relates to a settings part.
 pub fn package_with_settings(document_xml: &str, settings_xml: &str) -> Vec<u8> {
     let ct = CT_XML.replace(
         "</Types>",

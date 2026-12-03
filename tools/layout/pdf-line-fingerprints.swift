@@ -1,18 +1,3 @@
-// Fingerprints each text line of a PDF the way `docrs layout --stories
-// --line-fingerprints` does a document's, to match Word's PDF with docrs'
-// layout without the text. macOS only: pieces are the system PDF renderer's
-// (`selectionsByLine` of each page's text); pieces whose boxes share most
-// of their height are on one baseline and make one line, in x order, as a
-// list label and its text do in docrs' `lines` and a table row's cells in
-// its `table_lines`.
-//
-//   swift tools/layout/pdf-line-fingerprints.swift FILE.pdf SALT_FILE
-//
-// Prints one JSON object a line: page (from 1), top, height, x and width
-// (points from the page's top-left corner), letters and fingerprint, and,
-// when the system PDF renderer gave the line in several pieces, `pieces` with each one's x,
-// width, letters and fingerprint. Never prints the text or the salt.
-
 import CryptoKit
 import Foundation
 import PDFKit
@@ -39,7 +24,6 @@ let spelled: [UInt32: String] = [
 ]
 let leaders: Set<Unicode.Scalar> = [".", "\u{B7}", "-", "_"]
 
-/// The same normalisation as docrs-cli's `fingerprint::normalise`.
 func normalise(_ text: String) -> [Unicode.Scalar] {
     var kept: [Unicode.Scalar] = []
     for scalar in text.unicodeScalars {
@@ -72,14 +56,12 @@ struct Piece {
     let x: CGFloat
     let right: CGFloat
 
-    /// On `other`'s baseline: their boxes share at least half the smaller height.
     func shares(_ other: Piece) -> Bool {
         let overlap = min(bottom, other.bottom) - max(top, other.top)
         return overlap >= min(bottom - top, other.bottom - other.top) / 2
     }
 }
 
-/// The letters and fingerprint fields of `text`.
 func textFields(_ text: String) -> String {
     let scalars = normalise(text)
     var fingerprint = "null"

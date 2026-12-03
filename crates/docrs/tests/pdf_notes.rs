@@ -1,6 +1,3 @@
-//! Footnotes and endnotes in the PDF, read back by the test reader: the
-//! separators' rules and the notes' lines where Word for Mac draws them.
-
 mod support;
 
 #[allow(dead_code)]
@@ -26,8 +23,6 @@ fn font(path: &str) -> Vec<u8> {
     std::fs::read(repo_root().join("tests/fixtures/fonts").join(path)).unwrap()
 }
 
-/// A filled rule: its page, left, top (from the page's top), width and
-/// thickness.
 #[derive(Debug, Clone, Copy)]
 struct Rule {
     page: usize,
@@ -37,7 +32,6 @@ struct Rule {
     thickness: f64,
 }
 
-/// Every filled rectangle under 1 pt high, page by page.
 fn rules(pdf: &Pdf) -> Vec<Rule> {
     let heights: Vec<f64> = pdf.media_boxes().unwrap().iter().map(|b| b[3]).collect();
     let mut out = Vec::new();
@@ -62,8 +56,6 @@ fn rules(pdf: &Pdf) -> Vec<Rule> {
     out
 }
 
-/// A page's lines in drawing order: text and baseline, the lowest origin
-/// of its glyphs (a note's mark is raised).
 fn lines(drawn: &[Glyph]) -> Vec<(String, f64)> {
     let mut out: Vec<(String, f64)> = Vec::new();
     for glyph in drawn {
@@ -82,8 +74,6 @@ fn near(ours: f64, word: f64, within: f64) -> bool {
     (ours - word).abs() < within
 }
 
-/// The CLI test's long note (`layout_lines_continue_a_long_note_where_word_does`)
-/// in the examples' reference, measured with the bundled metrics.
 fn long_note() -> Document {
     let mut markdown = String::from(
         "# A note over three pages\n\nThis paragraph cites a long note.[^long] The body goes on after it.\n",
@@ -114,9 +104,6 @@ fn long_note() -> Document {
     document
 }
 
-/// Word for Mac 16.115's PDF of the same DOCX (`pr-proof/pr68/word`): a
-/// 144 pt rule above the note's start, a full-width one above each part
-/// going on, and the note's lines on Word's baselines.
 #[test]
 fn a_long_note_is_drawn_where_word_draws_it() {
     let bytes = paint_for_tests(&long_note(), &FontSet::default(), &font(LIBERATION)).unwrap();
@@ -128,8 +115,6 @@ fn a_long_note_is_drawn_where_word_draws_it() {
     for (rule, (page, top, width)) in rules.iter().zip(word) {
         assert_eq!(rule.page, page, "{rule:?}");
         assert!(near(rule.left, 62.4, 0.1), "{rule:?}");
-        // The bundled metrics have no strikeout: Georgia's own puts the
-        // rule 0.37 pt higher, within 0.25 pt of Word's.
         assert!(near(rule.top, top, 0.6), "{rule:?} against {top}");
         assert!(near(rule.width, width, 0.1), "{rule:?} against {width}");
         assert!(near(rule.thickness, 0.48, 0.01), "{rule:?}");
@@ -168,15 +153,12 @@ fn a_long_note_is_drawn_where_word_draws_it() {
     );
 }
 
-/// Word's two separators of a notes part of `kind`.
 fn separators(kind: &str) -> String {
     format!(
         r#"<w:{kind} w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:{kind}><w:{kind} w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:{kind}>"#
     )
 }
 
-/// A Letter document whose body is `body`, with `footnotes` and `endnotes`
-/// (after each part's two separators), in 11 pt Liberation Serif.
 fn noted(body: &str, footnotes: &str, endnotes: &str) -> Document {
     noted_with(
         body,
@@ -186,8 +168,6 @@ fn noted(body: &str, footnotes: &str, endnotes: &str) -> Document {
     )
 }
 
-/// [`noted`], with `section` in the section's properties and each notes
-/// part's whole content given.
 fn noted_with(body: &str, section: &str, footnotes: &str, endnotes: &str) -> Document {
     package(
         body,
@@ -199,7 +179,6 @@ fn noted_with(body: &str, section: &str, footnotes: &str, endnotes: &str) -> Doc
     )
 }
 
-/// A Letter document of these parts' content.
 fn package(
     body: &str,
     section: &str,
@@ -219,7 +198,6 @@ fn package(
     let document = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{body}{section}</w:body></w:document>"#
     );
-    // A `w:docDefaults` half left out takes Word's defaults; these take none.
     let defaults = if styles.contains("<w:docDefaults") {
         ""
     } else {
@@ -297,8 +275,6 @@ fn liberation() -> PdfOptions {
     options
 }
 
-/// The footnote at the foot of the page under the 2-inch separator, and
-/// the endnote after the last paragraph under its own; strict accepts it.
 #[test]
 fn strict_draws_a_footnote_and_an_endnote() {
     let mut options = liberation();
@@ -331,9 +307,6 @@ fn strict_draws_a_footnote_and_an_endnote() {
     assert!(baseline(3) > 700.0, "at the foot of the page");
 }
 
-/// Word never splits a note holding a table across pages: such a note is
-/// refused, not drawn otherwise (past the preflight, which still refuses
-/// tables).
 #[test]
 fn a_note_whose_table_would_go_on_is_refused() {
     let row = format!("<w:tr><w:tc>{}</w:tc></w:tr>", para(&text("Row")));
@@ -355,7 +328,6 @@ fn a_note_whose_table_would_go_on_is_refused() {
 
 const INTER: &str = "inter/Inter[opsz,wght].ttf";
 
-/// Liberation Serif and Inter.
 fn liberation_and_inter() -> PdfOptions {
     let mut fonts = FontSet::builder();
     fonts.add(font(LIBERATION)).unwrap();
@@ -366,8 +338,6 @@ fn liberation_and_inter() -> PdfOptions {
     options
 }
 
-/// A one-footnote body whose footnotes part has `separator` as its
-/// separator paragraph, Word's continuation separator, and the note.
 fn with_separator(separator: &str) -> Document {
     let body = para(&(text("Cites") + &superscript(r#"<w:footnoteReference w:id="1"/>"#)));
     let footnotes = format!(
@@ -377,8 +347,6 @@ fn with_separator(separator: &str) -> Document {
     noted_with(&body, "", &footnotes, &separators("endnote"))
 }
 
-/// The separator paragraph's alignment places its rule, as it would a
-/// 2-inch word: centred between the margins, or ending at the right one.
 #[test]
 fn an_aligned_separator_is_placed_by_its_alignment() {
     for (align, left) in [("left", 72.0), ("center", 234.0), ("right", 396.0)] {
@@ -394,7 +362,6 @@ fn an_aligned_separator_is_placed_by_its_alignment() {
     }
 }
 
-/// A right or centre tab aligns a separator by its rule's length.
 #[test]
 fn a_tab_aligns_the_separator_after_it() {
     for (align, pos, left) in [("right", 9360, 396.0), ("center", 4680, 234.0)] {
@@ -409,7 +376,6 @@ fn a_tab_aligns_the_separator_after_it() {
     }
 }
 
-/// Text after a separator starts where its rule ends.
 #[test]
 fn text_after_a_separator_follows_its_rule() {
     let separator = para(&(text("Notes ") + &run("<w:separator/>") + &text("end")));
@@ -429,9 +395,6 @@ fn text_after_a_separator_follows_its_rule() {
     );
 }
 
-/// Word sets the rule on a 1/300-inch grid at its run's strikeout: 0.72 pt
-/// in a face whose strikeout is near 0.07 em at 11 pt (Calibri in the
-/// corpus, Inter here), 0.48 in Liberation Serif.
 #[test]
 fn the_rule_is_as_thick_as_its_run_s_strikeout_on_word_s_grid() {
     for (fonts, thickness) in [
@@ -448,10 +411,6 @@ fn the_rule_is_as_thick_as_its_run_s_strikeout_on_word_s_grid() {
     }
 }
 
-/// What layout cannot draw as Word does is reported, so strict refuses it:
-/// a page field in a note, a reference to a note the document lacks or in
-/// a header, a number format a numbered mark is not written in, and a continuation
-/// notice with text (refused in either mode).
 #[test]
 fn notes_drawn_otherwise_are_reported() {
     let cites = |id: &str| {
@@ -475,7 +434,6 @@ fn notes_drawn_otherwise_are_reported() {
     let roman = r#"<w:footnotePr><w:numFmt w:val="upperRoman"/></w:footnotePr>"#;
     let cases = [
         ("", cites("1"), field, Some("pdf_field_cached")),
-        // Word keeps a locked page field's saved result in a note.
         ("", cites("1"), locked_field, None),
         (
             "",
@@ -515,8 +473,6 @@ fn notes_drawn_otherwise_are_reported() {
     }
 }
 
-/// Settings of compatibility `mode`, listing the separators when `listed`,
-/// as Word's own files do.
 fn settings(mode: u32, listed: bool) -> String {
     let list = if listed {
         r#"<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr><w:endnotePr><w:endnote w:id="-1"/><w:endnote w:id="0"/></w:endnotePr>"#
@@ -528,9 +484,6 @@ fn settings(mode: u32, listed: bool) -> String {
     )
 }
 
-/// The documents of the Word checks in Word for Mac 16.115 (`03-separators`,
-/// `04-separator-tab`, `05-footnote-parity`): Letter, 1 in margins, Arial
-/// 11, single lines and no spacing.
 fn word_check(mode: u32, body: &str, footnotes: &str, endnotes: &str, section: &str) -> Document {
     package(
         body,
@@ -542,14 +495,10 @@ fn word_check(mode: u32, body: &str, footnotes: &str, endnotes: &str, section: &
     )
 }
 
-/// A part's two separators, each a paragraph of `properties` holding
-/// `before` ahead of its rule.
 fn ruled(kind: &str, properties: &str, before: &str) -> String {
     ruled_each(kind, [properties; 2], before)
 }
 
-/// [`ruled`], the separator's and the continuation separator's paragraphs
-/// of their own `properties`.
 fn ruled_each(kind: &str, properties: [&str; 2], before: &str) -> String {
     [("separator", -1), ("continuationSeparator", 0)]
         .into_iter()
@@ -562,7 +511,6 @@ fn ruled_each(kind: &str, properties: [&str; 2], before: &str) -> String {
         .collect()
 }
 
-/// `element`, or the documents' spacing when it says none.
 fn spacing(element: &str) -> &str {
     if element.is_empty() {
         r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#
@@ -571,7 +519,6 @@ fn spacing(element: &str) -> &str {
     }
 }
 
-/// Note `id` of `count` one-line paragraphs.
 fn lined(kind: &str, id: u32, count: usize) -> String {
     let lines: String = (1..=count)
         .map(|n| {
@@ -615,7 +562,6 @@ impl Drawn {
         }
     }
 
-    /// The baselines of `page`'s lines holding `words`.
     fn baselines(&self, page: usize, words: &str) -> Vec<f64> {
         self.pages[page]
             .iter()
@@ -624,7 +570,6 @@ impl Drawn {
             .collect()
     }
 
-    /// The rules are on `expected`'s pages, at its tops.
     fn assert_rules(&self, expected: &[(usize, f64)], case: &str) {
         assert_eq!(self.rules.len(), expected.len(), "{case}: {:?}", self.rules);
         for (rule, &(page, top)) in self.rules.iter().zip(expected) {
@@ -636,9 +581,6 @@ impl Drawn {
     }
 }
 
-/// Rows 3c, 3d and 3f: where the separator paragraph's spacing puts the
-/// rule. The footnote's after goes below it; the endnote's before counts
-/// for nothing.
 #[test]
 fn a_separator_s_spacing_places_its_rule_as_in_word() {
     let cases = [
@@ -709,7 +651,6 @@ fn a_separator_s_spacing_places_its_rule_as_in_word() {
     }
 }
 
-/// A 150-line footnote cited after 20 paragraphs, 40 more following.
 fn long_footnote(mode: u32, attributes: &str, before: &str, tabs: &str) -> Drawn {
     let properties = spacing(attributes).to_string() + tabs;
     let body = paragraphs("body", 20) + &cites("footnote", &[1]) + &paragraphs("after", 40);
@@ -722,8 +663,6 @@ fn long_footnote(mode: u32, attributes: &str, before: &str, tabs: &str) -> Drawn
     ))
 }
 
-/// Rows 3a and 3e: the continuation separator is the separator's 2 inches
-/// in mode 15, the column's width below it, and the spacing counts.
 #[test]
 fn a_continuation_separator_is_drawn_and_counted_as_in_word() {
     let before = r#"<w:spacing w:before="480" w:after="0" w:line="240" w:lineRule="auto"/>"#;
@@ -758,8 +697,6 @@ fn a_continuation_separator_is_drawn_and_counted_as_in_word() {
     }
 }
 
-/// `3e-orig`: in mode 15 Word spaces a listed continuation separator as the
-/// footnote separator, whatever its own spacing.
 #[test]
 fn a_continuation_separator_takes_the_separator_s_spacing_as_in_word() {
     let before = r#"<w:spacing w:before="480" w:after="0" w:line="240" w:lineRule="auto"/>"#;
@@ -788,8 +725,6 @@ fn a_continuation_separator_takes_the_separator_s_spacing_as_in_word() {
     }
 }
 
-/// A continuation separator spaced unlike the separator was not measured
-/// elsewhere: it keeps its own spacing, and a page drawing it warns.
 #[test]
 fn a_continuation_separator_spaced_unlike_the_separator_warns_where_unmeasured() {
     let after = r#"<w:spacing w:before="0" w:after="480" w:line="240" w:lineRule="auto"/>"#;
@@ -820,8 +755,6 @@ fn a_continuation_separator_spaced_unlike_the_separator_warns_where_unmeasured()
     assert!(doubted("endnote", 15, true, [after, plain], 2).is_empty());
 }
 
-/// Rows 4a and 4b: after a tab, mode 15 draws both separators where the
-/// tab puts them; below it the continuation separator spans the column.
 #[test]
 fn a_continuation_separator_after_a_tab_is_drawn_as_in_word() {
     let tab =
@@ -852,8 +785,6 @@ fn a_continuation_separator_after_a_tab_is_drawn_as_in_word() {
     }
 }
 
-/// Row 3b: a page whose note goes on keeps room for the continuation
-/// notice under it.
 #[test]
 fn a_note_going_on_leaves_room_for_the_continuation_notice() {
     let notice = |paragraph: &str| {
@@ -879,8 +810,6 @@ fn a_note_going_on_leaves_room_for_the_continuation_notice() {
     }
 }
 
-/// Section one, ending on the line citing a `count`-line footnote, then a
-/// section starting on `start`.
 fn cited_at_a_section_end(count: usize, start: &str) -> Document {
     let size = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let last = format!(
@@ -897,9 +826,6 @@ fn cited_at_a_section_end(count: usize, start: &str) -> Document {
     )
 }
 
-/// Rows 5b to 5d: a note needing two or more further pages is finished on
-/// pages of its own; one page's rest goes on the page an odd start leaves
-/// blank.
 #[test]
 fn a_note_going_on_at_a_section_s_end_is_finished_as_in_word() {
     for (count, start, pages) in [
@@ -919,7 +845,6 @@ fn a_note_going_on_at_a_section_s_end_is_finished_as_in_word() {
     }
 }
 
-/// The subjects a strict export of `document` refuses it for.
 fn doubts(document: &Document) -> Vec<String> {
     let (_, report) = render(document, &liberation()).unwrap();
     report
@@ -930,7 +855,6 @@ fn doubts(document: &Document) -> Vec<String> {
         .collect()
 }
 
-/// What Word was not measured on is drawn, and warned about.
 #[test]
 fn unmeasured_separator_placements_warn() {
     let spaced = r#"<w:spacing w:after="240"/>"#;
@@ -950,7 +874,6 @@ fn unmeasured_separator_placements_warn() {
     assert_eq!(found[0], "a note separator's spacing");
     assert!(doubts(&both_notes()).is_empty());
 
-    // One page of a note going on into a section starting a new page.
     let last = format!(
         "<w:p><w:pPr><w:sectPr/></w:pPr>{}</w:p>",
         superscript(r#"<w:footnoteReference w:id="1"/>"#)
@@ -960,7 +883,6 @@ fn unmeasured_separator_placements_warn() {
         &lined("footnote", 1, 40),
         "",
     );
-    // Below mode 15 the next section's text then shares the note's page.
     let expected = [
         "a footnote going on into the next section",
         "body text above a note going on",
@@ -968,8 +890,6 @@ fn unmeasured_separator_placements_warn() {
     assert_eq!(doubts(&next), expected);
 }
 
-/// A mode-15 document of the `19-sepfollow` checks: Arial 11 with Word's
-/// default spacing, which the bare separators and the notes inherit.
 fn default_spaced(body: &str, footnotes: &str, endnotes: &str) -> Document {
     package(
         body,
@@ -981,9 +901,6 @@ fn default_spaced(body: &str, footnotes: &str, endnotes: &str) -> Document {
     )
 }
 
-/// `v15_foot`: both separators are full paragraphs with their spacing below
-/// the rule, a split note keeps its last line's space after on the page, and
-/// so does each body line under the note going on.
 #[test]
 fn a_listed_separator_s_inherited_spacing_counts_as_in_word() {
     let body = paragraphs("body", 20) + &cites("footnote", &[1]) + &paragraphs("after", 40);
@@ -1009,8 +926,6 @@ fn a_listed_separator_s_inherited_spacing_counts_as_in_word() {
     assert_eq!(drawn.baselines(6, "after").len(), 25);
 }
 
-/// `v15_end`: each further page of endnotes opens under a full-width
-/// continuation separator and keeps its lines, moved down past the margin.
 #[test]
 fn endnotes_going_on_move_down_under_their_continuation_separator() {
     let body = paragraphs("body", 4) + &cites("endnote", &[1]) + &para(&text("last"));
@@ -1033,8 +948,6 @@ fn endnotes_going_on_move_down_under_their_continuation_separator() {
     }
 }
 
-/// A document in Liberation Serif of compatibility `mode`, its paragraphs
-/// spaced `after` twentieths by default.
 fn spaced_by_default(
     (mode, listed, after): (u32, bool, u32),
     body: &str,
@@ -1053,9 +966,6 @@ fn spaced_by_default(
     )
 }
 
-/// `long_normal`, its probes and `v15_foot` unlisted: in mode 15, unlisted
-/// separators with inherited spacing are measured; above a note going on,
-/// none of the separator's spacing takes room.
 #[test]
 fn an_unlisted_separator_s_spacing_takes_no_room_above_a_note_going_on() {
     let tight = |kind: &str, content: &str| {
@@ -1086,7 +996,6 @@ fn an_unlisted_separator_s_spacing_takes_no_room_above_a_note_going_on() {
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(spaced, plain);
 
-    // Nor after a note that fits whole.
     let body = tight("footnote", &(text("first") + &cite(1)))
         + &tight("footnote", &(text("second") + &cite(2)));
     let (_, warnings) = drawn(240, &body, &(note(1, 1) + &note(2, 70)));
@@ -1144,9 +1053,6 @@ fn unmeasured_endnotes_going_on_warn() {
     );
 }
 
-/// A body line keeping its space after above a note going on was measured
-/// in mode 15. Below it stays as before, and is reported where keeping the
-/// space would have moved it.
 #[test]
 fn space_after_above_a_note_going_on_is_kept_only_where_measured() {
     let spaced =
@@ -1175,8 +1081,6 @@ fn space_after_above_a_note_going_on_is_kept_only_where_measured() {
     }
 }
 
-/// Below mode 15, Word can fit one more body line than docrs above a note
-/// going on under unlisted separators; pages without both are not reported.
 #[test]
 fn below_mode_15_body_text_above_a_note_going_on_warns() {
     let long = |mode, after: usize| {
@@ -1192,8 +1096,6 @@ fn below_mode_15_body_text_above_a_note_going_on_warns() {
     assert!(long(15, 60).is_empty());
 }
 
-/// Below mode 15, listed plain separators were not measured with a line
-/// whose space after does not fit above the notes.
 #[test]
 fn below_mode_15_space_after_above_listed_footnotes_warns() {
     let filled = |listed, after: u32| {
@@ -1201,7 +1103,6 @@ fn below_mode_15_space_after_above_listed_footnotes_warns() {
             r#"<w:p><w:pPr><w:spacing w:after="{after}"/></w:pPr><w:r><w:t>after</w:t></w:r></w:p>"#
         );
         let mut found: Vec<String> = Vec::new();
-        // One of these page fills leaves less than the space after.
         for count in 20..60 {
             found.extend(doubts(&spaced_by_default(
                 (14, listed, 0),
@@ -1239,8 +1140,6 @@ fn an_endnote_above_footnotes_warns() {
     assert!(drawn(14, &[1]).is_empty());
 }
 
-/// Note splits apply no widow control: report one it would have moved, and
-/// below mode 15 a page the separator's line alone would take more of.
 #[test]
 fn an_unlisted_note_split_that_was_not_measured_warns() {
     let words = "word ".repeat(30);
@@ -1259,12 +1158,9 @@ fn an_unlisted_note_split_that_was_not_measured_warns() {
             "",
         ))
     };
-    // Two-line paragraphs: one of two neighbouring page heights splits one.
     let widowed = ["widow control in a split note"];
     assert!((0..2).any(|filler| split(15, filler) == widowed));
 
-    // Below mode 15, a separator spaced more than a line leaves room the
-    // line's height alone would fill with another note line.
     let tight = r#"<w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r><w:t>line</w:t></w:r></w:p>"#;
     let long = |after| {
         doubts(&spaced_by_default(
@@ -1279,8 +1175,6 @@ fn an_unlisted_note_split_that_was_not_measured_warns() {
     assert_eq!(long(280), ["a note separator's spacing"]);
 }
 
-/// An unlisted separator setting its own spacing, zero included, was
-/// measured only as the footnote separator in mode 15.
 #[test]
 fn an_unlisted_separator_s_own_spacing_warns_where_unmeasured() {
     let zero = r#"<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>"#;
@@ -1305,7 +1199,6 @@ fn an_unlisted_separator_s_own_spacing_warns_where_unmeasured() {
     for kind in ["footnote", "endnote"] {
         assert!(doubted(kind, 15, true).is_empty());
     }
-    // The continuation separator's, on a page that draws it.
     let continuation = separators("footnote").replace(
         "<w:p><w:r><w:continuationSeparator/>",
         &format!("<w:p><w:pPr>{zero}</w:pPr><w:r><w:continuationSeparator/>"),
@@ -1320,8 +1213,6 @@ fn an_unlisted_separator_s_own_spacing_warns_where_unmeasured() {
     };
     assert!(long(&continuation, 2).is_empty());
     assert_eq!(long(&continuation, 70), warned);
-    // The footnote separator's own multiple spacing, or its own spacing
-    // with a note going on.
     let footnote = |properties: &str| {
         separators("footnote").replace(
             "<w:p><w:r><w:separator/>",

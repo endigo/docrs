@@ -1,7 +1,4 @@
 #!/bin/sh
-# Export every Markdown feature test as a .docx and reopen each one with
-# python-docx, pandoc and (with --word) Microsoft Word.
-#   tools/markdown/check.sh OUT_DIR [--word] [--png]
 set -e
 out=${1:?usage: tools/markdown/check.sh OUT_DIR [--word] [--png]}
 shift

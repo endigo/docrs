@@ -1,7 +1,3 @@
-//! Tree copies and canonical forms walk deep markup without recursion: 50k
-//! levels under `Limits::trusted()` must not overflow a 2 MB test-thread
-//! stack.
-
 mod support;
 
 use docrs::composition::AppendOptions;
@@ -11,11 +7,8 @@ use support::*;
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
-/// `w:sdt/w:sdtContent` pairs: 50k nested elements.
 const PAIRS: usize = 25_000;
 
-/// A document whose body holds `PAIRS` nested content controls around one
-/// paragraph that uses `w14` (declared on the root only).
 fn deep_document(root_decls: &str) -> String {
     let mut xml = format!("<w:document {root_decls}><w:body>");
     for _ in 0..PAIRS {
@@ -80,7 +73,6 @@ fn import_subtree_of_fifty_thousand_levels() {
     let scope = body(&destination);
     let copy = destination.import_subtree(&source, top, scope).unwrap();
     assert_preorder_ids(&destination, copy);
-    // Every prefix is already bound at the destination.
     assert!(destination.element(copy).unwrap().ns_decls.is_empty());
     destination.insert(scope, 0, copy).unwrap();
     assert!(trees_equivalent(&source, &destination));
@@ -132,7 +124,6 @@ fn import_subtree_skips_prefixes_declared_inside_the_subtree() {
             )
         })
         .collect();
-    // `a` is free on w:r (bound outside) even though w:t redeclares it.
     assert_eq!(
         decls,
         [(Some("a"), Some("urn:outer")), (Some("b"), Some("urn:b"))]
@@ -168,8 +159,6 @@ fn replace_canonicalizes_deep_run_properties() {
     assert_eq!(kept, 2 * PAIRS, "the run keeps its properties");
 }
 
-/// `append` imports the source body through the same copies: the whole
-/// path, open to commit, at depth under the trusted profile.
 #[test]
 fn append_of_fifty_thousand_levels() {
     let source = Document::open_bytes(

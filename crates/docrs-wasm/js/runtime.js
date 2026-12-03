@@ -1,9 +1,3 @@
-// Both packages' entry points (index.js) run on this. The wasm-bindgen glue
-// (docrs.js) keeps its instance in a variable of its own with no way to
-// replace it, and a panic leaves that instance poisoned. This file evaluates
-// the glue as a function and calls it again for a fresh instance once the
-// current one is poisoned, or has grown past `highWater`.
-// No top-level await: require() of an ES module (Node 20.19+ within 20.x, 22.12+) refuses one.
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -16,7 +10,6 @@ const { name: packageName } = require("./package.json");
 const glueUrl = new URL("./docrs.js", import.meta.url);
 const wasmUrl = new URL("./docrs_bg.wasm", import.meta.url);
 const glueFile = fileURLToPath(glueUrl);
-// Bundlers rename the assets, so the glue's read is checked against the directory it is handed.
 const glueDirectory = path.dirname(glueFile);
 const glueWasm = path.join(glueDirectory, "docrs_bg.wasm");
 const compiled = new WebAssembly.Module(fs.readFileSync(wasmUrl));
@@ -26,15 +19,12 @@ const glue = vm.compileFunction(
   { filename: glueFile },
 );
 
-// `names` are the functions the glue must export.
 export default function runtime(names, { highWater = Infinity } = {}) {
   const expected = [...names].sort();
 
   const unexpected = (what) =>
     new Error(`${packageName}: docrs.js ${what}; index.js expects the shape of wasm-bindgen's Node output`);
 
-  // An exception that unwinds through the module's frames, whatever it is,
-  // leaves its stack pointer behind: the instance is poisoned.
   function marking(exports, state) {
     const marked = {};
     for (const [name, value] of Object.entries(exports)) {
@@ -57,8 +47,6 @@ export default function runtime(names, { highWater = Infinity } = {}) {
 
   function instantiate() {
     const fresh = { glue: null, wasm: null, poisoned: false, generation: ++generations };
-    // The glue's `fs` and `WebAssembly`: the file is not read again and the
-    // module not compiled again.
     const files = {
       readFileSync(file) {
         if (path.resolve(String(file)) !== glueWasm) throw unexpected(`reads ${file}`);
@@ -92,22 +80,18 @@ export default function runtime(names, { highWater = Infinity } = {}) {
 
   const live = () => (current !== null && !current.poisoned ? current : (current = instantiate()));
 
-  // Run `body` on the live instance; replace the instance once a call
-  // poisons it or leaves it past `highWater`, whether the call succeeded or not.
   function onInstance(body) {
     const used = live();
     try {
       return body(used);
     } catch (error) {
       if (used.poisoned) {
-        // V8 holds the instance through the unformatted stack trace.
         void error.stack;
         if (current === used) {
           current = null;
           try {
             live();
           } catch {
-            // The next call instantiates again and reports it.
           }
         }
       }
@@ -128,7 +112,6 @@ export default function runtime(names, { highWater = Infinity } = {}) {
   return {
     guarded,
     onInstance,
-    // The live instance, if it is still that generation.
     instanceOf: (generation) =>
       current !== null && !current.poisoned && current.generation === generation ? current : null,
     wasm: () => live().wasm,

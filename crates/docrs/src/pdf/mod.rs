@@ -1,13 +1,3 @@
-//! PDF export. **Experimental**: exempt from semantic versioning until the
-//! release that completes it. Output is deterministic for a given build.
-//!
-//! [`render`] lays the document out as the TOC page numbers are laid out
-//! and draws its text where layout placed it, in the fonts that measured
-//! it. [`preflight`] reports what a document holds that a PDF would not
-//! show faithfully. While the engine is incomplete, every construct it does
-//! not draw yet is a `pdf_not_yet_drawn` warning, and [`PdfReport::check`]
-//! refuses it, so a PDF is never silently incomplete.
-
 #![cfg_attr(not(feature = "test-support"), allow(dead_code))]
 
 mod boxes;
@@ -199,7 +189,6 @@ pub const NOTE_CODES: &[(&str, &str)] = &[(
     "a picture over the per-image pixel budget is drawn with fewer pixels, the most at its shape the budget allows, at the size and place Word draws it",
 )];
 
-/// The fixed description of `code`.
 fn description(code: &str) -> &'static str {
     WARNING_CODES
         .iter()
@@ -211,7 +200,6 @@ fn description(code: &str) -> &'static str {
         )
 }
 
-/// What a warning of `code` on `subject` says.
 fn message(code: &str, subject: &str) -> &'static str {
     match (code, subject) {
         (FIELD_CACHED, "DATE" | "TIME" | "PRINTDATE") => {
@@ -284,8 +272,6 @@ pub struct PdfLocation {
     pub ordinal: usize,
     /// The page, once the document is laid out.
     pub page: Option<u32>,
-    /// `body`, `header`, `footer`, `footnotes` or `endnotes`: the story
-    /// once redacted.
     #[serde(skip)]
     kind: &'static str,
 }
@@ -308,8 +294,6 @@ pub struct PdfWarning {
 }
 
 impl PdfWarning {
-    /// One more occurrence of a tallied warning, at `location` unless it
-    /// names that story already.
     fn also(&mut self, location: PdfLocation) {
         if self.locations.iter().any(|l| l.story == location.story) {
             return;
@@ -328,17 +312,13 @@ impl PdfWarning {
 /// Locations kept per warning.
 pub const MAX_LOCATIONS: usize = 10;
 
-/// Quoted input kept per warning, and its length.
 const MAX_SAMPLES: usize = 5;
 const SAMPLE_CHARS: usize = 60;
 
-/// The start of a tallied warning's message.
 fn counted(subject: &str, count: usize) -> String {
     format!("{subject} ({count}): ")
 }
 
-/// Occurrences gathered into one warning per code and subject, in order of
-/// first occurrence.
 #[derive(Debug, Default)]
 struct Tally(Vec<Entry>);
 
@@ -536,16 +516,11 @@ pub fn render(document: &Document, options: &PdfOptions) -> Result<(Vec<u8>, Pdf
     let mut report = preflight(document)?;
     report.check(options.strict)?;
     let (bytes, pages) = paint(document, options, None, &mut report)?;
-    // A link navigation left out, or what only drawing finds (an image's
-    // profile, animation or unreadable data), that the preflight did not
-    // count.
     report.check(options.strict)?;
     report.pages = Some(pages);
     Ok((bytes, report))
 }
 
-/// The layout a PDF draws, its fields showing the PDF's own pages, and
-/// the font book that measured it.
 fn settle_for_pdf(txn: &Txn<'_>, options: &PdfOptions) -> Result<(Settled, FontBook)> {
     let target = LayoutTarget::Pdf {
         allow_unembedded: options.allow_unembedded,
@@ -554,9 +529,6 @@ fn settle_for_pdf(txn: &Txn<'_>, options: &PdfOptions) -> Result<(Settled, FontB
     settle(txn, main, &options.fonts, target)
 }
 
-/// Adds to `reported` what layout changes in the stories some page shows:
-/// stories cut off, page numbers written otherwise, page references it
-/// cannot place. A story a warning already names is not counted again.
 fn add_layout_warnings(
     txn: &Txn<'_>,
     settled: &Settled,
@@ -592,10 +564,6 @@ fn add_layout_warnings(
     Ok(())
 }
 
-/// Lays out and draws `document`, adding what its fonts change, what
-/// navigation leaves out and what only drawing finds to `report`, and
-/// refusing as [`PdfReport::check`] does before drawing; `stand_in` draws
-/// what nothing else does.
 fn paint(
     document: &Document,
     options: &PdfOptions,
@@ -652,7 +620,6 @@ fn paint(
     Ok((bytes, pages))
 }
 
-/// `/Info` from the core properties.
 fn info(document: &Document) -> Result<meta::Info> {
     let core = core_properties(document)?;
     let text = |value: &str| (!value.trim().is_empty()).then(|| value.to_string());
@@ -709,8 +676,6 @@ pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>> {
     Ok(used)
 }
 
-/// Characters some of which pagination draws, as a page field's digits or
-/// a note's mark: surely drawn only when one face draws them all.
 fn add_one_of(model: &Model, used: &mut Vec<UsedFont>, chars: &[(u32, char)], shown: bool) {
     let face = |(look, ch): (u32, char)| model.looks[look as usize].face(ch);
     let one_face = chars.windows(2).all(|pair| face(pair[0]) == face(pair[1]));
@@ -756,9 +721,6 @@ fn add_used(
 }
 
 impl PdfReport {
-    /// Navigation's warnings, where the preflight counted fewer of a code
-    /// and subject: it reads the same links, so it normally counts as many,
-    /// with their locations.
     fn add_navigation(&mut self, warnings: Vec<PdfWarning>) {
         for warning in warnings {
             let known = self
@@ -877,11 +839,9 @@ impl PdfReport {
     }
 }
 
-/// Page side limits in points (ISO 32000-1 Annex C).
 const MIN_PAGE_SIDE: f64 = 3.0;
 const MAX_PAGE_SIDE: f64 = 14_400.0;
 
-/// A file of empty pages, `(width, height)` in points.
 pub(crate) fn blank_document(
     pages: &[(f64, f64)],
     navigation: nav::Navigation,
@@ -898,15 +858,12 @@ pub(crate) fn blank_document(
     write_document(writer, &pages, Dict::new(), navigation, info, producer)
 }
 
-/// A page's content stream.
 fn page_content(writer: &mut Writer, content: &[u8]) -> Result<Ref> {
     let contents = writer.alloc()?;
     writer.stream(contents, Dict::new(), content)?;
     Ok(contents)
 }
 
-/// Writes the pages, each `(size, content stream)`, sharing `resources`,
-/// with their navigation, then the catalog, the `/Info` and the trailer.
 fn write_document(
     mut writer: Writer,
     pages: &[((f64, f64), Ref)],
@@ -995,7 +952,6 @@ fn check_page(width: f64, height: f64) -> Result<()> {
     ))
 }
 
-/// [`blank_document`] for tests only (`test-support` feature).
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn blank_document_for_tests(
@@ -1007,8 +963,6 @@ pub fn blank_document_for_tests(
     blank_document(pages, Navigation::default(), info, producer, limits).map(|(bytes, _)| bytes)
 }
 
-/// [`blank_document`] with navigation, for tests only (`test-support`
-/// feature).
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn linked_document_for_tests(
@@ -1021,7 +975,6 @@ pub fn linked_document_for_tests(
     blank_document(pages, navigation, info, producer, limits)
 }
 
-/// [`font::text_document`] for tests only (`test-support` feature).
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn text_document_for_tests(
@@ -1033,7 +986,6 @@ pub fn text_document_for_tests(
     font::text_document(lines, info, producer, limits)
 }
 
-/// [`image::image_document`] for tests only (`test-support` feature).
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn image_document_for_tests(
@@ -1045,9 +997,6 @@ pub fn image_document_for_tests(
     image::image_document(images, info, producer, limits)
 }
 
-/// The document's body drawn without the preflight, every face that has
-/// no font program drawn with `stand_in`'s first face, for tests only
-/// (`test-support` feature).
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn paint_for_tests(document: &Document, fonts: &FontSet, stand_in: &[u8]) -> Result<Vec<u8>> {
@@ -1060,8 +1009,6 @@ pub fn paint_for_tests(document: &Document, fonts: &FontSet, stand_in: &[u8]) ->
     paint(document, &options, Some(Arc::new(stand_in)), &mut report).map(|(bytes, _)| bytes)
 }
 
-/// [`render`] without the preflight, for drawing what it still refuses,
-/// for tests only (`test-support` feature).
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn render_unchecked_for_tests(
@@ -1072,8 +1019,6 @@ pub fn render_unchecked_for_tests(
     paint(document, options, None, &mut report).map(|(bytes, _)| (bytes, report))
 }
 
-/// The settled layout [`render`] draws, for tests only (`test-support`
-/// feature).
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn layout_for_tests(document: &Document, fonts: &FontSet) -> Result<crate::layout::Layout> {
@@ -1084,7 +1029,6 @@ pub fn layout_for_tests(document: &Document, fonts: &FontSet) -> Result<crate::l
     settle_for_pdf(&Txn::new(document), &options).map(|(settled, _)| settled.layout)
 }
 
-/// [`font::glyphs_by_cmap`] for tests only (`test-support` feature).
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn glyphs_for_tests(font: &[u8], index: u32, text: &str) -> Result<Vec<(u16, String)>> {

@@ -1,15 +1,3 @@
-//! Line breaking and pagination.
-//!
-//! Lines break greedily at spaces, after hyphens and dashes, and inside a
-//! word only when the word alone is wider than the line. A line is as tall
-//! as its text (the largest ascent plus line gap and the largest descent of
-//! its fonts, times the paragraph's line spacing) or its tallest inline
-//! object. Pages fill top to bottom with the
-//! paragraph spacing, page breaks, keep-with-next, keep-lines and
-//! widow/orphan control; table rows are as tall as their tallest cell and
-//! split across pages between lines. Paragraph borders take room above and
-//! below the text (see [`boxes`]).
-
 mod boxes;
 mod merge;
 mod notes;
@@ -40,9 +28,6 @@ use crate::authoring::SectionStart;
 use crate::xml::NodeId;
 use crate::{Error, Result};
 
-/// A tab on a line: its piece, the x it moves from and to, and its stop's
-/// leader. A left tab that would pass the right margin ends its line with
-/// no width.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TabPlace {
     pub piece: u32,
@@ -51,24 +36,16 @@ pub(crate) struct TabPlace {
     pub leader: Leader,
 }
 
-/// A note separator's rule on a line: its piece and the x it runs from
-/// and to.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct RulePlace {
     pub piece: u32,
     pub from: f64,
     pub to: f64,
-    /// `from` is in the column, whatever comes before the piece and however
-    /// the line is aligned.
     pub full: bool,
 }
 
-/// Word's note separator is a 2-inch rule, cut at the right indent; so is
-/// the continuation separator in compatibility mode 15.
 pub(crate) const SEPARATOR_LENGTH: f64 = 144.0;
 
-/// A tab's leader as drawn: its character, in the tab's look, at each x
-/// from the page's left edge.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LeaderRun {
     pub piece: u32,
@@ -77,64 +54,33 @@ pub(crate) struct LeaderRun {
     pub origins: Vec<f64>,
 }
 
-/// Leader characters narrower than this are not drawn: it bounds the
-/// glyphs one tab draws.
 const MIN_LEADER_ADVANCE: f64 = 0.25;
 
-/// One laid-out line. x values are points from the column's left edge.
-///
-/// Left, centred and right-aligned lines start where their text is drawn.
-/// A justified line starts at the left, and the painter spreads `slack`
-/// over its `gaps` when `justified`; a negative `slack` shrinks them, and
-/// can be left on a justified paragraph's last line too.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Line {
     pub height: f64,
-    /// The height that must fit above the bottom margin: Word lets the
-    /// extra height of multiple line spacing overflow it.
     pub fit: f64,
     pub page_break: bool,
-    /// How far it moves down, above `height`, to where its first word fits
-    /// beside a header's or footer's object.
     pub skip: f64,
-    /// It continues the row of the line before on the object's other side:
-    /// the same top, height and baseline.
     pub beside: bool,
-    /// Into the paragraph's pieces, trailing spaces and breaks included.
     pub pieces: Range<u32>,
-    /// From the line top.
     pub baseline: f64,
-    /// What at-least spacing adds above the text and objects.
     pub lead: f64,
-    /// The largest descent of the line's fonts.
     pub below: f64,
     pub start: f64,
-    /// From `start` to the end of the last piece that is not a space.
     pub width: f64,
-    /// The width left over before alignment: the width available less
-    /// the content's extent.
     pub slack: f64,
-    /// The right edge the text may reach.
     pub right: f64,
-    /// Spaces between words after the last tab: the spaces a justified
-    /// line may shrink.
     pub gaps: u32,
     pub tabs: Vec<TabPlace>,
-    /// The note separators' rules, which advance like a word.
     pub rules: Vec<RulePlace>,
-    /// Ends the paragraph, or in a line or page break.
     pub last: bool,
-    /// Its slack is spread over its gaps.
     pub justified: bool,
-    /// Where the list label starts, on a paragraph's first line.
     pub label: Option<f64>,
-    /// Broke at a soft hyphen, its last piece, which is drawn.
     pub hyphen: bool,
 }
 
 impl Line {
-    /// The line's pieces of `para` as drawn: the soft hyphen it broke at
-    /// is a hyphen.
     pub(crate) fn drawn<'p>(&self, para: &'p Para) -> Cow<'p, [Piece]> {
         let pieces = para
             .pieces
@@ -162,10 +108,6 @@ impl Line {
         }
     }
 
-    /// The x of each piece in `pieces`, and of each label character on
-    /// the first line: the widths layout measured from `start`, each tab
-    /// moving to its stop, and a justified line's slack shared among its
-    /// gaps.
     pub(crate) fn origins(&self, para: &Para) -> (Vec<f64>, Vec<f64>) {
         let label = match (self.label, &para.label) {
             (Some(x), Some(label)) => advance(x, &label.pieces, |_, piece, x| x + width(piece)),
@@ -208,10 +150,6 @@ impl Line {
         (origins, label)
     }
 
-    /// Each tab's leader, `left` the column's x on the page. Word for Mac
-    /// sets leader characters at whole multiples of their advance from the
-    /// page's left edge, each one that fits between the tab's ends
-    /// (measured in 60 of its PDFs).
     pub(crate) fn leaders(&self, para: &Para, model: &Model, left: f64) -> Vec<LeaderRun> {
         self.tabs
             .iter()
@@ -227,7 +165,6 @@ impl Line {
             .collect()
     }
 
-    /// The leader characters [`Self::leaders`] gives.
     pub(super) fn leader_count(&self, para: &Para, model: &Model, left: f64) -> u64 {
         self.tabs
             .iter()
@@ -237,8 +174,6 @@ impl Line {
     }
 }
 
-/// A tab's leader character, look and advance, and the multiples of the
-/// advance it is set at.
 fn leader_cells(
     tab: &TabPlace,
     para: &Para,
@@ -260,7 +195,6 @@ fn leader_cells(
     Some((ch, *look, advance, first as i64..end as i64))
 }
 
-/// Each piece's x, from `start`; `next` gives the x after a piece.
 fn advance(
     start: f64,
     pieces: &[Piece],
@@ -291,8 +225,6 @@ fn is_space(ch: char) -> bool {
     ch == ' ' || ch == '\u{3000}'
 }
 
-/// The spaces from `from` on that a justified line widens: between two
-/// words, as the breaker counts its gaps.
 fn gap_pieces(pieces: &[Piece], from: usize) -> Vec<bool> {
     let word = |piece: &Piece| match piece {
         Piece::Char { ch, .. } => !is_space(*ch),
@@ -313,31 +245,15 @@ fn gap_pieces(pieces: &[Piece], from: usize) -> Vec<bool> {
 }
 
 pub(super) const EPSILON: f64 = 0.01;
-/// Word for Mac 16.115 keeps a line or row ending 0.000098 points past the
-/// body's bottom and moves one ending 0.000146 past, in modes 12 and 15, with
-/// line heights not rounded to twips (`p29-page-bottom`, `review-pr184`).
 pub(super) const BOTTOM_EPSILON: f64 = 0.0001;
-/// Word for Mac 16.115 breaks a cell's word 0.003 points wider than the
-/// cell, so text gets only float error's slack.
 const TEXT_EPSILON: f64 = 0.001;
 
-/// A line under this tall is not moved down past an object it has no room
-/// beside: it bounds the moves.
 const MIN_SKIP: f64 = 1.0;
 
-/// Where Word for Mac 16.115 wraps text after a tab stop past the right
-/// indent below compatibility mode 15, from the column's left edge: 22 in,
-/// Word's widest page (`z1` G: the wrap falls between 1,567 and 1,599 pt).
 const WIDEST_LINE: f64 = 1584.0;
 
-/// How much of its width each space of a justified line may give up for
-/// the line to fit (Word for Mac 16.115, `g3b-j1` to `j3`: between 0.240 and
-/// 0.260 in Arial, Calibri and Aptos, with 7 or 14 spaces).
 const JUSTIFIED_SHRINK: f64 = 0.25;
 
-/// The stretch a justified line's spaces are measured against when Word
-/// weighs it against shrinking them: twice [`JUSTIFIED_SHRINK`] (`g3b-j1`
-/// to `j3`, the series that move a two-letter word).
 const JUSTIFIED_STRETCH: f64 = 0.5;
 
 fn breaks_after(ch: char) -> bool {
@@ -351,19 +267,12 @@ fn metric(metrics: &[Metric], metric: u32) -> Metric {
     })
 }
 
-/// The text extent of a line. Word for Mac stacks the largest ascent on
-/// the largest descent of the fonts on the line, the line gap counting
-/// above the text; multiple line spacing adds each font's share of extra
-/// height (`extra`: the multiple less one), which [`baseline`] puts below.
 #[derive(Clone, Copy, Default)]
 struct Extent {
     above: f64,
     below: f64,
-    /// The largest ascent without the extra height.
     ascent: f64,
-    /// The tallest text font's single line height.
     single: f64,
-    /// A list label's ascent.
     label: Option<f64>,
 }
 
@@ -378,15 +287,10 @@ impl Extent {
         self.single = self.single.max(height);
     }
 
-    /// A list label counts with its ascent only, plus the extra height of
-    /// the line's text font (the paragraph mark's on a line without text).
     fn add_label(&mut self, metrics: &[Metric], metric: u32) {
         self.label = Some(metrics.get(metric as usize).map_or(9.6, |m| m.ascent));
     }
 
-    /// This extent, or `blank`'s where it has no text: spaces and tabs,
-    /// leaders included, raise a line only when nothing else is on it
-    /// (Word for Mac 16.115, `line-heights` lh06 to lh08, `review-pr175` r08).
     fn or_blank(self, blank: Extent) -> Extent {
         if self.single > 0.0 {
             self
@@ -406,22 +310,15 @@ impl Extent {
         self.above.max(label) + self.below
     }
 
-    /// The largest ascent, the label's included.
     fn top_ascent(self) -> f64 {
         self.ascent.max(self.label.unwrap_or(0.0))
     }
 
-    /// The height without multiple line spacing's extra.
     fn single_height(self) -> f64 {
         self.top_ascent() + self.below
     }
 }
 
-/// The height of a line whose text is `text` points tall (multiple line
-/// spacing included), `tail` of it below the baseline, and tallest object
-/// `object` points. An object sits on the baseline with the text's tail
-/// below it (Word for Mac 16.115: a 201.6 pt picture at 1.15 spacing makes
-/// a 205.66 pt line).
 fn line_height(para: &Para, text: f64, tail: f64, object: f64) -> f64 {
     let natural = natural_height(text, tail, object);
     match para.line {
@@ -431,18 +328,11 @@ fn line_height(para: &Para, text: f64, tail: f64, object: f64) -> f64 {
     }
 }
 
-/// The height before exact or at-least spacing.
 fn natural_height(text: f64, tail: f64, object: f64) -> f64 {
     let object = if object > 0.0 { object + tail } else { 0.0 };
     text.max(object)
 }
 
-/// From the line top (Word for Mac 16.115, the ascent including the line
-/// gap): a multiple of 1 or more puts its extra below the descent,
-/// at-least spacing above the ascent, and an exact line or a multiple
-/// below 1 has its baseline at 0.8 of its height. A multiple line's object
-/// taller than that has its bottom on the baseline, which is never below
-/// the line's height less its descent (a line of a list label only).
 fn baseline(para: &Para, height: f64, heights: &Heights, object: f64) -> f64 {
     let above = height - heights.below;
     match para.line {
@@ -453,8 +343,6 @@ fn baseline(para: &Para, height: f64, heights: &Heights, object: f64) -> f64 {
     }
 }
 
-/// Next tab stop after `x` (points from the text-area left edge). Bar
-/// tabs are not stops.
 fn tab_stop(para: &Para, x: f64, first_line: bool, default_tab: f64) -> TabStop {
     let left = |pos| TabStop {
         pos,
@@ -466,7 +354,6 @@ fn tab_stop(para: &Para, x: f64, first_line: bool, default_tab: f64) -> TabStop 
         .iter()
         .filter(|stop| stop.kind != TabKind::Bar && stop.pos > x + EPSILON);
     if first_line && para.first < 0.0 && x + EPSILON < para.left {
-        // The hanging indent is a tab stop on the first line.
         let custom = stops.find(|stop| stop.pos < para.left);
         return custom.copied().unwrap_or(left(para.left));
     }
@@ -477,8 +364,6 @@ fn tab_stop(para: &Para, x: f64, first_line: bool, default_tab: f64) -> TabStop 
     left((((x + EPSILON) / step).floor() + 1.0) * step)
 }
 
-/// Width of `pieces` up to the next tab or break, or up to the decimal
-/// point when `decimal` and there is one before them.
 fn segment_width(pieces: &[Piece], decimal: bool) -> f64 {
     let mut width = 0.0;
     for piece in pieces {
@@ -495,8 +380,6 @@ fn segment_width(pieces: &[Piece], decimal: bool) -> f64 {
     width
 }
 
-/// The width of the words of the segment `pieces` start that fit in
-/// `room`, without the spaces after them; `None` when the first does not.
 fn fitting_width(pieces: &[Piece], room: f64) -> Option<f64> {
     let mut width = 0.0;
     let mut fit = None;
@@ -523,18 +406,14 @@ fn fitting_width(pieces: &[Piece], room: f64) -> Option<f64> {
     fit
 }
 
-/// A line's end if it broke here.
 #[derive(Clone, Copy)]
 struct End {
     content: f64,
     gaps: u32,
-    /// Width of the gaps.
     spaces: f64,
     tabs: usize,
     rules: usize,
-    /// Text other than spaces before the end.
     ink: bool,
-    /// At a soft hyphen.
     hyphen: bool,
 }
 
@@ -553,33 +432,24 @@ struct Heights {
     below: f64,
 }
 
-/// The line being filled.
 struct Open {
     first_piece: usize,
     x: f64,
     text: Extent,
-    /// Width of the spaces between words since the last tab.
     spaces: f64,
     object: f64,
-    /// The spaces' and tabs' fonts.
     blank: Extent,
-    /// Text other than spaces, tabs and a line break: a line with an
-    /// object and only those has the object alone (`hl02`, `hv10`, `hv13`).
     ink: bool,
     has_content: bool,
-    /// Last break opportunity (piece index to restart from).
     last_break: Option<(usize, End)>,
     start: f64,
     content: f64,
     gaps: u32,
-    /// Spaces after the last word, gaps once another word follows.
     pending: u32,
     pending_spaces: f64,
     words: bool,
     tabs: Vec<TabPlace>,
     rules: Vec<RulePlace>,
-    /// Where content stops fitting: the right indent, unless a tab stop
-    /// past it moved it.
     limit: f64,
 }
 
@@ -661,31 +531,22 @@ impl Open {
     }
 }
 
-/// The lines of a paragraph so far and the one being filled.
 struct Breaker<'a> {
     para: &'a Para,
     lanes: Option<Lanes<'a>>,
-    /// How far below the first line's top the next row starts.
     y: f64,
-    /// The open line's [`Line::skip`] and [`Line::beside`], and how far
-    /// right of its indent the room beside an object moved it.
     skip: f64,
     beside: bool,
     shift: f64,
-    /// The open row: its top, below the first line's top, its first line
-    /// in `out`, and its stretches right of the open line.
     row_top: f64,
     row_start: usize,
     row: Vec<(f64, f64)>,
     metrics: &'a [Metric],
     default_tab: f64,
-    /// The multiple less one of multiple line spacing.
     extra: f64,
-    /// The paragraph mark's single line height, and with the extra.
     mark_single: f64,
     mark: f64,
     mark_below: f64,
-    /// The column's width, and less the right indent.
     width: f64,
     right_limit: f64,
     first_line: bool,
@@ -735,8 +596,6 @@ impl Breaker<'_> {
             Open::new(next_piece, para.left, self.right_limit),
         );
         let shift = self.shift;
-        // Word for Mac (the corpus's showcase pictures): an object alone on
-        // its line keeps the mark's extra spacing below it, not its descent.
         let alone = open.object > 0.0 && !end.ink && open.text.label.is_none();
         let descent = if alone { heights.below } else { 0.0 };
         let tail = heights.text - heights.ascent - descent;
@@ -788,8 +647,6 @@ impl Breaker<'_> {
             tabs,
             rules,
             last: ending != Ending::Wrap,
-            // Word for Mac 16.115 justifies no line that a tab stop past the
-            // right indent carried past it (`z1`, `z2-mode15` A, B, H, N).
             justified: para.align.justified()
                 && (spread || slack < 0.0)
                 && open.limit <= self.right_limit + EPSILON,
@@ -805,8 +662,6 @@ impl Breaker<'_> {
         self.open(next_piece, ending == Ending::Wrap);
     }
 
-    /// Gives the open row's lines one height and baseline, the largest
-    /// ascent and descent among them (`rv07`).
     fn settle_row(&mut self) {
         let start = self.row_start.min(self.out.len());
         let row = &mut self.out[start..];
@@ -823,21 +678,15 @@ impl Breaker<'_> {
         self.y = self.row_top + height;
     }
 
-    /// The right indent is narrowed by an object.
     fn narrowed(&self) -> bool {
         self.right_limit < self.width - self.para.right - EPSILON
     }
 
-    /// Opens the line from `piece` in the room its lanes leave it: beside
-    /// the line before when `wrapped` and its row has a stretch left that
-    /// holds the first word, else in the next row with one that does.
     fn open(&mut self, piece: usize, wrapped: bool) {
         let para = self.para;
         let indent = para.left + if self.first_line { para.first } else { 0.0 };
         let right = self.width - para.right;
         let label = para.label.as_ref().filter(|_| self.first_line);
-        // No stretch it is held against is wider than the widest left in the
-        // row or the line's room; `holds` allows EPSILON past it.
         let widest = self
             .row
             .iter()
@@ -868,7 +717,6 @@ impl Breaker<'_> {
                 stretch
             }
         };
-        // A right-aligned label keeps to the room beside the object.
         let x = match label {
             Some(label) if x > indent + EPSILON => x + label.lead(),
             _ => x,
@@ -879,9 +727,6 @@ impl Breaker<'_> {
         self.line = Open::new(piece, x, limit);
     }
 
-    /// How far down the next row starts whose stretches hold `word`, and
-    /// its first: the whole `line` when no lane narrows it, or when no row
-    /// above the body's bottom holds it.
     fn next_row(&mut self, word: f64, line: (f64, f64)) -> (f64, (f64, f64)) {
         self.row.clear();
         let first = self.out.is_empty();
@@ -913,8 +758,6 @@ impl Breaker<'_> {
         }
     }
 
-    /// Whether `width` more fits on the line, its spaces shrunk when
-    /// justified.
     fn fits(&self, width: f64) -> bool {
         let shrink = if self.para.align.justified() && self.para.mode_15 {
             JUSTIFIED_SHRINK * self.line.spaces
@@ -924,11 +767,6 @@ impl Breaker<'_> {
         self.line.x + width <= self.line.limit + TEXT_EPSILON + shrink
     }
 
-    /// The break before the last word when a justified line fits it only by
-    /// shrinking its spaces more than breaking there would stretch them,
-    /// each against its own allowance, or shrink them when that break is
-    /// over the line too (Word for Mac 16.115, `g3b-j1` to `j3`, whatever
-    /// follows, the end of the paragraph included; `rv179-j-both-over`).
     fn earlier_break(&self) -> Option<(usize, End)> {
         let line = &self.line;
         let over = line.content - line.limit;
@@ -938,8 +776,6 @@ impl Breaker<'_> {
         let (at, before) = line.last_break.filter(|(at, _)| *at > line.first_piece)?;
         let shrink = over / (JUSTIFIED_SHRINK * line.spaces);
         let room = line.limit - before.content;
-        // A break with no gaps before it can be neither stretched nor
-        // shrunk: it costs nothing only when it fits exactly.
         let other = if room.abs() <= TEXT_EPSILON {
             0.0
         } else if before.spaces <= 0.0 {
@@ -952,14 +788,12 @@ impl Breaker<'_> {
         (shrink > other).then_some((at, before))
     }
 
-    /// Wraps at [`Breaker::earlier_break`]; the piece to go on with.
     fn wrap_earlier(&mut self) -> Option<usize> {
         let (at, end) = self.earlier_break()?;
         self.close(Ending::Wrap, at, end);
         Some(at)
     }
 
-    /// A break after a word, where its hyphen fits.
     fn soft_hyphen(&mut self, index: usize, width: f64) {
         let line = &self.line;
         let after_text = index > line.first_piece && line.content == line.x;
@@ -973,8 +807,6 @@ impl Breaker<'_> {
         }
     }
 
-    /// Below compatibility mode 15, Word for Mac 16.115 hangs no space
-    /// beside a picture wider than its line: the space starts the next one.
     fn after_overflowing_object(&self, index: usize) -> bool {
         !self.para.mode_15
             && self.line.x > self.line.limit + EPSILON
@@ -982,13 +814,10 @@ impl Breaker<'_> {
             && matches!(self.para.pieces[index - 1], Piece::Object { .. })
     }
 
-    /// Below compatibility mode 15, Word for Mac 16.115 starts the next line
-    /// with a picture or tab that does not fit after a line's leading spaces.
     fn after_leading_spaces(&self, index: usize) -> bool {
         !self.para.mode_15 && !self.line.has_content && index > self.line.first_piece
     }
 
-    /// The piece to go on with.
     fn char(&mut self, index: usize, ch: char, width: f64, metric: u32) -> usize {
         let is_space = is_space(ch);
         if is_space && self.after_overflowing_object(index) {
@@ -1051,10 +880,6 @@ impl Breaker<'_> {
         line.mark_break(index + 1);
     }
 
-    /// A note separator: a rule that advances like a word, so alignment
-    /// places it and text after it follows it. A separator that does not
-    /// fit after other content starts the next line. A `full` one runs
-    /// from indent to indent and moves nothing.
     fn separator(&mut self, index: usize, full: bool, metric: u32) {
         if !full
             && self.line.has_content
@@ -1091,14 +916,10 @@ impl Breaker<'_> {
             None => tab_stop(self.para, x, self.first_line, self.default_tab),
         };
         let custom = positional.is_none() && self.para.tabs.contains(&stop);
-        // Word for Mac 16.115 treats a stop at the right indent as one past it
-        // (`g3a-t01`, `g3a-t03a` D, E, `g3a-t04`).
         if custom && stop.pos > self.line.limit - EPSILON && !self.narrowed() {
             self.pass_limit(stop);
         }
         let kind = stop.kind;
-        // Word starts a new line at a left or centre positional tab whose
-        // position the text has passed (`probe1-ptab` P6 to P8).
         let passed = kind != TabKind::Right && stop.pos < x - EPSILON;
         if positional.is_some() && passed && index > self.line.first_piece {
             self.close(Ending::Wrap, index, self.line.end());
@@ -1106,7 +927,6 @@ impl Breaker<'_> {
         }
         let pieces = &self.para.pieces[index + 1..];
         let mut segment = segment_width(pieces, false);
-        // A right one aligns the words that fit, the rest wrapping (P9).
         let room = self.line.limit - x;
         if positional.is_some() && kind == TabKind::Right && segment > room + EPSILON {
             segment = fitting_width(pieces, room).unwrap_or(segment);
@@ -1117,9 +937,6 @@ impl Breaker<'_> {
             TabKind::Center => stop.pos - segment / 2.0,
             _ => stop.pos,
         };
-        // Word for Mac ends the text of a right, center or decimal tab past
-        // the line's limit at the right indent, and in mode 15 one at it
-        // (`g3a-t03b`).
         let at_limit = self.para.mode_15 && stop.pos > self.line.limit - EPSILON;
         let clamped = kind != TabKind::Left && (stop.pos > self.line.limit + EPSILON || at_limit);
         let target = if clamped {
@@ -1128,16 +945,12 @@ impl Breaker<'_> {
             target
         }
         .max(x);
-        // Beside an object a tab reaches no further than the room there:
-        // unmeasured.
         let target = if self.narrowed() {
             target.min(self.line.limit).max(x)
         } else {
             target
         };
         let past = target > self.line.limit + EPSILON && kind == TabKind::Left;
-        // A list label is not text before the tab: the tab stays on its line
-        // (`z2-mode15` O).
         let wraps = self.after_leading_spaces(index) || custom && index > self.line.first_piece;
         if past && wraps {
             self.close(Ending::Wrap, index, self.line.end());
@@ -1155,18 +968,12 @@ impl Breaker<'_> {
             self.close(Ending::Wrap, index + 1, self.line.end());
         } else {
             self.line.tab(index, target, stop.leader);
-            // Word for Mac 16.115 takes a stop whose text does not fit to the
-            // next line with it (`g3a-t02`, `g3a-t03`, `rv176-x` H).
             if positional.is_none() && index > self.line.first_piece {
                 self.line.last_break = Some((index, before));
             }
         }
     }
 
-    /// Word for Mac 16.115 honours a custom stop past the right indent
-    /// however far below compatibility mode 15, wrapping the text after it
-    /// only at `WIDEST_LINE`; in mode 15, one of any alignment up to the
-    /// column's edge (`z2-mode15` F, K, L).
     fn pass_limit(&mut self, stop: TabStop) {
         if !self.para.mode_15 {
             self.line.limit = WIDEST_LINE.max(stop.pos);
@@ -1180,14 +987,11 @@ impl Breaker<'_> {
     }
 }
 
-/// Break `para` into lines `width` points wide.
 #[cfg(test)]
 fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f64) -> Vec<Line> {
     lines_within(para, metrics, width, default_tab, u64::MAX)
 }
 
-/// Break `para` into lines `width` points wide, stopping once there are
-/// more than `most`.
 fn lines_within(
     para: &Para,
     metrics: &[Metric],
@@ -1198,8 +1002,6 @@ fn lines_within(
     lines_from(para, metrics, (width, default_tab), 0, None, most).0
 }
 
-/// Break `para` from piece `from` into lines `width` points wide, each in
-/// the room `lanes` leave it, stopping once there are more than `most`.
 pub(super) fn lines_from<'a>(
     para: &'a Para,
     metrics: &'a [Metric],
@@ -1242,8 +1044,6 @@ pub(super) fn lines_from<'a>(
             line.text.add_label(metrics, metric);
         }
         line.x += label.width - label.lead() + label.space;
-        // An empty or hidden label at the left indent takes no tab
-        // (`p31-restart-indent`, `rv185-chain`).
         let empty_at_indent = label.width == 0.0 && (line.x - para.left).abs() <= EPSILON;
         if label.tab && !empty_at_indent {
             line.x = tab_stop(para, line.x, true, default_tab).pos;
@@ -1292,8 +1092,6 @@ pub(super) fn lines_from<'a>(
             index = b.wrap_earlier().unwrap_or(index);
         }
     }
-    // The last line carries the paragraph mark, unless the paragraph ends
-    // with a page break (the mark then stays beside the break).
     if b.line.has_content || !matches!(pieces.last(), Some(Piece::PageBreak)) {
         b.close(Ending::Paragraph, pieces.len(), b.line.end());
     }
@@ -1301,8 +1099,6 @@ pub(super) fn lines_from<'a>(
     (b.out, b.lanes)
 }
 
-/// The width of the first word in `pieces`, after any spaces, measured no
-/// further than past `most`: a word wider than that fits no stretch.
 fn first_word(pieces: &[Piece], most: f64) -> f64 {
     let mut width = 0.0;
     for piece in pieces {
@@ -1320,7 +1116,6 @@ fn first_word(pieces: &[Piece], most: f64) -> f64 {
     width
 }
 
-/// Blocks stacked in `width`: a header or footer, stopping past `most` lines.
 pub(super) fn story_layout<'m>(
     blocks: &'m [Block],
     model: &Model,
@@ -1336,10 +1131,6 @@ impl Para {
         if self.before_auto { 14.0 } else { self.before }
     }
 
-    /// Its space before at the start of the document or another story (a
-    /// header, footer, text box, or the first note of a page or of the
-    /// endnotes), where Word adds no automatic (HTML) spacing (`tr03`,
-    /// `tr07`, `an01` to `an14`).
     pub(crate) fn opening_spacing(&self) -> f64 {
         if self.before_auto { 0.0 } else { self.before }
     }
@@ -1349,9 +1140,6 @@ impl Para {
     }
 }
 
-/// The gap between `previous` and `para`: the larger of the previous
-/// paragraph's space after and this one's space before, unless they add up.
-/// A space after contextual spacing removed still covers the space before.
 fn gap(previous: Option<&Para>, para: &Para) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let (after, before) = spacing(previous, para);
@@ -1366,10 +1154,6 @@ fn gap(previous: Option<&Para>, para: &Para) -> f64 {
     })
 }
 
-/// The space above a paragraph a page break moved to a new page (after a
-/// next-page section break, `pageBreakBefore` before Word 2013, or a split
-/// table row): Word keeps what the previous paragraph's space after did not
-/// cover, or all of it where the two add up (`an23`, `an24`).
 fn space_after_break(previous: Option<&Para>, para: &Para) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let before = spacing(previous, para).1;
@@ -1381,8 +1165,6 @@ fn space_after_break(previous: Option<&Para>, para: &Para) -> f64 {
     })
 }
 
-/// `previous`'s space after and `para`'s space before, after contextual
-/// spacing removed either between paragraphs of one style.
 fn spacing(previous: &Para, para: &Para) -> (f64, f64) {
     let same = previous.style == para.style;
     let list = between_list_items(previous, para);
@@ -1399,9 +1181,6 @@ fn spacing(previous: &Para, para: &Para) -> (f64, f64) {
     (after, before)
 }
 
-/// The part of `para`'s space before that `previous`'s space after covers
-/// where the two collapse: all of the space after even when contextual
-/// spacing removed it (Word for Mac 16.115, `an23` and `an24`).
 fn covered(previous: &Para, para: &Para) -> f64 {
     if between_list_items(previous, para) && previous.after_auto {
         0.0
@@ -1410,28 +1189,15 @@ fn covered(previous: &Para, para: &Para) -> f64 {
     }
 }
 
-/// Automatic (HTML) spacing is not added between list items.
 fn between_list_items(previous: &Para, para: &Para) -> bool {
     previous.label.is_some() && para.label.is_some()
 }
 
-/// A place a row can split before: a line of a cell's content (a nested
-/// table's included), or a nested row that cannot split. Top relative to
-/// the content.
 struct CellLine {
     offset: f64,
     height: f64,
-    /// Where the content splits when this line is the first to move: its
-    /// top less the space its paragraph keeps there, or a nested row's top for the row's first lines, so the row's
-    /// top border and end move with them.
     cut: f64,
-    /// Where the row splits instead when this is the first line that does
-    /// not fit, when widow control would otherwise leave one line of the
-    /// paragraph behind or send one ahead: an earlier line's top.
     widow_cut: Option<f64>,
-    /// What a split needs below it besides the row's bottom margin: its
-    /// paragraph's space after where something follows in the cell, and a
-    /// nested cell's bottom margin.
     after: f64,
 }
 
@@ -1447,14 +1213,10 @@ impl CellLine {
     }
 }
 
-/// A paragraph (or a nested row's end) and its offset from the top of the
-/// content holding it.
 #[derive(Clone, Copy)]
 struct ParaOffset {
     node: Option<NodeId>,
     offset: f64,
-    /// Below `offset` where it is drawn: its merged cell's alignment. Rows
-    /// and pages break by `offset` alone.
     down: f64,
     row_end: bool,
 }
@@ -1468,27 +1230,20 @@ impl ParaOffset {
     }
 }
 
-/// What a cell draws: a paragraph's line or a nested table's row.
 pub(super) enum Item<'m> {
     Line(&'m Para, Line),
     Row(&'m Table, usize, RowSlice),
-    /// A paragraph's borders and shading, from the item's place.
     Box(Box<ParaBox>),
 }
 
-/// An item, its top from the top of the content holding it and its x from
-/// the content's left edge.
 pub(super) struct Drawn<'m> {
     pub offset: f64,
-    /// As [`ParaOffset`]'s.
     pub down: f64,
     pub x: f64,
     pub item: Item<'m>,
 }
 
 impl Drawn<'_> {
-    /// Where a line holding text or an object has its baseline, below the
-    /// content's top.
     fn baseline(&self) -> Option<f64> {
         let Item::Line(para, line) = &self.item else {
             return None;
@@ -1499,26 +1254,17 @@ impl Drawn<'_> {
 }
 
 pub(super) struct CellLayout<'m> {
-    /// Top down.
     lines: Vec<CellLine>,
-    /// Paragraphs (and nested row ends) with their offsets, in document
-    /// order.
     paras: Vec<ParaOffset>,
-    /// Top down.
     pub drawn: Vec<Drawn<'m>>,
     pub content: f64,
     pub work: Work,
-    /// A nested table's row of exact height draws text below itself.
     pub overrun: bool,
 }
 
-/// What a column of blocks is laid out as.
 #[derive(Clone, Copy)]
 enum Column<'m> {
     Story,
-    /// A cell: automatic spacing at its top and bottom is dropped. With
-    /// the last paragraph of the cell before it in the row and the first of
-    /// the cell after it, and whether only its height is wanted.
     Cell {
         left: Option<&'m Para>,
         right: Option<&'m Para>,
@@ -1526,14 +1272,8 @@ enum Column<'m> {
     },
 }
 
-/// What a line laid out as a column counts against the line budget: it is
-/// kept twice, as a line a row or page can split before and as an item to
-/// draw, so it takes about twice a body line's memory. A nested table's line
-/// counts once more for each table it is copied up into.
 const KEPT_LINE: u64 = 2;
 
-/// Lay out blocks as one column, stopping once more than `most` lines are
-/// laid out, each counting [`KEPT_LINE`].
 fn cell_layout<'m>(
     blocks: &'m [Block],
     metrics: &[Metric],
@@ -1571,8 +1311,6 @@ fn cell_layout<'m>(
                 if let (Some(previous), Some(line)) = (previous, out.lines.last_mut()) {
                     line.after = spacing(previous, para).0;
                 }
-                // A part continuing a row keeps it above the paragraph
-                // (Word for Mac 16.115, `row-move/q6` and `q7`).
                 let kept = previous.map_or(0.0, |previous| space_after_break(Some(previous), para));
                 let space = match column {
                     Column::Cell { left, .. } if index == 0 => cell_top(left, para),
@@ -1613,8 +1351,6 @@ fn cell_layout<'m>(
                         offset: y,
                         height,
                         cut: if index == 0 { y - kept } else { y },
-                        // Not between the first two lines, which would
-                        // leave one (Word moves the row whole).
                         widow_cut: widow.then_some(if index <= 2 { top } else { above }),
                         after: 0.0,
                     });
@@ -1667,8 +1403,6 @@ fn cell_layout<'m>(
                     let layout =
                         row_layout(table, row_index, metrics, default_tab, &mut merges, room);
                     out.work += layout.work;
-                    // Copied up a level, a nested line counts once more:
-                    // counted before it is copied.
                     let drawn = layout.cells.iter().flat_map(|part| &part.layout.drawn);
                     out.work.lines +=
                         drawn.filter(|d| matches!(d.item, Item::Line(..))).count() as u64;
@@ -1694,8 +1428,6 @@ fn cell_layout<'m>(
                             after: 0.0,
                         });
                     } else {
-                        // Word for Mac 16.115 needs the nested cell's
-                        // bottom margin too (`leftovers-t1` H and I).
                         for (part, cell) in layout.cells.iter().zip(&row.cells) {
                             let top = y + part.top + part.shift;
                             let first = part.layout.lines.first().map_or(0.0, |l| l.offset);
@@ -1712,8 +1444,6 @@ fn cell_layout<'m>(
                         }
                     }
                     let mut slice = RowSlice::whole(&layout);
-                    // No first page's room: a nested merge across pages is
-                    // not measured.
                     for merge in &mut slice.aligned {
                         merge.room = f64::NEG_INFINITY;
                     }
@@ -1745,8 +1475,6 @@ fn cell_layout<'m>(
     push_box(&mut out.drawn, open, (after, after), None);
     y += after;
     out.content = y;
-    // A nested row's cells put their lines side by side. A sort takes
-    // room for half the items, so sorted ones are left as they are.
     if !out
         .lines
         .is_sorted_by(|a, b| a.offset.total_cmp(&b.offset).is_le())
@@ -1762,8 +1490,6 @@ fn cell_layout<'m>(
     out
 }
 
-/// End `open`'s box `gap` above `next`, of which `after` is its paragraph's
-/// space after, as an item at its top.
 fn push_box(
     drawn: &mut Vec<Drawn<'_>>,
     open: Option<(ParaBox, bool)>,
@@ -1783,8 +1509,6 @@ fn push_box(
     });
 }
 
-/// Word gives the empty paragraph that has to follow a cell's last nested
-/// table no height (Word for Mac 16.115, `table-merged-nested`).
 fn closes_nested_table(blocks: &[Block], index: usize) -> bool {
     let empty = |para: &Para| para.pieces.is_empty() && para.label.is_none();
     index + 1 == blocks.len()
@@ -1792,11 +1516,6 @@ fn closes_nested_table(blocks: &[Block], index: usize) -> bool {
         && matches!(blocks[..index].last(), Some(Block::Table(_)))
 }
 
-/// A cell's last paragraph keeps no automatic spacing. With contextual
-/// spacing it drops its space after only before a paragraph of its style
-/// starting the cell to its right, and keeps it in a row's last cell (Word
-/// for Mac 16.115, a lone cell paragraph and the corpus's cell of inline
-/// code beside text).
 fn drops_after(column: Column<'_>, last: &Para) -> bool {
     let Column::Cell { right, .. } = column else {
         return false;
@@ -1805,9 +1524,6 @@ fn drops_after(column: Column<'_>, last: &Para) -> bool {
     last.after_auto || contextual
 }
 
-/// The space above a cell's first paragraph. Word drops a contextual
-/// space before after a paragraph of its style ending the cell to its left
-/// (Word for Mac 16.115, `banded-table-style` corpus).
 fn cell_top(left: Option<&Para>, para: &Para) -> f64 {
     let contextual = para.contextual && left.is_some_and(|left| left.style == para.style);
     if para.before_auto || contextual {
@@ -1817,31 +1533,19 @@ fn cell_top(left: Option<&Para>, para: &Para) -> f64 {
     }
 }
 
-/// A cell's layout and its content's offset from the row's top-left.
 struct CellPart<'m> {
     layout: CellLayout<'m>,
     top: f64,
-    /// Below `top` when the row is drawn whole: the content's share of the
-    /// room its vertical alignment leaves.
     shift: f64,
     x: f64,
-    /// Holds a vertical merge's part.
     merged: bool,
 }
 
-/// A row's height, its cells' layouts and their paragraphs' offsets from
-/// the row top.
 struct RowLayout<'m> {
     height: f64,
-    /// How far a vertical merge's line starting in the row reaches below
-    /// it.
     overhang: f64,
-    /// The same, in a row of exact height too.
     hang: f64,
-    /// The aligned merges covering the row.
     aligned: Vec<MergeRoom>,
-    /// A row of exact height, this one or one nested in it, draws text
-    /// below itself.
     overrun: bool,
     paras: Vec<ParaOffset>,
     cells: Vec<CellPart<'m>>,
@@ -1849,7 +1553,6 @@ struct RowLayout<'m> {
 }
 
 impl RowLayout<'_> {
-    /// Moves the content down `by`, for a taller border above it.
     fn lower(&mut self, by: f64) {
         self.height += by;
         for part in &mut self.cells {
@@ -1865,9 +1568,6 @@ fn splittable(row: &Row, layout: &RowLayout<'_>) -> bool {
     !row.cant_split && !row.header && layout.height > 0.0
 }
 
-/// Word keeps a row with the next when the first paragraph of its first
-/// cell, inside nested tables too, is kept with the next; its other
-/// paragraphs do not count.
 fn keeps_with_next(mut row: &Row) -> bool {
     loop {
         match row.cells.first().and_then(|cell| cell.blocks.first()) {
@@ -1881,15 +1581,11 @@ fn keeps_with_next(mut row: &Row) -> bool {
     }
 }
 
-/// Whether row `row` is kept with the next; the `headers` header rows go
-/// with the first row below them when it is kept.
 fn held_with_next(table: &Table, headers: usize, row: usize) -> bool {
     let kept = |row: usize| table.rows.get(row).is_some_and(keeps_with_next);
     kept(row) || row < headers && kept(headers)
 }
 
-/// The row a chain of rows kept with the next, from `from` on, keeps with:
-/// the first not kept; None when the chain goes on past the table.
 fn chain_next(table: &Table, headers: usize, from: usize) -> Option<usize> {
     (from..table.rows.len()).find(|&row| !held_with_next(table, headers, row))
 }
@@ -1898,8 +1594,6 @@ fn leading_headers(table: &Table) -> usize {
     table.rows.iter().take_while(|row| row.header).count()
 }
 
-/// Whether the keep-with-next chain starting `blocks` reaches a table whose
-/// first row is kept with the next.
 fn reaches_kept_rows(blocks: &[Block]) -> bool {
     for block in blocks {
         if let Block::Table(table) = block
@@ -1914,8 +1608,6 @@ fn reaches_kept_rows(blocks: &[Block]) -> bool {
     false
 }
 
-/// Whether `block` keeps with the block after it: a paragraph kept with
-/// the next, or a table whose last row is.
 fn holds_next(block: &Block) -> bool {
     match block {
         Block::Para(para) => para.keep_next,
@@ -1929,9 +1621,6 @@ fn holds_next(block: &Block) -> bool {
 
 const HANGING_LINE: &str = "merged cell line beside a page break";
 
-/// How far below `y` row `row` needs to be on the page there, with merged
-/// lines starting above it reaching `hanging` on the page. A border closing
-/// the table under the row goes below all of them.
 fn reach(table: &Table, row: usize, layout: &RowLayout<'_>, (y, hanging): (f64, f64)) -> f64 {
     match closing(table, row) {
         closing if closing > 0.0 => (layout.height + layout.hang).max(hanging - y) + closing,
@@ -1939,8 +1628,6 @@ fn reach(table: &Table, row: usize, layout: &RowLayout<'_>, (y, hanging): (f64, 
     }
 }
 
-/// The height below row `row` a page break after it, or inside it, needs:
-/// the table's bottom border.
 fn closing(table: &Table, row: usize) -> f64 {
     if row + 1 < table.rows.len() {
         table.rows[row].border_close
@@ -1998,8 +1685,6 @@ fn row_layout<'m>(
             Some(first) => merged.push((first, margins)),
             None => {
                 others = Some(others.unwrap_or(0.0).max(layout.content));
-                // A merged-up cell's own paragraph mark still holds its row
-                // open.
                 height = height.max(layout.content + margins);
             }
         }
@@ -2035,8 +1720,6 @@ fn row_layout<'m>(
                 .iter()
                 .map(|para| para.shifted(part.top + part.shift)),
         );
-        // A merged cell's text may go on into its next rows: `share`
-        // judges it at the merge's end.
         overrun |= part.layout.overrun
             || exact
                 && !part.merged
@@ -2071,7 +1754,6 @@ pub struct Placed {
     pub row_end: bool,
 }
 
-/// Points from the page's top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Point {
     pub x: f64,
@@ -2087,16 +1769,12 @@ impl Point {
     }
 }
 
-/// What ended the page before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum PageCause {
-    /// The body ran out of room, or kept a paragraph or row together.
     #[default]
     Overflow,
-    /// A page or column break (one column is laid out).
     Manual,
     PageBreakBefore,
-    /// A paragraph kept on one page (`w:keepLines`).
     KeepLines,
     Section,
 }
@@ -2116,51 +1794,35 @@ impl PageCause {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PageStart {
     pub number: u32,
-    /// `None` on the first page.
     pub cause: Option<PageCause>,
-    /// The number the page shows is odd: its inside margin is on the left.
     #[cfg_attr(
         not(feature = "pdf"),
         allow(dead_code, reason = "PDF pictures read it")
     )]
     pub odd: bool,
-    /// Into `Model.sections`.
     pub section: usize,
 }
 
-/// What is drawn above a row's part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TopEdge {
-    /// The row's own.
     Row,
-    /// The table's top border, on a page the table continues on.
     Table,
-    /// Nothing: Word draws a row cut under repeated headers below their
-    /// bottom border alone.
     Header,
 }
 
-/// The part of a row on one page.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RowSlice {
     pub height: f64,
-    /// The row's top is on this page, and its bottom.
     pub first: bool,
     pub last: bool,
-    /// A header row drawn again on a page the table continues on.
     pub repeat: bool,
     pub top: TopEdge,
-    /// The page breaks after it, so the table's bottom border closes it.
     pub ends_page: bool,
-    /// Each cell's content on this page, points from the content's top:
-    /// the lines whose top is in the range.
     pub cells: Vec<Range<f64>>,
-    /// The aligned merges covering the row.
     pub aligned: Vec<MergeRoom>,
 }
 
 impl RowSlice {
-    /// Its height no more than `max`.
     fn cut_at(self, max: f64) -> RowSlice {
         RowSlice {
             height: self.height.min(max),
@@ -2185,7 +1847,6 @@ impl RowSlice {
         }
     }
 
-    /// The part of this whole row from `from` to `to`, points from its top.
     fn part(&self, row: &Row, from: f64, to: f64) -> RowSlice {
         let cells = self
             .cells
@@ -2214,18 +1875,15 @@ impl RowSlice {
     }
 }
 
-/// Each call comes once its placement is final; an `Err` stops pagination.
 pub(crate) trait Sink {
     fn page(&mut self, _page: &PageStart) -> Result<()> {
         Ok(())
     }
 
-    /// `at`: the column's left edge and the line's top.
     fn line(&mut self, _at: Point, _para: &Para, _line: &Line) -> Result<()> {
         Ok(())
     }
 
-    /// `origin`: the column's (a nested row's own) left edge and the slice's top.
     fn row(
         &mut self,
         _origin: Point,
@@ -2236,43 +1894,30 @@ pub(crate) trait Sink {
         Ok(())
     }
 
-    /// The story's lines from here on are drawn `by` below where their
-    /// anchored objects are placed from, which stay put.
     fn lines_moved(&mut self, _by: f64) -> Result<()> {
         Ok(())
     }
 
-    /// Objects placed from the margin on this page start from `top`
-    /// ([`Placer::margin_from`](super::anchor::Placer::margin_from)).
     fn margin_from(&mut self, _top: f64) -> Result<()> {
         Ok(())
     }
 
-    /// Body paragraphs and row ends only.
     fn placed(&mut self, _placed: Placed) -> Result<()> {
         Ok(())
     }
 
-    /// A note's mark (empty for a custom mark), once its reference is
-    /// placed: before the line holding it.
     fn note(&mut self, _note: NoteId, _mark: &str) -> Result<()> {
         Ok(())
     }
 
-    /// A note holding a table that goes on to the next page, which Word
-    /// would not do; it is laid out all the same.
     fn note_unplaced(&mut self, _note: NoteId) -> Result<()> {
         Ok(())
     }
 
-    /// A body paragraph's borders and shading on the current page, after
-    /// its lines.
     fn para_box(&mut self, _boxed: &ParaBox) -> Result<()> {
         Ok(())
     }
 
-    /// A header's or footer's text box, before its lines;
-    /// [`text_box_end`](Sink::text_box_end) follows them.
     fn text_box(&mut self, _framed: &Framed) -> Result<()> {
         Ok(())
     }
@@ -2281,8 +1926,6 @@ pub(crate) trait Sink {
         Ok(())
     }
 
-    /// The page's header and footer extents, its body area and their
-    /// anchored objects, after their lines.
     fn frame(&mut self, _frame: &Frame<'_>) -> Result<()> {
         Ok(())
     }
@@ -2295,8 +1938,6 @@ impl Sink for Vec<Placed> {
     }
 }
 
-/// Pieces, lines, rows and sink calls, headers and footers included,
-/// before pagination gives up.
 pub(super) const MAX_LAYOUT_WORK: u64 = 200_000_000;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -2304,8 +1945,6 @@ thread_local! {
     pub(crate) static TEST_LAYOUT_WORK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
-/// What laying out takes: steps against `max_layout_work`, and the lines
-/// it builds against the model's `max_lines`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Work {
     pub steps: u64,
@@ -2317,7 +1956,6 @@ impl Work {
         Work { steps, lines: 0 }
     }
 
-    /// Breaking `pieces` pieces into `lines` lines.
     fn breaking(pieces: usize, lines: usize) -> Work {
         Work {
             steps: (pieces + lines) as u64,
@@ -2377,19 +2015,15 @@ pub(super) fn layout_work() -> u64 {
     MAX_LAYOUT_WORK
 }
 
-/// A table's header rows and their height.
 type Headers<'a, 'm> = (&'a [RowLayout<'m>], f64);
 
 fn same_paper(a: &Section, b: &Section) -> bool {
     (a.page.width, a.page.height) == (b.page.width, b.page.height)
 }
 
-/// Body output of a page whose section is centred or bottom-aligned, held
-/// until the page ends and moved down by `share` of the room left below it.
 struct Held<'m> {
     share: f64,
     items: Vec<HeldItem<'m>>,
-    /// Where the body ends, when not at the current position.
     end: Option<f64>,
 }
 
@@ -2405,43 +2039,28 @@ struct Flow<'m, 's, S: Sink> {
     sink: &'s mut S,
     furniture: Furniture<'m>,
     section: usize,
-    /// The physical page the current section started on.
     section_first_page: u32,
     page: u32,
-    /// The page shows an odd number.
     odd: bool,
     y: f64,
     top: f64,
     bottom: f64,
-    /// What ends the page when the next opens.
     cause: PageCause,
     contour: Option<Across>,
-    /// Nothing placed on this page yet.
     at_top: bool,
-    /// Nothing placed in the document yet.
     at_start: bool,
-    /// Nothing placed in this section yet (its first page keeps space
-    /// before).
     at_section_start: bool,
-    /// The paragraph that ended the previous section.
     section_end: Option<&'m Para>,
     held: Option<Held<'m>>,
     previous: Option<&'m Para>,
     last: Option<(u32, f64)>,
-    /// The last paragraph's box, until what follows it shows how far its
-    /// lines and fill reach; and whether the next paragraph joins it.
     open_box: Option<(ParaBox, bool)>,
     work: Work,
     budget: Work,
     notes: notes::Notes<'m>,
-    /// How far the page's content is drawn below where it was laid out.
     shift: f64,
-    /// Where each aligned merge was drawn.
     merges: HashMap<MergeKey, Placement>,
-    /// Header rows are being drawn again.
     repeating: bool,
-    /// How far down the page the merged lines of the table's rows placed on
-    /// it reach.
     hanging: f64,
 }
 
@@ -2451,7 +2070,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         within(self.work, self.budget)
     }
 
-    /// The lines the line budget has room for.
     fn lines_left(&self) -> u64 {
         self.budget.lines.saturating_sub(self.work.lines)
     }
@@ -2480,8 +2098,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(layout)
     }
 
-    /// Report what `table` draws here that Word clips or was not measured
-    /// on.
     fn doubt_table(&mut self, table: &Table, subject: &'static str) {
         self.furniture.warn(LayoutWarning {
             code: FEATURE_IGNORED,
@@ -2491,8 +2107,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         });
     }
 
-    /// Whether a row that does not fit here, needing `needed` below this
-    /// point, would without the merged lines hanging below it.
     fn hang_alone_breaks(&mut self, refs: &[NoteId], needed: f64, own: f64) -> Result<bool> {
         Ok(needed > own + EPSILON && self.row_admits(refs, self.y + own)?.0)
     }
@@ -2501,7 +2115,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.section.min(self.model.sections.len() - 1)
     }
 
-    /// Start the page: its header and footer, then the body at its top.
     fn open_page(&mut self, blank: bool) -> Result<()> {
         let first = self.page == self.section_first_page;
         let shown = self
@@ -2551,10 +2164,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// Where a page's first line goes, `y` holding the space above it and
-    /// `height` its single height: down by both until they clear the
-    /// contour, at most to the body's bottom; a line it moves past that
-    /// is reported. Multiple spacing's extra does not count (`tt01`, `tt07`).
     fn past_contour(&mut self, y: f64, height: f64) -> f64 {
         let Some(contour) = self.contour else {
             return y;
@@ -2575,14 +2184,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         start.min(self.bottom) + above
     }
 
-    /// Close the page with its notes and open the next one with room for
-    /// the body.
     fn new_page(&mut self) -> Result<()> {
         self.break_page(false)
     }
 
-    /// Close the page and open the next, blank when `blank`, until one has
-    /// room for the body.
     fn break_page(&mut self, blank: bool) -> Result<()> {
         let mut blank = blank;
         loop {
@@ -2596,8 +2201,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// The page's last box, its body, moved down when centred or
-    /// bottom-aligned, then its notes, which do not move.
     fn close_page(&mut self) -> Result<()> {
         self.close_box(0.0, 0.0, None)?;
         self.release_held()?;
@@ -2613,7 +2216,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.continue_endnotes()
     }
 
-    /// Send a centred or bottom-aligned page's body, moved down.
     fn release_held(&mut self) -> Result<()> {
         let Some(held) = self.held.take() else {
             return Ok(());
@@ -2639,15 +2241,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// Emit the open box; `next` follows it on this page `gap` below, of
-    /// which `after` is the boxed paragraph's space after.
     fn close_box(&mut self, after: f64, gap: f64, next: Option<&Para>) -> Result<()> {
         let Some((mut boxed, joined)) = self.open_box.take() else {
             return Ok(());
         };
         boxed.reach_down(after, gap, next.filter(|_| joined));
         if !self.notes.area.is_empty() {
-            // Above the footnote area, which the body's bottom now ends at.
             boxed.end_by(self.bottom);
         }
         self.para_box(boxed)
@@ -2680,7 +2279,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.sink.placed(placed)
     }
 
-    /// Keep `item` for a centred or bottom-aligned page; false on others.
     fn hold(&mut self, item: impl FnOnce() -> HeldItem<'m>) -> bool {
         let Some(held) = &mut self.held else {
             return false;
@@ -2689,7 +2287,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         true
     }
 
-    /// Place `para` at its offset below the current position.
     fn place(&mut self, para: ParaOffset) -> Result<()> {
         self.emit(Placed {
             node: para.node,
@@ -2726,7 +2323,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn row(&mut self, origin: Point, table: &'m Table, row: usize, slice: &RowSlice) -> Result<()> {
         self.charge(1 + slice.cells.len() as u64)?;
-        // A row is not stepped past a contour: unmeasured.
         if let Some(contour) = self.contour.filter(|c| origin.y < c.bottom - EPSILON) {
             self.furniture.warn_wrap(contour.story, self.page);
         }
@@ -2738,8 +2334,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.sink.row(origin, table, row, slice)
     }
 
-    /// Note the pages of each aligned merge of `slice`. Repeated header
-    /// rows are drawn on many.
     fn watch_merges(&mut self, table: &Table, slice: &RowSlice) {
         if self.repeating {
             return;
@@ -2752,9 +2346,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// Draw `table`'s row `row` whole with its top at `y`. Word cuts a
-    /// header or can't-split row that runs off the paper: lines whose top
-    /// is past its edge are not drawn.
     fn draw_row(
         &mut self,
         (table, row): (&'m Table, usize),
@@ -2792,11 +2383,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// Draws the headers again atop a page the table continues on; false
-    /// when they are not.
     fn repeat_headers(&mut self, table: &'m Table, headers: Headers<'_, 'm>) -> Result<bool> {
         let (layouts, height) = headers;
-        // Word repeats no header taller than the page body.
         if height > self.body_height() + EPSILON {
             return Ok(false);
         }
@@ -2814,8 +2402,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             reach = reach.max(y + layout.overhang);
         }
         self.repeating = false;
-        // A merge running on into the body has rows of its own below the
-        // first page's header only; how Word draws it again is unmeasured.
         if reach > y + EPSILON {
             self.furniture.warn(LayoutWarning {
                 code: FEATURE_IGNORED,
@@ -2828,10 +2414,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(true)
     }
 
-    /// Opens the page a table goes on to before its row `row`: under its
-    /// repeated headers, else under its top border.
-    /// `next` is the height of the row part that follows the headers there:
-    /// they go below the objects that block both.
     pub(super) fn continue_table(
         &mut self,
         table: &'m Table,
@@ -2847,9 +2429,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// Opens a new page for row `row` of `table`, as `continue_table` does.
-    /// Without repeated headers the row's part starts under the table's cut
-    /// border. Returns the edge to draw above the part.
     fn break_before_row(
         &mut self,
         (table, row): (&'m Table, usize),
@@ -2865,8 +2444,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(TopEdge::Table)
     }
 
-    /// Whether `table`'s row `row` starts on this page at `y`, whole or in
-    /// part.
     fn starts_at(
         &mut self,
         table: &'m Table,
@@ -2882,10 +2459,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             || splittable(&table.rows[row], layout) && self.splits_at(table, row, layout, y)?)
     }
 
-    /// Start section `next` after the current paragraph: on this page when
-    /// it is continuous on paper of the same size, else on a new page, after
-    /// a blank one when an even or odd start needs it.
-    /// `empty_mark`: the top of the breaking paragraph's line when it is empty.
     fn next_section(&mut self, next: usize, empty_mark: Option<f64>) -> Result<()> {
         let next = next.min(self.model.sections.len() - 1);
         let section = &self.model.sections[next];
@@ -2902,7 +2475,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             }
             return Ok(());
         }
-        // Word gives an empty section-break paragraph ending a page no height.
         if let (Some(held), Some(mark)) = (&mut self.held, empty_mark) {
             held.end = Some(mark);
         }
@@ -2923,8 +2495,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// Word was not measured on a title page or a vertical alignment of a
-    /// section starting on a page another opened.
     fn doubt_mid_page(&mut self, section: &Section) {
         let own_first = |slots: crate::layout::model::Slots| slots.first != slots.default;
         let title = section.title_page
@@ -2941,8 +2511,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// Word gives an even or odd start the parity of the number its first
-    /// page shows, not of the physical page.
     fn needs_blank_page(&self, section: &Section) -> bool {
         let odd = self.furniture.next_number(true, section).rem_euclid(2) == 1;
         match section.start {
@@ -2952,8 +2520,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// The space above `para` here: none at the top of a page (but the
-    /// first), else the gap after the previous paragraph.
     fn space_above(&self, para: &Para) -> f64 {
         if self.at_start {
             para.opening_spacing()
@@ -2966,9 +2532,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// `para`'s lines from `line`'s first piece, the first at `top` with
-    /// `above` over it, in the room the page's header and footer objects
-    /// leave them; and whether they left one less than the column.
     fn lines_beside(
         &mut self,
         para: &Para,
@@ -2993,8 +2556,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             (lanes.work, lanes.touched, lanes.unplaced)
         });
         self.charge(Work::steps(work) + Work::breaking(para.pieces.len() - from, lines.len()))?;
-        // A line with no room beside an object above the body's bottom stays
-        // where it was, across it: unmeasured.
         if unplaced {
             self.warn_obstacles();
         }
@@ -3007,10 +2568,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
     }
 
-    /// Where `table`'s row `height` tall from `y` goes: below the objects
-    /// that reach across the table there (`bw15`, `rv01`, `rv02`). One that
-    /// leaves no room below it on the page is left across the row, as
-    /// unmeasured (Word moves the table beside it, `rv03`, `rv04`).
     fn below_obstacles(&mut self, table: &Table, mut y: f64, height: f64) -> Result<f64> {
         let left = self.table_left(table);
         let right = left + table.width();
@@ -3064,14 +2621,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             .previous
             .map_or(0.0, |previous| spacing(previous, para).0)
             .min(gap);
-        // The previous paragraph's share of the gap, and the gap.
         let mut above = (after, gap);
         self.y += gap;
         let (lead, tail) = joins.extents(para);
         let total: f64 = lead + lines.iter().map(|l| l.height).sum::<f64>()
             - lines.last().map_or(0.0, |l| l.height - l.fit);
-        // In mode 15 a line under footnotes also needs its paragraph's space
-        // after above them, which `total` does not count.
         if para.keep_lines
             && !self.at_top
             && total <= self.body_height()
@@ -3113,7 +2667,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     fit = 0;
                 }
             }
-            // The pieces of a row beside an object stay on one page.
             while fit > 0 && lines.get(index + fit).is_some_and(|l| l.beside) {
                 fit -= 1;
             }
@@ -3130,8 +2683,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.y += lead;
             let opening = first;
             if first {
-                // Word reports an empty section-break paragraph where the
-                // paragraph before it starts.
                 let y = match (para.section_break, para.pieces.is_empty(), self.last) {
                     (Some(_), true, Some((page, y))) if page == self.page => y,
                     _ => self.y,
@@ -3192,8 +2743,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// How many of `lines` from `y` down fit on the page with their notes,
-    /// added to `area`, up to a page break.
     fn admitted(
         &mut self,
         area: &mut Area,
@@ -3218,8 +2767,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(count)
     }
 
-    /// The box of `para`'s lines on this page, from `top` to here; open
-    /// until the next paragraph or page. `above`: as `close_box` takes it.
     fn open_box(
         &mut self,
         para: &Para,
@@ -3237,8 +2784,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         });
     }
 
-    /// `rest`: the blocks after the table. `in_chain`: a block before it
-    /// keeps with it.
     fn place_table(&mut self, table: &'m Table, rest: &'m [Block], in_chain: bool) -> Result<()> {
         let after = match self.previous {
             Some(previous) if !self.at_top => previous.after_spacing(),
@@ -3271,8 +2816,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let mut top = TopEdge::Row;
             let starts_chain = held_with_next(table, headers, row_index)
                 && (row_index == 0 || !held_with_next(table, headers, row_index - 1));
-            // Word for Mac: rows a chain from before the table reaches move
-            // on their own only in mode 15, and without what follows the table.
             let kept_with = match row_index {
                 0 if in_chain => self
                     .model
@@ -3338,7 +2881,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 None => false,
             };
-            // The page ends with a merged line below the row's own bottom.
             if ends_page && self.hanging > self.y + layout.height + EPSILON {
                 self.doubt_table(table, HANGING_LINE);
             }
@@ -3386,10 +2928,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// Before a keep-with-next chain: break the page when the chain and
-    /// the first lines of what follows it, with their footnotes, do not fit.
-    /// Word for Mac moves a chain taller than a page only when it reaches
-    /// rows kept with the next.
     fn keep_chain(&mut self, blocks: &'m [Block], start: usize) -> Result<()> {
         let chain = self.chain_need(blocks, start, (self.previous, self.at_top), self.y)?;
         let movable = || chain.need <= self.body_height() || reaches_kept_rows(&blocks[start..]);
@@ -3399,10 +2937,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    /// What a keep-with-next chain from `blocks[start]` at `y` needs, with
-    /// the first lines of what follows it. A manual page break ends what
-    /// has to fit, with its line; a table's rows kept with the next carry
-    /// the chain through it. Measuring stops past a page's height.
     fn chain_need(
         &mut self,
         blocks: &'m [Block],
@@ -3427,7 +2961,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     let to_break = lines.iter().position(|l| l.page_break).map(|at| at + 1);
                     if !para.keep_next {
                         let mut count = if para.widow_control { 2 } else { 1 }.min(lines.len());
-                        // A paragraph that moves whole takes all its lines along.
                         let height: f64 = lines.iter().map(|l| l.height).sum();
                         if to_break.is_none()
                             && (para.keep_lines && height <= self.body_height()
@@ -3436,16 +2969,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                             count = lines.len();
                         }
                         count = count.min(to_break.unwrap_or(count));
-                        // In mode 15 lines under the page's footnotes need their full
-                        // height above them; a paragraph that ends with these lines,
-                        // or that moves whole, its space after too.
                         let under_notes = !self.notes.legacy && !self.notes.area.is_empty();
                         let whole = count == lines.len();
                         let taken = &lines[..count];
                         admitted &= self.admitted(&mut area, para, taken, top)? == count;
                         need += space + taken.iter().map(|l| l.height).sum::<f64>();
                         if !under_notes {
-                            // The last of them only needs its fitting height.
                             need -= taken.last().map_or(0.0, |l| l.height - l.fit);
                         } else if whole {
                             need += para.after_spacing();
@@ -3484,10 +3013,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         })
     }
 
-    /// The height of `table`'s first rows that a chain coming to it at `y`
-    /// takes: its first row when that is not kept, else the rows kept with
-    /// the next. With it, whether the row after the kept rows starts on the
-    /// page, or None when the kept rows go on past the table.
     fn leading_rows(&mut self, table: &'m Table, y: f64) -> Result<(f64, Option<bool>)> {
         let mut merges = Merges::default();
         let next = chain_next(table, leading_headers(table), 0);
@@ -3510,11 +3035,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok((height, Some(starts)))
     }
 
-    /// Whether the chain of rows kept with the next starting at `table`'s
-    /// row `from`, here at `self.y`, does not fit with the start of what
-    /// it keeps with: the row after it, else the blocks after the table.
-    /// `ahead` holds the rows laid out after `from`, and takes those the
-    /// chain needs.
     fn chain_breaks(
         &mut self,
         (table, headers, from): (&'m Table, usize, usize),
@@ -3543,14 +3063,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 }
 
-/// What a keep-with-next chain needs below where it starts.
 struct Chain {
     need: f64,
-    /// It fits there, with its footnotes.
     fits: bool,
 }
 
-/// Paginate the model into `sink`, headers and footers showing `values`.
 pub(super) fn paginate<S: Sink>(model: &Model, values: &Values, sink: &mut S) -> Result<Pages> {
     paginate_within(model, values, sink, layout_work())
 }
@@ -3721,7 +3238,6 @@ mod tests {
     fn a_justified_line_starting_or_ending_with_a_note_mark_widens_every_gap() {
         let mut p = para(12, 20.0);
         p.align = Align::Both;
-        // Four words to a line: lines end and start with a mark as wide as a word.
         let mark = Piece::NoteRef {
             note: NoteId {
                 kind: NoteKind::Footnote,
@@ -3772,8 +3288,6 @@ mod tests {
         assert_eq!((origins[4], origins[5]), (20.0, 36.0));
     }
 
-    /// A paragraph of `words` words, each `width` points wide plus a
-    /// 2-point space.
     pub(super) fn para(words: usize, width: f64) -> Para {
         let mut pieces = Vec::new();
         for index in 0..words {
@@ -3880,7 +3394,6 @@ mod tests {
 
     #[test]
     fn a_line_stacks_the_largest_ascent_on_the_largest_descent() {
-        // A: ascent 8, descent 2; B: ascent 6, descent 4.
         let metrics = [
             Metric {
                 height: 10.0,
@@ -3902,12 +3415,9 @@ mod tests {
             ..Para::default()
         };
         assert_eq!(lines(&p, &metrics, 100.0, 36.0)[0].height, 12.0);
-        // Double spacing adds each font's own extra height above it: A
-        // 8 + 10, B 6 + 10; the line only needs its single height to fit.
         p.line = LineSpacing::Multiple(2.0);
         let line = lines(&p, &metrics, 100.0, 36.0).remove(0);
         assert_eq!((line.height, line.fit), (22.0, 12.0));
-        // A list label counts with its ascent only (plus the text's extra).
         p.pieces = vec![char(0)];
         p.line = LineSpacing::Multiple(1.0);
         p.label = Some(crate::layout::model::Label {
@@ -3921,9 +3431,6 @@ mod tests {
         assert_eq!(lines(&p, &metrics, 100.0, 36.0)[0].height, 10.0);
     }
 
-    /// Word for Mac 16.115 (`line-heights` lh06 to lh08, `review-pr175`
-    /// r08): a space or a tab, with a leader too, in a taller font does not
-    /// raise a 7 pt line, which stays 8.54.
     #[test]
     fn spaces_and_tabs_raise_only_a_line_of_nothing_else() {
         let metrics = [
@@ -3974,7 +3481,6 @@ mod tests {
         assert_eq!(height(vec![piece(' ', 1), piece(' ', 1)]), 21.97);
         let dotted = vec![piece('x', 0), tab, piece('x', 0)];
         assert_eq!(height_with(dotted, Leader::Dot, None), 8.54);
-        // A label still counts on a line of only spaces.
         let label = Label {
             pieces: Vec::new(),
             width: 5.0,
@@ -3990,8 +3496,6 @@ mod tests {
         ));
     }
 
-    /// Word for Mac 16.115 (`line-heights` lh14): a label hidden by
-    /// `w:vanish` takes no height; its tab still moves the text.
     #[test]
     fn a_hidden_label_takes_no_height() {
         let metrics = [
@@ -4027,8 +3531,6 @@ mod tests {
 
     #[test]
     fn justified_lines_let_their_spaces_shrink() {
-        // Six 15-point words and five 2.2-point spaces: 101 points, one
-        // over the line; the spaces may give up a quarter of their 11 points.
         let mut p = para(6, 15.0);
         for piece in &mut p.pieces {
             if let Piece::Char { ch: ' ', width, .. } = piece {
@@ -4037,7 +3539,6 @@ mod tests {
         }
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 2);
         p.align = Align::Both;
-        // Below compatibility mode 15 they give up nothing.
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 2);
         p.mode_15 = true;
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 1);
@@ -4046,10 +3547,6 @@ mod tests {
 
     #[test]
     fn a_justified_line_keeps_a_word_that_shrinks_its_spaces_less_than_breaking_stretches_them() {
-        // `g3b-j1` (Arial 10, mode 15): fourteen words in 316.86 points with
-        // 2.78-point spaces, the last "in", then " of" or " budget"; the
-        // room is that line less `over`. Each row as Word for Mac 16.115
-        // breaks it.
         let first_line = |last: f64, over: f64, tail: &str| {
             let mut pieces = Vec::new();
             for _ in 0..13 {
@@ -4070,11 +3567,8 @@ mod tests {
             (lines(&p, &METRICS, room, 36.0)[0].width * 100.0).round() / 100.0
         };
         for tail in ["", " xx"] {
-            // "of": 3.87 over keeps it; at 4.67 breaking before it stretches
-            // the spaces less than keeping it shrinks them.
             assert_eq!(first_line(8.34, 3.874, tail), 327.96, "of 3.87 {tail:?}");
             assert_eq!(first_line(8.34, 4.674, tail), 316.85, "of 4.67 {tail:?}");
-            // "budget": the spaces give up at most a quarter (24% kept, 26% not).
             assert_eq!(first_line(30.58, 9.32, tail), 350.2, "budget 9.32 {tail:?}");
             assert_eq!(
                 first_line(30.58, 10.12, tail),
@@ -4082,18 +3576,11 @@ mod tests {
                 "budget 10.12 {tail:?}"
             );
         }
-        // 15.56 over: keeping "in" would shrink the spaces more than moving
-        // it too stretches them (e0.40).
         assert_eq!(first_line(8.34, 15.56, ""), 306.29);
     }
 
     #[test]
     fn a_justified_lines_last_word_is_weighed_at_every_break_after_it() {
-        // Fourteen 20-point words and 3-point spaces (319 points), then
-        // `tail`; the room is 330 less `over`. With " of" (11 points) the
-        // stretch of breaking before it against the shrink of keeping it is
-        // 1.92 at 3.95 over (moved) and 2.10 at 3.75 (kept), either side of
-        // Word's 1.94 to 2.01.
         let first_line = |tail: Vec<Piece>, over: f64| {
             let mut pieces = Vec::new();
             for word in 0..14 {
@@ -4130,16 +3617,12 @@ mod tests {
         ]
         .concat();
         assert_eq!(first_line(hyphen, 3.95), 319.0, "after a hyphen");
-        // `rv179-j-both-over`: " of" keeps 1 point over; " a" would fit by
-        // shrinking a fifth, more than breaking after "of" shrinks.
         let a = [of(), text(" ", 3.0), text("x", 5.0)].concat();
         assert_eq!(first_line(a, 1.0), 330.0);
     }
 
     #[test]
     fn the_extra_height_of_line_spacing_may_overflow_the_page() {
-        // Page body 100 points: nine single 10-point lines leave 10, enough
-        // for a double-spaced line's text though not its 20-point height.
         let mut blocks: Vec<Block> = (0..9).map(|_| Block::Para(para(1, 10.0))).collect();
         let mut double = para(1, 10.0);
         double.line = LineSpacing::Multiple(2.0);
@@ -4150,9 +3633,7 @@ mod tests {
 
     #[test]
     fn lines_wrap_at_spaces_and_inside_overlong_words() {
-        // 10 words of 18 points: 18 + 2 + 18 + 2 + ... five words per line.
         assert_eq!(lines(&para(10, 18.0), &METRICS, 100.0, 36.0).len(), 2);
-        // One word of four 62.5-point characters breaks between them.
         assert_eq!(lines(&para(1, 250.0), &METRICS, 100.0, 36.0).len(), 4);
         assert_eq!(lines(&para(0, 0.0), &METRICS, 100.0, 36.0).len(), 1);
     }
@@ -4172,11 +3653,9 @@ mod tests {
         p.pieces = text(" abcd", 18.0);
         p.pieces.insert(0, picture(101.0));
         assert_eq!(ranges(&p), [0..1, 1..6]);
-        // The space stays alone when the word does not fit after it.
         p.pieces.truncate(2);
         p.pieces.extend(text("abcde", 18.0));
         assert_eq!(ranges(&p), [0..1, 1..2, 2..7]);
-        // A paragraph ending in the space ends on a line of its own.
         p.pieces.truncate(2);
         assert_eq!(ranges(&p), [0..1, 1..2]);
         p.pieces.extend(text("abcde", 18.0));
@@ -4208,12 +3687,10 @@ mod tests {
         p.pieces.extend(text("ef", 5.0));
         let laid = lines(&p, &METRICS, 200.0, 36.0);
         let (origins, _) = laid[0].origins(&p);
-        // A right stop past the right indent ends the text there.
         assert_eq!([origins[3], origins[6]], [95.0, 170.0]);
         assert_eq!(laid[0].tabs[0].leader, Leader::Dot);
         p.pieces[2] = positional(TabKind::Center, true);
         let (origins, _) = lines(&p, &METRICS, 200.0, 36.0)[0].origins(&p);
-        // Between the left indent and the right margin.
         assert_eq!(origins[3], 100.0);
     }
 
@@ -4251,8 +3728,6 @@ mod tests {
 
     #[test]
     fn a_picture_or_tab_not_fitting_after_leading_spaces_starts_the_next_line_below_mode_15() {
-        // `y1-after-picture` cases F, K and L: a 36.4 pt picture on a 25.6 pt
-        // line, the default tab stop past the line.
         let picture = |width| Piece::Object {
             width,
             height: 20.0,
@@ -4278,8 +3753,6 @@ mod tests {
         assert_eq!(ranges(&p), [0..1, 1..2, 2..3, 3..4]);
         p.mode_15 = true;
         assert_eq!(ranges(&p), [0..3, 3..4]);
-        // `y2-tab-after-spaces` cases N and Q: at a paragraph's start and
-        // after a line break.
         p.mode_15 = false;
         p.pieces = text(" \tv", 5.0);
         assert_eq!(ranges(&p), [0..1, 1..2, 2..3]);
@@ -4290,8 +3763,6 @@ mod tests {
 
     #[test]
     fn a_custom_tab_stop_past_the_right_indent_holds_below_mode_15_and_to_the_column_in_it() {
-        // `y3-tab-past-margin` and `y4-tab-past-margin-mode15`: a 30 pt
-        // column, the stop 10 pt past it.
         let ends = |p: &Para| -> Vec<u32> {
             let lines = lines(p, &METRICS, 30.0, 36.0);
             lines.into_iter().map(|line| line.pieces.end).collect()
@@ -4310,8 +3781,6 @@ mod tests {
         assert_eq!(ends(&p), [1, 2, 3]);
         p.pieces = text("\tv", 5.0);
         assert_eq!(ends(&p), [1, 2]);
-        // In mode 15, a left stop past the right indent up to the column's
-        // edge, and the text of a center stop ending at the margin.
         p.right = 10.0;
         p.tabs = [stop(25.0, TabKind::Left)].into();
         assert_eq!(ends(&p), [2]);
@@ -4325,7 +3794,6 @@ mod tests {
 
     #[test]
     fn text_after_a_tab_stop_past_the_right_indent_is_not_justified_and_a_label_keeps_its_tab() {
-        // `z1` and `z2-mode15` (pr128), a 30 pt column of 1 pt characters.
         let mut p = para(0, 0.0);
         p.align = Align::Both;
         p.tabs = [stop(40.0, TabKind::Left)].into();
@@ -4335,23 +3803,19 @@ mod tests {
             assert_eq!(lines.len(), 1);
             lines.into_iter().next().unwrap()
         };
-        // A, B: below mode 15 the words stay at the stop, in order.
         assert!(!one(&p).justified);
-        // G: and wrap at 22 in.
         p.pieces = text("\tv v", 1000.0);
         let ends: Vec<u32> = lines(&p, &METRICS, 30.0, 36.0)
             .into_iter()
             .map(|line| line.pieces.end)
             .collect();
         assert_eq!(ends, [3, 4]);
-        // N: in mode 15, a left stop past the right indent inside the column.
         p.mode_15 = true;
         p.right = 10.0;
         p.tabs = [stop(25.0, TabKind::Left)].into();
         p.pieces = text("\tv v", 1.0);
         let line = one(&p);
         assert!(!line.justified && close(line.tabs[0].to, 25.0));
-        // F, K, L: a right, center or decimal stop there is kept too.
         p.pieces = text("\t12", 1.0);
         for (kind, to) in [
             (TabKind::Right, 23.0),
@@ -4361,8 +3825,6 @@ mod tests {
             p.tabs = [stop(25.0, kind)].into();
             assert!(close(one(&p).tabs[0].to, to), "{kind:?}");
         }
-        // O: in mode 15 a bullet and a tab to a stop past the column share a
-        // line, and the text takes the next.
         p.right = 0.0;
         p.align = Align::Left;
         p.left = 18.0;
@@ -4402,8 +3864,6 @@ mod tests {
 
     #[test]
     fn widow_control_keeps_two_lines_together() {
-        // Page body 100 points: ten 10-point lines. A 9-line paragraph,
-        // then a 3-line one: without widow control 1 line + 2 lines split.
         let first = para(9 * 5, 18.0);
         let mut second = para(3 * 5, 18.0);
         let blocks = vec![Block::Para(first.clone()), Block::Para(second.clone())];
@@ -4422,8 +3882,6 @@ mod tests {
         }
     }
 
-    /// Word for Mac 16.115, modes 12 and 15 (`p29-page-bottom` S and T,
-    /// `review-pr184` U: it keeps 0.000098 pt past and moves 0.000146).
     #[test]
     fn a_line_ending_a_hair_past_the_body_bottom_moves() {
         for (over, pages) in [(-0.0049, 1), (0.000098, 1), (0.000146, 2), (0.0053, 2)] {
@@ -4433,8 +3891,6 @@ mod tests {
         }
     }
 
-    /// A heading kept with a 3-line widow-controlled paragraph whose last
-    /// line ends `over` past the body bottom (`p29-page-bottom` K9 to K11).
     #[test]
     fn a_heading_moves_with_a_paragraph_ending_a_hair_past_the_body_bottom() {
         for (over, page) in [(-0.0045, 1), (0.0051, 2), (0.01, 2)] {
@@ -4464,7 +3920,6 @@ mod tests {
         })
     }
 
-    /// A kept-together paragraph moves whole (below mode 15).
     #[test]
     fn a_kept_paragraph_ending_a_hair_past_the_body_bottom_moves_whole() {
         for (over, page) in [(-0.0002, 1), (0.0002, 2), (0.005, 2)] {
@@ -4477,7 +3932,6 @@ mod tests {
         }
     }
 
-    /// A one-row table (`review-pr184` R, modes 12 and 15).
     #[test]
     fn a_row_ending_a_hair_past_the_body_bottom_moves() {
         for (over, pages) in [(-0.0002, 1), (0.0002, 2), (0.005, 2)] {
@@ -4487,7 +3941,6 @@ mod tests {
         }
     }
 
-    /// The chain of a heading kept with a table needs the table's first row.
     #[test]
     fn a_heading_moves_with_a_row_ending_a_hair_past_the_body_bottom() {
         for (over, page) in [(-0.0002, 1), (0.0002, 2), (0.005, 2)] {
@@ -4513,8 +3966,6 @@ mod tests {
 
     #[test]
     fn a_left_aligned_line_keeps_its_start_width_and_slack() {
-        // Ten 18-point words, 2-point spaces, left indent 10, first line 5
-        // more: 4 words fit each line (to 93 and to 88), then 2.
         let mut p = para(10, 18.0);
         p.left = 10.0;
         p.first = 5.0;
@@ -4553,7 +4004,6 @@ mod tests {
 
     #[test]
     fn a_multiple_line_takes_the_largest_ascent_of_its_fonts_label_and_objects() {
-        // A: ascent 8, descent 2; B: ascent 10, descent 6; C: ascent 12.
         let metrics = [(10.0, 8.0), (16.0, 10.0), (14.0, 12.0)]
             .map(|(height, ascent)| Metric { height, ascent });
         let char = |metric| Piece::Char {
@@ -4571,9 +4021,7 @@ mod tests {
             line: LineSpacing::Multiple(1.5),
             ..Para::default()
         };
-        // Mixed fonts: B's 10 + 8 extra above, B's descent 6.
         assert_eq!(line(&p), (24.0, 10.0, 6.0));
-        // A label's ascent with A's extra: 12 + 5 above A's descent 2.
         p.pieces = vec![char(0)];
         p.label = Some(crate::layout::model::Label {
             pieces: Vec::new(),
@@ -4584,8 +4032,6 @@ mod tests {
             align: Align::Left,
         });
         assert_eq!(line(&p), (19.0, 12.0, 2.0));
-        // An object taller than the text has its bottom on the baseline,
-        // and A's descent and extra below it.
         p.label = None;
         p.pieces.push(Piece::Object {
             width: 5.0,
@@ -4597,10 +4043,6 @@ mod tests {
 
     #[test]
     fn an_object_with_only_spaces_on_its_line_is_alone() {
-        // A: height 10, ascent 8. A 30-point object at 1.5 spacing: alone,
-        // the line keeps the extra 5 below it but not A's descent 2, also
-        // with a space wrapped onto the line after it; a word beside it
-        // brings the descent back.
         let metrics = [Metric {
             height: 10.0,
             ascent: 8.0,
@@ -4631,8 +4073,6 @@ mod tests {
 
     #[test]
     fn a_justified_line_counts_its_gaps_and_may_overrun() {
-        // Twelve 15-point words, 2.2-point spaces: six a line, 101 points
-        // wide in 100, fitting only because the spaces may shrink.
         let mut p = para(12, 15.0);
         for piece in &mut p.pieces {
             if let Piece::Char { ch: ' ', width, .. } = piece {
@@ -4653,8 +4093,6 @@ mod tests {
 
     #[test]
     fn a_right_tab_moves_the_text_after_it_to_the_stop() {
-        // "a b<tab>c d" in 5-point characters, a right tab at 90: "c d" is
-        // 15 wide, so the tab moves from 15 to 75; one gap after the tab.
         let p = Para {
             pieces: text("a b\tc d", 5.0),
             tabs: vec![stop(90.0, TabKind::Right)].into(),
@@ -4680,8 +4118,6 @@ mod tests {
 
     #[test]
     fn a_decimal_tab_ends_the_text_before_the_point_at_the_stop() {
-        // 5-point characters, a decimal tab at 60: "12" ends at 60, and a
-        // number without a point ends there whole.
         for (number, to) in [("12.50", 50.0), ("1250", 40.0)] {
             let p = Para {
                 pieces: text(&format!("a\t{number}"), 5.0),
@@ -4695,8 +4131,6 @@ mod tests {
 
     #[test]
     fn a_list_item_starts_its_text_after_the_label() {
-        // A 10-point label and a tab, hanging indent 18: the text starts at
-        // the indent on the first line and every other.
         let p = Para {
             pieces: text("aaaa aaaa aaaa", 5.0),
             left: 18.0,
@@ -4724,7 +4158,6 @@ mod tests {
 
     #[test]
     fn an_empty_label_at_the_left_indent_takes_no_tab() {
-        // `p31-restart-indent` pe-left, pe-first and pb-p31.
         let starts = [(36.0, 0.0, 36.0), (0.0, 18.0, 36.0), (18.0, -18.0, 18.0)].map(
             |(left, first, start)| {
                 let p = Para {
@@ -4749,8 +4182,6 @@ mod tests {
         }
     }
 
-    /// A list label beside an object starts in the room beside it, a
-    /// right-aligned one too, and its first word counts the label.
     #[test]
     fn a_list_label_beside_an_object_starts_in_the_room_beside_it() {
         let obstacles = [beside::Obstacle::boxed((0.0, 100.0), (-100.0, 50.0))];
@@ -4782,8 +4213,6 @@ mod tests {
         }
     }
 
-    /// A custom tab stop past the room beside an object does not carry the
-    /// text over the object.
     #[test]
     fn a_tab_stop_past_the_room_beside_an_object_wraps() {
         let obstacles = [beside::Obstacle::boxed((0.0, 100.0), (100.0, 300.0))];
@@ -4842,8 +4271,6 @@ mod tests {
 
     #[test]
     fn a_failing_sink_stops_pagination() {
-        // Thirty one-line paragraphs on three pages; the sink fails at the
-        // fifteenth line, on the second page.
         let blocks = (0..30).map(|_| Block::Para(para(1, 10.0))).collect();
         let model = model(blocks, 120.0);
         let mut sink = Failing {
@@ -4860,7 +4287,6 @@ mod tests {
 
     #[test]
     fn layout_work_has_a_budget() {
-        // Ten paragraphs of 49 pieces and two lines, each line drawn: 530.
         let blocks: Vec<Block> = (0..10).map(|_| Block::Para(para(10, 18.0))).collect();
         let model = model(blocks, 120.0);
         let error = paginate_within(&model, &Values::default(), &mut Vec::new(), 529).unwrap_err();
@@ -4870,7 +4296,6 @@ mod tests {
 
     #[test]
     fn lines_have_a_budget() {
-        // Ten paragraphs of two lines each: twenty lines.
         let blocks: Vec<Block> = (0..10).map(|_| Block::Para(para(10, 18.0))).collect();
         let mut model = model(blocks, 120.0);
         model.max_lines = 19;
@@ -4883,7 +4308,6 @@ mod tests {
 
     #[test]
     fn breaking_stops_one_line_past_the_most() {
-        // Forty characters, a line each.
         let p = para(10, 18.0);
         assert_eq!(lines(&p, &METRICS, 1.0, 36.0).len(), 40);
         assert_eq!(lines_within(&p, &METRICS, 1.0, 36.0, 3).len(), 5);
@@ -4891,7 +4315,6 @@ mod tests {
 
     #[test]
     fn a_first_word_is_measured_no_further_than_past_the_most() {
-        // One word of four characters 100 points wide.
         let p = para(1, 400.0);
         assert_eq!(first_word(&p.pieces, f64::INFINITY), 400.0);
         assert_eq!(first_word(&p.pieces, 150.0), 200.0);
@@ -4899,11 +4322,9 @@ mod tests {
 
     #[test]
     fn a_column_counts_its_lines_twice_and_stops_just_past_the_most() {
-        // Ten paragraphs of forty one-character lines.
         let blocks: Vec<Block> = (0..10).map(|_| Block::Para(para(10, 18.0))).collect();
         let column = |most| cell_layout(&blocks, &METRICS, 1.0, 36.0, Column::Story, most);
         assert_eq!(column(u64::MAX).work.lines, 800);
-        // Room for three lines: the breaker stops at five.
         assert_eq!(column(7).work.lines, 10);
         let model = model(Vec::new(), 100.0);
         assert_eq!(story_layout(&blocks, &model, 1.0, 7).work.lines, 10);
@@ -4928,7 +4349,6 @@ mod tests {
         let layout = row_layout(&table, 0, &METRICS, 36.0, &mut merges, 7);
         assert_eq!(layout.work.lines, 10);
         let blocks = [Block::Table(table)];
-        // Nested, its five lines count once more copied up.
         let layout = cell_layout(&blocks, &METRICS, 100.0, 36.0, Column::Story, 7);
         assert_eq!(layout.work.lines, 15);
     }
@@ -4956,9 +4376,6 @@ mod tests {
 
     #[test]
     fn repeated_header_rows_count_as_work() {
-        // A 50-point header row on a 100-point body, then 20 rows: three
-        // later pages repeat the header, each its layout (26), 5 lines and
-        // the row.
         let need = |table: Table| {
             let model = model(vec![Block::Table(table)], 120.0);
             (1..)
@@ -4977,7 +4394,6 @@ mod tests {
         assert!(need(repeated) - need(plain) >= 3 * (26 + 5 + 1));
     }
 
-    /// 2,000 one-line rows, kept with the next or not.
     fn long_table(keep_next: bool) -> Table {
         let row = || Row {
             cells: vec![super::super::model::Cell {
@@ -4998,8 +4414,6 @@ mod tests {
 
     #[test]
     fn kept_rows_are_charged_once() {
-        // Below a paragraph, kept rows move to page 2, and placing them
-        // reuses the layouts the chain's measure took.
         let need = |keep_next| {
             let blocks = vec![
                 Block::Para(para(1, 10.0)),
@@ -5013,8 +4427,6 @@ mod tests {
 
     #[test]
     fn a_kept_heading_measures_kept_rows_to_a_page_only() {
-        // After a kept heading, the heading's measure stops a page down
-        // instead of laying all the kept rows out again.
         let heading = Para {
             keep_next: true,
             ..para(1, 10.0)
@@ -5044,8 +4456,6 @@ mod tests {
 
     #[test]
     fn a_row_after_a_header_past_the_page_bottom_is_not_split_there() {
-        // A 200-point header ends past the 100-point body; the next row has
-        // an empty cell, which has no line to cut before.
         #[derive(Default)]
         struct Slices(Vec<RowSlice>);
         impl Sink for Slices {
@@ -5087,14 +4497,12 @@ mod tests {
 
     #[test]
     fn a_header_taller_than_the_page_is_not_repeated() {
-        // 3,000 header lines over 3,000 rows: drawn once, not 3,000 times.
         let large = model(vec![Block::Table(header_table(3000, 3000))], 120.0);
         assert!(paginate_within(&large, &Values::default(), &mut Vec::new(), 100_000).is_ok());
     }
 
     #[test]
     fn centred_and_right_aligned_lines_start_where_their_text_does() {
-        // Two 10-point words and a 2-point space in 100: 78 points spare.
         let mut p = para(2, 10.0);
         let starts: Vec<f64> = [Align::Left, Align::Center, Align::Right, Align::Both]
             .into_iter()
@@ -5110,9 +4518,6 @@ mod tests {
 
     #[test]
     fn a_stop_at_the_right_indent_keeps_its_text_and_one_whose_text_does_not_fit_moves_on() {
-        // `g3a-t01` to `g3a-t03`: a 100 pt column, a heading 95 wide, then a
-        // tab and 10 or 15 pt of text that does not fit: below mode 15 it
-        // runs on, in mode 15 it moves on with the tab.
         let laid = |p: &Para| -> Vec<(Range<u32>, Option<f64>)> {
             lines(p, &METRICS, 100.0, 36.0)
                 .into_iter()
@@ -5140,17 +4545,13 @@ mod tests {
         p.pieces = text(&format!("{heading}\t12.5"), 5.0);
         p.tabs = [stop(100.0, TabKind::Decimal)].into();
         assert_eq!(laid(&p), [(0..19, None), (19..24, Some(80.0))]);
-        // Inside the margin, below mode 15 too.
         p.mode_15 = false;
         p.pieces = text(&format!("{heading}\t12"), 5.0);
         p.tabs = [stop(98.0, TabKind::Right)].into();
         assert_eq!(laid(&p), [(0..19, None), (19..22, Some(88.0))]);
-        // A default stop too (`rv176-x` H): 65 wide, the stop at 72.
         p.tabs = [].into();
         p.pieces = text(&format!("{}\tbbbbbbb", "a".repeat(13)), 5.0);
         assert_eq!(laid(&p), [(0..13, None), (13..21, Some(36.0))]);
-        // `g3a-t04`: at a right indent inside the column, in both modes the
-        // text runs on to the column's edge.
         p.right = 10.0;
         p.pieces = text(&format!("{}\t12", "a".repeat(17)), 5.0);
         p.tabs = [stop(90.0, TabKind::Right)].into();
@@ -5179,8 +4580,6 @@ mod tests {
 
     #[test]
     fn a_right_tab_past_the_margin_ends_its_text_at_the_margin_in_mode_15() {
-        // A right stop at 150 on a 100-wide line: "bb" ends at 100, on the
-        // line, and at the stop below mode 15.
         let mut p = Para {
             pieces: text("a\tbb", 5.0),
             tabs: vec![stop(150.0, TabKind::Right)].into(),
@@ -5198,7 +4597,6 @@ mod tests {
 
     #[test]
     fn a_centred_label_is_centred_with_its_suffix_space() {
-        // A 10-wide label and a 4-wide space centred on the indent at 10.
         let p = Para {
             pieces: text("a", 5.0),
             left: 20.0,
@@ -5219,7 +4617,6 @@ mod tests {
 
     #[test]
     fn a_left_tab_past_the_margin_ends_its_line_with_no_width() {
-        // "aaaa" is 96 wide; the next default stop, 108, is past 100.
         let p = Para {
             pieces: text("aaaa\tb", 24.0),
             ..Para::default()
@@ -5240,9 +4637,6 @@ mod tests {
 
     #[test]
     fn spaces_before_the_first_word_after_a_tab_do_not_shrink() {
-        // A tab to 36, two 10-point spaces, then a 45-point word: 101 in
-        // 100. Only spaces between words count as gaps, and only gaps may
-        // shrink, so the word goes to the next line.
         let mut pieces = text("\t  ", 10.0);
         pieces.extend(text("aaaaaaaaa", 5.0));
         let p = Para {
@@ -5326,8 +4720,6 @@ mod tests {
             blocks: vec![Block::Para(para(words, 10.0))],
             ..Default::default()
         };
-        // A one-line cell beside a 12-line one, on a 100-point body after
-        // 9 lines: the row splits after one line of the long cell.
         let row = Row {
             cells: vec![cell(1), cell(36)],
             ..Row::default()

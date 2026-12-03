@@ -1,8 +1,3 @@
-//! Hyperlinks on existing text — upstream `links.py`, plus the span edge-run
-//! isolation (`Span._isolate_edge_runs`) shared with bookmarks and notes.
-//!
-//! Adapted from paper-docx (MIT); see `NOTICE.md`.
-
 use serde::Serialize;
 
 use crate::anchor::require_current_view;
@@ -22,7 +17,6 @@ fn boundary(reason: &'static str, message: impl Into<String>) -> Error {
     Error::refusal(RefusalKind::BoundaryViolation, reason, message)
 }
 
-/// Upstream `require_span_owner`.
 pub(crate) fn require_span_owner(document: &Document, span: &Span) -> Result<()> {
     if span.document != document.id() {
         return Err(boundary(
@@ -33,13 +27,11 @@ pub(crate) fn require_span_owner(document: &Document, span: &Span) -> Result<()>
     Ok(())
 }
 
-/// Ownership, then the current-view requirement for live mutation anchors.
 pub(crate) fn require_live_span(document: &Document, span: &Span) -> Result<()> {
     require_span_owner(document, span)?;
     require_current_view(crate::anchor::BlockTarget::Span(span))
 }
 
-/// `Span._validate_fresh` against the live tree.
 pub(crate) fn validate_span_fresh(document: &Document, span: &Span) -> Result<()> {
     let tree = document.package().xml(&span.part).map_err(|_| {
         Error::refusal(
@@ -51,7 +43,6 @@ pub(crate) fn validate_span_fresh(document: &Document, span: &Span) -> Result<()
     validate_fresh(document, tree, span, None)
 }
 
-/// Move `node` (with its lxml tail) to the end of `parent`.
 pub(crate) fn append_moving(tree: &mut XmlTree, parent: NodeId, node: NodeId) -> Result<()> {
     let tail = tail_nodes(tree, node);
     tree.detach(node)?;
@@ -65,8 +56,6 @@ pub(crate) fn append_moving(tree: &mut XmlTree, parent: NodeId, node: NodeId) ->
     Ok(())
 }
 
-/// lxml `copy.deepcopy(element)` appended to `parent` (the tail is copied
-/// too).
 fn append_copy(tree: &mut XmlTree, parent: NodeId, element: NodeId) -> Result<()> {
     let tail: Vec<String> = tail_nodes(tree, element)
         .into_iter()
@@ -133,9 +122,6 @@ fn split_after(tree: &mut XmlTree, run: NodeId, element: NodeId, tail: &str) -> 
     Ok(())
 }
 
-/// Upstream `Span._isolate_edge_runs` on a staged tree: split the boundary
-/// runs so the span's runs hold exactly its text. Returns the span's new
-/// `(start_offset, end_offset)`.
 pub(crate) fn isolate_edge_runs(tree: &mut XmlTree, span: &Span) -> Result<(usize, usize)> {
     let mut start = span.start_offset;
     let mut end = span.end_offset;
@@ -171,7 +157,6 @@ pub(crate) fn isolate_edge_runs(tree: &mut XmlTree, span: &Span) -> Result<(usiz
     Ok((start, end))
 }
 
-/// The distinct runs of the span's atoms, in order.
 pub(crate) fn span_runs(span: &Span) -> Vec<NodeId> {
     let mut runs: Vec<NodeId> = Vec::new();
     for atom in &span.atoms {
@@ -184,7 +169,6 @@ pub(crate) fn span_runs(span: &Span) -> Vec<NodeId> {
     runs
 }
 
-/// Next element/comment/PI sibling (lxml `getnext`).
 pub(crate) fn next_sibling(tree: &XmlTree, node: NodeId) -> Option<NodeId> {
     let parent = tree.parent(node)?;
     let index = tree.index_in_parent(node)?;
@@ -200,7 +184,7 @@ pub(crate) fn next_sibling(tree: &XmlTree, node: NodeId) -> Option<NodeId> {
 pub struct Hyperlink {
     /// External target.
     pub address: String,
-    /// Visible text (python-docx `CT_R.text` of each direct run).
+    /// Visible text (upstream `CT_R.text` of each direct run).
     pub text: String,
 }
 
@@ -219,8 +203,6 @@ fn has_style_named(tree: &XmlTree, name: &str) -> bool {
         })
 }
 
-/// python-docx `styles.add_style("Hyperlink", CHARACTER, builtin=True)`
-/// when the styles part lacks it (creating the styles part if needed).
 fn ensure_hyperlink_style(txn: &mut Txn<'_>) -> Result<()> {
     let styles = crate::parts::ensure_styles_part(txn)?;
     if has_style_named(txn.tree(&styles)?, "Hyperlink") {
@@ -367,8 +349,6 @@ pub fn add_hyperlink(document: &mut Document, span: &Span, address: &str) -> Res
         };
         tree.set_attr(style, Some(W), "val", "Hyperlink")?;
     }
-    // Attributes last: declaring `r` on the new element before the runs
-    // move in would change their namespace scope.
     tree.set_attr(hyperlink, Some(R), "id", &r_id)?;
     tree.set_attr(hyperlink, Some(W), "history", "1")?;
     let text: String = tree

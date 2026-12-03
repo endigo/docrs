@@ -7,12 +7,10 @@ use crate::{ErrorKind, Limits};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
-/// A package whose main part holds `paragraphs` empty paragraphs.
 fn package(paragraphs: usize) -> Vec<u8> {
     package_with(paragraphs, &[])
 }
 
-/// [`package`] with these members too.
 fn package_with(paragraphs: usize, more: &[(&str, String)]) -> Vec<u8> {
     let document = format!(
         "<w:document xmlns:w=\"{W}\"><w:body>{}</w:body></w:document>",
@@ -275,7 +273,6 @@ fn a_copy_holding_a_parts_units_without_its_tree_reads_it() {
     };
     let package = Package::open(&bytes, &limits).unwrap();
     let units = charged(&probe) - charged(&package);
-    // What a copy taken between another reader's charge and its tree holds.
     let part = package.part("word/a.xml").unwrap();
     part.units.set(units).unwrap();
     package.units.0.fetch_add(units, Ordering::Relaxed);
@@ -284,8 +281,6 @@ fn a_copy_holding_a_parts_units_without_its_tree_reads_it() {
     assert_eq!(charged(&copy), recorded(&copy));
 }
 
-/// Whether `read` succeeds when it starts while another reader of `member`
-/// has added its units to the total and not yet recorded them.
 fn reads_while_another_admits(
     more: &[(&str, String)],
     member: &str,

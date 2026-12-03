@@ -1,7 +1,3 @@
-//! The headers and footers the output's section shows (the template's page
-//! 1 on page 1, its body pages' after), and the pictures they cannot show
-//! whole.
-
 use std::collections::BTreeMap;
 
 use crate::Result;
@@ -14,21 +10,15 @@ use crate::units::EMU_PER_TWIP;
 
 const EMU_PER_CM: f64 = crate::units::EMU_PER_CM as f64;
 
-/// A header or footer reference the output's section shows.
 pub(crate) struct Reference {
-    /// `headerReference` or `footerReference`.
     pub element: &'static str,
-    /// `default`, `first` or `even`.
     pub kind: String,
     pub r_id: String,
-    /// Not one the template's last section defines itself.
     pub inherited: bool,
 }
 
-/// What the output's single section shows in its headers and footers.
 pub(crate) struct OutputSection {
     pub references: Vec<Reference>,
-    /// Whether it has a distinct first page (`w:titlePg`).
     pub title_page: bool,
 }
 
@@ -49,20 +39,11 @@ fn references(
     })
 }
 
-/// Whether the section has a distinct first page (`w:titlePg` on).
 pub(crate) fn title_page(tree: &XmlTree, sect_pr: NodeId) -> bool {
     w_child(tree, sect_pr, "titlePg")
         .is_some_and(|t| !matches!(w_attr(tree, t, "val"), Some("0" | "false" | "off")))
 }
 
-/// The headers and footers the output's single section shows. Page 1 shows
-/// what the template's page 1 shows: the first section's first-page header
-/// and footer when it has a distinct first page, else its default ones. The
-/// other pages show the last section's default ones, inherited from an
-/// earlier section when it lacks them (Word reuses the previous section's
-/// header of a type the section does not define). When page 1 differs from
-/// the other pages, the section has a distinct first page with page 1's
-/// header and footer in the first-page slots.
 pub(crate) fn output_section(tree: &XmlTree) -> Result<OutputSection> {
     let sections = section_properties(tree)?;
     let (Some(first), Some(last)) = (sections.first(), sections.last()) else {
@@ -110,15 +91,10 @@ pub(crate) fn output_section(tree: &XmlTree) -> Result<OutputSection> {
     })
 }
 
-/// A header or footer the output's section shows.
 pub(crate) struct Story {
-    /// `header` or `footer`.
     pub story: &'static str,
-    /// `default`, `first` or `even`.
     pub kind: String,
-    /// Its part, when the relationship leads to one in the package.
     pub part: Option<String>,
-    /// Taken over from an earlier section.
     pub inherited: bool,
 }
 
@@ -145,12 +121,6 @@ pub(crate) fn stories(txn: &Txn<'_>, main: &str) -> Result<Vec<Story>> {
     Ok(out)
 }
 
-/// A picture a header or footer cannot show whole. An inline picture sits
-/// in the story's text flow and pushes or clips: wider than the page, or
-/// taller than half of it (taller than the page in a first-page header,
-/// which holds the cover of templates that have one). An anchored picture
-/// is placed by position and may cover the page, as a letterhead
-/// background does: wider or taller than the page.
 pub(crate) struct OversizedPicture {
     story: &'static str,
     kind: String,
@@ -162,7 +132,6 @@ pub(crate) struct OversizedPicture {
 }
 
 impl OversizedPicture {
-    /// Plain language a practice can act on.
     pub(crate) fn message(&self) -> String {
         let cm = |emu: i64| format!("{:.1}", emu as f64 / EMU_PER_CM);
         let wide = self.width > self.page_width;
@@ -190,8 +159,6 @@ impl OversizedPicture {
     }
 }
 
-/// Page width and height of a section in twips (`w:pgSz`), US Letter
-/// without one.
 pub(crate) fn page_size(tree: &XmlTree, sect_pr: Option<NodeId>) -> (i64, i64) {
     let pg_sz = sect_pr.and_then(|s| w_child(tree, s, "pgSz"));
     let twips = |name: &str, fallback: i64| {

@@ -1,6 +1,3 @@
-//! What text and paragraphs look like, as read: layout measures none of it
-//! beyond what `Metric` and the pieces' widths already hold.
-
 use std::hash::{Hash, Hasher};
 
 use super::colour::{Colour, Palette, Rgb};
@@ -52,7 +49,6 @@ impl Appearance {
     }
 }
 
-/// Characters a run sets in its `w:ascii` font; the rest take `w:hAnsi`.
 pub(super) fn is_ascii_slot(ch: char) -> bool {
     (ch as u32) < 0x80
 }
@@ -189,8 +185,7 @@ impl Caps {
         }
     }
 
-    /// The character drawn for `ch` in a run of `size` points, and its size
-    /// (Word for Mac, measured: 9 pt small capitals at 11 pt).
+    /// The character drawn for `ch` in a run of `size` points, and its size.
     pub fn apply(self, ch: char, size: f64) -> (char, f64) {
         let upper = || ch.to_uppercase().next().unwrap_or(ch);
         match self {
@@ -229,7 +224,6 @@ pub enum Link {
 }
 
 impl Link {
-    /// A link to `uri`: `#name` is the bookmark `name`, as Word reads it.
     pub(crate) fn to(uri: &str) -> Link {
         match uri.trim().strip_prefix('#') {
             Some(bookmark) => Link::Anchor(bookmark.to_string()),
@@ -251,7 +245,6 @@ pub struct Border {
 }
 
 impl Border {
-    /// The lines and the gaps between them: Word sets each `width` wide.
     pub(crate) fn thickness(&self) -> f64 {
         let lines = match self.style {
             BorderStyle::Double => 3.0,
@@ -261,7 +254,6 @@ impl Border {
         self.width * lines
     }
 
-    /// The room the border takes beside the text: its thickness and space.
     pub(crate) fn extent(&self) -> f64 {
         self.thickness() + self.space
     }
@@ -300,7 +292,6 @@ pub enum BorderStyle {
 }
 
 impl BorderStyle {
-    /// Drawn as the style says; the PDF draws any other as a single line.
     #[cfg(feature = "pdf")]
     pub(crate) fn drawn(self) -> bool {
         matches!(
@@ -350,8 +341,6 @@ impl BorderStyle {
 }
 
 impl BorderStyle {
-    /// The style `name`s; `None` for `none` and `nil`, and a name not in
-    /// `ST_Border` a picture border.
     pub(super) fn read(name: &str) -> Option<BorderStyle> {
         Self::NAMES
             .iter()
@@ -368,7 +357,6 @@ impl BorderStyle {
             .map_or("art", |(name, _)| name)
     }
 
-    /// Its rank among equal-weight borders: lower wins.
     pub(super) fn precedence(self) -> usize {
         Self::NAMES
             .iter()
@@ -376,8 +364,6 @@ impl BorderStyle {
             .unwrap_or(Self::NAMES.len())
     }
 
-    /// The factor of its width in a border's weight; dotted and dashed
-    /// borders weigh 1 whatever their width (MS-OI29500 §2.1.169).
     pub(super) fn number(self) -> Option<u32> {
         Some(match self {
             BorderStyle::Dotted | BorderStyle::Dashed => return None,
@@ -389,14 +375,12 @@ impl BorderStyle {
     }
 }
 
-/// Paragraph borders (`w:pBdr`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ParaBorders {
     pub top: Option<Border>,
     pub left: Option<Border>,
     pub bottom: Option<Border>,
     pub right: Option<Border>,
-    /// Between paragraphs with the same borders.
     pub between: Option<Border>,
 }
 
@@ -423,9 +407,6 @@ impl ParaBorders {
     }
 }
 
-/// A cell edge as one level of the table cascade sets it: `None` defers to
-/// the next level, `Nil` ends the lookup with no line. Against the adjacent
-/// cell's edge both yield.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Edge {
     Line(Border),
@@ -433,7 +414,6 @@ pub(super) enum Edge {
     Nil,
 }
 
-/// The sides of `w:tblBorders` and `w:tcBorders`, by `Side`.
 pub(super) const EDGE_SIDES: [[&str; 2]; 6] = [
     ["top", "top"],
     ["left", "start"],
@@ -452,7 +432,6 @@ pub enum VAlign {
 }
 
 impl VAlign {
-    /// The share of a cell's spare height above its content.
     pub(crate) fn share(self) -> f64 {
         match self {
             VAlign::Top => 0.0,
@@ -471,7 +450,6 @@ impl VAlign {
     }
 }
 
-/// `w:u`; `None` is `none`.
 pub(super) fn read_underline(tree: &XmlTree, u: NodeId, palette: &Palette) -> Option<Underline> {
     let style = match w_attr(tree, u, "val") {
         Some("none") => return None,
@@ -487,7 +465,6 @@ pub(super) fn read_underline(tree: &XmlTree, u: NodeId, palette: &Palette) -> Op
     Some(Underline { style, colour })
 }
 
-/// One side of a cell or table border element.
 pub(super) fn read_edge(tree: &XmlTree, side: NodeId, palette: &Palette) -> Edge {
     match read_border(tree, side, palette) {
         Some(border) => Edge::Line(border),
@@ -496,11 +473,9 @@ pub(super) fn read_edge(tree: &XmlTree, side: NodeId, palette: &Palette) -> Edge
     }
 }
 
-/// One side of a border element: `None` is `none` or `nil`.
 pub(super) fn read_border(tree: &XmlTree, side: NodeId, palette: &Palette) -> Option<Border> {
     let style = BorderStyle::read(w_attr(tree, side, "val")?)?;
     let sz = w_attr(tree, side, "sz").and_then(number);
-    // Line widths are eighths of a point (¼–12 pt); picture borders' are points.
     let width = match style {
         BorderStyle::Art => sz.map_or(1.0, |pt| pt.clamp(1.0, 31.0)),
         _ => sz.map_or(0.25, |eighths| eighths.clamp(2.0, 96.0) / 8.0),

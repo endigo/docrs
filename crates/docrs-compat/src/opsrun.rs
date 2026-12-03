@@ -1,19 +1,3 @@
-//! Shared ops cases (`tests/ops/*.json`): multi-step authoring scenarios run
-//! on fresh documents through Rust adapters (`ops/`) and the oracle's
-//! dynamic dispatcher, then compared step by step and part by part.
-//!
-//! Case file: `{"schema_version": 1, "id", "fixture", "upstream": [...],
-//! "cases": [{"name", "steps": [{"op": "module.function", "args": [...],
-//! "kwargs": {...}}], "expect": {"steps": [{"outcome", "category"?}],
-//! "changed_parts"?, "added_parts"?, "reopen_contains"?, "reopen_absent"?},
-//! "deviation"?}]}`.
-//!
-//! Comparison: per-step outcome, refusal category and returned value; the
-//! changed and added part sets; every changed or added part's meaning
-//! (relationships by resolved target, content types by the effective type of
-//! each member, other XML by semantic equivalence); identical reopened
-//! outlines; and the oracle must reopen every Rust output.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -40,7 +24,6 @@ fn strip_volatile(value: &Value) -> Value {
     }
 }
 
-/// Run one case through Rust.
 pub fn rust_run(bytes: &[u8], steps: &[Value], out: &Path) -> Value {
     let mut doc = match Document::open_bytes(bytes, &Limits::default()) {
         Ok(doc) => doc,
@@ -72,7 +55,6 @@ pub fn rust_run(bytes: &[u8], steps: &[Value], out: &Path) -> Value {
     }
 }
 
-/// The strings of a JSON array, as a set.
 pub(crate) fn names(value: &Value) -> BTreeSet<String> {
     value
         .as_array()
@@ -397,8 +379,6 @@ pub fn run(
     Ok(failures.is_empty())
 }
 
-/// A file stem that stays distinct on case-insensitive filesystems: each
-/// uppercase ASCII letter becomes `^` plus its lowercase form.
 pub(crate) fn case_safe_file_stem(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for c in name.chars() {
@@ -412,7 +392,6 @@ pub(crate) fn case_safe_file_stem(name: &str) -> String {
     out
 }
 
-/// `generated/...` fixtures or `synthetic:<name>` documents.
 pub fn resolve_fixture(fixture: &str, work: &Path) -> Result<PathBuf, String> {
     if let Some(name) = fixture.strip_prefix("synthetic:") {
         let bytes = hostile::synthetic_document(name)

@@ -1,10 +1,3 @@
-//! Append one document to another, reconciling styles, numbering, media,
-//! hyperlinks and bookmarks, and print the composition report.
-//!
-//! ```text
-//! cargo run -p docrs --example compose -- base.docx addition.docx out.docx
-//! ```
-
 use docrs::composition::{AppendOptions, StylesMode};
 use docrs::{Document, Limits};
 

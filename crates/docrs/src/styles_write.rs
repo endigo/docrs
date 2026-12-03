@@ -1,21 +1,3 @@
-//! Writing the style collection (python-docx `styles/styles.py`
-//! `add_style`, `styles/style.py` setters and `delete`, `styles/latent.py`
-//! and `oxml/styles.py`; MIT, see `NOTICE.md`).
-//!
-//! [`StyleRef`] and [`LatentStyleRef`] are live handles on a `w:style` /
-//! `w:lsdException` element of the styles part (document identity, member,
-//! node id and freshness evidence, like the authoring handles). Every
-//! mutation re-validates its handle, validates its arguments, stages in a
-//! [`Txn`] and commits last, so a refusal leaves the document unchanged.
-//!
-//! Like upstream `document.styles`, the operations that add something
-//! ([`Document::add_style`], [`Document::add_latent_style`],
-//! [`Document::set_latent_defaults`]) create the default styles part when
-//! the document has none, and the latent-style operations add
-//! `w:latentStyles` when missing (upstream `get_or_add_latentStyles`).
-//! Lookups ([`Document::style`], [`Document::latent_style`]) never create
-//! anything; [`Document::ensure_styles_part`] creates the part explicitly.
-
 use crate::authoring::{
     FontChange, FontValues, Handle, Host, ParagraphFormat, ParagraphFormatValues, STYLE_SEQ,
     apply_font, apply_format, read_font, read_format, remove, remove_all, set_on_off,
@@ -31,14 +13,12 @@ use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Document, Error, RefusalKind, Result};
 
-/// xmlchemy `_add_<tag>`: a new `w:local` child in `CT_Style` order.
 fn add_style_child(tree: &mut XmlTree, style: NodeId, local: &str) -> Result<NodeId> {
     let child = tree.create_element(style, W, local)?;
     insert_before_successors(tree, style, child, successors(STYLE_SEQ, local))?;
     Ok(child)
 }
 
-/// `XsdInt` validation (`ST_DecimalNumber`).
 fn decimal_number(value: i64, what: &str) -> Result<String> {
     if value < i64::from(i32::MIN) || value > i64::from(i32::MAX) {
         return Err(Error::invalid_argument(
@@ -53,7 +33,6 @@ fn decimal_number(value: i64, what: &str) -> Result<String> {
     Ok(value.to_string())
 }
 
-/// `ST_OnOff.convert_to_xml` (`XsdBoolean`): `"1"` / `"0"`.
 fn on_off_xml(value: bool) -> &'static str {
     if value { "1" } else { "0" }
 }
@@ -70,8 +49,6 @@ fn no_styles_part() -> Error {
     )
 }
 
-/// The styles part inside `txn` (created from the default template, as
-/// upstream `DocumentPart._styles_part`).
 fn txn_styles_part(txn: &mut Txn<'_>) -> Result<String> {
     let main = txn.document().package().main_part_name().to_string();
     if txn
@@ -79,15 +56,11 @@ fn txn_styles_part(txn: &mut Txn<'_>) -> Result<String> {
         .is_none()
         && txn.resolve("word/styles.xml").is_none()
     {
-        // A stale `Override` for the missing part (Word leaves them behind)
-        // would become ambiguous next to the new one; python-docx rewrites
-        // the content types from its parts and keeps exactly one.
         txn.drop_content_type_override("word/styles.xml")?;
     }
     crate::parts::ensure_styles_part(txn)
 }
 
-/// `CT_Styles.get_or_add_latentStyles` (before the first `w:style`).
 fn get_or_add_latent(tree: &mut XmlTree) -> Result<NodeId> {
     let root = tree.root();
     if let Some(existing) = w_child(tree, root, "latentStyles") {
@@ -98,13 +71,10 @@ fn get_or_add_latent(tree: &mut XmlTree) -> Result<NodeId> {
     Ok(latent)
 }
 
-/// Upstream `Styles.__getitem__` element lookup: by internal name, else (the
-/// deprecated path) by style id.
 fn find_style(tree: &XmlTree, key: &str) -> Option<NodeId> {
     style_element_by_name(tree, ui_to_internal(key)).or_else(|| style_element_by_id(tree, key))
 }
 
-/// `w:type` of a style element (`BaseStyle.type`: paragraph when absent).
 fn style_type_of(tree: &XmlTree, style: NodeId) -> Result<StyleType> {
     match w_attr(tree, style, "type") {
         None => Ok(StyleType::Paragraph),
@@ -112,7 +82,6 @@ fn style_type_of(tree: &XmlTree, style: NodeId) -> Result<StyleType> {
     }
 }
 
-/// Finish `txn` and commit it to `doc`.
 macro_rules! commit {
     ($doc:expr, $txn:expr) => {{
         let staged = $txn.finish()?;
@@ -321,11 +290,9 @@ fn unsupported(kind: StyleType, what: &str) -> Error {
     )
 }
 
-/// One upstream setter on `style`.
 fn apply_style_change(tree: &mut XmlTree, style: NodeId, change: &StyleChange) -> Result<()> {
     match change {
         StyleChange::Name(value) => {
-            // `name_val`: remove, then add a new `w:name` when not None.
             remove_all(tree, style, "name")?;
             if let Some(name) = value {
                 let element = add_style_child(tree, style, "name")?;
@@ -375,9 +342,6 @@ fn apply_style_change(tree: &mut XmlTree, style: NodeId, change: &StyleChange) -
     }
 }
 
-/// `semiHidden_val` / `locked_val` / `unhideWhenUsed_val` / `qFormat_val`
-/// setters: remove the child, then add a new one when `value` is true
-/// (with `val` set, i.e. no attribute, when `set_val`).
 fn toggle(
     tree: &mut XmlTree,
     style: NodeId,
@@ -437,7 +401,7 @@ impl Document {
 
     /// Upstream `Styles.add_style(name, style_type, builtin)`: a new
     /// `w:style` appended with `w:type`, `w:customStyle="1"` unless
-    /// `builtin`, the style id python-docx derives from the name, and
+    /// `builtin`, the style id upstream derives from the name, and
     /// `w:name`. Refuses (`style_name_in_use`, upstream `ValueError`) when a
     /// style with that name exists.
     pub fn add_style(
@@ -452,7 +416,6 @@ impl Document {
         let internal = ui_to_internal(name).to_string();
         {
             let tree = txn.tree(&part)?;
-            // `style_name in self` (BabelFish applied again by __contains__).
             let lookup = ui_to_internal(&internal);
             let taken = style_elements(tree).any(|style| {
                 w_child(tree, style, "name").and_then(|n| w_attr(tree, n, "val")) == Some(lookup)

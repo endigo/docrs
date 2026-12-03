@@ -12,10 +12,6 @@ import re
 import sys
 import zlib
 
-# Font: (hhea ascender, descender and line gap, OS/2 script size, superscript and
-# subscript offsets, in 2048 units), {size: (Word's rise, Word's drop)}. Word for Mac
-# 16.115.2's baselines, on its PDFs' 0.24 pt grid, from #52 round 2, #53's script-size
-# PDF and the corpus.
 WORD = {
     "Arial": ((1854, 434, 67, 1331, 977, 283), {5: (1.92, 0.48), 8: (3.12, 0.48), 10: (3.6, 0.48), 10.5: (4.08, 0.48), 11: (4.56, 0.96), 12: (4.08, 0.96), 15: (5.52, 0.96), 24: (8.4, 1.44), 25: (9.12, 1.92), 72: (24.96, 5.52)}),
     "Times New Roman": ((1825, 443, 87, 1331, 928, 293), {8: (3.12, 0.48), 10: (3.6, 0.48), 11: (4.56, 0.96), 12: (4.08, 0.96), 24: (8.4, 1.92), 72: (24.96, 5.52)}),
@@ -59,8 +55,6 @@ def fit():
     print(f"{total - len(misses)} of {total} rises and drops on Word's grid; off:")
     print("\n".join(misses))
 
-
-# A reader for the PDFs Word and docrs write; not a general one.
 
 def objects(data):
     out = {}

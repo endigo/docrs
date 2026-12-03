@@ -16,13 +16,8 @@ use crate::xml::{NodeId, XmlTree};
 
 pub(super) struct StyleDef {
     based_on: Option<String>,
-    /// Position in the styles part.
     order: usize,
-    /// A table style with table properties of its own (`w:tblPr` content
-    /// or conditional formatting).
     table_props: bool,
-    /// `None` for a style without properties, which reads as the defaults:
-    /// a large styles part costs what its nodes cost.
     look: Option<Box<StyleLook>>,
 }
 
@@ -30,8 +25,6 @@ pub(super) struct StyleDef {
 struct StyleLook {
     ppr: PPr,
     rpr: RPr,
-    /// Table styles: whole-table indent, cell margins, borders, fill and
-    /// band sizes, and the conditional formats.
     indent: Option<f64>,
     cell_margins: [Option<f64>; 4],
     borders: [Option<Edge>; 6],
@@ -40,51 +33,37 @@ struct StyleLook {
     parts: Box<[(Part, Rc<PartLook>)]>,
     #[cfg(feature = "pdf")]
     marks: TableMarks,
-    /// Table styles: whole-table cell properties (`w:tcPr`).
     cell: CellProps,
 }
 
-/// The children of a `w:style` that give it properties.
 const STYLE_PROPS: &[&str] = &["pPr", "rPr", "tcPr", "tblPr", "tblStylePr", "trPr"];
 
 pub(super) struct Styles {
     pub(super) defs: HashMap<String, StyleDef>,
-    /// Shared with every paragraph that names no style.
     pub(super) default_para: Option<Arc<str>>,
     pub(super) default_table: Option<String>,
-    /// Whether the package has any table style.
     pub(super) any_table: bool,
     pub(super) default_ppr: PPr,
     pub(super) default_rpr: RPr,
     chains: HashMap<String, Rc<(PPr, RPr)>>,
-    /// `default_para`'s chain, looked up once: its id is charged once.
     default_chain: Option<Rc<(PPr, RPr)>>,
     tables: HashMap<Option<String>, Rc<TableStyle>>,
-    /// Every conditional format that sets nothing.
     empty_part: Rc<PartLook>,
-    /// Resolved once: its id may be long, and every unstyled table asks.
     default_table_style: Option<Rc<TableStyle>>,
-    /// Whether a table style takes from a `basedOn` style defined after it.
     later_bases: bool,
 }
 
-/// A table style resolved through its `basedOn` chain.
 #[derive(Debug, Default)]
 pub(crate) struct TableStyle {
     pub(super) ppr: PPr,
     pub(super) rpr: RPr,
-    /// Whole-table cell properties; Word reads no borders there
-    /// (MS-OI29500 §2.1.255).
     pub(super) cell: CellProps,
-    /// By `Part`, base styles' first.
-    /// Shared with the styles that set them, copied only where two do.
     parts: [Option<Rc<PartLook>>; 12],
     pub(super) indent: Option<f64>,
     pub(super) margins: [Option<f64>; 4],
     pub(super) borders: [Option<Edge>; 6],
     pub(super) fill: Option<Option<Rgb>>,
     pub(super) bands: Bands,
-    /// Whether it is the default table style or based on it.
     pub(super) on_default: bool,
     #[cfg(feature = "pdf")]
     pub(crate) marks: TableMarks,
@@ -95,8 +74,6 @@ impl TableStyle {
         self.parts[part as usize].as_deref()
     }
 
-    /// Paragraph and run properties of a cell `parts` reach: the whole
-    /// table's, then each format's in order.
     pub(super) fn props(&self, parts: Parts) -> (PPr, RPr) {
         let mut ppr = self.ppr.clone();
         let mut rpr = self.rpr.clone();
@@ -108,14 +85,12 @@ impl TableStyle {
     }
 }
 
-/// `w:tblInd` in `tbl_pr`, in points, where it is a length.
 pub(super) fn indent(tree: &XmlTree, tbl_pr: NodeId) -> Option<f64> {
     w_child(tree, tbl_pr, "tblInd")
         .filter(|ind| w_attr(tree, *ind, "type").is_none_or(|t| t == "dxa"))
         .and_then(|ind| twips(tree, ind, "w"))
 }
 
-/// A band size is an `ST_DecimalNumber`, a 32-bit integer.
 pub(super) fn band_size(tree: &XmlTree, tbl_pr: Option<NodeId>, name: &str) -> Option<usize> {
     tbl_pr
         .and_then(|p| w_child(tree, p, name))
@@ -161,8 +136,6 @@ impl Styles {
         match half("pPrDefault") {
             Some(paragraph) => {
                 let mut ppr = read_ppr(tree, w_child(tree, paragraph, "pPr"), palette);
-                // As Word does (measured): nothing is below to clear, so a
-                // `clear` removes no stop set beside it.
                 ppr.tabs = ppr
                     .tabs
                     .iter()
@@ -209,14 +182,11 @@ impl Styles {
         styles
     }
 
-    /// What Word for Mac 16.115 gives a document with no `w:pPrDefault`.
     fn word_paragraph_defaults(&mut self) {
         self.default_ppr.after = Some(8.0);
         self.default_ppr.line = Some((278.0, LineRule::Auto));
     }
 
-    /// What Word for Mac 16.115 gives a document with no `w:rPrDefault`:
-    /// the theme's minor font (Aptos without one) 12 pt, kerned.
     fn word_run_defaults(&mut self, theme: &Theme) {
         let font = FontRef::Name(theme.minor.as_deref().unwrap_or("Aptos").into());
         self.default_rpr.ascii = Some(font.clone());
@@ -225,9 +195,6 @@ impl Styles {
         self.default_rpr.kern = Some(1.0);
     }
 
-    /// A style's properties with its `basedOn` chain, nearest first: Word
-    /// resets a toggle a style sets instead of XORing it (MS-OI29500
-    /// §2.1.258).
     pub(super) fn chain(&mut self, id: &str) -> Rc<(PPr, RPr)> {
         if let Some(found) = self.chains.get(id) {
             return found.clone();
@@ -243,8 +210,6 @@ impl Styles {
         out
     }
 
-    /// The paragraph properties of a style and its `basedOn` ancestors,
-    /// eldest first.
     pub(super) fn lineage_pprs(&self, id: &str) -> Vec<&PPr> {
         self.lineage(id)
             .into_iter()
@@ -253,7 +218,6 @@ impl Styles {
             .collect()
     }
 
-    /// The chain of the style of a paragraph that names none.
     pub(super) fn default_para_chain(&mut self) -> Rc<(PPr, RPr)> {
         if let Some(chain) = &self.default_chain {
             return chain.clone();
@@ -264,7 +228,6 @@ impl Styles {
         chain
     }
 
-    /// The style of a table that names none.
     pub(super) fn default_table_style(&mut self) -> Rc<TableStyle> {
         if let Some(style) = &self.default_table_style {
             return style.clone();
@@ -275,7 +238,6 @@ impl Styles {
         style
     }
 
-    /// A table style with its `basedOn` chain; an empty one for `None`.
     pub(super) fn table_style(&mut self, id: Option<&str>) -> Rc<TableStyle> {
         let key = id.map(str::to_string);
         if let Some(found) = self.tables.get(&key) {
@@ -296,7 +258,6 @@ impl Styles {
                         Some(_) if Rc::ptr_eq(look, &self.empty_part) => {}
                         Some(set) => Rc::make_mut(set).merge(look),
                         slot if settled(&look.ppr.tabs) => *slot = Some(look.clone()),
-                        // Folding drops its clears: they clear no stop of the table's own.
                         slot => {
                             let mut folded = PartLook::default();
                             folded.merge(look);
@@ -327,7 +288,6 @@ impl Styles {
         style
     }
 
-    /// The marks of a table style and its `basedOn` chain.
     #[cfg(feature = "pdf")]
     fn table_marks(&self, id: &str) -> TableMarks {
         self.lineage(id)
@@ -335,7 +295,6 @@ impl Styles {
             .fold(TableMarks::default(), |marks, def| marks.or(def.marks))
     }
 
-    /// The nearest style of `id`'s chain whose own properties `pick`.
     pub(super) fn set_by<'s>(
         &'s self,
         id: &'s str,
@@ -349,13 +308,10 @@ impl Styles {
         })
     }
 
-    /// Whether `id` is `base` or based on it.
     pub(super) fn inherits<'s>(&'s self, id: &'s str, base: &str) -> bool {
         self.lineage_ids(id).contains(&base)
     }
 
-    /// The properties of the style and its bases, nearest first; a style
-    /// without properties has none to give.
     fn lineage(&self, id: &str) -> Vec<&StyleLook> {
         self.lineage_ids(id)
             .iter()
@@ -376,7 +332,6 @@ impl Styles {
         ids
     }
 
-    /// A table style's cell margins and borders with its `basedOn` chain.
     fn table_look(&self, id: &str) -> ([Option<f64>; 4], [Option<Edge>; 6]) {
         let mut margins = [None; 4];
         let mut borders = [None; 6];
@@ -398,7 +353,6 @@ impl Styles {
                     }
                 }
             }
-            // Word for Mac ignores a later base unless settings.xml has w:clrSchemeMapping.
             let later = def
                 .based_on
                 .as_ref()
@@ -420,7 +374,6 @@ impl Styles {
     }
 }
 
-/// A style's own properties, its conditional table formats merged by part.
 fn style_look(tree: &XmlTree, style: NodeId, palette: &Palette, empty: &Rc<PartLook>) -> StyleLook {
     let tbl_ppr = w_child(tree, style, "tblPr");
     let mut whole = PartLook {
@@ -481,8 +434,6 @@ fn style_look(tree: &XmlTree, style: NodeId, palette: &Palette, empty: &Rc<PartL
     }
 }
 
-/// A style's own paragraph properties. Word gives its built-in headings
-/// their outline level even when the style does not state it.
 fn style_ppr(tree: &XmlTree, style: NodeId, palette: &Palette) -> PPr {
     let mut ppr = read_ppr(tree, w_child(tree, style, "pPr"), palette);
     if ppr.outline.is_none() {
@@ -493,7 +444,6 @@ fn style_ppr(tree: &XmlTree, style: NodeId, palette: &Palette) -> PPr {
     ppr
 }
 
-/// The outline level of built-in style `heading 1` to `heading 9`.
 fn heading_level(name: &str) -> Option<u8> {
     let level: u8 = name
         .to_ascii_lowercase()

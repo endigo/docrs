@@ -122,7 +122,6 @@ BODY = "".join(
         LAYOUT_TABLE,
         heading1("Your situation"),
         para("This sample advice describes an invented client."),
-        # Most sample text sits in unstyled paragraphs with Arial runs.
         para("Unstyled sample text one, long enough to read as the prose of the advice.", "Normal"),
         para("Unstyled sample text two, long enough to read as the prose of the advice.", "Normal"),
         para("Unstyled sample text three, long enough to read as the prose of the advice.", "Normal"),
