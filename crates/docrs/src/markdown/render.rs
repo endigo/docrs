@@ -77,7 +77,7 @@ enum Piece {
     },
 }
 
-fn push_text(out: &mut Vec<Piece>, fmt: &Fmt, text: &str) {
+fn push_text(out: &mut Vec<Piece>, fmt: &Fmt, text: &str, runs: &mut u64) {
     if text.is_empty() {
         return;
     }
@@ -87,29 +87,39 @@ fn push_text(out: &mut Vec<Piece>, fmt: &Fmt, text: &str) {
         last.push_str(text);
         return;
     }
+    *runs = runs.saturating_sub(1);
     out.push(Piece::Text(fmt.clone(), text.to_string()));
 }
 
-fn flatten(inlines: &[Inline], fmt: &Fmt, out: &mut Vec<Piece>) {
+fn flatten(inlines: &[Inline], fmt: &Fmt, out: &mut Vec<Piece>, runs: &mut u64) {
     let with = |change: fn(&mut Fmt)| {
         let mut changed = fmt.clone();
         change(&mut changed);
         changed
     };
     for inline in inlines {
+        if *runs == 0 {
+            return;
+        }
         match inline {
-            Inline::Text(text) => push_text(out, fmt, text),
-            Inline::Code(text) => push_text(out, &with(|f| f.code = true), text),
+            Inline::Text(text) => push_text(out, fmt, text, runs),
+            Inline::Code(text) => push_text(out, &with(|f| f.code = true), text, runs),
             Inline::Math(text) => out.push(Piece::Math(text.clone())),
-            Inline::Emphasis(children) => flatten(children, &with(|f| f.italic = true), out),
-            Inline::Strong(children) => flatten(children, &with(|f| f.bold = true), out),
-            Inline::Strike(children) => flatten(children, &with(|f| f.strike = true), out),
+            Inline::Emphasis(children) => flatten(children, &with(|f| f.italic = true), out, runs),
+            Inline::Strong(children) => flatten(children, &with(|f| f.bold = true), out, runs),
+            Inline::Strike(children) => flatten(children, &with(|f| f.strike = true), out, runs),
             Inline::Superscript(children) => {
-                flatten(children, &with(|f| f.superscript = true), out)
+                flatten(children, &with(|f| f.superscript = true), out, runs)
             }
-            Inline::Subscript(children) => flatten(children, &with(|f| f.subscript = true), out),
-            Inline::Underline(children) => flatten(children, &with(|f| f.underline = true), out),
-            Inline::Highlight(children) => flatten(children, &with(|f| f.highlight = true), out),
+            Inline::Subscript(children) => {
+                flatten(children, &with(|f| f.subscript = true), out, runs)
+            }
+            Inline::Underline(children) => {
+                flatten(children, &with(|f| f.underline = true), out, runs)
+            }
+            Inline::Highlight(children) => {
+                flatten(children, &with(|f| f.highlight = true), out, runs)
+            }
             Inline::Styled(style, children) => {
                 let mut inner = fmt.clone();
                 let own = &mut inner.style;
@@ -117,42 +127,34 @@ fn flatten(inlines: &[Inline], fmt: &Fmt, out: &mut Vec<Piece>) {
                 own.highlight = style.highlight.clone().or(own.highlight.take());
                 own.font = style.font.clone().or(own.font.take());
                 own.size = style.size.or(own.size);
-                flatten(children, &inner, out);
+                flatten(children, &inner, out, runs);
             }
-            Inline::Link {
-                url,
-                title,
-                content,
-            } => {
+            Inline::Link(link) => {
                 let mut pieces = Vec::new();
-                flatten(content, &with(|f| f.link = true), &mut pieces);
+                flatten(&link.content, &with(|f| f.link = true), &mut pieces, runs);
                 out.push(Piece::Link {
-                    url: url.clone(),
-                    title: title.clone(),
+                    url: link.url.clone(),
+                    title: link.title.clone(),
                     pieces,
                 });
             }
-            Inline::Image {
-                url,
-                title,
-                alt,
-                line,
-                width,
-                height,
-            } => out.push(Piece::Image {
-                url: url.clone(),
-                title: title.clone(),
-                alt: inline_text(alt),
-                line: *line,
-                width: *width,
-                height: *height,
+            Inline::Image(image) => out.push(Piece::Image {
+                url: image.url.clone(),
+                title: image.title.clone(),
+                alt: inline_text(&image.alt),
+                line: image.line,
+                width: image.width,
+                height: image.height,
             }),
             Inline::FootnoteRef { label, line } => out.push(Piece::Note {
                 label: label.clone(),
                 line: *line,
             }),
-            Inline::SoftBreak => push_text(out, fmt, " "),
-            Inline::HardBreak => out.push(Piece::Break(fmt.clone())),
+            Inline::SoftBreak => push_text(out, fmt, " ", runs),
+            Inline::HardBreak => {
+                *runs = runs.saturating_sub(1);
+                out.push(Piece::Break(fmt.clone()));
+            }
         }
     }
 }
@@ -1281,6 +1283,7 @@ impl<'p> Renderer<'_, '_, 'p> {
         let mut list_ends: Vec<usize> = Vec::new();
         let mut index = 0;
         while index < blocks.len() {
+            self.txn.charge_built()?;
             let (block, own_align) = unaligned(&blocks[index]);
             index += 1;
             let ctx = Ctx {
@@ -1530,8 +1533,13 @@ impl<'p> Renderer<'_, '_, 'p> {
     }
 
     fn inlines(&mut self, part: &str, parent: NodeId, inlines: &[Inline], ctx: Ctx) -> Result<()> {
+        let room = self.txn.room(part);
+        let mut runs = room.saturating_add(1);
         let mut pieces = Vec::new();
-        flatten(inlines, &Fmt::default(), &mut pieces);
+        flatten(inlines, &Fmt::default(), &mut pieces, &mut runs);
+        if runs == 0 {
+            self.txn.charge_ahead(part, room.saturating_add(1))?;
+        }
         self.emit(part, parent, &pieces, ctx)
     }
 
@@ -1646,7 +1654,7 @@ impl<'p> Renderer<'_, '_, 'p> {
         image: &Inline,
         ctx: Ctx,
     ) -> Result<Vec<NodeId>> {
-        let Inline::Image { alt, .. } = image else {
+        let Inline::Image(picture) = image else {
             return Ok(Vec::new());
         };
         let props = ParaProps {
@@ -1657,8 +1665,8 @@ impl<'p> Renderer<'_, '_, 'p> {
         };
         let p = self.paragraph(part, scope, &props, std::slice::from_ref(image), ctx)?;
         let mut out = vec![p];
-        if self.options.figure_captions && !inline_text(alt).trim().is_empty() {
-            out.push(self.caption(part, scope, Role::ImageCaption, alt)?);
+        if self.options.figure_captions && !inline_text(&picture.alt).trim().is_empty() {
+            out.push(self.caption(part, scope, Role::ImageCaption, &picture.alt)?);
         }
         Ok(out)
     }
@@ -1836,6 +1844,9 @@ impl<'p> Renderer<'_, '_, 'p> {
         if all_rows.is_empty() {
             all_rows.push(&[]);
         }
+        let cells: usize = all_rows.iter().map(|row| row.len()).sum();
+        self.txn
+            .charge_ahead(part, (all_rows.len() + 3 * cells) as u64)?;
         let header_rows = layout.map_or(1, |layout| layout.header_rows);
         let spans: Vec<Vec<super::ast::CellSpan>> = match layout {
             Some(layout) if layout.spans.len() == all_rows.len() => layout.spans.clone(),
@@ -1861,7 +1872,7 @@ impl<'p> Renderer<'_, '_, 'p> {
         self.report.counts.tables += 1;
         let total_twips = width / EMU_PER_TWIP;
         let col_twips = column_widths(&all_rows, &grid, cols, header_rows, layout, total_twips);
-        let (tbl, cells) = {
+        let (tbl, cells, uncovered) = {
             let tree = self.txn.tree_mut(part)?;
             let tbl = new_tbl(tree, scope, all_rows.len(), cols, width)?;
             set_table_style_id(tree, tbl, table_style.as_deref())?;
@@ -1916,6 +1927,7 @@ impl<'p> Renderer<'_, '_, 'p> {
                 }
             }
             let mut cells = Vec::new();
+            let mut uncovered = Vec::new();
             for (row_index, tr) in w_children(tree, tbl, "tr")
                 .collect::<Vec<_>>()
                 .into_iter()
@@ -1928,9 +1940,7 @@ impl<'p> Renderer<'_, '_, 'p> {
                 }
                 let tcs: Vec<NodeId> = w_children(tree, tr, "tc").collect();
                 let slots = &grid[row_index];
-                for extra in tcs.iter().skip(slots.len()) {
-                    crate::authoring::remove(tree, *extra)?;
-                }
+                uncovered.extend(tcs.iter().skip(slots.len()));
                 for (tc, slot) in tcs.into_iter().zip(slots) {
                     let col = slot.col();
                     let span = slot.colspan();
@@ -1980,8 +1990,11 @@ impl<'p> Renderer<'_, '_, 'p> {
                     });
                 }
             }
-            (tbl, cells)
+            (tbl, cells, uncovered)
         };
+        for tc in uncovered {
+            self.txn.discard(part, tc)?;
+        }
         for CellSlot {
             row: row_index,
             col,
@@ -2033,10 +2046,10 @@ impl<'p> Renderer<'_, '_, 'p> {
                 continue;
             }
             let nodes = self.blocks(part, tc, rest, cell_ctx)?;
-            let tree = self.txn.tree_mut(part)?;
             if first.is_empty() {
-                crate::authoring::remove(tree, p)?;
+                self.txn.discard(part, p)?;
             }
+            let tree = self.txn.tree_mut(part)?;
             for node in nodes {
                 append(tree, tc, node)?;
             }
@@ -2119,6 +2132,7 @@ impl<'p> Renderer<'_, '_, 'p> {
 
     fn emit(&mut self, part: &str, parent: NodeId, pieces: &[Piece], ctx: Ctx) -> Result<()> {
         for piece in pieces {
+            self.txn.charge_built()?;
             match piece {
                 Piece::Math(source) => self.math(part, parent, source, false)?,
                 Piece::Text(fmt, text) => {
@@ -3657,7 +3671,7 @@ fn lone_image(inlines: &[Inline]) -> Option<&Inline> {
         })
         .collect();
     match meaningful.as_slice() {
-        [image @ Inline::Image { .. }] => Some(image),
+        [image @ Inline::Image(_)] => Some(image),
         _ => None,
     }
 }

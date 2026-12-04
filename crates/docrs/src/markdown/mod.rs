@@ -20,7 +20,7 @@ pub use styles::{Role, RoleStyle, StylePolicy};
 use crate::layout::FontSet;
 use crate::protection::{OperationClass, refuse_if_protected};
 use crate::txn::Txn;
-use crate::{Document, Error, RefusalKind, Result};
+use crate::{Document, Error, Limits, RefusalKind, Result};
 
 /// Where the converted body goes.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -453,6 +453,12 @@ fn insert_with(
     fonts: &FontSet,
     prefer_own_styles: bool,
 ) -> Result<MarkdownReport> {
+    let limits = document.package().limits();
+    Limits::check(
+        "max_source_bytes",
+        limits.max_source_bytes,
+        markdown.len() as u64,
+    )?;
     if let Some(depth) = options.toc_depth
         && !(1..=9).contains(&depth)
     {
@@ -498,7 +504,7 @@ fn insert_with(
         .unwrap_or_default();
     let mut report = MarkdownReport::default();
     report.warnings.extend(parsed.warnings.iter().cloned());
-    let (staged, toc_numbers) = {
+    let (mut staged, toc_numbers) = {
         let doc: &Document = document;
         let mut txn = Txn::new(doc);
         let mut resolver = styles::Resolver::new(options.style_map.clone(), options.style_policy);
@@ -519,6 +525,7 @@ fn insert_with(
         }
         (txn.finish()?, toc_numbers)
     };
+    staged.check_within(document.package())?;
     report.changed_parts = staged
         .touched_parts()
         .into_iter()

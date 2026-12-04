@@ -408,6 +408,37 @@ document.replace(&span, "payment schedule", &ReplaceOptions::default())?;
 document.save("out.docx")?;
 ```
 
+### Resource limits
+
+`Limits::default()`, `Limits::serverless()` (a 512 MB function) and
+`Limits::trusted()` budget every open and conversion; past one, the call is
+refused with `resource_limit` and the limit's name.
+
+| | default | serverless | trusted |
+|---|--:|--:|--:|
+| archive (`max_archive_bytes`) | 512 MiB | 8 MiB | unlimited |
+| all parts (`max_total_part_bytes`) | 512 MiB | 32 MiB | unlimited |
+| XML (`max_xml_units`) | 2,000,000 | 200,000 | unlimited |
+| conversion source (`max_source_bytes`) | 8 MiB | 2 MiB | unlimited |
+
+A conversion is refused before parsing past `max_source_bytes`, and while
+it builds past the others. Peak memory (MB, a native process) converting
+the worst measured sources, refused or not:
+
+| source shape | serverless 1 MiB | serverless 2 MiB | default 2 MiB | default 4 MiB | default 8 MiB |
+|---|--:|--:|--:|--:|--:|
+| Plain paragraphs | 32 | 53 | 56 | 95 | 189 |
+| Links | 107 | 175 | 422 | 761 | 1,279 |
+| Pictures | 35 | 50 | 459 | 703 | 1,062 |
+| Footnotes | 96 | 88 | 171 | 317 | 616 |
+| Nested lists and quotes | 104 | 148 | 656 | 1,177 | 1,099 |
+| Tables | 172 | 302 | 903 | 813 | 1,167 |
+| Short styled runs | 156 | 252 | 705 | 687 | 1,133 |
+| Flat lists | 116 | 194 | 1,082 | 780 | 1,092 |
+
+The default profile's worst case is about 1.3 GB, so a small serverless
+function should convert with `Limits::serverless()`.
+
 Runnable examples in `crates/docrs/examples/`: `safe_replace`,
 `review` (tracked change + comment), `compose` (append with style
 reconciliation) and `redline` (verified compare), e.g.

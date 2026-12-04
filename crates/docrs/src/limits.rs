@@ -38,15 +38,17 @@ pub struct Limits {
     pub max_output_bytes: u64,
     /// Abstract work units for package/text diff algorithms.
     pub max_diff_work: u64,
+    /// Bytes of Markdown, HTML or editor JSON one conversion reads.
+    pub max_source_bytes: u64,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            max_archive_bytes: 1 << 30,
+            max_archive_bytes: 512 << 20,
             max_entries: 65_535,
             max_part_bytes: 512 << 20,
-            max_total_part_bytes: 2 << 30,
+            max_total_part_bytes: 512 << 20,
             max_xml_depth: 256,
             max_xml_nodes: 2_000_000,
             max_xml_units: 2_000_000,
@@ -56,6 +58,7 @@ impl Default for Limits {
             max_normalized_chars: 200_000_000,
             max_output_bytes: 0xFFFF_FFFE,
             max_diff_work: 100_000_000,
+            max_source_bytes: 8 << 20,
         }
     }
 }
@@ -79,6 +82,7 @@ impl Limits {
             max_normalized_chars: 10_000_000,
             max_output_bytes: 32 << 20,
             max_diff_work: 10_000_000,
+            max_source_bytes: 2 << 20,
         }
     }
 
@@ -98,6 +102,7 @@ impl Limits {
             max_normalized_chars: u64::MAX,
             max_output_bytes: 0xFFFF_FFFE,
             max_diff_work: u64::MAX,
+            max_source_bytes: u64::MAX,
         }
     }
 

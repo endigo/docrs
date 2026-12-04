@@ -306,7 +306,7 @@ separator, or a header or footer the first page does not show. `toPdf` still ref
 checked before the pages are laid out, so fetch it too.
 
 `limits: "serverless"` sets budgets for a 512 MB function: the PDF caps
-above, the [font budgets](#fonts-experimental), and 384 KiB of source and 12
+above, the [font budgets](#fonts-experimental), and 2 MiB of source and 12
 MiB of reference and images per call. The XML of a `.docx` passed in, the
 reference included, is budgeted across all its parts (`max_xml_units`: a unit a
 node, per 8 attributes and per 16 bytes of text): 2,000,000 by default, about
@@ -316,8 +316,7 @@ pages.
 A call that draws a PDF leaves the instance's memory where its peak was,
 like any other: the package replaces an instance past 128 MiB after the
 call and loads font sets into the next one when a call first uses them.
-Measured in Node 26: 130 pages of editor HTML (the most the `serverless`
-source budget allows) with a 24-face set leave 40 MiB; 770 pages under the
+Measured in Node 26: 130 pages of editor HTML with a 24-face set leave 40 MiB; 770 pages under the
 default budgets leave 119 MiB.
 
 ## Bundlers and serverless functions

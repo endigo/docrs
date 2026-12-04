@@ -98,14 +98,34 @@ and `limit`; a refusal produces nothing.
 
 `limits` applies to every function that takes options. Inputs over budget
 are refused by their size before they are copied into WebAssembly memory:
-the source text, the reference document (`max_archive_bytes`: 1 GiB by
-default, 8 MiB with `serverless`) and, with `serverless`, 384 KiB of source
-and 12 MiB of reference and images together. `serverless` also holds each part
+the source text (`max_source_bytes`: 8 MiB by default, 2 MiB with
+`serverless`), the reference document (`max_archive_bytes`: 512 MiB by
+default, 8 MiB with `serverless`) and, with `serverless`, 12 MiB of
+reference and images together. `serverless` also holds each part
 of the output to 12 MiB. The XML a `.docx` given to a call holds, the reference
 included, is budgeted across all its parts (`max_xml_units`: a unit a node, per 8
 attributes and per 16 bytes of text): 2,000,000 by default, about 3,000 pages of
 an ordinary document, and 200,000 with `serverless`, about 300 pages. `now` must be a finite number
-of milliseconds from 0 to the end of the year 9999.
+of milliseconds from 0 to the end of the year 9999. A conversion whose
+output would exceed the budgets is refused while it is built, with the
+reason a reopen of the output gives.
+
+Peak memory (MB, a native process) converting the worst measured sources, refused or
+not:
+
+| source shape | serverless 1 MiB | serverless 2 MiB | default 2 MiB | default 4 MiB | default 8 MiB |
+|---|--:|--:|--:|--:|--:|
+| Plain paragraphs | 32 | 53 | 56 | 95 | 189 |
+| Links | 107 | 175 | 422 | 761 | 1,279 |
+| Pictures | 35 | 50 | 459 | 703 | 1,062 |
+| Footnotes | 96 | 88 | 171 | 317 | 616 |
+| Nested lists and quotes | 104 | 148 | 656 | 1,177 | 1,099 |
+| Tables | 172 | 302 | 903 | 813 | 1,167 |
+| Short styled runs | 156 | 252 | 705 | 687 | 1,133 |
+| Flat lists | 116 | 194 | 1,082 | 780 | 1,092 |
+
+The default profile's worst case is about 1.3 GB, so a small serverless
+function should convert with `limits: "serverless"`.
 
 A panic is a bug in docrs-wasm, and the package recovers from one by
 itself. The module is built to abort on a panic (WebAssembly has no
