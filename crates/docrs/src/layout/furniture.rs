@@ -9,7 +9,7 @@ use super::flow::{
 };
 use super::model::{
     Anchor, Beside, BesideFrom, Block, BoxAlign, FramePlace, Model, ObjectKind, Page, Para, Piece,
-    Relative, Section, Slots, StoryId, Wrap,
+    Place, Relative, Section, Slots, StoryId, Wrap,
 };
 use super::{FEATURE_IGNORED, WRAP_IGNORED};
 use crate::Result;
@@ -752,15 +752,15 @@ fn frame_x(place: &FramePlace, page: &Page, odd: bool, width: f64) -> f64 {
         Some("page") => (0.0, page.width),
         _ => (page.left, page.text_width),
     };
-    let end = start + size - width;
-    match place.x_align {
-        Some("center") => start + (size - width) / 2.0,
-        Some("right") => end,
-        Some("inside") if !odd => end,
-        Some("outside") if odd => end,
-        Some(_) => start,
-        None => start + place.x.unwrap_or(0.0),
-    }
+    let at = match place.x_align {
+        Some("center") => Place::Center,
+        Some("right") => Place::End,
+        Some("inside") => Place::Inside,
+        Some("outside") => Place::Outside,
+        Some(_) => Place::Start,
+        None => Place::Offset(place.x.unwrap_or(0.0)),
+    };
+    anchor::offset(at, start, size, width, odd)
 }
 
 fn emit_work(model: &Model, drawn: &Drawn<'_>, x: f64) -> Work {

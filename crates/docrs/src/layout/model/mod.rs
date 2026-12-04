@@ -57,10 +57,12 @@ pub(crate) use notes::custom_mark_follows;
 pub use notes::{NoteCounter, NoteId, NoteKind, NoteSettings, NoteStory, Notes, SeparatorSpacing};
 #[cfg(feature = "pdf")]
 pub(crate) use notes::{NoteNumbering, NotePosition, Restart};
+#[cfg(test)]
+pub(crate) use object::Position;
 pub use object::{Anchor, Object, ObjectKind, Wrap};
 #[cfg(feature = "pdf")]
 pub(crate) use object::{Picture, is_watermark, wrap_of};
-pub(crate) use object::{Place, Position, Relative};
+pub(crate) use object::{Place, Relative};
 pub(crate) use props::on_off;
 use props::twips;
 #[cfg(feature = "pdf")]

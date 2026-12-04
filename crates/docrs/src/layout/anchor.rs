@@ -1,7 +1,5 @@
 use super::flow::{EPSILON, Line, Point};
-use super::model::{
-    Anchor, BoxFrame, Model, Object, Page, Para, Place, Position, Relative, StoryId, Wrap,
-};
+use super::model::{Anchor, BoxFrame, Model, Object, Page, Para, Place, Relative, StoryId, Wrap};
 use crate::Result;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -150,8 +148,8 @@ pub(crate) fn place(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> Rect {
     let (x, width) = horizontal(anchor.x.from, spot);
     let (y, height) = vertical(anchor.y.from, spot);
     Rect {
-        x: offset(anchor.x, x, width, object.width, spot.odd),
-        y: offset(anchor.y, y, height, object.height, spot.odd),
+        x: offset(anchor.x.place, x, width, object.width, spot.odd),
+        y: offset(anchor.y.place, y, height, object.height, spot.odd),
         width: object.width,
         height: object.height,
     }
@@ -364,9 +362,9 @@ fn vertical(from: Relative, spot: &Spot<'_>) -> (f64, f64) {
     }
 }
 
-fn offset(position: Position, start: f64, size: f64, extent: f64, odd: bool) -> f64 {
+pub(crate) fn offset(place: Place, start: f64, size: f64, extent: f64, odd: bool) -> f64 {
     let end = start + size - extent;
-    match position.place {
+    match place {
         Place::Offset(points) => start + points,
         Place::Share(share) => start + share * size,
         Place::Start => start,
@@ -380,6 +378,7 @@ fn offset(position: Position, start: f64, size: f64, extent: f64, odd: bool) -> 
 
 #[cfg(test)]
 mod tests {
+    use super::super::model::Position;
     use super::*;
 
     #[test]
