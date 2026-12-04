@@ -251,6 +251,7 @@ fn gap_pieces(pieces: &[Piece], from: usize) -> Vec<bool> {
 
 pub(super) const EPSILON: f64 = 0.01;
 pub(super) const BOTTOM_EPSILON: f64 = 0.0001;
+pub(super) const UNPROBED_BOTTOM_EPSILON: f64 = EPSILON;
 const TEXT_EPSILON: f64 = 0.001;
 
 const MIN_SKIP: f64 = 1.0;
@@ -2177,6 +2178,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
+    fn ends_past_bottom(&self, y: f64) -> bool {
+        y > self.bottom + BOTTOM_EPSILON
+    }
+
     fn past_contour(&mut self, y: f64, height: f64) -> Result<f64> {
         let Some(contour) = self.contour else {
             return Ok(y);
@@ -2634,7 +2639,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             && !self.at_top
             && total <= self.body_height()
             && !lines.iter().any(|l| l.page_break)
-            && (self.y + total > self.bottom + BOTTOM_EPSILON
+            && (self.ends_past_bottom(self.y + total)
                 || self.model.compat.mode_15 && {
                     let mut area = self.notes.area.clone();
                     self.admitted(&mut area, para, &lines, self.y + lead)? < lines.len()
@@ -3014,7 +3019,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
         Ok(Chain {
             need,
-            fits: admitted && y + need <= self.bottom + BOTTOM_EPSILON,
+            fits: admitted && !self.ends_past_bottom(y + need),
         })
     }
 
@@ -3051,7 +3056,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let last = next.unwrap_or(table.rows.len()).min(table.rows.len() - 1);
         let mut height = layout.height;
         for row in from + 1..=last {
-            if self.y + height > self.bottom + EPSILON {
+            if self.y + height > self.bottom + UNPROBED_BOTTOM_EPSILON {
                 return Ok(true);
             }
             let at = row - from - 1;

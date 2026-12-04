@@ -4,7 +4,7 @@ use std::ops::Range;
 use super::boxes::BoxIndex;
 use super::{
     BOTTOM_EPSILON, CellLayout, Column, EPSILON, Flow, Item, Line, Point, RowLayout, Sink,
-    cell_layout,
+    UNPROBED_BOTTOM_EPSILON, cell_layout,
 };
 use crate::Result;
 use crate::layout::FEATURE_IGNORED;
@@ -260,7 +260,7 @@ impl Area {
         let whole: f64 = heights.iter().sum();
         let room = notes.page_bottom - line_bottom - self.height;
         let opening = self.opening(notes, refs, false, mode_15);
-        if whole <= room - opening + BOTTOM_EPSILON {
+        if fits_above_bottom(whole, room - opening) {
             self.open(opening);
             self.take_whole(notes, refs);
             return true;
@@ -302,7 +302,7 @@ impl Area {
                     from: 0,
                     to: laid.len(),
                 });
-            } else if lead + laid.whole() <= room + EPSILON {
+            } else if lead + laid.whole() <= room + UNPROBED_BOTTOM_EPSILON {
                 self.take_whole(notes, &[note]);
                 room -= lead + laid.whole();
             } else {
@@ -370,6 +370,10 @@ impl Area {
             self.full_at = Some(line_bottom);
         }
     }
+}
+
+fn fits_above_bottom(need: f64, room: f64) -> bool {
+    need <= room + BOTTOM_EPSILON
 }
 
 fn note_bottom(refs: &[NoteId], para: &Para, line: &Line, top: f64) -> f64 {

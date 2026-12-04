@@ -6,7 +6,7 @@ use super::{
     CellPart, EPSILON, Flow, HANGING_LINE, Headers, Item, MIN_SKIP, ParaOffset, Placed, Point,
     RowLayout, Sink, TopEdge, closing, notes,
 };
-use super::{RowSlice, Table};
+use super::{RowSlice, Table, UNPROBED_BOTTOM_EPSILON};
 use crate::Result;
 use crate::layout::model::NoteId;
 use crate::layout::model::{Cell, Row};
@@ -248,7 +248,7 @@ fn every_cell_lets_split(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
     fn set_height_overflows(&self, row: &Row, y: f64) -> bool {
-        matches!(row.height, Some((set, false)) if y + set + row.border_close > self.bottom + EPSILON)
+        matches!(row.height, Some((set, false)) if y + set + row.border_close > self.bottom + UNPROBED_BOTTOM_EPSILON)
     }
 
     pub(super) fn splits_at(
