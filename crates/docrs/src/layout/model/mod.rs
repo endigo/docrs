@@ -30,7 +30,7 @@ use super::variation::Style;
 use crate::authoring::SectionStart;
 use crate::package::rels::{Relationship, rt};
 use crate::txn::Txn;
-use crate::wml::{Compat, R, W, w_attr, w_child};
+use crate::wml::{Compat, R, W, on_off, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Error, Result};
 pub(crate) use build::Measurer;
@@ -63,7 +63,6 @@ pub use object::{Anchor, Object, ObjectKind, Wrap};
 #[cfg(feature = "pdf")]
 pub(crate) use object::{Picture, is_watermark, wrap_of};
 pub(crate) use object::{Place, Relative};
-pub(crate) use props::on_off;
 use props::twips;
 #[cfg(feature = "pdf")]
 pub(crate) use props::{Frame, RPr, horizontal};

@@ -10,7 +10,7 @@ use super::styles::{self, TableStyle, band_size};
 use super::{Block, Builder, Cell, Formatting, FramePlace, Row, Table, TableAlign};
 use crate::layout::DECORATION_APPROXIMATED;
 use crate::layout::fields::LayoutWarning;
-use crate::wml::{W, w_attr, w_child, w_children};
+use crate::wml::{W, on_off, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
 const MAX_GRID_COLUMNS: usize = 63;
@@ -220,7 +220,7 @@ impl TableReader {
             cells.push(cell);
             grid_row.push(grid_cell);
         }
-        let flag = |name: &str| prop(name).is_some_and(|n| super::on_off(tree, n));
+        let flag = |name: &str| prop(name).is_some_and(|n| on_off(tree, n));
         let row = Row {
             height: prop("trHeight").and_then(|h| {
                 twips(tree, h, "val").map(|v| (v, w_attr(tree, h, "hRule") == Some("exact")))
@@ -752,7 +752,7 @@ pub(crate) fn header_rows(tree: &XmlTree, tbl: NodeId) -> usize {
         .take_while(|&tr| {
             w_child(tree, tr, "trPr")
                 .and_then(|pr| w_child(tree, pr, "tblHeader"))
-                .is_some_and(|h| super::on_off(tree, h))
+                .is_some_and(|h| on_off(tree, h))
         })
         .count()
 }

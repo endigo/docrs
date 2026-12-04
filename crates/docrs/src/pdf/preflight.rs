@@ -9,8 +9,8 @@ use super::{
 use crate::layout::model::{
     self, CAMBRIA_MATH, FooterBlock, Formatting, Frame, Link, NoteKind, NotePosition, NoteSettings,
     ParaFormat, Parts, RPr, StoryKind, StoryRef, TableCtx, approximated, custom_mark_follows,
-    diagonal, field_link, horizontal, linear_text, linearize, on_off, patterned,
-    section_properties, story_references, wrap_of,
+    diagonal, field_link, horizontal, linear_text, linearize, patterned, section_properties,
+    story_references, wrap_of,
 };
 use crate::layout::{
     DECORATION_APPROXIMATED, FIELD_FORMAT_APPROXIMATED, FieldShown, Properties,
@@ -21,7 +21,7 @@ use crate::package::rels::{Relationship, base_uri, rt, source_part_name};
 use crate::txn::Txn;
 use crate::wml::{
     A, Compat, M, MC, OFFICE, PIC, R, VML, W, WP, WPS, chosen_alternative, first_choice_children,
-    paragraph_text, setting_on, w_attr, w_child,
+    on_off, paragraph_text, setting_on, w_attr, w_child,
 };
 use crate::xml::{NodeData, NodeId, XmlTree};
 use crate::{Document, Result};

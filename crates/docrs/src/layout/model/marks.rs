@@ -1,6 +1,6 @@
 use super::look::BorderStyle;
-use super::props::on_off;
 use crate::wml::W;
+use crate::wml::on_off;
 use crate::wml::w_attr;
 use crate::xml::{NodeId, XmlTree};
 

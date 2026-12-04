@@ -5,7 +5,7 @@ use super::look::{Border, ParaBorders, Underline, VertAlign, read_border, read_u
 use super::numbering::list_id;
 use super::{Align, FramePlace, Leader, LineRule, TabKind, TabStop};
 use crate::units::{EMU_PER_PT, TWIPS_PER_PT};
-use crate::wml::{W, w_attr, w_child, w_children};
+use crate::wml::{W, on_off, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
 const TWIP: f64 = 1.0 / TWIPS_PER_PT as f64;
@@ -251,8 +251,6 @@ impl RPr {
 pub(crate) fn horizontal(value: Option<&str>) -> bool {
     matches!(value, None | Some("lrTb" | "tb" | "lrTbV" | "tbV"))
 }
-
-pub(crate) use crate::wml::on_off;
 
 pub(super) fn number(value: &str) -> Option<f64> {
     value.parse::<f64>().ok().filter(|v| v.is_finite())
