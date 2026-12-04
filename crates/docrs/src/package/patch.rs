@@ -103,14 +103,8 @@ pub fn patch_bytes(package: &Package) -> Result<(Vec<u8>, PatchReport)> {
             limits,
         )?,
     };
-    zip_read::validate_archive(
-        &bytes,
-        &Limits {
-            max_archive_bytes: u64::MAX,
-            ..limits.clone()
-        },
-    )
-    .map_err(|err| err.context("the serialized package failed validation"))?;
+    zip_read::validate_archive(&bytes, limits)
+        .map_err(|err| err.context("the serialized package failed validation"))?;
     Ok((
         bytes,
         PatchReport {

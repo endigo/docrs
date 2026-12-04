@@ -206,3 +206,127 @@ fn a_243_000_character_document_converts_under_serverless() {
     let document = convert(&source, InputFormat::Markdown, &limits).unwrap();
     reopen(&document, &limits).unwrap();
 }
+
+fn noise(len: usize, seed: u64) -> Vec<u8> {
+    let mut state = seed | 1;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .collect()
+}
+
+fn pictures(count: usize, padding: usize) -> (String, MarkdownOptions) {
+    let source = (0..count).map(|n| format!("![p](p{n}.png)\n\n")).collect();
+    let options = MarkdownOptions {
+        images: (0..count)
+            .map(|n| {
+                let mut png = support::png_150dpi();
+                png.extend((n as u64).to_le_bytes());
+                png.extend(noise(padding, n as u64));
+                (format!("p{n}.png"), png)
+            })
+            .collect(),
+        ..MarkdownOptions::default()
+    };
+    (source, options)
+}
+
+#[test]
+fn a_saved_archive_over_max_archive_bytes_is_refused_as_a_reopen_refuses_it() {
+    let (source, options) = pictures(1, 9 << 20);
+    let serverless = Limits::serverless();
+    let document = convert_with(&source, InputFormat::Markdown, &serverless, &options).unwrap();
+    let error = document.patch_bytes().unwrap_err();
+    assert_eq!(error.reason(), "max_archive_bytes", "{error}");
+    let built = convert_with(&source, InputFormat::Markdown, &Limits::trusted(), &options).unwrap();
+    let reopened = reopen(&built, &serverless).unwrap_err();
+    assert_eq!(reopened.reason(), "max_archive_bytes", "{reopened}");
+    let (source, options) = pictures(1, 7 << 20);
+    let document = convert_with(&source, InputFormat::Markdown, &serverless, &options).unwrap();
+    reopen(&document, &serverless).unwrap();
+}
+
+#[test]
+fn parts_the_reference_drops_are_not_charged_as_entries() {
+    let serverless = Limits::serverless();
+    let (source, options) = pictures(987, 0);
+    let document = convert_with(&source, InputFormat::Markdown, &serverless, &options).unwrap();
+    reopen(&document, &serverless).unwrap();
+    let (source, options) = pictures(988, 0);
+    let Err(error) = convert_with(&source, InputFormat::Markdown, &serverless, &options) else {
+        panic!("accepted past max_entries");
+    };
+    assert_eq!(error.reason(), "max_entries", "{error}");
+    let built = convert_with(&source, InputFormat::Markdown, &Limits::trusted(), &options).unwrap();
+    assert_eq!(
+        reopen(&built, &serverless).unwrap_err().reason(),
+        "max_entries"
+    );
+}
+
+fn parses_every_part(bytes: &[u8], limits: &Limits) -> bool {
+    let document = match Document::open_bytes(bytes, limits) {
+        Ok(document) => document,
+        Err(error) if error.kind() == ErrorKind::ResourceLimit => return false,
+        Err(error) => panic!("{error}"),
+    };
+    let names: Vec<String> = document
+        .package()
+        .parts()
+        .map(|part| part.name().to_string())
+        .collect();
+    names
+        .iter()
+        .filter(|name| name.ends_with(".xml") || name.ends_with(".rels"))
+        .all(|name| match document.package().xml(name) {
+            Ok(_) => true,
+            Err(error) if error.kind() == ErrorKind::ResourceLimit => false,
+            Err(error) => panic!("{name}: {error}"),
+        })
+}
+
+#[test]
+fn parts_made_from_templates_are_charged_the_nodes_they_keep() {
+    let reference = support::build_zip(&[
+        support::RawMember::new("[Content_Types].xml", support::CT_XML.as_bytes()),
+        support::RawMember::new("_rels/.rels", support::ROOT_RELS.as_bytes()),
+        support::RawMember::new("word/document.xml", support::DOCUMENT_XML.as_bytes()),
+    ]);
+    let convert_under = |limits: &Limits| {
+        let mut document = Document::open_bytes(&reference, limits)?;
+        insert_source(
+            &mut document,
+            "Text",
+            InputFormat::Markdown,
+            &MarkdownOptions::default(),
+        )?;
+        Ok::<_, docrs::Error>(document)
+    };
+    let (built, _) = convert_under(&Limits::trusted())
+        .unwrap()
+        .patch_bytes()
+        .unwrap();
+    for max_xml_nodes in (150..450).step_by(5) {
+        let limits = Limits {
+            max_xml_nodes,
+            ..Limits::trusted()
+        };
+        let converted = convert_under(&limits).is_ok();
+        assert_eq!(
+            converted,
+            parses_every_part(&built, &limits),
+            "max_xml_nodes {max_xml_nodes}"
+        );
+    }
+    assert!(
+        convert_under(&Limits {
+            max_xml_nodes: 300,
+            ..Limits::trusted()
+        })
+        .is_ok()
+    );
+}

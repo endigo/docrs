@@ -223,6 +223,16 @@ impl Staged {
     }
 }
 
+#[derive(Default)]
+#[cfg_attr(
+    not(feature = "markdown"),
+    allow(dead_code, reason = "a conversion reads it")
+)]
+struct Built {
+    unbuilt: HashMap<String, usize>,
+    binary_bytes: u64,
+}
+
 /// A transaction over one document.
 pub struct Txn<'d> {
     doc: &'d Document,
@@ -234,26 +244,7 @@ pub struct Txn<'d> {
     rel_indexes: HashMap<String, RelIndex>,
     digests: HashMap<String, String>,
     image_walk: Option<ImageWalk>,
-    #[cfg_attr(
-        not(feature = "markdown"),
-        allow(dead_code, reason = "a conversion reads it")
-    )]
-    staged_at: HashMap<String, usize>,
-    #[cfg_attr(
-        not(feature = "markdown"),
-        allow(dead_code, reason = "a conversion reads it")
-    )]
-    discarded: HashMap<String, usize>,
-    #[cfg_attr(
-        not(feature = "markdown"),
-        allow(dead_code, reason = "a conversion reads it")
-    )]
-    entries: usize,
-    #[cfg_attr(
-        not(feature = "markdown"),
-        allow(dead_code, reason = "a conversion reads it")
-    )]
-    binary_bytes: u64,
+    built: Built,
 }
 
 #[cfg(feature = "markdown")]
@@ -262,50 +253,57 @@ impl Txn<'_> {
         let tree = self.tree_mut(part)?;
         let size = tree.descendants(node).count();
         crate::authoring::remove(tree, node)?;
-        *self.discarded.entry(part.to_string()).or_default() += size;
+        *self.built.unbuilt.entry(part.to_string()).or_default() += size;
         Ok(())
     }
 
-    pub(crate) fn charge_built(&self) -> Result<()> {
-        self.charge_ahead("", 0)
+    fn built_nodes(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.trees.iter().map(|(name, tree)| {
+            let unbuilt = self.built.unbuilt.get(name).copied().unwrap_or(0);
+            (
+                name.as_str(),
+                tree.arena_len().saturating_sub(unbuilt) as u64,
+            )
+        })
     }
 
     pub(crate) fn room(&self, part: &str) -> u64 {
         let limits = self.doc.package().limits();
-        let total: u64 = self
-            .trees
-            .iter()
-            .map(|(name, tree)| self.built(name, tree))
-            .sum();
-        let own = self
-            .trees
-            .get(part)
-            .map_or(0, |tree| self.built(part, tree));
+        let (own, total) = self
+            .built_nodes()
+            .fold((0, 0), |(own, total), (name, built)| {
+                (if name == part { built } else { own }, total + built)
+            });
         limits
             .max_xml_nodes
             .saturating_sub(own)
             .min(limits.max_xml_units.saturating_sub(total))
     }
 
-    fn built(&self, name: &str, tree: &XmlTree) -> u64 {
-        let staged_at = self.staged_at.get(name).copied().unwrap_or(0);
-        let discarded = self.discarded.get(name).copied().unwrap_or(0);
-        tree.arena_len().saturating_sub(staged_at + discarded) as u64
+    pub(crate) fn charge_built(&self) -> Result<()> {
+        self.charge(None)
     }
 
     pub(crate) fn charge_ahead(&self, part: &str, ahead: u64) -> Result<()> {
+        self.charge(Some((part, ahead)))
+    }
+
+    fn charge(&self, ahead: Option<(&str, u64)>) -> Result<()> {
         let limits = self.doc.package().limits();
-        let entries = self.entries.saturating_sub(self.removed.len()) + self.new_parts.len();
-        Limits::check("max_entries", limits.max_entries, entries as u64)?;
+        let added = self.new_parts.len() as u64;
+        Limits::check("max_entries", limits.max_entries, added)?;
+        let binary_bytes = self.built.binary_bytes;
         Limits::check(
             "max_total_part_bytes",
             limits.max_total_part_bytes,
-            self.binary_bytes,
+            binary_bytes,
         )?;
-        let mut total = ahead;
-        for (name, tree) in &self.trees {
-            let built = self.built(name, tree);
-            let charged = if name == part { built + ahead } else { built };
+        let mut total = ahead.map_or(0, |(_, ahead)| ahead);
+        for (name, built) in self.built_nodes() {
+            let charged = match ahead {
+                Some((part, ahead)) if part == name => built + ahead,
+                _ => built,
+            };
             Limits::check("max_xml_nodes", limits.max_xml_nodes, charged)
                 .map_err(|err| err.context(format!("building XML part {name:?}")))?;
             total = total.saturating_add(built);
@@ -327,10 +325,7 @@ impl<'d> Txn<'d> {
             rel_indexes: HashMap::new(),
             digests: HashMap::new(),
             image_walk: None,
-            staged_at: HashMap::new(),
-            discarded: HashMap::new(),
-            entries: doc.package().parts().count(),
-            binary_bytes: 0,
+            built: Built::default(),
         }
     }
 
@@ -377,7 +372,7 @@ impl<'d> Txn<'d> {
         self.drop_content_type_override(&member)?;
         self.trees.remove(&member);
         if let Some(bytes) = self.binaries.remove(&member) {
-            self.binary_bytes -= bytes.len() as u64;
+            self.built.binary_bytes -= bytes.len() as u64;
         }
         self.digests.remove(&member);
         self.rel_indexes.remove(&member);
@@ -411,7 +406,9 @@ impl<'d> Txn<'d> {
     fn staged_tree_mut(&mut self, part: &str) -> Result<&mut XmlTree> {
         if !self.trees.contains_key(part) {
             let tree = self.doc.package().xml(part)?.clone();
-            self.staged_at.insert(part.to_string(), tree.arena_len());
+            self.built
+                .unbuilt
+                .insert(part.to_string(), tree.arena_len());
             self.trees.insert(part.to_string(), tree);
         }
         self.trees
@@ -511,6 +508,8 @@ impl<'d> Txn<'d> {
             ));
         }
         self.declare_content_type(name, content_type)?;
+        let detached = tree.arena_len() - tree.descendants(tree.root()).count();
+        self.built.unbuilt.insert(name.to_string(), detached);
         self.trees.insert(name.to_string(), tree);
         self.record_new_part(name, content_type);
         Ok(())
@@ -531,7 +530,7 @@ impl<'d> Txn<'d> {
             ));
         }
         self.declare_content_type(name, content_type)?;
-        self.binary_bytes += bytes.len() as u64;
+        self.built.binary_bytes += bytes.len() as u64;
         self.binaries.insert(name.to_string(), bytes);
         self.record_new_part(name, content_type);
         Ok(())

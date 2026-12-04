@@ -1750,3 +1750,52 @@ fn a_closed_output_pipe_ends_outline_and_layout_with_exit_0() {
         assert!(stderr.is_empty(), "{args:?}: {stderr}");
     }
 }
+
+#[test]
+fn from_markdown_stops_reading_a_source_past_max_source_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.docx");
+    let cap = 8usize << 20;
+    let source = |len: usize| format!("a{}", " ".repeat(len - 1));
+    let markdown = dir.path().join("in.md");
+    std::fs::write(&markdown, source(cap)).unwrap();
+    let run = |input: &Path| {
+        bin()
+            .args(["--json", "from-markdown"])
+            .arg(input)
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&markdown).status.success());
+    std::fs::write(&markdown, source(cap + 3)).unwrap();
+    let refused = run(&markdown);
+    assert_eq!(refused.status.code(), Some(4));
+    let report = String::from_utf8_lossy(&refused.stdout).to_string();
+    assert!(
+        report.contains("max_source_bytes") && report.contains("8388611"),
+        "{report}"
+    );
+
+    let mut child = bin()
+        .args(["--json", "from-markdown", "-", "--out"])
+        .arg(&out)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        use std::io::Write;
+        let _ = stdin.write_all(source(cap + 3).as_bytes());
+    });
+    let refused = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    assert_eq!(refused.status.code(), Some(4));
+    let report = String::from_utf8_lossy(&refused.stdout).to_string();
+    assert!(
+        report.contains("max_source_bytes") && report.contains("8388609"),
+        "{report}"
+    );
+}

@@ -5,22 +5,24 @@
 
 ## Context
 
-A conversion's memory grows with its source long before the output exists: the parser's events, the AST and the XML built from it. A source that parses into more XML than the profile allows was built in full and only refused when the result was reopened. Under the default profile the worst measured source shapes peaked at about 1.3 GB at 8 MiB.
+A conversion's memory grows with its source long before the output exists: the parser's events, the AST and the XML built from it. A source that parses into more XML than the profile allows was built in full and only refused when the result was reopened, and a source of any size was read whole.
 
 ## Decision
 
-- `Limits::max_source_bytes` caps the Markdown, HTML or editor JSON one conversion reads, refused before parsing: 8 MiB by default, 2 MiB with `serverless()` (every measured shape stays under about 300 MB), unlimited with `trusted()`.
-- While the output is built, the parts and binary bytes it adds and the XML nodes each part holds are charged against `max_entries`, `max_total_part_bytes`, `max_xml_nodes` and `max_xml_units`. Charges are lower bounds of what a reopen counts, so they never refuse what a reopen accepts. A table charges its grid before its cells are built, and a paragraph's inlines are flattened only up to the room left.
-- Before commit, the change set is checked against the reference document's limits in the order a reopen checks them, so a refusal carries the code a reopen gives.
-- `max_archive_bytes` is not checked for conversion output; the compressed size is known only when saving.
+- `Limits::max_source_bytes` caps the Markdown, HTML or editor JSON one conversion reads, refused before parsing: 8 MiB by default, 2 MiB with `serverless()`, unlimited with `trusted()`. Under `serverless()` every measured shape stays under about 320 MB; under the default profile the worst (packed Markdown links) is about 2.1 GB at 8 MiB. The command line reads at most one byte past the cap.
+- While the output is built, the parts and binary bytes it adds and the XML nodes each part holds are charged against `max_entries`, `max_total_part_bytes`, `max_xml_nodes` and `max_xml_units`. Charges are lower bounds of what a reopen counts, so they never refuse what a reopen accepts: entries count only the parts added (the reference's unreferenced parts are dropped after the body is built), and a part made from a template is charged only the nodes it keeps. A table charges its grid before its cells are built, and a paragraph's inlines are flattened only up to the room left.
+- Before commit, the change set is checked against the reference document's limits in the order a reopen checks them; saving checks the archive against `max_archive_bytes`, since the compressed size is known only then (for every save, as a reopen would refuse it).
+- A refusal names a budget the output passes, and the code a reopen gives when it passes only one. Past several, the charge refuses in build order, which can name another: matching a reopen exactly would mean building the whole output first. `max_xml_units` counts the parts read or written, as a reopen counts the parts it reads.
 
 ## Consequences
 
-A conversion that commits reopens under the same profile. Struct literals of `Limits` need the new field.
+A conversion that commits and saves reopens under the same profile. Struct literals of `Limits` need the new field.
 
 ## Code
 
 - `crates/docrs/src/limits.rs`: `Limits::max_source_bytes`
 - `crates/docrs/src/markdown/mod.rs`: `insert_with`
-- `crates/docrs/src/txn.rs`: `Txn::charge_ahead`, `Txn::room`, `Txn::discard`, `Staged::check_within`
+- `crates/docrs/src/txn.rs`: `Txn::charge`, `Txn::room`, `Txn::discard`, `Txn::add_xml_part`, `Staged::check_within`
+- `crates/docrs/src/package/patch.rs`: `patch_bytes`
+- `crates/docrs-cli/src/commands.rs`: `read_source`
 - `crates/docrs/src/markdown/render.rs`: `flatten`, `table`

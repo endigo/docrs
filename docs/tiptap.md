@@ -69,7 +69,7 @@ ignored without a report, as `class` is in HTML. Strict conversions
   lists is the limit.
 - Over `max_source_bytes` (8 MiB by default, 2 MiB with `limits:
   "serverless"`): `resource_limit`, refused before it is copied into
-  WebAssembly memory.
+  WebAssembly memory (by its UTF-16 length; exactly in bytes once copied).
 
 All three leave the document unchanged.
 

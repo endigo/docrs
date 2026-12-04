@@ -422,21 +422,21 @@ refused with `resource_limit` and the limit's name.
 | conversion source (`max_source_bytes`) | 8 MiB | 2 MiB | unlimited |
 
 A conversion is refused before parsing past `max_source_bytes`, and while
-it builds past the others. Peak memory (MB, a native process) converting
+it builds past the others. Peak memory (MB of 10^6 bytes, a native process) converting
 the worst measured sources, refused or not:
 
 | source shape | serverless 1 MiB | serverless 2 MiB | default 2 MiB | default 4 MiB | default 8 MiB |
 |---|--:|--:|--:|--:|--:|
-| Plain paragraphs | 32 | 53 | 56 | 95 | 189 |
-| Links | 107 | 175 | 422 | 761 | 1,279 |
-| Pictures | 35 | 50 | 459 | 703 | 1,062 |
-| Footnotes | 96 | 88 | 171 | 317 | 616 |
-| Nested lists and quotes | 104 | 148 | 656 | 1,177 | 1,099 |
-| Tables | 172 | 302 | 903 | 813 | 1,167 |
-| Short styled runs | 156 | 252 | 705 | 687 | 1,133 |
-| Flat lists | 116 | 194 | 1,082 | 780 | 1,092 |
+| Plain paragraphs | 34 | 56 | 59 | 101 | 176 |
+| Links | 219 | 315 | 1,041 | 1,331 | 2,087 |
+| Pictures | 145 | 256 | 1,012 | 737 | 1,143 |
+| Footnotes | 101 | 92 | 179 | 323 | 643 |
+| Nested lists and quotes | 110 | 155 | 684 | 1,235 | 1,158 |
+| Tables | 180 | 317 | 951 | 854 | 1,226 |
+| Short styled runs | 164 | 264 | 734 | 840 | 1,219 |
+| Flat lists | 122 | 202 | 1,136 | 826 | 1,142 |
 
-The default profile's worst case is about 1.3 GB, so a small serverless
+The default profile's worst case is about 2.1 GB, so a small serverless
 function should convert with `Limits::serverless()`.
 
 Runnable examples in `crates/docrs/examples/`: `safe_replace`,
