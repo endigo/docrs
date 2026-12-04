@@ -1266,6 +1266,13 @@ pub(super) struct Drawn<'m> {
 }
 
 impl Drawn<'_> {
+    pub(super) fn at(&self, origin: Point) -> Point {
+        Point {
+            x: origin.x + self.x,
+            y: origin.y + self.offset + self.down,
+        }
+    }
+
     fn baseline(&self) -> Option<f64> {
         let Item::Line(para, line) = &self.item else {
             return None;
@@ -1388,11 +1395,8 @@ fn cell_layout<'m>(
                 y += tail;
                 open = ParaBox::new(para, (0.0, width), (box_top, y), joins, (true, true)).map(
                     |boxed| {
-                        let mut boxed = if cell { boxed.in_cell() } else { boxed };
-                        if previous.is_some() {
-                            boxed.reach_up(space - after, joins.previous);
-                        }
-                        (boxed, joins.next)
+                        let boxed = if cell { boxed.in_cell() } else { boxed };
+                        boxed.opened(previous.is_some().then_some(space - after), joins)
                     },
                 );
                 previous = Some(para);
@@ -1507,16 +1511,22 @@ fn cell_layout<'m>(
     out
 }
 
+fn drawn_between(drawn: &[Drawn<'_>], (from, to): (f64, f64)) -> Range<usize> {
+    let start = drawn.partition_point(|d| d.offset < from - EPSILON);
+    let end = drawn.partition_point(|d| d.offset < to - EPSILON);
+    start..end.max(start)
+}
+
 fn push_box(
     drawn: &mut Vec<Drawn<'_>>,
     open: Option<(ParaBox, bool)>,
     (after, gap): (f64, f64),
     next: Option<&Para>,
 ) {
-    let Some((mut boxed, joined)) = open else {
+    let Some(open) = open else {
         return;
     };
-    boxed.reach_down(after, gap, next.filter(|_| joined));
+    let boxed = ParaBox::closed(open, (after, gap), next);
     let top = boxed.top;
     drawn.push(Drawn {
         offset: top,
@@ -2234,14 +2244,21 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     fn close_box(&mut self, after: f64, gap: f64, next: Option<&Para>) -> Result<()> {
-        let Some((mut boxed, joined)) = self.open_box.take() else {
+        let Some(open) = self.open_box.take() else {
             return Ok(());
         };
-        boxed.reach_down(after, gap, next.filter(|_| joined));
+        let mut boxed = ParaBox::closed(open, (after, gap), next);
         if !self.notes.area.is_empty() {
             boxed.end_by(self.bottom);
         }
         self.para_box(boxed)
+    }
+
+    fn emit_box(&mut self, boxed: &ParaBox, at: Point, (from, to): (f64, f64)) -> Result<()> {
+        match boxed.moved(at).within(from, to) {
+            Some(boxed) => self.para_box(boxed),
+            None => Ok(()),
+        }
     }
 
     fn para_box(&mut self, boxed: ParaBox) -> Result<()> {
@@ -2350,20 +2367,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.row(Point { x: left, y }, table, row, &slice.cut_at(paper - y))?;
         for part in &layout.cells {
             for drawn in &part.layout.drawn {
-                let at = Point {
-                    x: left + part.x + drawn.x,
-                    y: y + part.top + part.shift + drawn.offset + drawn.down,
-                };
+                let at = drawn.at(Point {
+                    x: left + part.x,
+                    y: y + part.top + part.shift,
+                });
                 match &drawn.item {
                     Item::Line(para, line) if at.y < paper => self.line(at, para, line)?,
                     Item::Row(table, row, slice) if at.y < paper => {
                         self.row(at, table, *row, &slice.clone().cut_at(paper - at.y))?
                     }
-                    Item::Box(boxed) => {
-                        if let Some(boxed) = boxed.moved(at).within(f64::NEG_INFINITY, paper) {
-                            self.para_box(boxed)?
-                        }
-                    }
+                    Item::Box(boxed) => self.emit_box(boxed, at, (f64::NEG_INFINITY, paper))?,
                     _ => {}
                 }
             }
@@ -2439,8 +2452,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         layout: &RowLayout<'m>,
         y: f64,
     ) -> Result<bool> {
-        let (refs, looked) = notes::row_refs(layout, |_, cell| 0..cell.drawn.len());
-        self.charge(looked)?;
+        let refs = self.row_refs(layout, |_, cell| 0..cell.drawn.len())?;
         let reach = reach(table, row, layout, (y, self.hanging));
         let (whole, _) = self.row_admits(&refs, y + reach)?;
         Ok(whole
@@ -2757,12 +2769,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     ) {
         let column = (self.column_left(), self.column_width());
         let ends = (opening, closing);
-        self.open_box = ParaBox::new(para, column, (top, self.y), joins, ends).map(|mut boxed| {
-            if opening {
-                boxed.reach_up(gap - after, joins.previous);
-            }
-            (boxed, joins.next)
-        });
+        self.open_box = ParaBox::new(para, column, (top, self.y), joins, ends)
+            .map(|boxed| boxed.opened(opening.then_some(gap - after), joins));
     }
 
     fn place_table(&mut self, table: &'m Table, rest: &'m [Block], in_chain: bool) -> Result<()> {
@@ -2811,8 +2819,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             {
                 top = self.break_before_row((table, row_index), &mut layout, repeated)?;
             }
-            let (refs, looked) = notes::row_refs(&layout, |_, cell| 0..cell.drawn.len());
-            self.charge(looked)?;
+            let refs = self.row_refs(&layout, |_, cell| 0..cell.drawn.len())?;
             let splittable = splittable(row, &layout);
             let needed = reach(table, row_index, &layout, (self.y, self.hanging));
             let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
@@ -2829,8 +2836,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 if !whole && !self.at_top {
                     top = self.break_before_row((table, row_index), &mut layout, repeated)?;
-                    let (refs, looked) = notes::row_refs(&layout, |_, cell| 0..cell.drawn.len());
-                    self.charge(looked)?;
+                    let refs = self.row_refs(&layout, |_, cell| 0..cell.drawn.len())?;
                     let needed = reach(table, row_index, &layout, (self.y, self.hanging));
                     let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
                     let own = layout.height + closing(table, row_index);

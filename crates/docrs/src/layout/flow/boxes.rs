@@ -194,13 +194,29 @@ impl ParaBox {
         self
     }
 
-    pub(super) fn reach_up(&mut self, share: f64, joined: bool) {
+    pub(super) fn opened(mut self, share_above: Option<f64>, joins: Joins) -> (ParaBox, bool) {
+        if let Some(share) = share_above {
+            self.reach_up(share, joins.previous);
+        }
+        (self, joins.next)
+    }
+
+    pub(super) fn closed(
+        (mut boxed, joined): (ParaBox, bool),
+        (after, gap): (f64, f64),
+        next: Option<&Para>,
+    ) -> ParaBox {
+        boxed.reach_down(after, gap, next.filter(|_| joined));
+        boxed
+    }
+
+    fn reach_up(&mut self, share: f64, joined: bool) {
         if joined || self.top_line.is_none() {
             self.sides.0 -= share;
         }
     }
 
-    pub(super) fn reach_down(&mut self, after: f64, gap: f64, next: Option<&Para>) {
+    fn reach_down(&mut self, after: f64, gap: f64, next: Option<&Para>) {
         match (&mut self.fill, next) {
             (Some(fill), Some(next)) if next.shade.is_some() => {
                 let between = next.borders.as_deref().and_then(|b| b.between);

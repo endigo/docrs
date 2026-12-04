@@ -4,7 +4,7 @@ use std::ops::Range;
 use super::boxes::BoxIndex;
 use super::{
     BOTTOM_EPSILON, CellLayout, Column, EPSILON, Flow, Item, Line, Point, RowLayout, Sink,
-    UNPROBED_BOTTOM_EPSILON, cell_layout,
+    UNPROBED_BOTTOM_EPSILON, cell_layout, drawn_between,
 };
 use crate::Result;
 use crate::layout::FEATURE_IGNORED;
@@ -415,25 +415,27 @@ fn line_refs(para: &Para, line: &Line) -> Vec<NoteId> {
         .collect()
 }
 
-pub(super) fn row_refs(
-    layout: &RowLayout<'_>,
-    held: impl Fn(usize, &CellLayout<'_>) -> Range<usize>,
-) -> (Vec<NoteId>, u64) {
-    let mut refs = Vec::new();
-    let mut looked = 0;
-    for (cell, part) in layout.cells.iter().enumerate() {
-        let items = &part.layout.drawn[held(cell, &part.layout)];
-        looked += items.len() as u64;
-        for drawn in items {
-            if let Item::Line(para, line) = &drawn.item {
-                refs.extend(line_refs(para, line));
+impl<'m, S: Sink> Flow<'m, '_, S> {
+    pub(super) fn row_refs(
+        &mut self,
+        layout: &RowLayout<'_>,
+        held: impl Fn(usize, &CellLayout<'_>) -> Range<usize>,
+    ) -> Result<Vec<NoteId>> {
+        let mut refs = Vec::new();
+        let mut looked = 0;
+        for (cell, part) in layout.cells.iter().enumerate() {
+            let items = &part.layout.drawn[held(cell, &part.layout)];
+            looked += items.len() as u64;
+            for drawn in items {
+                if let Item::Line(para, line) = &drawn.item {
+                    refs.extend(line_refs(para, line));
+                }
             }
         }
+        self.charge(looked)?;
+        Ok(refs)
     }
-    (refs, looked)
-}
 
-impl<'m, S: Sink> Flow<'m, '_, S> {
     fn new_footnotes(&mut self, refs: &[NoteId], area: &Area) -> Result<Vec<NoteId>> {
         let mut out: Vec<NoteId> = Vec::new();
         for &note in refs {
@@ -840,11 +842,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     fn draw_separator(&mut self, separator: &CellLayout<'m>, left: f64, y: f64) -> Result<()> {
         for drawn in &separator.drawn {
             if let Item::Line(para, line) = &drawn.item {
-                let at = Point {
-                    x: left + drawn.x,
-                    y: y + drawn.offset + drawn.down,
-                };
-                self.line(at, para, line)?;
+                self.line(drawn.at(Point { x: left, y }), para, line)?;
             }
         }
         Ok(())
@@ -855,34 +853,25 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let last = part.to >= note.len();
         let drawn = &note.layout.drawn;
         let first = part.from == 0;
-        let from = if first {
-            0
-        } else {
-            drawn.partition_point(|d| d.offset < start - EPSILON)
-        };
-        let to = if last {
-            drawn.len()
-        } else {
-            drawn.partition_point(|d| d.offset < end - EPSILON)
-        };
-        let (mut order, looked) = note.boxes.between(
+        let bounds = (
             if first { f64::NEG_INFINITY } else { start },
             if last { f64::INFINITY } else { end },
         );
-        order.extend((from..to).filter(|&i| !matches!(drawn[i].item, Item::Box(_))));
+        let range = drawn_between(drawn, bounds);
+        let (mut order, looked) = note.boxes.between(bounds.0, bounds.1);
+        self.charge(looked + range.len() as u64)?;
+        order.extend(range.filter(|&i| !matches!(drawn[i].item, Item::Box(_))));
         order.sort_unstable();
-        self.charge(looked + (to - from) as u64)?;
         for item in order.into_iter().map(|index| &drawn[index]) {
+            let at = item.at(Point { x: left, y });
             let at = Point {
-                x: left + item.x,
-                y: y + item.offset + item.down - start,
+                y: at.y - start,
+                ..at
             };
             if let Item::Box(boxed) = &item.item {
                 let from = if first { f64::NEG_INFINITY } else { y };
                 let to = if last { f64::INFINITY } else { y + end - start };
-                if let Some(boxed) = boxed.moved(at).within(from, to) {
-                    self.para_box(boxed)?;
-                }
+                self.emit_box(boxed, at, (from, to))?;
                 continue;
             }
             match &item.item {

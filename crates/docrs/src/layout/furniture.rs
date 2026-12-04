@@ -423,22 +423,14 @@ impl<'m> Furniture<'m> {
         let mut shown = Vec::new();
         let owned;
         let layout: &CellLayout<'_> = if story.fields {
-            let mut blocks = story.blocks.clone();
-            let doubts = fields::show(&mut blocks, context);
-            self.warnings
-                .extend(doubts.warnings(story.id, Some(at.page)));
-            shown = blocks;
-            owned = story_layout(&shown, model, page.text_width, charge(Work::default())?);
-            charge(owned.work)?;
+            shown = self.shown(&story.blocks, story.id, at, context);
+            owned = laid_out(&shown, model, page.text_width, charge)?;
             &owned
         } else {
             match self.laid_out.entry((index, page.text_width.to_bits())) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
-                    let most = charge(Work::default())?;
-                    let layout = story_layout(&story.blocks, model, page.text_width, most);
-                    charge(layout.work)?;
-                    entry.insert(layout)
+                    entry.insert(laid_out(&story.blocks, model, page.text_width, charge)?)
                 }
             }
         };
@@ -560,9 +552,11 @@ impl<'m> Furniture<'m> {
             bands,
             moves,
         } = wrapped;
-        let point = |drawn: &Drawn<'_>| Point {
-            x: page.left + drawn.x,
-            y: top + drawn.offset + drawn.down,
+        let point = |drawn: &Drawn<'_>| {
+            drawn.at(Point {
+                x: page.left,
+                y: top,
+            })
         };
         let height = height + moves.total();
         let mut moved = 0.0;
@@ -668,6 +662,19 @@ impl<'m> Furniture<'m> {
         })
     }
 
+    fn shown(
+        &mut self,
+        blocks: &[Block],
+        story: StoryId,
+        at: PageAt,
+        context: &Context<'_>,
+    ) -> Vec<Block> {
+        let mut shown = blocks.to_vec();
+        let doubts = fields::show(&mut shown, context);
+        self.warnings.extend(doubts.warnings(story, Some(at.page)));
+        shown
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn beside<S: Sink>(
         &mut self,
@@ -681,11 +688,8 @@ impl<'m> Furniture<'m> {
         charge: &mut dyn FnMut(Work) -> Result<u64>,
     ) -> Result<()> {
         let model = self.model;
-        let mut blocks = beside.blocks.clone();
-        let doubts = fields::show(&mut blocks, context);
-        self.warnings.extend(doubts.warnings(story, Some(at.page)));
-        let wide = story_layout(&blocks, model, page.text_width, charge(Work::default())?);
-        charge(wide.work)?;
+        let blocks = self.shown(&beside.blocks, story, at, context);
+        let wide = laid_out(&blocks, model, page.text_width, charge)?;
         let width = wide
             .drawn
             .iter()
@@ -695,16 +699,12 @@ impl<'m> Furniture<'m> {
             })
             .fold(0.0, f64::max);
         drop(wide);
-        let layout = story_layout(&blocks, model, width, charge(Work::default())?);
-        charge(layout.work)?;
+        let layout = laid_out(&blocks, model, width, charge)?;
         let place = beside.place;
         let x = frame_x(&place, page, at.odd, width);
         let y = from + place.y.unwrap_or(0.0);
         for drawn in &layout.drawn {
-            let point = Point {
-                x: x + drawn.x,
-                y: y + drawn.offset + drawn.down,
-            };
+            let point = drawn.at(Point { x, y });
             charge(emit_work(model, drawn, point.x))?;
             emit(sink, point, drawn, y + layout.content)?;
         }
@@ -724,10 +724,7 @@ impl<'m> Furniture<'m> {
     ) -> Result<()> {
         let shown;
         let blocks = if fields::per_page(blocks) {
-            let mut copy = blocks.to_vec();
-            let doubts = fields::show(&mut copy, context);
-            self.warnings.extend(doubts.warnings(story, Some(at.page)));
-            shown = copy;
+            shown = self.shown(blocks, story, at, context);
             &shown
         } else {
             blocks
@@ -735,8 +732,7 @@ impl<'m> Furniture<'m> {
         let model = self.model;
         let [left, top, right, bottom] = framed.frame.text_insets();
         let width = (framed.rect.width - left - right).max(0.0);
-        let layout = story_layout(blocks, model, width, charge(Work::default())?);
-        charge(layout.work)?;
+        let layout = laid_out(blocks, model, width, charge)?;
         if framed.frame.fits {
             framed.rect.height = layout.content + top + bottom;
         }
@@ -748,15 +744,26 @@ impl<'m> Furniture<'m> {
         };
         sink.text_box(&framed)?;
         for drawn in &layout.drawn {
-            let point = Point {
-                x: framed.rect.x + left + drawn.x,
-                y: framed.rect.y + top + down + drawn.offset + drawn.down,
-            };
+            let point = drawn.at(Point {
+                x: framed.rect.x + left,
+                y: framed.rect.y + top + down,
+            });
             charge(emit_work(model, drawn, point.x))?;
             emit(sink, point, drawn, framed.rect.y + framed.rect.height)?;
         }
         sink.text_box_end()
     }
+}
+
+fn laid_out<'b>(
+    blocks: &'b [Block],
+    model: &'b Model,
+    width: f64,
+    charge: &mut dyn FnMut(Work) -> Result<u64>,
+) -> Result<CellLayout<'b>> {
+    let layout = story_layout(blocks, model, width, charge(Work::default())?);
+    charge(layout.work)?;
+    Ok(layout)
 }
 
 fn frame_x(place: &FramePlace, page: &Page, odd: bool, width: f64) -> f64 {
@@ -874,13 +881,14 @@ fn lay_out_at<'a>(
     let lines: Vec<_> = items
         .iter()
         .filter_map(|drawn| match &drawn.item {
-            Item::Line(para, line) => {
-                let at = Point {
-                    x: page.left + drawn.x,
-                    y: top + drawn.offset + drawn.down,
-                };
-                Some((at, *para, line))
-            }
+            Item::Line(para, line) => Some((
+                drawn.at(Point {
+                    x: page.left,
+                    y: top,
+                }),
+                *para,
+                line,
+            )),
             Item::Row(..) | Item::Box(_) => None,
         })
         .map(|(at, para, line)| {
@@ -1045,11 +1053,8 @@ struct Moves(Vec<(f64, f64)>);
 
 impl Moves {
     fn at(&self, y: f64) -> f64 {
-        self.0
-            .iter()
-            .rev()
-            .find(|(from, _)| *from <= y + EPSILON)
-            .map_or(0.0, |(_, by)| *by)
+        let reached = self.0.partition_point(|(from, _)| *from <= y + EPSILON);
+        reached.checked_sub(1).map_or(0.0, |last| self.0[last].1)
     }
 
     fn total(&self) -> f64 {
