@@ -523,6 +523,52 @@ fn a_file_over_the_archive_budget_is_refused_as_its_bytes_are() {
     assert_eq!(missing.reason(), "read_failed");
 }
 
+fn reaching_past_the_archive(member: RawMember, descriptor: u32, past: u32) -> Vec<u8> {
+    let name = member.name.clone();
+    let build = |beyond_offset: u32| {
+        let mut members = minimal_members();
+        members.push(member.clone());
+        let mut beyond = RawMember::new("word/beyond.xml", b"<x/>");
+        beyond.header_offset_override = Some(beyond_offset);
+        members.push(beyond);
+        build_zip(&members)
+    };
+    let boundary = build(0).len() as u32 + past;
+    let mut bytes = build(boundary);
+    let at = |from: usize| {
+        from + bytes[from..]
+            .windows(name.len())
+            .position(|window| window == name.as_slice())
+            .unwrap()
+    };
+    let local = at(0);
+    let central = at(local + 1);
+    let size = (boundary - descriptor - (local + name.len()) as u32).to_le_bytes();
+    for field in [local - 12, local - 8, central - 26, central - 22] {
+        bytes[field..field + 4].copy_from_slice(&size);
+    }
+    bytes
+}
+
+#[test]
+fn a_member_reaching_past_the_end_of_the_archive_is_refused() {
+    let stored = RawMember::new("word/media/a.bin", b"abcd").stored();
+    let deflated = RawMember::new("word/media/a.bin", b"abcd");
+    let mut described = RawMember::new("word/media/a.bin", b"abcd").stored();
+    described.flags = 0x8;
+    described.data_descriptor = Some(Vec::new());
+    for (member, descriptor, past, reason) in [
+        (stored, 0, 100, "zip_overlapping_data"),
+        (deflated, 0, 100, "zip_overlapping_data"),
+        (described, 12, 8, "zip_data_descriptor"),
+    ] {
+        let bytes = reaching_past_the_archive(member, descriptor, past);
+        assert_eq!(reason_of(&bytes), reason);
+        let err = read_archive(&bytes, &Limits::trusted()).unwrap_err();
+        assert_eq!(err.reason(), reason);
+    }
+}
+
 #[test]
 fn a_file_too_large_to_hold_is_a_read_failure() {
     let dir = tempfile::tempdir().unwrap();

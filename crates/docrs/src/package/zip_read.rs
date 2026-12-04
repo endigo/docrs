@@ -949,7 +949,7 @@ fn validate_local_header(archive: &[u8], entry: &Entry, boundary: u64) -> Result
     let data_start =
         entry.header_offset + LOCAL_HEADER_SIZE as u64 + name_length as u64 + extra_length as u64;
     let data_end = data_start.saturating_add(entry.compressed);
-    if data_start > boundary || data_end > boundary {
+    if data_start > boundary || data_end > boundary || data_end > archive.len() as u64 {
         return Err(malformed(
             "zip_overlapping_data",
             format!("ZIP member {name:?} overlaps another ZIP record"),
@@ -976,7 +976,7 @@ fn validate_data_descriptor(
         }
         return Ok(());
     }
-    if !matches!(descriptor_size, 12 | 16 | 20 | 24) {
+    if !matches!(descriptor_size, 12 | 16 | 20 | 24) || boundary > archive.len() as u64 {
         return Err(malformed(
             "zip_data_descriptor",
             format!("ZIP member {name:?} has an invalid data descriptor"),
