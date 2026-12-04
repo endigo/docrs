@@ -616,7 +616,26 @@ impl Builder<'_> {
         if !unsupplied_text && !face.lacks(face.shown_as(drawn)) {
             return None;
         }
-        let requested = asked.clone();
+        if let Some(known) = self.lacking_pens.get(&(pen.look, ch)) {
+            return known.clone();
+        }
+        let found = self.lacking_pen(rpr, pen, ch, unsupplied_text);
+        self.lacking_pens.insert((pen.look, ch), found.clone());
+        found
+    }
+
+    fn lacking_pen(
+        &mut self,
+        rpr: &RPr,
+        pen: &Pen,
+        ch: char,
+        unsupplied_text: bool,
+    ) -> Option<(Measurer, u32)> {
+        let m = &pen.measurer;
+        let drawn = m.caps.apply(ch, m.size).0;
+        let face = m.face(ch);
+        let asked_face = &self.faces[m.faces[usize::from(!is_ascii_slot(ch))] as usize];
+        let requested = asked_face.family.clone();
         let font = FontName {
             name: asked_face.name.clone(),
             family: requested.clone(),
