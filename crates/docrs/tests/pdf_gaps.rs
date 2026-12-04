@@ -724,6 +724,22 @@ fn header_property_fields_show_the_current_properties_and_footnotes_the_saved() 
 }
 
 #[test]
+fn a_property_reading_as_the_past_format_text_keeps_its_case() {
+    let parts = Parts {
+        core: format!("<dc:title>{PAST}</dc:title>"),
+        ..Parts::default()
+    };
+    let cased = [
+        "TITLE \\* Upper",
+        "TITLE \\* Lower",
+        "TITLE \\* Caps",
+        "DOCPROPERTY Title \\* Upper",
+    ];
+    let header = in_header(&cased.map(field).concat(), parts);
+    assert_eq!(pages(&header), [PAST.repeat(cased.len())]);
+}
+
+#[test]
 fn a_custom_property_name_matches_in_any_case_past_ascii() {
     let parts = Parts {
         custom: vec![("Übersicht", "Acme")],
