@@ -1,6 +1,7 @@
 use super::flow::{EPSILON, Line, Point};
 use super::model::{Anchor, BoxFrame, Model, Object, Page, Para, Place, Relative, StoryId, Wrap};
 use crate::Result;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Rect {
@@ -180,12 +181,12 @@ pub(crate) fn furniture(
     object: &Object,
     spot: &Spot<'_>,
     mode_15: bool,
-) -> (Rect, Rect, Keeps) {
+) -> (Rect, Rect, Keeps, Option<Rc<Contour>>) {
     let rect = place(anchor, object, spot);
     let bounds = with_effect(rect, object);
-    let keeps = keeps(anchor, rect, bounds, spot);
+    let (keeps, contour) = keeps(anchor, rect, bounds, spot);
     if keeps != Keeps::Band {
-        return (rect, bounds, keeps);
+        return (rect, bounds, keeps, contour);
     }
     let above_kept = mode_15 && rect.height <= spot.page.height && rect.y < -EPSILON;
     let y = rect.y.min(spot.page.height - rect.height);
@@ -194,7 +195,7 @@ pub(crate) fn furniture(
         y: r.y + y - rect.y,
         ..r
     };
-    (moved(rect), moved(bounds), keeps)
+    (moved(rect), moved(bounds), keeps, None)
 }
 
 fn with_effect(rect: Rect, object: &Object) -> Rect {
@@ -207,7 +208,12 @@ fn with_effect(rect: Rect, object: &Object) -> Rect {
     }
 }
 
-fn keeps(anchor: &Anchor, rect: Rect, bounds: Rect, spot: &Spot<'_>) -> Keeps {
+fn keeps(
+    anchor: &Anchor,
+    rect: Rect,
+    bounds: Rect,
+    spot: &Spot<'_>,
+) -> (Keeps, Option<Rc<Contour>>) {
     let left = spot.page.left;
     let right = left + spot.column_width;
     let [_, _, before, after] = anchor.distance;
@@ -216,25 +222,26 @@ fn keeps(anchor: &Anchor, rect: Rect, bounds: Rect, spot: &Spot<'_>) -> Keeps {
     let spans = anchor.x.from != Relative::Character
         && bounds.x - before <= left + EPSILON
         && bounds.x + bounds.width + after >= right - EPSILON;
+    let kept = |keeps| (keeps, None);
     match anchor.wrap {
-        Wrap::None => Keeps::Nothing,
         Wrap::Contour => {
             let contour = Contour::new(anchor, rect);
             match contour.across(contour.top(), contour.bottom()) {
                 Some((start, end)) if start < right - EPSILON && end > left + EPSILON => {
-                    if start <= left + EPSILON && end >= right - EPSILON {
+                    let keeps = if start <= left + EPSILON && end >= right - EPSILON {
                         Keeps::ContourSpan
                     } else {
                         Keeps::ContourSide
-                    }
+                    };
+                    (keeps, Some(Rc::new(contour)))
                 }
-                _ => Keeps::Nothing,
+                _ => kept(Keeps::Nothing),
             }
         }
-        Wrap::TopAndBottom if overlaps => Keeps::Band,
-        Wrap::Square if spans => Keeps::Band,
-        Wrap::Square if overlaps => Keeps::Beside,
-        Wrap::TopAndBottom | Wrap::Square => Keeps::Nothing,
+        Wrap::TopAndBottom if overlaps => kept(Keeps::Band),
+        Wrap::Square if spans => kept(Keeps::Band),
+        Wrap::Square if overlaps => kept(Keeps::Beside),
+        Wrap::None | Wrap::TopAndBottom | Wrap::Square => kept(Keeps::Nothing),
     }
 }
 
@@ -242,6 +249,8 @@ fn keeps(anchor: &Anchor, rect: Rect, bounds: Rect, spot: &Spot<'_>) -> Keeps {
 pub(crate) struct Contour {
     points: Vec<(f64, f64)>,
     beside: [f64; 2],
+    top: f64,
+    bottom: f64,
 }
 
 impl Contour {
@@ -253,18 +262,23 @@ impl Contour {
             &anchor.polygon[..]
         };
         let [_, _, left, right] = anchor.distance;
-        Contour {
-            points: shares
-                .iter()
-                .map(|(x, y)| (rect.x + x * rect.width, rect.y + y * rect.height))
-                .collect(),
-            beside: [left, right],
-        }
+        let points = shares
+            .iter()
+            .map(|(x, y)| (rect.x + x * rect.width, rect.y + y * rect.height))
+            .collect();
+        Contour::from_points(points, [left, right])
     }
 
-    #[cfg(test)]
     pub(crate) fn from_points(points: Vec<(f64, f64)>, beside: [f64; 2]) -> Contour {
-        Contour { points, beside }
+        let ys = || points.iter().map(|p| p.1);
+        let top = ys().fold(f64::INFINITY, f64::min);
+        let bottom = ys().fold(f64::NEG_INFINITY, f64::max);
+        Contour {
+            points,
+            beside,
+            top,
+            bottom,
+        }
     }
 
     pub(crate) fn points(&self) -> u64 {
@@ -272,17 +286,11 @@ impl Contour {
     }
 
     pub(crate) fn top(&self) -> f64 {
-        self.points
-            .iter()
-            .map(|p| p.1)
-            .fold(f64::INFINITY, f64::min)
+        self.top
     }
 
     pub(crate) fn bottom(&self) -> f64 {
-        self.points
-            .iter()
-            .map(|p| p.1)
-            .fold(f64::NEG_INFINITY, f64::max)
+        self.bottom
     }
 
     pub(crate) fn across(&self, top: f64, bottom: f64) -> Option<(f64, f64)> {
@@ -378,7 +386,7 @@ pub(crate) fn offset(place: Place, start: f64, size: f64, extent: f64, odd: bool
 
 #[cfg(test)]
 mod tests {
-    use super::super::model::Position;
+    use super::super::model::{ObjectKind, Position};
     use super::*;
 
     #[test]
@@ -417,5 +425,77 @@ mod tests {
             Contour::new(&flat, rect).across(0.0, 100.0),
             Some((98.0, 203.0))
         );
+    }
+
+    #[test]
+    fn a_furniture_object_is_placed_without_its_effect_extent_which_only_its_bounds_hold() {
+        let at = Position {
+            from: Relative::Page,
+            place: Place::Offset(100.0),
+        };
+        let page = Page {
+            width: 600.0,
+            height: 800.0,
+            top: 72.0,
+            bottom: 72.0,
+            exact_top: false,
+            exact_bottom: false,
+            header: 36.0,
+            footer: 36.0,
+            left: 72.0,
+            right: 72.0,
+            even: (72.0, 72.0),
+            text_width: 456.0,
+            column: 456.0,
+        };
+        let spot = Spot {
+            page: &page,
+            column: 72.0,
+            column_width: 456.0,
+            odd: true,
+            para_top: 0.0,
+            line_top: 0.0,
+            line_height: 12.0,
+            character: 72.0,
+            margin_top: 72.0,
+        };
+        let object = Object {
+            width: 50.0,
+            height: 40.0,
+            effect: [1.0, 2.0, 3.0, 4.0],
+            kind: ObjectKind::Rule,
+        };
+        let rect = Rect {
+            x: 100.0,
+            y: 100.0,
+            width: 50.0,
+            height: 40.0,
+        };
+        let bounds = Rect {
+            x: 99.0,
+            y: 98.0,
+            width: 54.0,
+            height: 46.0,
+        };
+        for (wrap, keeps) in [
+            (Wrap::None, Keeps::Nothing),
+            (Wrap::TopAndBottom, Keeps::Band),
+        ] {
+            let anchor = Anchor {
+                object: 0,
+                id: None,
+                piece: 0,
+                x: at,
+                y: at,
+                behind: false,
+                order: 0,
+                wrap,
+                wrap_text: None,
+                distance: [0.0; 4],
+                polygon: Vec::new(),
+            };
+            let (placed, held, kept, _) = furniture(&anchor, &object, &spot, true);
+            assert_eq!((placed, held, kept), (rect, bounds, keeps));
+        }
     }
 }

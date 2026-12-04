@@ -2,6 +2,7 @@ use super::anchor::{Contour, Keeps};
 use super::flow::EPSILON;
 use super::furniture::Floating;
 use super::model::StoryId;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
@@ -46,17 +47,13 @@ pub(crate) struct Obstacle {
 #[derive(Debug, Clone)]
 enum Shape {
     Box(f64, f64),
-    Contour(Contour),
+    Contour(Rc<Contour>),
 }
 
 impl Obstacle {
-    pub(crate) fn of(
-        floating: &Floating,
-        contour: Option<&Contour>,
-        story: StoryId,
-    ) -> Option<Self> {
+    pub(crate) fn of(floating: &Floating, story: StoryId) -> Option<Self> {
         let side = floating.anchor.wrap_text.unwrap_or(Side::Both);
-        match (floating.keeps, contour) {
+        match (floating.keeps, &floating.contour) {
             (Keeps::Beside, _) => {
                 let (top, bottom) = floating.reach();
                 let [_, _, before, after] = floating.anchor.distance;
@@ -297,7 +294,7 @@ mod tests {
         let obstacle = Obstacle {
             top: 40.0,
             bottom: 140.0,
-            shape: Shape::Contour(triangle),
+            shape: Shape::Contour(Rc::new(triangle)),
             side: Side::Both,
             story: StoryId::Body,
         };
@@ -331,7 +328,7 @@ mod tests {
             vec![(121.0, 40.0), (121.0, 120.0), (514.3, 120.0), (514.3, 40.0)],
             [9.0, 9.0],
         );
-        let contour = [gap(Shape::Contour(polygon))];
+        let contour = [gap(Shape::Contour(Rc::new(polygon)))];
         assert_eq!(
             lanes(&contour, 84.0).next_offset(0.0, 12.65, true),
             Some(24.65)

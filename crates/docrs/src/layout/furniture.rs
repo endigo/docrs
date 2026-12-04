@@ -1,5 +1,6 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use super::anchor::{self, Contour, Framed, Keeps, Rect, Spot};
 use super::beside::Obstacle;
@@ -108,7 +109,7 @@ struct Band {
     story: StoryId,
     moves_lines: bool,
     floating: usize,
-    contour: Option<Contour>,
+    contour: Option<Rc<Contour>>,
     spans: bool,
 }
 
@@ -131,11 +132,9 @@ impl Band {
 }
 
 fn obstacles(story: StoryId, floating: &[Floating]) -> impl Iterator<Item = Obstacle> + '_ {
-    floating.iter().filter_map(move |floating| {
-        let contour = (floating.keeps == Keeps::ContourSide)
-            .then(|| Contour::new(&floating.anchor, floating.rect));
-        Obstacle::of(floating, contour.as_ref(), story)
-    })
+    floating
+        .iter()
+        .filter_map(move |floating| Obstacle::of(floating, story))
 }
 
 struct Room {
@@ -167,9 +166,9 @@ struct OnPage<'a> {
 #[derive(Debug, Clone)]
 pub(crate) struct Floating {
     pub anchor: Anchor,
-    pub rect: Rect,
     pub bounds: Rect,
     pub keeps: Keeps,
+    pub contour: Option<Rc<Contour>>,
     pub took_room: bool,
 }
 
@@ -889,13 +888,13 @@ fn lay_out_at<'a>(
         .iter()
         .map(|(anchor, spot, _)| {
             let object = &model.objects[anchor.object as usize];
-            let (rect, bounds, keeps) =
+            let (_, bounds, keeps, contour) =
                 anchor::furniture(anchor, object, spot, model.compat.mode_15());
             Floating {
                 anchor: (*anchor).clone(),
-                rect,
                 bounds,
                 keeps,
+                contour,
                 took_room: false,
             }
         })
@@ -924,16 +923,15 @@ fn bands(story: StoryId, floating: &[Floating], mode_15: bool) -> Vec<Band> {
         .enumerate()
         .filter_map(|(index, floating)| {
             let moves_lines = mode_15 && moves_lines(story, &floating.anchor);
-            let (top, bottom, contour) = match floating.keeps {
-                Keeps::Band => {
+            let (top, bottom, contour) = match (floating.keeps, &floating.contour) {
+                (Keeps::Band, _) => {
                     let (top, bottom) = floating.reach();
                     (top, bottom, None)
                 }
-                Keeps::ContourSpan | Keeps::ContourSide => {
-                    let contour = Contour::new(&floating.anchor, floating.rect);
-                    (contour.top(), contour.bottom(), Some(contour))
+                (Keeps::ContourSpan | Keeps::ContourSide, Some(contour)) => {
+                    (contour.top(), contour.bottom(), Some(contour.clone()))
                 }
-                Keeps::Nothing | Keeps::Beside => return None,
+                _ => return None,
             };
             Some(Band {
                 top,
@@ -956,7 +954,7 @@ fn text_beside(
     charge: &mut dyn FnMut(Work) -> Result<u64>,
 ) -> Result<bool> {
     let beside = floating.iter().filter(|f| f.keeps == Keeps::Beside);
-    for obstacle in beside.filter_map(|floating| Obstacle::of(floating, None, story)) {
+    for obstacle in beside.filter_map(|floating| Obstacle::of(floating, story)) {
         charge(Work::steps(lines.len() as u64))?;
         let crosses = lines.iter().any(|StoryLine { at, line, .. }| {
             let x = at.x + line.start;
