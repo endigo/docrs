@@ -222,7 +222,6 @@ impl TableReader {
         }
         let flag = |name: &str| prop(name).is_some_and(|n| super::on_off(tree, n));
         let row = Row {
-            cells,
             height: prop("trHeight").and_then(|h| {
                 twips(tree, h, "val").map(|v| (v, w_attr(tree, h, "hRule") == Some("exact")))
             }),
@@ -230,6 +229,8 @@ impl TableReader {
             border_bottom: 0.0,
             border_cut: 0.0,
             border_close: 0.0,
+            keep_next: keeps_with_next(&cells),
+            cells,
             cant_split: flag("cantSplit"),
             header: flag("tblHeader"),
             node: Some(tr),
@@ -554,6 +555,7 @@ impl Builder<'_> {
             && pr("tblW").is_none_or(|w| !matches!(w_attr(tree, w, "type"), Some("dxa" | "pct")));
         Table {
             story: self.story,
+            headers: rows.iter().take_while(|row| row.header).count(),
             rows,
             grid: lines,
             auto_width,
@@ -563,6 +565,14 @@ impl Builder<'_> {
             edges,
             floating: pr("tblpPr").map(|p| FramePlace::table(tree, p)),
         }
+    }
+}
+
+fn keeps_with_next(cells: &[Cell]) -> bool {
+    match cells.first().and_then(|cell| cell.blocks.first()) {
+        Some(Block::Para(para)) => para.keep_next,
+        Some(Block::Table(nested)) => nested.rows.first().is_some_and(|row| row.keep_next),
+        None => false,
     }
 }
 

@@ -1585,36 +1585,10 @@ fn splittable(row: &Row, layout: &RowLayout<'_>) -> bool {
     !row.cant_split && !row.header && layout.height > 0.0
 }
 
-fn keeps_with_next(mut row: &Row) -> bool {
-    loop {
-        match row.cells.first().and_then(|cell| cell.blocks.first()) {
-            Some(Block::Para(para)) => return para.keep_next,
-            Some(Block::Table(nested)) => match nested.rows.first() {
-                Some(first) => row = first,
-                None => return false,
-            },
-            None => return false,
-        }
-    }
-}
-
-fn held_with_next(table: &Table, headers: usize, row: usize) -> bool {
-    let kept = |row: usize| table.rows.get(row).is_some_and(keeps_with_next);
-    kept(row) || row < headers && kept(headers)
-}
-
-fn chain_next(table: &Table, headers: usize, from: usize) -> Option<usize> {
-    (from..table.rows.len()).find(|&row| !held_with_next(table, headers, row))
-}
-
-fn leading_headers(table: &Table) -> usize {
-    table.rows.iter().take_while(|row| row.header).count()
-}
-
 fn reaches_kept_rows(blocks: &[Block]) -> bool {
     for block in blocks {
         if let Block::Table(table) = block
-            && held_with_next(table, leading_headers(table), 0)
+            && table.held_with_next(0)
         {
             return true;
         }
@@ -1632,7 +1606,7 @@ fn holds_next(block: &Block) -> bool {
             .rows
             .len()
             .checked_sub(1)
-            .is_some_and(|last| held_with_next(table, leading_headers(table), last)),
+            .is_some_and(|last| table.held_with_next(last)),
     }
 }
 
@@ -2801,7 +2775,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.close_box(after, after, None)?;
         self.y += after;
         self.hanging = 0.0;
-        let headers = leading_headers(table);
+        let headers = table.headers;
         let room = self.lines_left();
         let mut merges = Merges::of(table, self.model.typeset(), room);
         self.charge(merges.work)?;
@@ -2823,17 +2797,21 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 .then_some((header_layouts.as_slice(), header_height));
             self.y = self.below_obstacles(table, self.y, layout.height)?;
             let mut top = TopEdge::Row;
-            let starts_chain = held_with_next(table, headers, row_index)
-                && (row_index == 0 || !held_with_next(table, headers, row_index - 1));
+            let starts_chain = table.held_with_next(row_index)
+                && (row_index == 0 || !table.held_with_next(row_index - 1));
             let kept_with = match row_index {
                 0 if in_chain => self.model.compat.mode_15.then_some(&[][..]),
                 _ => Some(rest),
             };
-            if let Some(kept_with) = kept_with.filter(|_| !self.at_top && starts_chain) {
-                let rows = (table, headers, row_index);
-                if self.chain_breaks(rows, &layout, (&mut ahead, &mut merges), kept_with)? {
-                    top = self.break_before_row((table, row_index), &mut layout, repeated)?;
-                }
+            if let Some(kept_with) = kept_with.filter(|_| !self.at_top && starts_chain)
+                && self.chain_breaks(
+                    (table, row_index),
+                    &layout,
+                    (&mut ahead, &mut merges),
+                    kept_with,
+                )?
+            {
+                top = self.break_before_row((table, row_index), &mut layout, repeated)?;
             }
             let (refs, looked) = notes::row_refs(&layout, |_, cell| 0..cell.drawn.len());
             self.charge(looked)?;
@@ -3025,7 +3003,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn leading_rows(&mut self, table: &'m Table, y: f64) -> Result<(f64, Option<bool>)> {
         let mut merges = Merges::default();
-        let next = chain_next(table, leading_headers(table), 0);
+        let next = table.chain_next(0);
         let mut height = 0.0;
         for row in 0..next.unwrap_or(table.rows.len()) {
             if height > self.body_height() {
@@ -3047,12 +3025,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn chain_breaks(
         &mut self,
-        (table, headers, from): (&'m Table, usize, usize),
+        (table, from): (&'m Table, usize),
         layout: &RowLayout<'m>,
         (ahead, merges): (&mut VecDeque<RowLayout<'m>>, &mut Merges<'m>),
         rest: &'m [Block],
     ) -> Result<bool> {
-        let next = chain_next(table, headers, from);
+        let next = table.chain_next(from);
         let last = next.unwrap_or(table.rows.len()).min(table.rows.len() - 1);
         let mut height = layout.height;
         for row in from + 1..=last {
@@ -4421,6 +4399,7 @@ mod tests {
                 header: true,
                 ..Row::default()
             }],
+            headers: 1,
             ..Table::default()
         };
         table.rows.extend((0..rows).map(|_| Row {
@@ -4447,6 +4426,7 @@ mod tests {
         );
         let mut plain = repeated.clone();
         plain.rows[0].header = false;
+        plain.headers = 0;
         assert!(need(repeated) - need(plain) >= 3 * (26 + 5 + 1));
     }
 
@@ -4460,6 +4440,7 @@ mod tests {
                 })],
                 ..Default::default()
             }],
+            keep_next,
             ..Row::default()
         };
         Table {

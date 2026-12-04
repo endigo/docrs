@@ -529,6 +529,7 @@ pub struct Row {
     pub border_close: f64,
     pub cant_split: bool,
     pub header: bool,
+    pub keep_next: bool,
     pub node: Option<NodeId>,
 }
 
@@ -625,6 +626,7 @@ pub enum TableAlign {
 pub struct Table {
     pub story: StoryId,
     pub rows: Vec<Row>,
+    pub headers: usize,
     pub grid: Vec<f64>,
     pub indent: f64,
     pub shift: f64,
@@ -635,6 +637,15 @@ pub struct Table {
 }
 
 impl Table {
+    pub fn held_with_next(&self, row: usize) -> bool {
+        let kept = |row: usize| self.rows.get(row).is_some_and(|row| row.keep_next);
+        kept(row) || row < self.headers && kept(self.headers)
+    }
+
+    pub fn chain_next(&self, from: usize) -> Option<usize> {
+        (from..self.rows.len()).find(|&row| !self.held_with_next(row))
+    }
+
     pub fn width(&self) -> f64 {
         self.grid.last().copied().unwrap_or(0.0)
     }
