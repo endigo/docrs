@@ -3,10 +3,8 @@ use std::collections::HashMap;
 use super::colour::{Palette, Rgb, SCHEME_SLOTS};
 use super::props::MAX_FONT_NAME;
 use crate::layout::fonts::{FontKind, candidates};
-use crate::wml::{w_attr, w_child, w_children};
+use crate::wml::{A, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
-
-const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
 pub(super) struct Theme {
     pub(super) major: Option<String>,

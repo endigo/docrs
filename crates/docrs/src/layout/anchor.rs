@@ -1,6 +1,6 @@
 use super::flow::{EPSILON, Line, Point};
 use super::model::{
-    Anchor, BoxFrame, Object, Page, Para, Place, Position, Relative, StoryId, Wrap,
+    Anchor, BoxFrame, Model, Object, Page, Para, Place, Position, Relative, StoryId, Wrap,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,13 +28,12 @@ pub(crate) struct Spot<'a> {
     pub line_top: f64,
     pub line_height: f64,
     pub character: f64,
-    pub mode_15: bool,
     pub margin_top: f64,
 }
 
 pub(crate) fn on_line<'p>(para: &'p Para, line: &Line) -> impl Iterator<Item = &'p Anchor> {
     let (start, end) = (line.pieces.start, line.pieces.end);
-    let last = end as usize >= para.pieces.len();
+    let last = line.ends(para);
     para.anchors
         .iter()
         .filter(move |anchor| anchor.piece >= start && (anchor.piece < end || last))
@@ -85,7 +84,7 @@ impl Placer {
         &mut self,
         page: &Page,
         odd: bool,
-        objects: &[Object],
+        model: &Model,
         at: Point,
         para: &'p Para,
         line: &Line,
@@ -128,12 +127,11 @@ impl Placer {
                     line_top,
                     line_height: line.height,
                     character: at.x + character,
-                    mode_15: para.mode_15,
                     margin_top: self.margin_top.unwrap_or(page.top),
                 };
-                let object = &objects[anchor.object as usize];
+                let object = &model.objects[anchor.object as usize];
                 let rect = if furniture {
-                    self::furniture(anchor, object, &spot).0
+                    self::furniture(anchor, object, &spot, model.compat.mode_15).0
                 } else {
                     place(anchor, object, &spot)
                 };
@@ -148,12 +146,11 @@ impl Placer {
 }
 
 pub(crate) fn place(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> Rect {
-    let odd = spot.odd;
-    let (x, width) = horizontal(anchor.x.from, odd, spot);
-    let (y, height) = vertical(anchor.y.from, odd, spot);
+    let (x, width) = horizontal(anchor.x.from, spot);
+    let (y, height) = vertical(anchor.y.from, spot);
     Rect {
-        x: offset(anchor.x, x, width, object.width, odd),
-        y: offset(anchor.y, y, height, object.height, odd),
+        x: offset(anchor.x, x, width, object.width, spot.odd),
+        y: offset(anchor.y, y, height, object.height, spot.odd),
         width: object.width,
         height: object.height,
     }
@@ -178,14 +175,19 @@ impl Keeps {
     }
 }
 
-pub(crate) fn furniture(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> (Rect, Rect, Keeps) {
+pub(crate) fn furniture(
+    anchor: &Anchor,
+    object: &Object,
+    spot: &Spot<'_>,
+    mode_15: bool,
+) -> (Rect, Rect, Keeps) {
     let rect = place(anchor, object, spot);
     let bounds = with_effect(rect, object);
     let keeps = keeps(anchor, rect, bounds, spot);
     if keeps != Keeps::Band {
         return (rect, bounds, keeps);
     }
-    let above_kept = spot.mode_15 && rect.height <= spot.page.height && rect.y < -EPSILON;
+    let above_kept = mode_15 && rect.height <= spot.page.height && rect.y < -EPSILON;
     let y = rect.y.min(spot.page.height - rect.height);
     let y = if above_kept { y } else { y.max(0.0) };
     let moved = |r: Rect| Rect {
@@ -307,7 +309,7 @@ pub(crate) fn para_top(para: &Para, line_top: f64, previous: Option<f64>) -> f64
     line_top - before
 }
 
-fn horizontal(from: Relative, odd: bool, spot: &Spot<'_>) -> (f64, f64) {
+fn horizontal(from: Relative, spot: &Spot<'_>) -> (f64, f64) {
     let page = spot.page;
     let width = page.width;
     let left = page.left;
@@ -320,14 +322,14 @@ fn horizontal(from: Relative, odd: bool, spot: &Spot<'_>) -> (f64, f64) {
         Relative::Column => (spot.column, spot.column_width),
         Relative::LeftMargin => left_margin,
         Relative::RightMargin => right_margin,
-        Relative::InsideMargin if odd => left_margin,
-        Relative::OutsideMargin if !odd => left_margin,
+        Relative::InsideMargin if spot.odd => left_margin,
+        Relative::OutsideMargin if !spot.odd => left_margin,
         Relative::InsideMargin | Relative::OutsideMargin => right_margin,
         _ => (left, page.text_width),
     }
 }
 
-fn vertical(from: Relative, odd: bool, spot: &Spot<'_>) -> (f64, f64) {
+fn vertical(from: Relative, spot: &Spot<'_>) -> (f64, f64) {
     let page = spot.page;
     let height = page.height;
     let top_margin = (0.0, spot.margin_top);
@@ -338,8 +340,8 @@ fn vertical(from: Relative, odd: bool, spot: &Spot<'_>) -> (f64, f64) {
         Relative::Line => (spot.line_top, spot.line_height),
         Relative::TopMargin => top_margin,
         Relative::BottomMargin => bottom_margin,
-        Relative::InsideMargin if odd => top_margin,
-        Relative::OutsideMargin if !odd => top_margin,
+        Relative::InsideMargin if spot.odd => top_margin,
+        Relative::OutsideMargin if !spot.odd => top_margin,
         Relative::InsideMargin | Relative::OutsideMargin => bottom_margin,
         _ => (spot.margin_top, height - spot.margin_top - page.bottom),
     }

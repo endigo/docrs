@@ -263,7 +263,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if self.set_height_overflows(row, y) {
             return Ok(false);
         }
-        let rests = rests(layout, table, index, self.model.page_break_keeps_space);
+        let rests = rests(layout, table, index, !self.model.compat.mode_15);
         let available = self.bottom - y - row.border_close;
         let cuts = self.cuts_with_notes(layout, &rests, true, (y, available))?;
         Ok(every_cell_lets_split(&rests, &cuts) && cuts.iter().any(Option::is_some))
@@ -281,7 +281,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if !self.at_top && self.set_height_overflows(row, self.y) {
             return Ok(false);
         }
-        let mut rests = rests(layout, table, row_index, self.model.page_break_keeps_space);
+        let mut rests = rests(layout, table, row_index, !self.model.compat.mode_15);
         let paras: u64 = rests.iter().map(|rest| rest.paras.len() as u64).sum();
         self.charge(paras)?;
         let mut first = true;

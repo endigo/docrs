@@ -300,10 +300,7 @@ impl<'t> NoteState<'t> {
         sections: Vec<NoteSettings>,
     ) -> crate::Result<Self> {
         let read = |rel: &str| -> crate::Result<Option<NotePart>> {
-            let Some(name) = super::readable(txn.part_related_by(main, rel))?.flatten() else {
-                return Ok(None);
-            };
-            let Some(tree) = super::readable(txn.tree(&name))? else {
+            let Some((name, tree)) = super::named_part(txn, main, rel)? else {
                 return Ok(None);
             };
             Ok(Some(NotePart::read(
@@ -427,7 +424,7 @@ impl Builder<'_> {
                 self.separator_spacing(tree, part.separator, &story.separator);
             (story.continuation_spacing, story.continuation_own) =
                 self.separator_spacing(tree, part.continuation, &story.continuation);
-            let takes_spacing = kind == NoteKind::Footnote && story.listed && !self.legacy;
+            let takes_spacing = kind == NoteKind::Footnote && story.listed && self.compat.mode_15;
             story.continuation_unlike = continuation_unlike(story, takes_spacing);
             if takes_spacing {
                 take_spacing(&story.separator, &mut story.continuation);

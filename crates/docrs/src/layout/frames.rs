@@ -1,4 +1,5 @@
-use super::anchor::{Keeps, Placer, Rect};
+use super::anchor::{Keeps, Placer, Rect, is_furniture};
+use super::beside::Side;
 use std::collections::HashMap;
 
 use super::flow::{self, EPSILON, Line, PageCause, Point, RowSlice, Sink};
@@ -151,7 +152,7 @@ pub fn page_records(
     settled.paginate(&mut dump)?;
     dump.flush()?;
     Ok(DocumentRecord {
-        compatibility_mode: settled.model.compatibility_mode,
+        compatibility_mode: settled.model.compat.mode,
         missing_fonts: settled.layout.missing_fonts,
     })
 }
@@ -221,7 +222,7 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
             height: rect.height,
             from: (anchor.x.from.name(), anchor.y.from.name()),
             wrap: anchor.wrap.name(),
-            wrap_text: anchor.wrap_text,
+            wrap_text: anchor.wrap_text.map(Side::name),
             polygon: anchor
                 .polygon
                 .iter()
@@ -236,7 +237,7 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
     }
 
     fn used(&mut self, story: StoryId, top: f64, bottom: f64, item: ItemRecord) {
-        if matches!(story, StoryId::Header(_) | StoryId::Footer(_)) {
+        if is_furniture(story) {
             if !self.furniture_items.iter().any(|(s, _)| *s == story) {
                 self.furniture_items.push((story, item));
             }
@@ -282,16 +283,12 @@ impl<F: FnMut(PageRecord) -> Result<()>> FrameDump<'_, F> {
             x,
             width: start + line.width - x,
             right: at.x + line.right,
-            space_after: ends_para(para, line).then(|| para.after_spacing()),
+            space_after: line.ends(para).then(|| para.after_spacing()),
             in_table: para.story == StoryId::Body && at.y < self.row_bottom - EPSILON,
             word_text: word_text.filter(|word| Some(word) != text.as_ref()),
             text,
         }
     }
-}
-
-fn ends_para(para: &Para, line: &Line) -> bool {
-    line.pieces.end as usize >= para.pieces.len()
 }
 
 fn para_record(para: &Para, line: &StoryLine, continued: bool) -> ParaRecord {
@@ -434,7 +431,7 @@ impl<F: FnMut(PageRecord) -> Result<()>> Sink for FrameDump<'_, F> {
         match self.open.as_mut() {
             Some(open) => {
                 if para.story == StoryId::Body {
-                    let last = para_record(para, &record, !ends_para(para, line));
+                    let last = para_record(para, &record, !line.ends(para));
                     open.first_paragraph
                         .get_or_insert_with(|| para_record(para, &record, line.pieces.start > 0));
                     open.last_paragraph = Some(last);
@@ -443,15 +440,9 @@ impl<F: FnMut(PageRecord) -> Result<()>> Sink for FrameDump<'_, F> {
             }
             None => self.lines.push(record),
         }
-        let placed = self.placer.line(
-            &page,
-            start.odd,
-            &self.model.objects,
-            at,
-            para,
-            line,
-            &origins,
-        );
+        let placed = self
+            .placer
+            .line(&page, start.odd, self.model, at, para, line, &origins);
         for placed in placed {
             let record = self.object(para.story, placed.anchor, placed.rect);
             if placed.furniture {

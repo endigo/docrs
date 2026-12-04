@@ -1,11 +1,8 @@
 use super::colour::{Palette, Rgb};
-use super::props::{length, number};
+use super::props::{emu, number};
 use super::{Block, Formatting};
-use crate::units::EMU_PER_PT;
-use crate::wml::{A, W, WP};
+use crate::wml::{A, W, WP, WPS};
 use crate::xml::{NodeId, XmlTree};
-
-const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 
 const DEFAULT_INSETS: [f64; 4] = [7.2, 3.6, 7.2, 3.6];
 
@@ -48,58 +45,51 @@ impl BoxFrame {
 
 impl Formatting {
     pub(crate) fn drawn_text_box(&self, tree: &XmlTree, wsp: NodeId) -> Option<(NodeId, BoxFrame)> {
-        drawn_text_box(tree, wsp, &self.theme.palette)
+        let palette = &self.theme.palette;
+        let in_graphic = tree
+            .parent(wsp)
+            .is_some_and(|p| tree.is(p, A, "graphicData"));
+        if !tree.is(wsp, WPS, "wsp") || !in_graphic || !unwrapped_anchor(tree, wsp) {
+            return None;
+        }
+        let child = |name: &str| tree.first_child_named(wsp, WPS, name);
+        let txbx = child("txbx").filter(|&t| tree.attr(t, None, "id").is_none())?;
+        let content = tree.first_child_named(txbx, W, "txbxContent")?;
+        let nested = tree
+            .descendants(content)
+            .any(|n| tree.is(n, W, "tbl") || tree.is(n, WP, "anchor") || tree.is(n, WPS, "txbx"));
+        if nested {
+            return None;
+        }
+        let shape = child("spPr")?;
+        let style = child("style");
+        if !plain_shape(tree, shape) || style.is_some_and(|s| styled(tree, s, "effectRef")) {
+            return None;
+        }
+        let styled_part = |name: &str| style.is_some_and(|s| styled(tree, s, name));
+        let fill = match fill_of(tree, shape, palette)? {
+            Paint::Unset if styled_part("fillRef") => return None,
+            Paint::Unset | Paint::None => None,
+            Paint::Solid(rgb) => Some(rgb),
+        };
+        if style.is_some_and(|s| !auto_text(tree, s, fill, palette)) {
+            return None;
+        }
+        let outline = match tree.first_child_named(shape, A, "ln") {
+            Some(ln) => outline(tree, ln, palette)?,
+            None if styled_part("lnRef") => return None,
+            None => None,
+        };
+        let (insets, align, fits) = body(tree, child("bodyPr")?)?;
+        let frame = BoxFrame {
+            insets,
+            align,
+            fits,
+            fill,
+            outline,
+        };
+        Some((content, frame))
     }
-}
-
-pub(super) fn drawn_text_box(
-    tree: &XmlTree,
-    wsp: NodeId,
-    palette: &Palette,
-) -> Option<(NodeId, BoxFrame)> {
-    let in_graphic = tree
-        .parent(wsp)
-        .is_some_and(|p| tree.is(p, A, "graphicData"));
-    if !tree.is(wsp, WPS, "wsp") || !in_graphic || !unwrapped_anchor(tree, wsp) {
-        return None;
-    }
-    let child = |name: &str| tree.first_child_named(wsp, WPS, name);
-    let txbx = child("txbx").filter(|&t| tree.attr(t, None, "id").is_none())?;
-    let content = tree.first_child_named(txbx, W, "txbxContent")?;
-    let nested = tree
-        .descendants(content)
-        .any(|n| tree.is(n, W, "tbl") || tree.is(n, WP, "anchor") || tree.is(n, WPS, "txbx"));
-    if nested {
-        return None;
-    }
-    let shape = child("spPr")?;
-    let style = child("style");
-    if !plain_shape(tree, shape) || style.is_some_and(|s| styled(tree, s, "effectRef")) {
-        return None;
-    }
-    let styled_part = |name: &str| style.is_some_and(|s| styled(tree, s, name));
-    let fill = match fill_of(tree, shape, palette)? {
-        Paint::Unset if styled_part("fillRef") => return None,
-        Paint::Unset | Paint::None => None,
-        Paint::Solid(rgb) => Some(rgb),
-    };
-    if style.is_some_and(|s| !auto_text(tree, s, fill, palette)) {
-        return None;
-    }
-    let outline = match tree.first_child_named(shape, A, "ln") {
-        Some(ln) => outline(tree, ln, palette)?,
-        None if styled_part("lnRef") => return None,
-        None => None,
-    };
-    let (insets, align, fits) = body(tree, child("bodyPr")?)?;
-    let frame = BoxFrame {
-        insets,
-        align,
-        fits,
-        fill,
-        outline,
-    };
-    Some((content, frame))
 }
 
 fn unwrapped_anchor(tree: &XmlTree, wsp: NodeId) -> bool {
@@ -109,10 +99,7 @@ fn unwrapped_anchor(tree: &XmlTree, wsp: NodeId) -> bool {
     else {
         return false;
     };
-    tree.is(anchor, WP, "anchor")
-        && ["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"]
-            .iter()
-            .all(|wrap| tree.first_child_named(anchor, WP, wrap).is_none())
+    tree.is(anchor, WP, "anchor") && super::object::wrap_of(tree, anchor).is_none()
 }
 
 fn plain_shape(tree: &XmlTree, shape: NodeId) -> bool {
@@ -187,12 +174,8 @@ fn solid(tree: &XmlTree, fill: NodeId, palette: &Palette) -> Option<Rgb> {
         "srgbClr" => Rgb::hex(val),
         "schemeClr" => palette.scheme(val),
         "sysClr" => tree.attr(colour, None, "lastClr").and_then(Rgb::hex),
-        "prstClr" if val == "black" => Some(Rgb { r: 0, g: 0, b: 0 }),
-        "prstClr" if val == "white" => Some(Rgb {
-            r: 255,
-            g: 255,
-            b: 255,
-        }),
+        "prstClr" if val == "black" => Some(Rgb::BLACK),
+        "prstClr" if val == "white" => Some(Rgb::WHITE),
         _ => None,
     }
 }
@@ -215,10 +198,7 @@ fn outline(tree: &XmlTree, ln: NodeId, palette: &Palette) -> Option<Option<Outli
         Paint::Solid(rgb) => rgb,
         Paint::None | Paint::Unset => return Some(None),
     };
-    let width = tree
-        .attr(ln, None, "w")
-        .and_then(number)
-        .map_or(DEFAULT_LINE_WIDTH, |emu| length(emu / EMU_PER_PT as f64));
+    let width = emu(tree, ln, "w").unwrap_or(DEFAULT_LINE_WIDTH);
     Some(Some(Outline { colour, width }))
 }
 
@@ -243,10 +223,7 @@ fn body(tree: &XmlTree, body: NodeId) -> Option<([f64; 4], BoxAlign, bool)> {
         return None;
     }
     let names = ["lIns", "tIns", "rIns", "bIns"];
-    let insets = std::array::from_fn(|side| {
-        attr(names[side])
-            .and_then(number)
-            .map_or(DEFAULT_INSETS[side], |emu| length(emu / EMU_PER_PT as f64))
-    });
+    let insets =
+        std::array::from_fn(|side| emu(tree, body, names[side]).unwrap_or(DEFAULT_INSETS[side]));
     Some((insets, align, fit("spAutoFit")))
 }

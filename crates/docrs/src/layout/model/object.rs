@@ -2,14 +2,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::TextBox;
-use super::props::{length, number};
+use super::props::{emu, length, number};
+use crate::layout::beside::Side;
 use crate::units::{EMU_PER_PT, EMU_PER_PX, PT_PER_INCH};
-use crate::wml::{A, PIC, R, WP, first_choice_children};
+use crate::wml::{A, PIC, R, W10, WP, WP14, first_choice_children};
 use crate::xml::{NodeId, XmlTree};
 
 const PICTURE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
-const WP14: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing";
-const W10: &str = "urn:schemas-microsoft-com:office:word";
 pub(crate) const WATERMARK_PREFIXES: &[&str] =
     &["PowerPlusWaterMarkObject", "WordPictureWatermark"];
 
@@ -56,7 +55,7 @@ pub struct Anchor {
     pub behind: bool,
     pub order: u32,
     pub wrap: Wrap,
-    pub wrap_text: Option<&'static str>,
+    pub wrap_text: Option<Side>,
     pub polygon: Vec<(f64, f64)>,
     pub distance: [f64; 4],
 }
@@ -134,19 +133,7 @@ pub enum Place {
 
 pub(super) struct Drawing {
     pub object: Object,
-    pub anchor: Option<Placement>,
-}
-
-pub(super) struct Placement {
-    pub id: Option<u32>,
-    pub x: Position,
-    pub y: Position,
-    pub behind: bool,
-    pub order: u32,
-    pub wrap: Wrap,
-    pub wrap_text: Option<&'static str>,
-    pub polygon: Vec<(f64, f64)>,
-    pub distance: [f64; 4],
+    pub anchor: Option<Anchor>,
 }
 
 pub(super) fn read(
@@ -159,13 +146,9 @@ pub(super) fn read(
         .find(|&n| tree.is(n, WP, "inline") || tree.is(n, WP, "anchor"))?;
     let child = |name: &str| tree.first_child_named(frame, WP, name);
     let extent = child("extent")?;
-    let emu = |node: NodeId, name: &str| {
-        tree.attr(node, None, name)
-            .and_then(number)
-            .map_or(0.0, |emu| length(emu / EMU_PER_PT as f64))
-    };
-    let effect =
-        child("effectExtent").map_or([0.0; 4], |e| ["l", "t", "r", "b"].map(|side| emu(e, side)));
+    let effect = child("effectExtent").map_or([0.0; 4], |e| {
+        ["l", "t", "r", "b"].map(|side| emu(tree, e, side).unwrap_or(0.0))
+    });
     let watermark = child("docPr")
         .and_then(|d| tree.attr(d, None, "name"))
         .is_some_and(is_watermark);
@@ -174,8 +157,8 @@ pub(super) fn read(
         _ => ObjectKind::Unsupported,
     };
     let object = Object {
-        width: emu(extent, "cx"),
-        height: emu(extent, "cy"),
+        width: emu(tree, extent, "cx").unwrap_or(0.0),
+        height: emu(tree, extent, "cy").unwrap_or(0.0),
         effect,
         kind,
     };
@@ -231,18 +214,14 @@ fn picture(tree: &XmlTree, frame: NodeId, parts: &HashMap<String, Arc<str>>) -> 
     })
 }
 
-fn placement(tree: &XmlTree, anchor: NodeId) -> Placement {
+fn placement(tree: &XmlTree, anchor: NodeId) -> Anchor {
     let attr = |name: &str| tree.attr(anchor, None, name);
     let on = |name: &str| attr(name).is_some_and(|v| matches!(v, "1" | "true"));
     let (x, y) = match tree.first_child_named(anchor, WP, "simplePos") {
         Some(simple) if on("simplePos") => {
             let at = |name: &str| Position {
                 from: Relative::Page,
-                place: Place::Offset(
-                    tree.attr(simple, None, name)
-                        .and_then(number)
-                        .map_or(0.0, |emu| length(emu / EMU_PER_PT as f64)),
-                ),
+                place: Place::Offset(emu(tree, simple, name).unwrap_or(0.0)),
             };
             (at("x"), at("y"))
         }
@@ -251,16 +230,11 @@ fn placement(tree: &XmlTree, anchor: NodeId) -> Placement {
             position(tree, anchor, "positionV", Relative::Paragraph),
         ),
     };
-    let (wrap, wrapping) = [
-        ("wrapTopAndBottom", Wrap::TopAndBottom),
-        ("wrapSquare", Wrap::Square),
-        ("wrapTight", Wrap::Contour),
-        ("wrapThrough", Wrap::Contour),
-    ]
-    .into_iter()
-    .find_map(|(name, wrap)| Some((wrap, tree.first_child_named(anchor, WP, name)?)))
-    .map_or((Wrap::None, None), |(wrap, node)| (wrap, Some(node)));
-    Placement {
+    let (wrap, wrapping) =
+        wrap_of(tree, anchor).map_or((Wrap::None, None), |(wrap, node)| (wrap, Some(node)));
+    Anchor {
+        object: 0,
+        piece: 0,
         id: tree
             .first_child_named(anchor, WP, "docPr")
             .and_then(|d| tree.attr(d, None, "id"))
@@ -272,22 +246,24 @@ fn placement(tree: &XmlTree, anchor: NodeId) -> Placement {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0),
         wrap,
-        wrap_text: wrapping.and_then(|node| {
-            let value = tree.attr(node, None, "wrapText")?;
-            Some(
-                ["bothSides", "left", "right", "largest"]
-                    .into_iter()
-                    .find(|known| *known == value)
-                    .unwrap_or("other"),
-            )
-        }),
+        wrap_text: wrapping
+            .and_then(|node| tree.attr(node, None, "wrapText"))
+            .map(Side::read),
         polygon: wrapping.map_or_else(Vec::new, |node| wrap_polygon(tree, node)),
-        distance: ["distT", "distB", "distL", "distR"].map(|name| {
-            attr(name)
-                .and_then(number)
-                .map_or(0.0, |emu| length(emu / EMU_PER_PT as f64))
-        }),
+        distance: ["distT", "distB", "distL", "distR"]
+            .map(|name| emu(tree, anchor, name).unwrap_or(0.0)),
     }
+}
+
+pub(crate) fn wrap_of(tree: &XmlTree, anchor: NodeId) -> Option<(Wrap, NodeId)> {
+    [
+        ("wrapTopAndBottom", Wrap::TopAndBottom),
+        ("wrapSquare", Wrap::Square),
+        ("wrapTight", Wrap::Contour),
+        ("wrapThrough", Wrap::Contour),
+    ]
+    .into_iter()
+    .find_map(|(name, wrap)| Some((wrap, tree.first_child_named(anchor, WP, name)?)))
 }
 
 fn wrap_polygon(tree: &XmlTree, wrap: NodeId) -> Vec<(f64, f64)> {
@@ -394,7 +370,7 @@ fn vml_length(value: &str) -> f64 {
     length(points)
 }
 
-pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Option<Placement> {
+pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Option<Anchor> {
     let get = |name: &str| {
         vml_declarations(style)
             .filter(|(key, _)| *key == name)
@@ -457,16 +433,16 @@ pub(super) fn vml_placement(tree: &XmlTree, shape: NodeId, style: &str) -> Optio
         _ => Wrap::None,
     };
     let wrap_text = (wrap == Wrap::Square).then(|| match anchor("side") {
-        Some("left") => "left",
-        Some("right") => "right",
-        Some("largest") => "largest",
-        _ => "bothSides",
+        Some(side @ ("left" | "right" | "largest")) => Side::read(side),
+        _ => Side::Both,
     });
     let distance =
         [("top", 0.0), ("bottom", 0.0), ("left", 9.0), ("right", 9.0)].map(|(side, default)| {
             get(&format!("mso-wrap-distance-{side}")).map_or(default, vml_length)
         });
-    Some(Placement {
+    Some(Anchor {
+        object: 0,
+        piece: 0,
         id: None,
         x,
         y,
@@ -484,7 +460,7 @@ mod tests {
     use super::*;
     use crate::xml::parse_str;
 
-    fn placement(style: &str, wrap: &str) -> Option<Placement> {
+    fn placement(style: &str, wrap: &str) -> Option<Anchor> {
         let tree = parse_str(&format!(
             r#"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="{W10}"><w10:wrap{wrap}/></v:shape>"#
         ))
@@ -534,7 +510,7 @@ mod tests {
         );
         assert_eq!(
             (square.wrap, square.wrap_text),
-            (Wrap::Square, Some("bothSides"))
+            (Wrap::Square, Some(Side::Both))
         );
         assert_eq!(square.distance, [0.0, 0.0, 9.0, 9.0]);
         assert!(!square.behind);
@@ -549,9 +525,9 @@ mod tests {
             (p.wrap, p.wrap_text)
         };
         assert_eq!(wrap("topAndBottom"), (Wrap::TopAndBottom, None));
-        assert_eq!(wrap("square"), (Wrap::Square, Some("left")));
-        assert_eq!(wrap("tight"), (Wrap::Square, Some("left")));
-        assert_eq!(wrap("through"), (Wrap::Square, Some("left")));
+        assert_eq!(wrap("square"), (Wrap::Square, Some(Side::Left)));
+        assert_eq!(wrap("tight"), (Wrap::Square, Some(Side::Left)));
+        assert_eq!(wrap("through"), (Wrap::Square, Some(Side::Left)));
         assert_eq!(wrap("none"), (Wrap::None, None));
         let placed = placement(
             "position:absolute;margin-left:30px;margin-top:2in;mso-position-horizontal:right;mso-position-horizontal-relative:page;mso-position-vertical:bottom;mso-position-vertical-relative:page;mso-wrap-distance-left:1pt;mso-wrap-distance-right:2pt;mso-wrap-distance-top:3pt;mso-wrap-distance-bottom:4pt",

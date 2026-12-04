@@ -25,6 +25,7 @@ use super::model::{
     Section, TabKind, TabStop, Table, VAlign,
 };
 use crate::authoring::SectionStart;
+use crate::wml::Compat;
 use crate::xml::NodeId;
 use crate::{Error, Result};
 
@@ -81,6 +82,10 @@ pub(crate) struct Line {
 }
 
 impl Line {
+    pub(crate) fn ends(&self, para: &Para) -> bool {
+        self.pieces.end as usize >= para.pieces.len()
+    }
+
     pub(crate) fn drawn<'p>(&self, para: &'p Para) -> Cow<'p, [Piece]> {
         let pieces = para
             .pieces
@@ -542,6 +547,7 @@ struct Breaker<'a> {
     row_start: usize,
     row: Vec<(f64, f64)>,
     metrics: &'a [Metric],
+    compat: Compat,
     default_tab: f64,
     extra: f64,
     mark_single: f64,
@@ -609,7 +615,7 @@ impl Breaker<'_> {
         let slack = self.right_limit - end.content;
         let spread = match ending {
             Ending::Wrap => true,
-            Ending::LineBreak => para.spread_breaks,
+            Ending::LineBreak => self.compat.spread_breaks,
             _ => false,
         };
         let offset = match para.align {
@@ -759,7 +765,7 @@ impl Breaker<'_> {
     }
 
     fn fits(&self, width: f64) -> bool {
-        let shrink = if self.para.align.justified() && self.para.mode_15 {
+        let shrink = if self.para.align.justified() && self.compat.mode_15 {
             JUSTIFIED_SHRINK * self.line.spaces
         } else {
             0.0
@@ -770,7 +776,7 @@ impl Breaker<'_> {
     fn earlier_break(&self) -> Option<(usize, End)> {
         let line = &self.line;
         let over = line.content - line.limit;
-        if !(self.para.align.justified() && self.para.mode_15) || over <= TEXT_EPSILON {
+        if !(self.para.align.justified() && self.compat.mode_15) || over <= TEXT_EPSILON {
             return None;
         }
         let (at, before) = line.last_break.filter(|(at, _)| *at > line.first_piece)?;
@@ -808,14 +814,14 @@ impl Breaker<'_> {
     }
 
     fn after_overflowing_object(&self, index: usize) -> bool {
-        !self.para.mode_15
+        !self.compat.mode_15
             && self.line.x > self.line.limit + EPSILON
             && index > self.line.first_piece
             && matches!(self.para.pieces[index - 1], Piece::Object { .. })
     }
 
     fn after_leading_spaces(&self, index: usize) -> bool {
-        !self.para.mode_15 && !self.line.has_content && index > self.line.first_piece
+        !self.compat.mode_15 && !self.line.has_content && index > self.line.first_piece
     }
 
     fn char(&mut self, index: usize, ch: char, width: f64, metric: u32) -> usize {
@@ -937,7 +943,7 @@ impl Breaker<'_> {
             TabKind::Center => stop.pos - segment / 2.0,
             _ => stop.pos,
         };
-        let at_limit = self.para.mode_15 && stop.pos > self.line.limit - EPSILON;
+        let at_limit = self.compat.mode_15 && stop.pos > self.line.limit - EPSILON;
         let clamped = kind != TabKind::Left && (stop.pos > self.line.limit + EPSILON || at_limit);
         let target = if clamped {
             target.min(self.line.limit - segment)
@@ -975,7 +981,7 @@ impl Breaker<'_> {
     }
 
     fn pass_limit(&mut self, stop: TabStop) {
-        if !self.para.mode_15 {
+        if !self.compat.mode_15 {
             self.line.limit = WIDEST_LINE.max(stop.pos);
         } else if stop.pos <= self.width + EPSILON {
             self.line.limit = self.width;
@@ -987,25 +993,35 @@ impl Breaker<'_> {
     }
 }
 
-#[cfg(test)]
-fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f64) -> Vec<Line> {
-    lines_within(para, metrics, width, default_tab, u64::MAX)
+#[derive(Clone, Copy)]
+pub(super) struct Typeset<'a> {
+    pub(super) metrics: &'a [Metric],
+    pub(super) compat: Compat,
+    pub(super) default_tab: f64,
 }
 
-fn lines_within(
-    para: &Para,
-    metrics: &[Metric],
-    width: f64,
-    default_tab: f64,
-    most: u64,
-) -> Vec<Line> {
-    lines_from(para, metrics, (width, default_tab), 0, None, most).0
+impl Model {
+    pub(super) fn typeset(&self) -> Typeset<'_> {
+        Typeset {
+            metrics: &self.metrics,
+            compat: self.compat,
+            default_tab: self.default_tab,
+        }
+    }
+}
+
+fn lines_within(para: &Para, typeset: Typeset<'_>, width: f64, most: u64) -> Vec<Line> {
+    lines_from(para, typeset, width, 0, None, most).0
 }
 
 pub(super) fn lines_from<'a>(
     para: &'a Para,
-    metrics: &'a [Metric],
-    (width, default_tab): (f64, f64),
+    Typeset {
+        metrics,
+        compat,
+        default_tab,
+    }: Typeset<'a>,
+    width: f64,
     from: usize,
     lanes: Option<Lanes<'a>>,
     most: u64,
@@ -1026,6 +1042,7 @@ pub(super) fn lines_from<'a>(
         row_start: 0,
         row: Vec::new(),
         metrics,
+        compat,
         default_tab,
         extra,
         mark_single: mark.height,
@@ -1122,8 +1139,7 @@ pub(super) fn story_layout<'m>(
     width: f64,
     most: u64,
 ) -> CellLayout<'m> {
-    let (metrics, tab) = (&model.metrics, model.default_tab);
-    cell_layout(blocks, metrics, width, tab, Column::Story, most)
+    cell_layout(blocks, model.typeset(), width, Column::Story, most)
 }
 
 impl Para {
@@ -1140,11 +1156,11 @@ impl Para {
     }
 }
 
-fn gap(previous: Option<&Para>, para: &Para) -> f64 {
+fn gap(previous: Option<&Para>, para: &Para, html_spacing: bool) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let (after, before) = spacing(previous, para);
         let covered = covered(previous, para);
-        if para.adds_spacing {
+        if !html_spacing {
             after + before
         } else if covered > after {
             after + (before - covered).max(0.0)
@@ -1154,10 +1170,10 @@ fn gap(previous: Option<&Para>, para: &Para) -> f64 {
     })
 }
 
-fn space_after_break(previous: Option<&Para>, para: &Para) -> f64 {
+fn space_after_break(previous: Option<&Para>, para: &Para, html_spacing: bool) -> f64 {
     previous.map_or(para.before_spacing(), |previous| {
         let before = spacing(previous, para).1;
-        if para.adds_spacing {
+        if !html_spacing {
             before
         } else {
             (before - covered(previous, para)).max(0.0)
@@ -1276,9 +1292,8 @@ const KEPT_LINE: u64 = 2;
 
 fn cell_layout<'m>(
     blocks: &'m [Block],
-    metrics: &[Metric],
+    typeset: Typeset<'_>,
     width: f64,
-    default_tab: f64,
     column: Column<'m>,
     most: u64,
 ) -> CellLayout<'m> {
@@ -1311,11 +1326,13 @@ fn cell_layout<'m>(
                 if let (Some(previous), Some(line)) = (previous, out.lines.last_mut()) {
                     line.after = spacing(previous, para).0;
                 }
-                let kept = previous.map_or(0.0, |previous| space_after_break(Some(previous), para));
+                let kept = previous.map_or(0.0, |previous| {
+                    space_after_break(Some(previous), para, typeset.compat.html_spacing)
+                });
                 let space = match column {
                     Column::Cell { left, .. } if index == 0 => cell_top(left, para),
                     Column::Story if index == 0 => para.opening_spacing(),
-                    _ => gap(previous, para),
+                    _ => gap(previous, para, typeset.compat.html_spacing),
                 };
                 let after = previous.map_or(0.0, |previous| spacing(previous, para).0.min(space));
                 push_box(&mut out.drawn, open.take(), (after, space), Some(para));
@@ -1331,7 +1348,7 @@ fn cell_layout<'m>(
                     row_end: false,
                 });
                 let room = most.saturating_sub(out.work.lines) / KEPT_LINE;
-                let para_lines = lines_within(para, metrics, width, default_tab, room);
+                let para_lines = lines_within(para, typeset, width, room);
                 let count = para_lines.len();
                 let broken = Work::breaking(para.pieces.len(), count);
                 out.work += Work {
@@ -1391,7 +1408,7 @@ fn cell_layout<'m>(
                     } => Merges::measuring(),
                     _ => {
                         let room = most.saturating_sub(out.work.lines);
-                        Merges::of(table, metrics, default_tab, room)
+                        Merges::of(table, typeset, room)
                     }
                 };
                 out.work += merges.work;
@@ -1400,8 +1417,7 @@ fn cell_layout<'m>(
                         break;
                     }
                     let room = most.saturating_sub(out.work.lines);
-                    let layout =
-                        row_layout(table, row_index, metrics, default_tab, &mut merges, room);
+                    let layout = row_layout(table, row_index, typeset, &mut merges, room);
                     out.work += layout.work;
                     let drawn = layout.cells.iter().flat_map(|part| &part.layout.drawn);
                     out.work.lines +=
@@ -1639,8 +1655,7 @@ fn closing(table: &Table, row: usize) -> f64 {
 fn row_layout<'m>(
     table: &'m Table,
     index: usize,
-    metrics: &[Metric],
-    default_tab: f64,
+    typeset: Typeset<'_>,
     merges: &mut Merges<'m>,
     most: u64,
 ) -> RowLayout<'m> {
@@ -1667,7 +1682,7 @@ fn row_layout<'m>(
             measuring: merges.measuring,
         };
         let room = most.saturating_sub(work.lines);
-        let mut layout = cell_layout(&cell.blocks, metrics, width, default_tab, column, room);
+        let mut layout = cell_layout(&cell.blocks, typeset, width, column, room);
         let edges = (-cell.margins[2], cell.width - cell.margins[2]);
         for drawn in &mut layout.drawn {
             if let Item::Box(boxed) = &mut drawn.item {
@@ -2077,9 +2092,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     fn lines(&mut self, para: &Para) -> Result<Vec<Line>> {
         let lines = lines_within(
             para,
-            self.metrics(),
+            self.model.typeset(),
             self.column_width(),
-            self.model.default_tab,
             self.lines_left(),
         );
         self.charge(Work::breaking(para.pieces.len(), lines.len()))?;
@@ -2092,8 +2106,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         row: usize,
         merges: &mut Merges<'m>,
     ) -> Result<RowLayout<'m>> {
-        let (metrics, tab, room) = (self.metrics(), self.model.default_tab, self.lines_left());
-        let layout = row_layout(table, row, metrics, tab, merges, room);
+        let layout = row_layout(table, row, self.model.typeset(), merges, self.lines_left());
         self.charge(layout.work)?;
         Ok(layout)
     }
@@ -2294,10 +2307,6 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             y: self.y + para.offset + para.down,
             row_end: para.row_end,
         })
-    }
-
-    fn metrics(&self) -> &'m [Metric] {
-        &self.model.metrics
     }
 
     fn column_width(&self) -> f64 {
@@ -2524,11 +2533,11 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if self.at_start {
             para.opening_spacing()
         } else if self.at_section_start {
-            space_after_break(self.section_end, para)
+            space_after_break(self.section_end, para, self.model.compat.html_spacing)
         } else if self.at_top {
             0.0
         } else {
-            gap(self.previous, para)
+            gap(self.previous, para, self.model.compat.html_spacing)
         }
     }
 
@@ -2548,10 +2557,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             (above, line.height),
             self.budget.steps.saturating_sub(self.work.steps),
         );
-        let tab = self.model.default_tab;
         let most = self.lines_left();
-        let (lines, lanes) =
-            lines_from(para, self.metrics(), (width, tab), from, Some(lanes), most);
+        let (lines, lanes) = lines_from(para, self.model.typeset(), width, from, Some(lanes), most);
         let (work, touched, unplaced) = lanes.map_or((0, false, false), |lanes| {
             (lanes.work, lanes.touched, lanes.unplaced)
         });
@@ -2609,8 +2616,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let previous = self.previous;
             self.cause = PageCause::PageBreakBefore;
             self.new_page()?;
-            if self.model.page_break_keeps_space {
-                space_after_break(previous, para)
+            if !self.model.compat.mode_15 {
+                space_after_break(previous, para, self.model.compat.html_spacing)
             } else {
                 0.0
             }
@@ -2631,7 +2638,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             && total <= self.body_height()
             && !lines.iter().any(|l| l.page_break)
             && (self.y + total > self.bottom + BOTTOM_EPSILON
-                || !self.notes.legacy && {
+                || self.model.compat.mode_15 && {
                     let mut area = self.notes.area.clone();
                     self.admitted(&mut area, para, &lines, self.y + lead)? < lines.len()
                 })
@@ -2794,7 +2801,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.hanging = 0.0;
         let headers = leading_headers(table);
         let room = self.lines_left();
-        let mut merges = Merges::of(table, self.metrics(), self.model.default_tab, room);
+        let mut merges = Merges::of(table, self.model.typeset(), room);
         self.charge(merges.work)?;
         let mut header_merges = merges.repeated(headers);
         let header_layouts = (0..headers)
@@ -2817,11 +2824,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let starts_chain = held_with_next(table, headers, row_index)
                 && (row_index == 0 || !held_with_next(table, headers, row_index - 1));
             let kept_with = match row_index {
-                0 if in_chain => self
-                    .model
-                    .compatibility_mode
-                    .is_some_and(|mode| mode >= 15)
-                    .then_some(&[][..]),
+                0 if in_chain => self.model.compat.mode_15.then_some(&[][..]),
                 _ => Some(rest),
             };
             if let Some(kept_with) = kept_with.filter(|_| !self.at_top && starts_chain) {
@@ -2956,7 +2959,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 Some(Block::Para(para)) => {
                     let lines = self.lines(para)?;
                     let (lead, tail) = Joins::of(blocks, index).extents(para);
-                    let space = lead + if at_top { 0.0 } else { gap(previous, para) };
+                    let space = lead
+                        + if at_top {
+                            0.0
+                        } else {
+                            gap(previous, para, self.model.compat.html_spacing)
+                        };
                     let top = y + need + space;
                     let to_break = lines.iter().position(|l| l.page_break).map(|at| at + 1);
                     if !para.keep_next {
@@ -2969,7 +2977,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                             count = lines.len();
                         }
                         count = count.min(to_break.unwrap_or(count));
-                        let under_notes = !self.notes.legacy && !self.notes.area.is_empty();
+                        let under_notes = self.model.compat.mode_15 && !self.notes.area.is_empty();
                         let whole = count == lines.len();
                         let taken = &lines[..count];
                         admitted &= self.admitted(&mut area, para, taken, top)? == count;
@@ -3125,6 +3133,43 @@ fn paginate_within<S: Sink>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) const LEGACY: Compat = Compat {
+        mode: None,
+        mode_15: false,
+        spread_breaks: false,
+        html_spacing: true,
+        balance_byte_widths: false,
+        table_style_order: false,
+        grouped_heads: false,
+    };
+
+    const MODE_15: Compat = Compat {
+        mode: Some(15),
+        mode_15: true,
+        ..LEGACY
+    };
+
+    pub(super) fn typeset(compat: Compat) -> Typeset<'static> {
+        Typeset {
+            metrics: &METRICS,
+            compat,
+            default_tab: 36.0,
+        }
+    }
+
+    fn lines_in(compat: Compat, para: &Para, width: f64) -> Vec<Line> {
+        lines_within(para, typeset(compat), width, u64::MAX)
+    }
+
+    fn lines(para: &Para, metrics: &[Metric], width: f64, default_tab: f64) -> Vec<Line> {
+        let typeset = Typeset {
+            metrics,
+            compat: LEGACY,
+            default_tab,
+        };
+        lines_within(para, typeset, width, u64::MAX)
+    }
     use crate::authoring::SectionStart;
     use crate::layout::fields::NumberFormat;
     use crate::layout::model::{Label, NoteKind, NoteSettings, Notes, Page, Section, Slots};
@@ -3143,28 +3188,34 @@ mod tests {
     fn a_page_break_keeps_the_space_before_less_the_previous_space_after() {
         let next = spaced("Heading", 24.0, 0.0, false);
         let after = |after| spaced("Body", 0.0, after, false);
-        assert_eq!(space_after_break(Some(&after(5.0)), &next), 19.0);
-        assert_eq!(space_after_break(Some(&after(30.0)), &next), 0.0);
-        assert_eq!(space_after_break(None, &next), 24.0);
+        assert_eq!(space_after_break(Some(&after(5.0)), &next, true), 19.0);
+        assert_eq!(space_after_break(Some(&after(30.0)), &next, true), 0.0);
+        assert_eq!(space_after_break(None, &next, true), 24.0);
         let contextual = spaced("Spaced", 6.0, 18.0, true);
-        assert_eq!(space_after_break(Some(&contextual), &contextual), 0.0);
+        assert_eq!(space_after_break(Some(&contextual), &contextual, true), 0.0);
         let contextual = spaced("Heading", 0.0, 10.0, true);
-        assert_eq!(space_after_break(Some(&contextual), &next), 14.0);
+        assert_eq!(space_after_break(Some(&contextual), &next, true), 14.0);
     }
 
     #[test]
     fn contextual_spacing_removes_only_its_own_share_of_a_collapsed_gap() {
         let pair = |first: (f64, bool), second: (f64, bool)| {
             let previous = spaced("Body", 0.0, first.0, first.1);
-            gap(Some(&previous), &spaced("Body", second.0, 0.0, second.1))
+            gap(
+                Some(&previous),
+                &spaced("Body", second.0, 0.0, second.1),
+                true,
+            )
         };
         assert_eq!(pair((10.0, true), (6.0, false)), 0.0);
         assert_eq!(pair((6.0, true), (10.0, false)), 4.0);
         assert_eq!(pair((10.0, false), (6.0, true)), 10.0);
         assert_eq!(pair((6.0, false), (10.0, true)), 6.0);
-        let mut summed = spaced("Body", 6.0, 0.0, false);
-        summed.adds_spacing = true;
-        assert_eq!(gap(Some(&spaced("Body", 0.0, 10.0, true)), &summed), 6.0);
+        let summed = spaced("Body", 6.0, 0.0, false);
+        assert_eq!(
+            gap(Some(&spaced("Body", 0.0, 10.0, true)), &summed, false),
+            6.0
+        );
     }
 
     #[test]
@@ -3176,11 +3227,11 @@ mod tests {
         };
         let contextual = auto(spaced("Body", 0.0, 0.0, true));
         let plain = |before| spaced("Body", before, 0.0, false);
-        assert_eq!(gap(Some(&contextual), &plain(6.0)), 0.0);
-        assert_eq!(gap(Some(&contextual), &plain(20.0)), 6.0);
-        assert_eq!(gap(Some(&contextual), &auto(plain(0.0))), 0.0);
+        assert_eq!(gap(Some(&contextual), &plain(6.0), true), 0.0);
+        assert_eq!(gap(Some(&contextual), &plain(20.0), true), 6.0);
+        assert_eq!(gap(Some(&contextual), &auto(plain(0.0)), true), 0.0);
         let written = spaced("Body", 0.0, 10.0, true);
-        assert_eq!(gap(Some(&written), &auto(plain(0.0))), 4.0);
+        assert_eq!(gap(Some(&written), &auto(plain(0.0)), true), 4.0);
     }
 
     #[test]
@@ -3191,9 +3242,9 @@ mod tests {
             para.label = Some(Label::default());
             para
         };
-        assert_eq!(gap(Some(&item(0.0, true)), &item(20.0, false)), 20.0);
+        assert_eq!(gap(Some(&item(0.0, true)), &item(20.0, false), true), 20.0);
         assert_eq!(
-            space_after_break(Some(&item(0.0, true)), &item(20.0, false)),
+            space_after_break(Some(&item(0.0, true)), &item(20.0, false), true),
             20.0
         );
     }
@@ -3354,8 +3405,7 @@ mod tests {
             objects: Vec::new(),
             default_tab: 36.0,
             warnings: Vec::new(),
-            page_break_keeps_space: true,
-            compatibility_mode: None,
+            compat: LEGACY,
             notes: Notes::default(),
             font_table: Default::default(),
             background_header: None,
@@ -3540,9 +3590,8 @@ mod tests {
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 2);
         p.align = Align::Both;
         assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 2);
-        p.mode_15 = true;
-        assert_eq!(lines(&p, &METRICS, 100.0, 36.0).len(), 1);
-        assert_eq!(lines(&p, &METRICS, 98.0, 36.0).len(), 2);
+        assert_eq!(lines_in(MODE_15, &p, 100.0).len(), 1);
+        assert_eq!(lines_in(MODE_15, &p, 98.0).len(), 2);
     }
 
     #[test]
@@ -3560,11 +3609,10 @@ mod tests {
             let p = Para {
                 pieces,
                 align: Align::Both,
-                mode_15: true,
                 ..Para::default()
             };
             let room = 316.846 + 2.7783 + last - over;
-            (lines(&p, &METRICS, room, 36.0)[0].width * 100.0).round() / 100.0
+            (lines_in(MODE_15, &p, room)[0].width * 100.0).round() / 100.0
         };
         for tail in ["", " xx"] {
             assert_eq!(first_line(8.34, 3.874, tail), 327.96, "of 3.87 {tail:?}");
@@ -3593,10 +3641,18 @@ mod tests {
             let p = Para {
                 pieces,
                 align: Align::Both,
-                mode_15: true,
                 ..Para::default()
             };
-            lines(&p, &METRICS, 330.0 - over, 1000.0)[0].width
+            lines_within(
+                &p,
+                Typeset {
+                    default_tab: 1000.0,
+                    ..typeset(MODE_15)
+                },
+                330.0 - over,
+                u64::MAX,
+            )[0]
+            .width
         };
         let of = || [text(" ", 3.0), text("x", 8.0)].concat();
         let then = |piece: Vec<Piece>| [of(), piece, text("xx", 5.0)].concat();
@@ -3645,10 +3701,11 @@ mod tests {
             height: 20.0,
             object: 0,
         };
-        let ranges = |p: &Para| -> Vec<Range<u32>> {
-            let lines = lines(p, &METRICS, 100.0, 36.0);
+        let ranges_in = |compat: Compat, p: &Para| -> Vec<Range<u32>> {
+            let lines = lines_in(compat, p, 100.0);
             lines.into_iter().map(|line| line.pieces).collect()
         };
+        let ranges = |p: &Para| ranges_in(LEGACY, p);
         let mut p = para(0, 0.0);
         p.pieces = text(" abcd", 18.0);
         p.pieces.insert(0, picture(101.0));
@@ -3662,8 +3719,7 @@ mod tests {
         p.pieces[0] = picture(100.0);
         assert_eq!(ranges(&p), [0..2, 2..7]);
         p.pieces[0] = picture(101.0);
-        p.mode_15 = true;
-        assert_eq!(ranges(&p), [0..2, 2..7]);
+        assert_eq!(ranges_in(MODE_15, &p), [0..2, 2..7]);
     }
 
     #[test]
@@ -3733,10 +3789,11 @@ mod tests {
             height: 20.0,
             object: 0,
         };
-        let ranges = |p: &Para| -> Vec<Range<u32>> {
-            let lines = lines(p, &METRICS, 30.0, 36.0);
+        let ranges_in = |compat: Compat, p: &Para| -> Vec<Range<u32>> {
+            let lines = lines_in(compat, p, 30.0);
             lines.into_iter().map(|line| line.pieces).collect()
         };
+        let ranges = |p: &Para| ranges_in(LEGACY, p);
         let mut p = para(0, 0.0);
         p.pieces = text("x x", 5.0);
         p.pieces[0] = picture(31.0);
@@ -3751,9 +3808,7 @@ mod tests {
         p.pieces = text(" \tv", 5.0);
         p.pieces.insert(0, picture(31.0));
         assert_eq!(ranges(&p), [0..1, 1..2, 2..3, 3..4]);
-        p.mode_15 = true;
-        assert_eq!(ranges(&p), [0..3, 3..4]);
-        p.mode_15 = false;
+        assert_eq!(ranges_in(MODE_15, &p), [0..3, 3..4]);
         p.pieces = text(" \tv", 5.0);
         assert_eq!(ranges(&p), [0..1, 1..2, 2..3]);
         p.pieces = text("x \tv", 5.0);
@@ -3763,33 +3818,35 @@ mod tests {
 
     #[test]
     fn a_custom_tab_stop_past_the_right_indent_holds_below_mode_15_and_to_the_column_in_it() {
-        let ends = |p: &Para| -> Vec<u32> {
-            let lines = lines(p, &METRICS, 30.0, 36.0);
-            lines.into_iter().map(|line| line.pieces.end).collect()
+        let laid = |compat: Compat, p: &Para| lines_in(compat, p, 30.0);
+        let ends_in = |compat: Compat, p: &Para| -> Vec<u32> {
+            laid(compat, p)
+                .into_iter()
+                .map(|line| line.pieces.end)
+                .collect()
         };
-        let tab_to = |p: &Para| lines(p, &METRICS, 30.0, 36.0)[0].tabs[0].to;
+        let ends = |p: &Para| ends_in(LEGACY, p);
+        let tab_to = |compat: Compat, p: &Para| laid(compat, p)[0].tabs[0].to;
         let mut p = para(0, 0.0);
         p.tabs = [stop(40.0, TabKind::Left)].into();
         p.pieces = text("x\tv v v v", 5.0);
         assert_eq!(ends(&p), [9]);
-        assert!(close(tab_to(&p), 40.0));
+        assert!(close(tab_to(LEGACY, &p), 40.0));
         p.pieces = text(" \tv", 5.0);
         assert_eq!(ends(&p), [3]);
-        p.mode_15 = true;
-        assert_eq!(ends(&p), [1, 2, 3]);
+        assert_eq!(ends_in(MODE_15, &p), [1, 2, 3]);
         p.pieces = text("x\tv", 5.0);
-        assert_eq!(ends(&p), [1, 2, 3]);
+        assert_eq!(ends_in(MODE_15, &p), [1, 2, 3]);
         p.pieces = text("\tv", 5.0);
-        assert_eq!(ends(&p), [1, 2]);
+        assert_eq!(ends_in(MODE_15, &p), [1, 2]);
         p.right = 10.0;
         p.tabs = [stop(25.0, TabKind::Left)].into();
-        assert_eq!(ends(&p), [2]);
+        assert_eq!(ends_in(MODE_15, &p), [2]);
         p.right = 0.0;
         p.tabs = [stop(40.0, TabKind::Center)].into();
-        assert_eq!(ends(&p), [2]);
-        assert!(close(tab_to(&p), 25.0));
-        p.mode_15 = false;
-        assert!(close(tab_to(&p), 37.5));
+        assert_eq!(ends_in(MODE_15, &p), [2]);
+        assert!(close(tab_to(MODE_15, &p), 25.0));
+        assert!(close(tab_to(LEGACY, &p), 37.5));
     }
 
     #[test]
@@ -3798,23 +3855,22 @@ mod tests {
         p.align = Align::Both;
         p.tabs = [stop(40.0, TabKind::Left)].into();
         p.pieces = text("\tv v v", 1.0);
-        let one = |p: &Para| {
-            let lines = lines(p, &METRICS, 30.0, 36.0);
+        let one = |compat: Compat, p: &Para| {
+            let lines = lines_in(compat, p, 30.0);
             assert_eq!(lines.len(), 1);
             lines.into_iter().next().unwrap()
         };
-        assert!(!one(&p).justified);
+        assert!(!one(LEGACY, &p).justified);
         p.pieces = text("\tv v", 1000.0);
         let ends: Vec<u32> = lines(&p, &METRICS, 30.0, 36.0)
             .into_iter()
             .map(|line| line.pieces.end)
             .collect();
         assert_eq!(ends, [3, 4]);
-        p.mode_15 = true;
         p.right = 10.0;
         p.tabs = [stop(25.0, TabKind::Left)].into();
         p.pieces = text("\tv v", 1.0);
-        let line = one(&p);
+        let line = one(MODE_15, &p);
         assert!(!line.justified && close(line.tabs[0].to, 25.0));
         p.pieces = text("\t12", 1.0);
         for (kind, to) in [
@@ -3823,7 +3879,7 @@ mod tests {
             (TabKind::Decimal, 23.0),
         ] {
             p.tabs = [stop(25.0, kind)].into();
-            assert!(close(one(&p).tabs[0].to, to), "{kind:?}");
+            assert!(close(one(MODE_15, &p).tabs[0].to, to), "{kind:?}");
         }
         p.right = 0.0;
         p.align = Align::Left;
@@ -3839,7 +3895,7 @@ mod tests {
             metric: Some(0),
             align: Align::Left,
         });
-        let ends: Vec<u32> = lines(&p, &METRICS, 30.0, 36.0)
+        let ends: Vec<u32> = lines_in(MODE_15, &p, 30.0)
             .into_iter()
             .map(|line| line.pieces.end)
             .collect();
@@ -3852,14 +3908,14 @@ mod tests {
         a.after = 12.0;
         let mut b = para(1, 10.0);
         b.before = 6.0;
-        assert_eq!(gap(Some(&a), &b), 12.0);
+        assert_eq!(gap(Some(&a), &b, true), 12.0);
         b.before = 20.0;
-        assert_eq!(gap(Some(&a), &b), 20.0);
+        assert_eq!(gap(Some(&a), &b, true), 20.0);
         a.contextual = true;
         b.contextual = true;
-        assert_eq!(gap(Some(&a), &b), 0.0);
+        assert_eq!(gap(Some(&a), &b, true), 0.0);
         b.style = "Other".into();
-        assert_eq!(gap(Some(&a), &b), 20.0);
+        assert_eq!(gap(Some(&a), &b, true), 20.0);
     }
 
     #[test]
@@ -4080,8 +4136,7 @@ mod tests {
             }
         }
         p.align = Align::Both;
-        p.mode_15 = true;
-        let lines = lines(&p, &METRICS, 100.0, 36.0);
+        let lines = lines_in(MODE_15, &p, 100.0);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].pieces, 0..30);
         for (line, last) in lines.iter().zip([false, true]) {
@@ -4207,7 +4262,7 @@ mod tests {
                 (0.0, 10.0),
                 u64::MAX,
             );
-            let (laid, _) = lines_from(&p, &METRICS, (200.0, 36.0), 0, Some(lanes), u64::MAX);
+            let (laid, _) = lines_from(&p, typeset(LEGACY), 200.0, 0, Some(lanes), u64::MAX);
             assert_eq!(laid[0].label, Some(50.0), "{align:?}");
             assert_eq!(laid[0].start, 60.0, "{align:?}");
         }
@@ -4219,7 +4274,6 @@ mod tests {
         let p = Para {
             pieces: text("aaaa\tbbbb", 5.0),
             tabs: vec![stop(150.0, TabKind::Left)].into(),
-            mode_15: true,
             ..Para::default()
         };
         let lanes = Lanes::new(
@@ -4229,7 +4283,7 @@ mod tests {
             (0.0, 10.0),
             u64::MAX,
         );
-        let (laid, _) = lines_from(&p, &METRICS, (200.0, 36.0), 0, Some(lanes), u64::MAX);
+        let (laid, _) = lines_from(&p, typeset(MODE_15), 200.0, 0, Some(lanes), u64::MAX);
         assert!(laid.iter().all(|l| l.start + l.width <= 100.0), "{laid:?}");
     }
 
@@ -4310,7 +4364,7 @@ mod tests {
     fn breaking_stops_one_line_past_the_most() {
         let p = para(10, 18.0);
         assert_eq!(lines(&p, &METRICS, 1.0, 36.0).len(), 40);
-        assert_eq!(lines_within(&p, &METRICS, 1.0, 36.0, 3).len(), 5);
+        assert_eq!(lines_within(&p, typeset(LEGACY), 1.0, 3).len(), 5);
     }
 
     #[test]
@@ -4323,7 +4377,7 @@ mod tests {
     #[test]
     fn a_column_counts_its_lines_twice_and_stops_just_past_the_most() {
         let blocks: Vec<Block> = (0..10).map(|_| Block::Para(para(10, 18.0))).collect();
-        let column = |most| cell_layout(&blocks, &METRICS, 1.0, 36.0, Column::Story, most);
+        let column = |most| cell_layout(&blocks, typeset(LEGACY), 1.0, Column::Story, most);
         assert_eq!(column(u64::MAX).work.lines, 800);
         assert_eq!(column(7).work.lines, 10);
         let model = model(Vec::new(), 100.0);
@@ -4346,10 +4400,10 @@ mod tests {
             ..Table::default()
         };
         let mut merges = Merges::default();
-        let layout = row_layout(&table, 0, &METRICS, 36.0, &mut merges, 7);
+        let layout = row_layout(&table, 0, typeset(LEGACY), &mut merges, 7);
         assert_eq!(layout.work.lines, 10);
         let blocks = [Block::Table(table)];
-        let layout = cell_layout(&blocks, &METRICS, 100.0, 36.0, Column::Story, 7);
+        let layout = cell_layout(&blocks, typeset(LEGACY), 100.0, Column::Story, 7);
         assert_eq!(layout.work.lines, 15);
     }
 
@@ -4518,8 +4572,8 @@ mod tests {
 
     #[test]
     fn a_stop_at_the_right_indent_keeps_its_text_and_one_whose_text_does_not_fit_moves_on() {
-        let laid = |p: &Para| -> Vec<(Range<u32>, Option<f64>)> {
-            lines(p, &METRICS, 100.0, 36.0)
+        let laid = |compat: Compat, p: &Para| -> Vec<(Range<u32>, Option<f64>)> {
+            lines_in(compat, p, 100.0)
                 .into_iter()
                 .map(|line| (line.pieces, line.tabs.first().map(|tab| tab.to)))
                 .collect()
@@ -4530,34 +4584,35 @@ mod tests {
         for kind in [TabKind::Right, TabKind::Left, TabKind::Center] {
             p.tabs = [stop(100.0, kind)].into();
             let to = if kind == TabKind::Left { 100.0 } else { 95.0 };
-            assert_eq!(laid(&p), [(0..22, Some(to))], "{kind:?}");
+            assert_eq!(laid(LEGACY, &p), [(0..22, Some(to))], "{kind:?}");
         }
-        p.mode_15 = true;
         for (kind, to) in [(TabKind::Right, 90.0), (TabKind::Center, 90.0)] {
             p.tabs = [stop(100.0, kind)].into();
-            assert_eq!(laid(&p), [(0..19, None), (19..22, Some(to))], "{kind:?}");
+            assert_eq!(
+                laid(MODE_15, &p),
+                [(0..19, None), (19..22, Some(to))],
+                "{kind:?}"
+            );
         }
         p.tabs = [stop(100.0, TabKind::Left)].into();
         assert_eq!(
-            laid(&p),
+            laid(MODE_15, &p),
             [(0..19, None), (19..20, Some(100.0)), (20..22, None)]
         );
         p.pieces = text(&format!("{heading}\t12.5"), 5.0);
         p.tabs = [stop(100.0, TabKind::Decimal)].into();
-        assert_eq!(laid(&p), [(0..19, None), (19..24, Some(80.0))]);
-        p.mode_15 = false;
+        assert_eq!(laid(MODE_15, &p), [(0..19, None), (19..24, Some(80.0))]);
         p.pieces = text(&format!("{heading}\t12"), 5.0);
         p.tabs = [stop(98.0, TabKind::Right)].into();
-        assert_eq!(laid(&p), [(0..19, None), (19..22, Some(88.0))]);
+        assert_eq!(laid(LEGACY, &p), [(0..19, None), (19..22, Some(88.0))]);
         p.tabs = [].into();
         p.pieces = text(&format!("{}\tbbbbbbb", "a".repeat(13)), 5.0);
-        assert_eq!(laid(&p), [(0..13, None), (13..21, Some(36.0))]);
+        assert_eq!(laid(LEGACY, &p), [(0..13, None), (13..21, Some(36.0))]);
         p.right = 10.0;
         p.pieces = text(&format!("{}\t12", "a".repeat(17)), 5.0);
         p.tabs = [stop(90.0, TabKind::Right)].into();
-        for mode_15 in [false, true] {
-            p.mode_15 = mode_15;
-            assert_eq!(laid(&p), [(0..20, Some(85.0))], "mode 15: {mode_15}");
+        for compat in [LEGACY, MODE_15] {
+            assert_eq!(laid(compat, &p), [(0..20, Some(85.0))], "{compat:?}");
         }
     }
 
@@ -4580,19 +4635,17 @@ mod tests {
 
     #[test]
     fn a_right_tab_past_the_margin_ends_its_text_at_the_margin_in_mode_15() {
-        let mut p = Para {
+        let p = Para {
             pieces: text("a\tbb", 5.0),
             tabs: vec![stop(150.0, TabKind::Right)].into(),
-            mode_15: true,
             ..Para::default()
         };
-        let lines_to = |p: &Para| {
-            let lines = lines(p, &METRICS, 100.0, 36.0);
+        let lines_to = |compat: Compat| {
+            let lines = lines_in(compat, &p, 100.0);
             (lines.len(), lines[0].tabs[0].to)
         };
-        assert_eq!(lines_to(&p), (1, 90.0));
-        p.mode_15 = false;
-        assert_eq!(lines_to(&p), (1, 140.0));
+        assert_eq!(lines_to(MODE_15), (1, 90.0));
+        assert_eq!(lines_to(LEGACY), (1, 140.0));
     }
 
     #[test]

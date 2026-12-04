@@ -18,6 +18,11 @@ pub const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relat
 pub const MC: &str = crate::xml::MC_NS;
 /// Word 2010 (`w14`).
 pub const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+pub(crate) const WP14: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing";
+pub(crate) const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+pub(crate) const VML: &str = "urn:schemas-microsoft-com:vml";
+pub(crate) const OFFICE: &str = "urn:schemas-microsoft-com:office:office";
+pub(crate) const W10: &str = "urn:schemas-microsoft-com:office:word";
 
 /// Namespaces whose `mc:Choice` branches story traversal understands
 /// (upstream `_SUPPORTED_MC_NAMESPACES`).
@@ -178,6 +183,58 @@ fn choice_is_supported(tree: &XmlTree, choice: NodeId) -> bool {
                 _ => false,
             }
         })
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Compat {
+    pub(crate) mode: Option<i64>,
+    pub(crate) mode_15: bool,
+    pub(crate) spread_breaks: bool,
+    pub(crate) html_spacing: bool,
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF preflight reads it")
+    )]
+    pub(crate) balance_byte_widths: bool,
+    pub(crate) table_style_order: bool,
+    pub(crate) grouped_heads: bool,
+}
+
+impl Compat {
+    pub(crate) fn read(settings: Option<&XmlTree>) -> Compat {
+        let on = |name: &str| {
+            settings.is_some_and(|s| {
+                w_child(s, s.root(), "compat")
+                    .and_then(|compat| w_child(s, compat, name))
+                    .is_some_and(|n| on_off(s, n))
+            })
+        };
+        let setting = |name: &str| settings.and_then(|s| compat_setting(s, name));
+        let mode = settings.and_then(compatibility_mode);
+        let mode_15 = mode.is_some_and(|mode| mode >= 15);
+        Compat {
+            mode,
+            mode_15,
+            spread_breaks: !on("doNotExpandShiftReturn"),
+            html_spacing: !on("doNotUseHTMLParagraphAutoSpacing"),
+            balance_byte_widths: on("balanceSingleByteDoubleByteWidth"),
+            table_style_order: setting("overrideTableStyleFontSizeAndJustification")
+                .is_some_and(crate::styles::on_off),
+            grouped_heads: setting("differentiateMultirowTableHeaders")
+                .map_or(mode_15, crate::styles::on_off),
+        }
+    }
+}
+
+pub(crate) fn setting_on(settings: Option<&XmlTree>, name: &str) -> bool {
+    settings.is_some_and(|s| w_child(s, s.root(), name).is_some_and(|n| on_off(s, n)))
+}
+
+pub(crate) fn on_off(tree: &XmlTree, node: NodeId) -> bool {
+    !matches!(
+        w_attr(tree, node, "val"),
+        Some("0" | "false" | "off" | "none")
+    )
 }
 
 pub(crate) fn compatibility_mode(settings: &XmlTree) -> Option<i64> {

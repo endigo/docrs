@@ -30,7 +30,7 @@ use super::variation::Style;
 use crate::authoring::SectionStart;
 use crate::package::rels::{Relationship, rt};
 use crate::txn::Txn;
-use crate::wml::{R, W, w_attr, w_child};
+use crate::wml::{Compat, R, W, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Error, Result};
 pub(crate) use build::Measurer;
@@ -59,7 +59,7 @@ pub use notes::{NoteCounter, NoteId, NoteKind, NoteSettings, NoteStory, Notes, S
 pub(crate) use notes::{NoteNumbering, NotePosition, Restart};
 pub use object::{Anchor, Object, ObjectKind, Wrap};
 #[cfg(feature = "pdf")]
-pub(crate) use object::{Picture, is_watermark};
+pub(crate) use object::{Picture, is_watermark, wrap_of};
 pub(crate) use object::{Place, Position, Relative};
 pub(crate) use props::on_off;
 use props::twips;
@@ -125,9 +125,7 @@ struct Binding {
 
 impl Binding {
     fn read(settings: Option<&XmlTree>) -> Binding {
-        let set = |name: &str| {
-            settings.is_some_and(|s| w_child(s, s.root(), name).is_some_and(|n| on_off(s, n)))
-        };
+        let set = |name: &str| crate::wml::setting_on(settings, name);
         Binding {
             mirror: set("mirrorMargins"),
             gutter_at_top: set("gutterAtTop"),
@@ -154,6 +152,31 @@ impl StoryId {
             StoryId::Footer(_) => "footer",
             StoryId::Footnotes => "footnotes",
             StoryId::Endnotes => "endnotes",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum StoryKind {
+    Header,
+    Footer,
+}
+
+impl StoryKind {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            StoryKind::Header => "header",
+            StoryKind::Footer => "footer",
+        }
+    }
+
+    fn next_story(self, stories: &[Story]) -> StoryId {
+        let header = self == StoryKind::Header;
+        let n = stories.iter().filter(|s| s.is_header() == header).count() as u32 + 1;
+        if header {
+            StoryId::Header(n)
+        } else {
+            StoryId::Footer(n)
         }
     }
 }
@@ -455,9 +478,6 @@ pub struct Para {
     pub widow_control: bool,
     pub contextual: bool,
     pub align: Align,
-    pub spread_breaks: bool,
-    pub adds_spacing: bool,
-    pub mode_15: bool,
     pub style: Arc<str>,
     pub tabs: Arc<[TabStop]>,
     pub label: Option<Label>,
@@ -689,6 +709,18 @@ pub struct Slots {
     pub even: Option<usize>,
 }
 
+impl Slots {
+    pub(crate) fn pick(self, title_first: bool, even: bool) -> Option<usize> {
+        if title_first {
+            self.first
+        } else if even {
+            self.even
+        } else {
+            self.default
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Story {
     pub id: StoryId,
@@ -858,8 +890,7 @@ pub struct Model {
     pub objects: Vec<Object>,
     pub default_tab: f64,
     pub warnings: Vec<LayoutWarning>,
-    pub page_break_keeps_space: bool,
-    pub compatibility_mode: Option<i64>,
+    pub compat: Compat,
     pub notes: Notes,
     pub font_table: FontTable,
     pub background_header: Option<usize>,
@@ -872,6 +903,36 @@ const MAX_PROPERTY_TEXT: u64 = 1_000_000;
 const MAX_LABEL_TEXT: u64 = 1_000_000;
 
 const MAX_LINK_TEXT: u64 = 4_000_000;
+
+struct TextBudget {
+    used: u64,
+    max: u64,
+    name: &'static str,
+}
+
+impl TextBudget {
+    fn new(name: &'static str, max: u64) -> TextBudget {
+        TextBudget { used: 0, max, name }
+    }
+
+    fn exceeded(&self) -> bool {
+        self.used > self.max
+    }
+
+    fn charge(&mut self, amount: u64) -> bool {
+        if !self.exceeded() {
+            self.used += amount;
+        }
+        !self.exceeded()
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.exceeded() {
+            return Err(Error::work_bound(self.name, self.max, self.used));
+        }
+        Ok(())
+    }
+}
 
 pub(super) struct Builder<'a> {
     fmt: Formatting,
@@ -898,25 +959,29 @@ pub(super) struct Builder<'a> {
     depth: usize,
     properties: Properties,
     unmeasured: Unmeasured,
-    property_text: u64,
-    label_text: u64,
-    link_text: u64,
+    property_text: TextBudget,
+    label_text: TextBudget,
+    link_text: TextBudget,
     grid_slots: u64,
     max_grid_slots: u64,
-    max_label_text: u64,
-    max_link_text: u64,
     warnings: Vec<LayoutWarning>,
-    legacy: bool,
-    spread_breaks: bool,
-    html_spacing: bool,
+    compat: Compat,
     display: Option<equation::Display>,
 }
 
-fn part<'t>(txn: &'t Txn<'_>, main: &str, rel: &str) -> Result<Option<&'t XmlTree>> {
-    let Some(name) = readable(txn.part_related_by(main, rel))?.flatten() else {
+pub(crate) fn part<'t>(txn: &'t Txn<'_>, from: &str, rel: &str) -> Result<Option<&'t XmlTree>> {
+    Ok(named_part(txn, from, rel)?.map(|(_, tree)| tree))
+}
+
+fn named_part<'t>(
+    txn: &'t Txn<'_>,
+    from: &str,
+    rel: &str,
+) -> Result<Option<(String, &'t XmlTree)>> {
+    let Some(name) = readable(txn.part_related_by(from, rel))?.flatten() else {
         return Ok(None);
     };
-    readable(txn.tree(&name))
+    Ok(readable(txn.tree(&name))?.map(|tree| (name, tree)))
 }
 
 pub(crate) fn readable<T>(read: Result<T>) -> Result<Option<T>> {
@@ -949,26 +1014,21 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     if section_notes.is_empty() {
         section_notes.push(note_settings);
     }
-    let compatibility_mode = settings.and_then(crate::wml::compatibility_mode);
-    let compat = |name: &str| {
-        settings.is_some_and(|s| {
-            w_child(s, s.root(), "compat")
-                .and_then(|c| w_child(s, c, name))
-                .is_some_and(|n| on_off(s, n))
-        })
-    };
+    let compat = Compat::read(settings);
     let styles = part(txn, main, rt::STYLES)?;
     let mut table = FontTable::read(part(txn, main, rt::FONT_TABLE)?);
     if styles.is_none() {
         table.kind_unless_listed("Aptos", FontKind::Sans);
     }
     let trusted = *txn.document().package().limits() == crate::Limits::trusted();
+    let text_limit = |max| if trusted { u64::MAX } else { max };
     let mut builder = Builder {
         fmt: Formatting::read(
             styles,
             part(txn, main, rt::NUMBERING)?,
             part(txn, main, rt::THEME)?,
             settings,
+            &compat,
         ),
         table,
         fonts,
@@ -993,17 +1053,13 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         depth: 0,
         properties: super::fields::properties(txn)?,
         unmeasured: Unmeasured::read(tree, settings),
-        property_text: 0,
-        label_text: 0,
-        link_text: 0,
+        property_text: TextBudget::new("max_property_text", MAX_PROPERTY_TEXT),
+        label_text: TextBudget::new("max_label_text", text_limit(MAX_LABEL_TEXT)),
+        link_text: TextBudget::new("max_link_text", text_limit(MAX_LINK_TEXT)),
         grid_slots: 0,
         max_grid_slots: txn.document().package().limits().max_xml_nodes,
-        max_label_text: if trusted { u64::MAX } else { MAX_LABEL_TEXT },
-        max_link_text: if trusted { u64::MAX } else { MAX_LINK_TEXT },
         warnings: Vec::new(),
-        legacy: compatibility_mode.is_none_or(|mode| mode < 15),
-        spread_breaks: !compat("doNotExpandShiftReturn"),
-        html_spacing: !compat("doNotUseHTMLParagraphAutoSpacing"),
+        compat,
         display: None,
     };
     let default_tab = settings
@@ -1031,23 +1087,15 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 builder.parts = related_parts(txn, name)?;
             }
             let index = *by_part.entry(name).or_insert_with(|| {
-                let count = stories
-                    .iter()
-                    .filter(|s| s.is_header() == (kind == "header"));
-                let n = count.count() as u32 + 1;
-                builder.story = if kind == "header" {
-                    StoryId::Header(n)
-                } else {
-                    StoryId::Footer(n)
-                };
+                builder.story = kind.next_story(&stories);
                 builder.loose.clear();
                 let mut blocks = Vec::new();
                 builder.blocks(story, story.root(), None, &mut blocks);
-                if background && kind == "header" && number == 0 {
+                if background && kind == StoryKind::Header && number == 0 {
                     blocks.extend(builder.background_paragraphs(None));
                 }
                 show_properties(&mut blocks);
-                let (beside, frames_flowed) = if kind == "footer" {
+                let (beside, frames_flowed) = if kind == StoryKind::Footer {
                     take_beside(&mut blocks)
                 } else {
                     (Vec::new(), false)
@@ -1062,10 +1110,9 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
                 });
                 stories.len() - 1
             });
-            let slots = if kind == "header" {
-                &mut headers
-            } else {
-                &mut footers
+            let slots = match kind {
+                StoryKind::Header => &mut headers,
+                StoryKind::Footer => &mut footers,
             };
             match which.as_str() {
                 "first" => slots.first = Some(index),
@@ -1116,18 +1163,12 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
             chapter_numbers: false,
         });
     }
-    let mut background_story = |header: bool| {
-        let count = stories.iter().filter(|s| s.is_header() == header).count() as u32 + 1;
-        builder.story = if header {
-            StoryId::Header(count)
-        } else {
-            StoryId::Footer(count)
-        };
+    let mut background_story = |kind: StoryKind| {
+        builder.story = kind.next_story(&stories);
         builder.parts = HashMap::new();
-        let name = if header { "header" } else { "footer" };
-        let style = styles.and_then(|tree| paragraph_style_named(tree, name));
+        let style = styles.and_then(|tree| paragraph_style_named(tree, kind.name()));
         let mut blocks = builder.background_paragraphs(style);
-        if header {
+        if kind == StoryKind::Header {
             blocks.extend(builder.background_paragraphs(None));
         }
         stories.push(Story {
@@ -1140,8 +1181,8 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         });
         stories.len() - 1
     };
-    let background_header = background.then(|| background_story(true));
-    let background_footer = background.then(|| background_story(false));
+    let background_header = background.then(|| background_story(StoryKind::Header));
+    let background_footer = background.then(|| background_story(StoryKind::Footer));
     builder.story = StoryId::Body;
     builder.hyperlinks = hyperlinks(txn, main)?;
     builder.loose.clear();
@@ -1151,26 +1192,12 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         builder.blocks(tree, body, None, &mut blocks);
     }
     let notes = builder.note_stories();
-    if builder.property_text > MAX_PROPERTY_TEXT {
-        return Err(Error::work_bound(
-            "max_property_text",
-            MAX_PROPERTY_TEXT,
-            builder.property_text,
-        ));
-    }
-    if builder.label_text > builder.max_label_text {
-        return Err(Error::work_bound(
-            "max_label_text",
-            builder.max_label_text,
-            builder.label_text,
-        ));
-    }
-    if builder.link_text > builder.max_link_text {
-        return Err(Error::work_bound(
-            "max_link_text",
-            builder.max_link_text,
-            builder.link_text,
-        ));
+    for budget in [
+        &builder.property_text,
+        &builder.label_text,
+        &builder.link_text,
+    ] {
+        budget.check()?;
     }
     if builder.grid_slots > builder.max_grid_slots {
         return Err(Error::grid_slots(
@@ -1193,8 +1220,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         objects: builder.objects,
         default_tab,
         warnings: builder.warnings,
-        page_break_keeps_space: builder.legacy,
-        compatibility_mode,
+        compat,
         notes,
         font_table: builder.table,
         background_header,
@@ -1276,16 +1302,9 @@ impl Model {
             return false;
         };
         let even = self.even_and_odd && section.page_start.unwrap_or(1) % 2 == 0;
-        [section.headers, section.footers].iter().any(|slots| {
-            let slot = if section.title_page {
-                slots.first
-            } else if even {
-                slots.even
-            } else {
-                slots.default
-            };
-            slot == Some(index)
-        })
+        [section.headers, section.footers]
+            .iter()
+            .any(|slots| slots.pick(section.title_page, even) == Some(index))
     }
 }
 
@@ -1381,7 +1400,7 @@ pub(crate) fn section_properties(tree: &XmlTree, body: NodeId) -> Vec<NodeId> {
 }
 
 pub(crate) struct StoryRef<'r> {
-    pub kind: &'static str,
+    pub kind: StoryKind,
     pub which: String,
     pub part: &'r str,
 }
@@ -1394,8 +1413,8 @@ pub(crate) fn story_references<'r>(
     tree.child_elements(sect)
         .filter_map(|reference| {
             let kind = match tree.local_name(reference) {
-                Some("headerReference") => "header",
-                Some("footerReference") => "footer",
+                Some("headerReference") => StoryKind::Header,
+                Some("footerReference") => StoryKind::Footer,
                 _ => return None,
             };
             let id = tree.attr(reference, Some(R), "id")?;

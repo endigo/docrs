@@ -8,9 +8,9 @@ use super::{
 };
 use crate::layout::model::{
     self, CAMBRIA_MATH, FooterBlock, Formatting, Frame, Link, NoteKind, NotePosition, NoteSettings,
-    ParaFormat, Parts, RPr, StoryRef, TableCtx, approximated, custom_mark_follows, diagonal,
-    field_link, horizontal, linear_text, linearize, on_off, patterned, section_properties,
-    story_references,
+    ParaFormat, Parts, RPr, StoryKind, StoryRef, TableCtx, approximated, custom_mark_follows,
+    diagonal, field_link, horizontal, linear_text, linearize, on_off, patterned,
+    section_properties, story_references, wrap_of,
 };
 use crate::layout::{
     DECORATION_APPROXIMATED, FIELD_FORMAT_APPROXIMATED, FieldShown, Properties,
@@ -20,16 +20,13 @@ use crate::layout::{
 use crate::package::rels::{Relationship, base_uri, rt, source_part_name};
 use crate::txn::Txn;
 use crate::wml::{
-    A, M, MC, PIC, R, W, WP, chosen_alternative, first_choice_children, paragraph_text, w_attr,
-    w_child,
+    A, Compat, M, MC, OFFICE, PIC, R, VML, W, WP, WPS, chosen_alternative, first_choice_children,
+    paragraph_text, setting_on, w_attr, w_child,
 };
 use crate::xml::{NodeData, NodeId, XmlTree};
 use crate::{Document, Result};
 
-const VML: &str = "urn:schemas-microsoft-com:vml";
 const W15: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
-const OFFICE: &str = "urn:schemas-microsoft-com:office:office";
-const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 const WPG: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
 const WPC: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas";
 const PICTURE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
@@ -79,16 +76,17 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
     let tree = txn.tree(main)?;
     let body = w_child(tree, tree.root(), "body");
     let settings = related(&txn, main, rt::SETTINGS)?;
+    let compat = Compat::read(settings);
     let formatting = Formatting::read(
         related(&txn, main, rt::STYLES)?,
         related(&txn, main, rt::NUMBERING)?,
         related(&txn, main, rt::THEME)?,
         settings,
+        &compat,
     );
     let mut scan = Scan::new(&txn, formatting)?;
-    scan.balances_byte_widths =
-        settings.is_some_and(|s| compat_on(s, "balanceSingleByteDoubleByteWidth"));
-    scan.html_spacing = !settings.is_some_and(|s| compat_on(s, "doNotUseHTMLParagraphAutoSpacing"));
+    scan.balances_byte_widths = compat.balance_byte_widths;
+    scan.html_spacing = compat.html_spacing;
     scan.unmeasured = Unmeasured::read(tree, settings);
     for (slot, rel) in [rt::FOOTNOTES, rt::ENDNOTES].into_iter().enumerate() {
         if let Some(notes) = related(&txn, main, rel)? {
@@ -96,9 +94,7 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
         }
     }
     scan.story(main, "body", tree, body.unwrap_or(tree.root()))?;
-    let setting = |name: &str| {
-        settings.is_some_and(|s| w_child(s, s.root(), name).is_some_and(|n| on_off(s, n)))
-    };
+    let setting = |name: &str| setting_on(settings, name);
     if let Some(body) = body {
         for (part, kind) in shown_stories(&txn, main, tree, body, setting("evenAndOddHeaders"))? {
             let story = txn.tree(&part)?;
@@ -159,7 +155,7 @@ fn shown_stories(
     even_pages: bool,
 ) -> Result<Vec<(String, &'static str)>> {
     let rels = txn.resolved_relationships(main)?;
-    let mut current: HashMap<(&str, String), &str> = HashMap::new();
+    let mut current: HashMap<(StoryKind, String), &str> = HashMap::new();
     let mut shown: Vec<(String, &'static str)> = Vec::new();
     for sect in section_properties(tree, body) {
         for StoryRef { kind, which, part } in story_references(tree, sect, &rels) {
@@ -171,12 +167,12 @@ fn shown_stories(
             ("first", first_page),
             ("even", even_pages),
         ];
-        for kind in ["header", "footer"] {
+        for kind in [StoryKind::Header, StoryKind::Footer] {
             for (which, _) in pages.iter().filter(|(_, on)| *on) {
                 if let Some(part) = current.get(&(kind, which.to_string()))
                     && !shown.iter().any(|(s, _)| s == part)
                 {
-                    shown.push((part.to_string(), kind));
+                    shown.push((part.to_string(), kind.name()));
                 }
             }
         }
@@ -940,12 +936,7 @@ impl<'s, 'd> Scan<'s, 'd> {
         if !self.tables.is_empty() && placed_by_the_cell(tree, node) {
             self.note(LAYOUT, "picture position in a table cell");
         }
-        let wraps = ["wrapSquare", "wrapTight", "wrapThrough", "wrapTopAndBottom"];
-        if !self.laid_out_furniture()
-            && wraps
-                .iter()
-                .any(|wrap| tree.first_child_named(node, WP, wrap).is_some())
-        {
+        if !self.laid_out_furniture() && wrap_of(tree, node).is_some() {
             self.note(WRAP, "floating object");
         }
         true
@@ -1218,12 +1209,6 @@ fn char_formatted(instruction: &str) -> bool {
         .any(|word| word.eq_ignore_ascii_case("charformat"))
 }
 
-fn compat_on(settings: &XmlTree, name: &str) -> bool {
-    w_child(settings, settings.root(), "compat")
-        .and_then(|compat| w_child(settings, compat, name))
-        .is_some_and(|n| on_off(settings, n))
-}
-
 fn beside_text(tree: &XmlTree, node: NodeId) -> bool {
     std::iter::successors(tree.parent(node), |&node| tree.parent(node))
         .find(|&node| tree.is(node, W, "p"))
@@ -1364,7 +1349,11 @@ mod tests {
         ))
         .unwrap();
         let tree = txn.tree(&main).unwrap();
-        let mut scan = Scan::new(&txn, Formatting::read(None, None, None, None)).unwrap();
+        let mut scan = Scan::new(
+            &txn,
+            Formatting::read(None, None, None, None, &Compat::read(None)),
+        )
+        .unwrap();
         scan.story(&main, "body", tree, tree.root()).unwrap();
         let [a, b, c] = &scan.anchors[..] else {
             panic!("three links: {}", scan.anchors.len())

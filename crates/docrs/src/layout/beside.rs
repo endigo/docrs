@@ -4,20 +4,32 @@ use super::furniture::Floating;
 use super::model::StoryId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
+pub(crate) enum Side {
     Both,
     Left,
     Right,
     Largest,
+    Other,
 }
 
 impl Side {
-    fn of(wrap_text: Option<&str>) -> Side {
+    pub(crate) fn read(wrap_text: &str) -> Side {
         match wrap_text {
-            Some("left") => Side::Left,
-            Some("right") => Side::Right,
-            Some("largest") => Side::Largest,
-            _ => Side::Both,
+            "bothSides" => Side::Both,
+            "left" => Side::Left,
+            "right" => Side::Right,
+            "largest" => Side::Largest,
+            _ => Side::Other,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Side::Both => "bothSides",
+            Side::Left => "left",
+            Side::Right => "right",
+            Side::Largest => "largest",
+            Side::Other => "other",
         }
     }
 }
@@ -43,7 +55,7 @@ impl Obstacle {
         contour: Option<&Contour>,
         story: StoryId,
     ) -> Option<Self> {
-        let side = Side::of(floating.anchor.wrap_text);
+        let side = floating.anchor.wrap_text.unwrap_or(Side::Both);
         match (floating.keeps, contour) {
             (Keeps::Beside, _) => {
                 let (top, bottom) = floating.reach();
@@ -156,7 +168,7 @@ impl<'a> Lanes<'a> {
             };
             reached = true;
             let (takes_left, takes_right) = match obstacle.side {
-                Side::Both => (true, true),
+                Side::Both | Side::Other => (true, true),
                 Side::Left => (true, false),
                 Side::Right => (false, true),
                 Side::Largest => {

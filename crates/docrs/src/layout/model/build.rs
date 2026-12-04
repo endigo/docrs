@@ -4,15 +4,15 @@ use std::sync::Arc;
 
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
 use super::numbering::Suffix;
-use super::object::{self, Drawing, Placement};
+use super::object::{self, Drawing};
 use super::props::{BODY_TEXT, FontRef, Frame, RPr, indent, length, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
-    Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing,
-    MAX_PROPERTY_TEXT, Metric, Object, ObjectKind, Para, Piece, Positional, RunFace, SOFT_HYPHEN,
-    StoryId, TabStop, TextBox,
+    Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing, Metric,
+    Object, ObjectKind, Para, Piece, Positional, RunFace, SOFT_HYPHEN, StoryId, TabStop, TextBox,
 };
 use crate::fields::fieldcode;
+use crate::layout::anchor::is_furniture;
 use crate::layout::fields::{
     Case, FIELD_CACHED, FieldKind, FieldSpan, LayoutWarning, PAST_FORMAT_TEXT, UNMEASURED_PROPERTY,
     instruction, lock_holds, locked, merge_format, saved_in_body,
@@ -23,11 +23,8 @@ use crate::layout::fonts::{
 };
 use crate::layout::variation::Style;
 use crate::units::TWIPS_PER_PT;
-use crate::wml::{M, R, W, first_choice_children, w_attr, w_child};
+use crate::wml::{M, OFFICE, R, VML, W, first_choice_children, w_attr, w_child};
 use crate::xml::{NodeData, NodeId, XmlTree};
-
-const VML: &str = "urn:schemas-microsoft-com:vml";
-const OFFICE: &str = "urn:schemas-microsoft-com:office:office";
 
 const MAX_TABLE_DEPTH: usize = 32;
 
@@ -48,7 +45,6 @@ struct Field {
     unmeasured: bool,
     code_rpr: Option<RPr>,
     result_rpr: Option<RPr>,
-    merge_format: bool,
 }
 
 struct LiveField {
@@ -70,10 +66,7 @@ impl LiveField {
         }
     }
 
-    fn close(self, para: &mut Para) {
-        let Some(pen) = self.pen else {
-            return;
-        };
+    fn close(self, para: &mut Para, pen: FieldPen) {
         para.fields.truncate(self.span);
         if para
             .fields
@@ -222,17 +215,14 @@ impl Builder<'_> {
     }
 
     fn link(&mut self, link: Link) -> Option<u32> {
-        if self.link_text > self.max_link_text {
+        if self.link_text.exceeded() {
             return None;
         }
         if let Some(index) = self.link_index.get(&link) {
             return Some(*index);
         }
         let (Link::Uri(target) | Link::Anchor(target)) = &link;
-        if self.link_text <= self.max_link_text {
-            self.link_text += target.len() as u64;
-        }
-        if self.link_text > self.max_link_text {
+        if !self.link_text.charge(target.len() as u64) {
             return None;
         }
         let index = self.links.len() as u32;
@@ -300,21 +290,15 @@ impl Builder<'_> {
         let FieldKind::Text(value) = kind else {
             return true;
         };
-        if self.property_text <= MAX_PROPERTY_TEXT {
-            self.property_text += value.len() as u64;
-        }
-        self.property_text <= MAX_PROPERTY_TEXT
+        self.property_text.charge(value.len() as u64)
     }
 
     fn charge_label(&mut self, text: &str) -> bool {
-        if self.label_text <= self.max_label_text {
-            self.label_text += text.chars().count() as u64;
-        }
-        self.label_text <= self.max_label_text
+        self.label_text.charge(text.chars().count() as u64)
     }
 
     fn hyperlink(&mut self, tree: &XmlTree, hyperlink: NodeId) -> Option<u32> {
-        if self.link_text > self.max_link_text {
+        if self.link_text.exceeded() {
             return None;
         }
         let anchor = w_attr(tree, hyperlink, "anchor");
@@ -560,10 +544,10 @@ impl Builder<'_> {
             kern: rpr
                 .kern
                 .is_some_and(|from| from > 0.0 && size >= from)
-                .then_some(if self.legacy {
-                    Kerning::KernTable
-                } else {
+                .then_some(if self.compat.mode_15 {
                     Kerning::Mode15
+                } else {
+                    Kerning::KernTable
                 }),
             metric,
             hansi_metric,
@@ -696,8 +680,8 @@ impl Builder<'_> {
             node: Some(p),
             before: ppr.space_before(),
             after: ppr.space_after(),
-            before_auto: self.html_spacing && ppr.before_auto.unwrap_or(false),
-            after_auto: self.html_spacing && ppr.after_auto.unwrap_or(false),
+            before_auto: self.compat.html_spacing && ppr.before_auto.unwrap_or(false),
+            after_auto: self.compat.html_spacing && ppr.after_auto.unwrap_or(false),
             line: match ppr.line {
                 None => LineSpacing::Multiple(1.0),
                 Some((line, LineRule::Auto)) => LineSpacing::Multiple(line / 240.0),
@@ -717,9 +701,6 @@ impl Builder<'_> {
             widow_control: ppr.widow_control.unwrap_or(true),
             contextual: ppr.contextual.unwrap_or(false),
             align: ppr.align.unwrap_or_default(),
-            spread_breaks: self.spread_breaks,
-            adds_spacing: !self.html_spacing,
-            mode_15: !self.legacy,
             style,
             tabs: self.shared_tabs(&ppr.tabs),
             mark: mark.metric,
@@ -866,13 +847,13 @@ impl Builder<'_> {
                             None => para_rpr.clone(),
                         };
                         let pen = self.field_pen(&kind, &rpr, self.link);
-                        LiveField::new(kind, para, Some(pen))
+                        (LiveField::new(kind, para, None), pen)
                     });
                     let outer_field = self.simple_field;
-                    self.simple_field = live.as_ref().map(|live| live.piece).or(outer_field);
+                    self.simple_field = live.as_ref().map(|(live, _)| live.piece).or(outer_field);
                     self.inline(tree, child, para_rpr, para, fields);
-                    if let Some(live) = live {
-                        live.close(para);
+                    if let Some((live, pen)) = live {
+                        live.close(para, pen);
                     }
                     self.simple_field = outer_field;
                     self.link = outer;
@@ -934,7 +915,6 @@ impl Builder<'_> {
                         unmeasured: self.unmeasured_field(tree, child),
                         code_rpr: None,
                         result_rpr: None,
-                        merge_format: false,
                     }),
                     Some("separate") => {
                         let Some((last, outer)) = fields.split_last_mut() else {
@@ -949,9 +929,9 @@ impl Builder<'_> {
                             continue;
                         }
                         let code = std::mem::take(&mut last.code);
-                        last.merge_format = merge_format(&code);
+                        let merge_format = merge_format(&code);
                         if let Some(kind) = self.field_kind(&code) {
-                            let pen = (!last.merge_format).then(|| {
+                            let pen = (!merge_format).then(|| {
                                 self.field_pen(&kind, last.code_rpr.as_ref().unwrap_or(&rpr), link)
                             });
                             last.live = Some(LiveField::new(kind, para, pen));
@@ -973,24 +953,24 @@ impl Builder<'_> {
                                 kind.flatten().map(|kind| {
                                     let format = field.code_rpr.as_ref().unwrap_or(&rpr);
                                     let pen = self.field_pen(&kind, format, link);
-                                    LiveField::new(kind, para, Some(pen))
+                                    (LiveField::new(kind, para, None), pen)
                                 })
                             }
                             _ => field.live.map(|mut live| {
-                                if live.pen.is_none() {
+                                let pen = live.pen.take().unwrap_or_else(|| {
                                     let format = field
                                         .result_rpr
                                         .as_ref()
                                         .or(field.code_rpr.as_ref())
                                         .unwrap_or(&rpr);
                                     let kind = (live.kind.clone(), live.case);
-                                    live.pen = Some(self.field_pen(&kind, format, link));
-                                }
-                                live
+                                    self.field_pen(&kind, format, link)
+                                });
+                                (live, pen)
                             }),
                         };
-                        if let Some(live) = live {
-                            live.close(para);
+                        if let Some((live, pen)) = live {
+                            live.close(para, pen);
                         }
                     }
                     _ => {}
@@ -1045,7 +1025,7 @@ impl Builder<'_> {
                 "pgNum" => {
                     let kind = (FieldKind::Page(Default::default()), Case::AsIs);
                     let pen = self.field_pen(&kind, &rpr, link);
-                    LiveField::new(kind, para, Some(pen)).close(para);
+                    LiveField::new(kind, para, None).close(para, pen);
                 }
                 name @ ("tab" | "ptab") => {
                     let pen = self.pen(&mut pen, &rpr, link);
@@ -1093,7 +1073,7 @@ impl Builder<'_> {
                     let pen = self.pen(&mut pen, &rpr, link);
                     para.pieces.push(Piece::Separator {
                         full: name == "continuationSeparator"
-                            && (self.legacy || self.story == StoryId::Endnotes),
+                            && (!self.compat.mode_15 || self.story == StoryId::Endnotes),
                         metric: pen.measurer.metric,
                         look: pen.look,
                     });
@@ -1157,7 +1137,7 @@ impl Builder<'_> {
             kind,
         });
         match object::vml_placement(tree, shape, style) {
-            Some(placement) => push_anchor(para, object, placement),
+            Some(anchor) => push_anchor(para, object, anchor),
             None => para.pieces.push(Piece::Object {
                 width,
                 height,
@@ -1185,12 +1165,12 @@ impl Builder<'_> {
                 height,
                 object: index,
             }),
-            Some(placement) => push_anchor(para, index, placement),
+            Some(anchor) => push_anchor(para, index, anchor),
         }
     }
 
     fn text_box(&mut self, tree: &XmlTree, drawing: NodeId) -> Option<TextBox> {
-        if !matches!(self.story, StoryId::Header(_) | StoryId::Footer(_)) || self.depth > 0 {
+        if !is_furniture(self.story) || self.depth > 0 {
             return None;
         }
         let wsp = tree
@@ -1244,30 +1224,11 @@ pub(crate) fn field_link(code: &str) -> Option<Link> {
     }
 }
 
-fn push_anchor(para: &mut Para, object: u32, placement: Placement) {
-    let Placement {
-        id,
-        x,
-        y,
-        behind,
-        order,
-        wrap,
-        wrap_text,
-        polygon,
-        distance,
-    } = placement;
+fn push_anchor(para: &mut Para, object: u32, anchor: Anchor) {
     para.anchors.push(Anchor {
         object,
-        id,
         piece: para.pieces.len() as u32,
-        x,
-        y,
-        behind,
-        order,
-        wrap,
-        wrap_text,
-        polygon,
-        distance,
+        ..anchor
     });
 }
 
