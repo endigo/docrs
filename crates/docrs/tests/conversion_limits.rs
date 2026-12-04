@@ -330,3 +330,67 @@ fn parts_made_from_templates_are_charged_the_nodes_they_keep() {
         .is_ok()
     );
 }
+
+fn under_nodes(max_xml_nodes: u64) -> Limits {
+    Limits {
+        max_xml_nodes,
+        ..Limits::trusted()
+    }
+}
+
+#[test]
+fn text_of_one_format_is_written_as_one_run_across_inlines() {
+    let link_between = r#"{"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"a"},{"type":"text","text":"b"},
+        {"type":"text","text":"l","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]},
+        {"type":"text","text":"c"},{"type":"text","text":"d"}]}]}"#;
+    for (source, format, runs) in [
+        ("<p>a<span>b</span>c</p>", InputFormat::Html, vec!["abc"]),
+        ("a\nb", InputFormat::Markdown, vec!["a b"]),
+        (link_between, InputFormat::Tiptap, vec!["ab", "l", "cd"]),
+    ] {
+        let document = convert(source, format, &Limits::default()).unwrap();
+        let xml = support::document_xml(&document);
+        let written: Vec<&str> = xml
+            .split("<w:t>")
+            .skip(1)
+            .map(|run| &run[..run.find("</w:t>").unwrap()])
+            .collect();
+        assert_eq!(written, runs, "{source}");
+        assert_eq!(xml.matches("<w:r>").count(), runs.len(), "{source}");
+    }
+}
+
+#[test]
+fn text_that_merges_into_one_run_is_counted_as_one_against_the_room() {
+    let lines = "a\n".repeat(25_000);
+    let document = convert(&lines, InputFormat::Markdown, &under_nodes(21_000)).unwrap();
+    assert_eq!(support::document_xml(&document).matches("<w:r>").count(), 1);
+}
+
+#[test]
+fn a_paragraph_of_more_runs_than_the_room_is_refused_before_it_is_written() {
+    let runs = "*a*b".repeat(11_000);
+    for max_xml_nodes in 21_000..21_010 {
+        let mut document = Document::new_with(&under_nodes(max_xml_nodes)).unwrap();
+        let before = support::snapshot(&document);
+        let Err(error) = insert_source(
+            &mut document,
+            &runs,
+            InputFormat::Markdown,
+            &MarkdownOptions::default(),
+        ) else {
+            panic!("accepted under max_xml_nodes {max_xml_nodes}");
+        };
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "resource_limit (max_xml_nodes): building XML part \"word/document.xml\": \
+                 resource budget max_xml_nodes exceeded: allowed {max_xml_nodes}, observed at \
+                 least {}; this is a configured policy limit, not evidence the input is malformed",
+                max_xml_nodes + 1
+            )
+        );
+        assert_eq!(support::snapshot(&document), before);
+    }
+}

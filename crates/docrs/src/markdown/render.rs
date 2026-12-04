@@ -1557,19 +1557,28 @@ impl<'p> Renderer<'_, '_, 'p> {
     fn inlines(&mut self, part: &str, parent: NodeId, inlines: &[Inline], ctx: Ctx) -> Result<()> {
         let room = self.txn.room(part);
         let mut runs = room.saturating_add(1);
+        let mut keep_last = |out: &mut Vec<Piece>| {
+            out.drain(..out.len().saturating_sub(1));
+            Ok(())
+        };
         flatten(
             inlines,
             &Fmt::default(),
             &mut Vec::new(),
             &mut runs,
-            &mut |out| {
-                out.drain(..out.len().saturating_sub(1));
-                Ok(())
-            },
+            &mut keep_last,
         )?;
         if runs == 0 {
             self.txn.charge_ahead(part, room.saturating_add(1))?;
         }
+        let mut write_all_but_last = |out: &mut Vec<Piece>| {
+            if out.len() > 1 {
+                let done = out.len() - 1;
+                self.emit(part, parent, &out[..done], ctx)?;
+                out.drain(..done);
+            }
+            Ok(())
+        };
         let mut pending = Vec::new();
         let mut unbounded = u64::MAX;
         flatten(
@@ -1577,13 +1586,7 @@ impl<'p> Renderer<'_, '_, 'p> {
             &Fmt::default(),
             &mut pending,
             &mut unbounded,
-            &mut |out| {
-                if let Some(done) = out.len().checked_sub(1).filter(|done| *done > 0) {
-                    self.emit(part, parent, &out[..done], ctx)?;
-                    out.drain(..done);
-                }
-                Ok(())
-            },
+            &mut write_all_but_last,
         )?;
         self.emit(part, parent, &pending, ctx)
     }
