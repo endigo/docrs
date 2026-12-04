@@ -862,22 +862,20 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.charge(looked + range.len() as u64)?;
         order.extend(range.filter(|&i| !matches!(drawn[i].item, Item::Box(_))));
         order.sort_unstable();
+        let cut = (
+            if first { f64::NEG_INFINITY } else { y },
+            if last { f64::INFINITY } else { y + end - start },
+        );
         for item in order.into_iter().map(|index| &drawn[index]) {
             let at = item.at(Point { x: left, y });
             let at = Point {
                 y: at.y - start,
                 ..at
             };
-            if let Item::Box(boxed) = &item.item {
-                let from = if first { f64::NEG_INFINITY } else { y };
-                let to = if last { f64::INFINITY } else { y + end - start };
-                self.emit_box(boxed, at, (from, to))?;
-                continue;
-            }
             match &item.item {
                 Item::Line(para, line) => self.line(at, para, line)?,
                 Item::Row(table, row, slice) => self.row(at, table, *row, slice)?,
-                Item::Box(_) => {}
+                Item::Box(boxed) => self.emit_box(boxed, at, cut)?,
             }
         }
         Ok(())

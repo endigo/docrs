@@ -5,7 +5,6 @@ mod split;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
-use std::iter::Sum;
 use std::ops::{Add, AddAssign, Range};
 
 use boxes::Joins;
@@ -1987,12 +1986,6 @@ impl Add for Work {
 impl AddAssign for Work {
     fn add_assign(&mut self, other: Work) {
         *self = *self + other;
-    }
-}
-
-impl Sum for Work {
-    fn sum<I: Iterator<Item = Work>>(iter: I) -> Work {
-        iter.fold(Work::default(), Add::add)
     }
 }
 
