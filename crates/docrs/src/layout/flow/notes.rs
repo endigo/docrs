@@ -19,7 +19,6 @@ struct Part {
     note: NoteId,
     from: usize,
     to: usize,
-    lead: f64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -39,6 +38,14 @@ struct Laid<'m> {
     keeps_after: bool,
     lead: f64,
     boxes: BoxIndex,
+}
+
+fn lead(laid: &Laid<'_>, from: usize, first_in_area: bool) -> f64 {
+    if from == 0 && !first_in_area {
+        laid.lead
+    } else {
+        0.0
+    }
 }
 
 impl Laid<'_> {
@@ -247,12 +254,7 @@ impl Area {
             .enumerate()
             .map(|(index, &note)| {
                 let laid = notes.laid(note);
-                let lead = if index == 0 {
-                    self.lead(notes, note, 0)
-                } else {
-                    laid.lead
-                };
-                lead + laid.whole()
+                lead(laid, 0, index == 0 && self.parts.is_empty()) + laid.whole()
             })
             .collect();
         let whole: f64 = heights.iter().sum();
@@ -293,13 +295,12 @@ impl Area {
         let mut room = notes.page_bottom - line_bottom - self.height - opening;
         for &note in refs {
             let laid = notes.laid(note);
-            let lead = self.lead(notes, note, 0);
+            let lead = lead(laid, 0, self.parts.is_empty());
             if self.full_at.is_some() {
                 self.carry.push(Part {
                     note,
                     from: 0,
                     to: laid.len(),
-                    lead: 0.0,
                 });
             } else if lead + laid.whole() <= room + EPSILON {
                 self.take_whole(notes, &[note]);
@@ -330,24 +331,15 @@ impl Area {
         self.height += opening;
     }
 
-    fn lead(&self, notes: &Notes<'_>, note: NoteId, from: usize) -> f64 {
-        if from == 0 && !self.parts.is_empty() {
-            notes.laid(note).lead
-        } else {
-            0.0
-        }
-    }
-
     fn take_whole(&mut self, notes: &Notes<'_>, refs: &[NoteId]) {
         for &note in refs {
-            let lead = self.lead(notes, note, 0);
+            let laid = notes.laid(note);
+            self.height += lead(laid, 0, self.parts.is_empty()) + laid.whole();
             self.parts.push(Part {
                 note,
                 from: 0,
                 to: usize::MAX,
-                lead,
             });
-            self.height += lead + notes.laid(note).whole();
         }
     }
 
@@ -363,14 +355,8 @@ impl Area {
         let to = from + fit;
         let rest = to < laid.len();
         if fit > 0 || !rest {
-            let lead = self.lead(notes, note, from);
-            self.parts.push(Part {
-                note,
-                from,
-                to,
-                lead,
-            });
-            self.height += lead + laid.height(from, to);
+            self.height += lead(laid, from, self.parts.is_empty()) + laid.height(from, to);
+            self.parts.push(Part { note, from, to });
         }
         if rest {
             if fit > 0 {
@@ -380,7 +366,6 @@ impl Area {
                 note,
                 from: to,
                 to: laid.len(),
-                lead: 0.0,
             });
             self.full_at = Some(line_bottom);
         }
@@ -698,12 +683,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         for part in carry {
             let laid = self.notes.laid(part.note);
             let room = self.notes.page_bottom - self.top - area.height;
-            let lead = area.lead(&self.notes, part.note, part.from);
+            let lead = lead(laid, part.from, area.parts.is_empty());
             let rest = lead + laid.height(part.from, part.to);
             if area.full_at.is_some() {
                 area.carry.push(part);
             } else if rest <= room + EPSILON {
-                area.parts.push(Part { lead, ..part });
+                area.parts.push(part);
                 area.height += rest;
             } else {
                 let fit = laid
@@ -729,12 +714,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             .enumerate()
             .map(|(index, part)| {
                 let laid = self.notes.laid(part.note);
-                let lead = if index > 0 && part.from == 0 {
-                    laid.lead
-                } else {
-                    0.0
-                };
-                lead + laid.height(part.from, part.to)
+                lead(laid, part.from, index == 0) + laid.height(part.from, part.to)
             })
             .sum();
         let room = self.notes.page_bottom
@@ -844,9 +824,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.draw_separator(&separator.layout, left, y + down)?;
             y += self.notes.area.separator;
         }
-        for part in parts {
+        for (index, part) in parts.iter().enumerate() {
             let note = &laid[&part.note];
-            y += part.lead;
+            y += lead(note, part.from, index == 0);
             self.draw_note_part(note, part, left, y)?;
             y += note.height(part.from, part.to);
         }
