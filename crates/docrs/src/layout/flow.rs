@@ -16,7 +16,7 @@ pub(crate) use merge::{MergeKey, Placement};
 use notes::Area;
 
 use super::FEATURE_IGNORED;
-use super::anchor::Framed;
+use super::anchor::{self, Framed};
 use super::beside::{self, Lanes};
 use super::fields::{LayoutWarning, Values};
 use super::furniture::{Across, Frame, Furniture, PageAt, Pages};
@@ -2177,24 +2177,21 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    fn past_contour(&mut self, y: f64, height: f64) -> f64 {
+    fn past_contour(&mut self, y: f64, height: f64) -> Result<f64> {
         let Some(contour) = self.contour else {
-            return y;
+            return Ok(y);
         };
         let above = y - self.top;
         let step = above + height;
-        let mut start = self.top;
-        while step > EPSILON
-            && start < contour.bottom.min(self.bottom) - EPSILON
-            && start + step > contour.top + EPSILON
-        {
-            start += step;
-        }
+        let start = anchor::step_past(self.top, step, |start| {
+            Ok(start < contour.bottom.min(self.bottom) - EPSILON
+                && start + step > contour.top + EPSILON)
+        })?;
         let moved = start > self.top + EPSILON;
         if moved && start + step > self.bottom + EPSILON {
             self.furniture.warn_wrap(contour.story, self.page);
         }
-        start.min(self.bottom) + above
+        Ok(start.min(self.bottom) + above)
     }
 
     fn new_page(&mut self) -> Result<()> {
@@ -2653,7 +2650,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         while index < lines.len() {
             let lead = if first { lead } else { 0.0 };
             if self.at_top {
-                self.y = self.past_contour(self.y, lead + lines[index].fit);
+                self.y = self.past_contour(self.y, lead + lines[index].fit)?;
             }
             if narrowed || self.furniture.obstacles_bottom() > self.y + lead + EPSILON {
                 let line = &lines[index];

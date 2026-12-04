@@ -76,10 +76,11 @@ impl Body {
         band.bottom > self.top + EPSILON && band.top < self.bottom - EPSILON
     }
 
-    fn step_past(mut self, bands: &[Band], column: (f64, f64)) -> Body {
-        let across = bands
-            .iter()
-            .filter(|band| band.spans(column) && self.steps_past(band));
+    fn step_past(mut self, bands: &[Band]) -> (Body, Vec<usize>) {
+        let past: Vec<usize> = (0..bands.len())
+            .filter(|&index| bands[index].spans && self.steps_past(&bands[index]))
+            .collect();
+        let across = past.iter().map(|&index| &bands[index]);
         self.contour = across.fold(None, |span: Option<Across>, band| {
             let span = span.unwrap_or(Across {
                 top: band.top,
@@ -92,7 +93,7 @@ impl Body {
                 ..span
             })
         });
-        self
+        (self, past)
     }
 
     fn steps_past(&self, band: &Band) -> bool {
@@ -108,17 +109,12 @@ struct Band {
     moves_lines: bool,
     floating: usize,
     contour: Option<Contour>,
+    spans: bool,
 }
 
 impl Band {
     fn crosses(&self, top: f64, height: f64) -> bool {
         top < self.bottom - EPSILON && top + height > self.top + EPSILON
-    }
-
-    fn spans(&self, column: (f64, f64)) -> bool {
-        self.contour
-            .as_ref()
-            .is_some_and(|contour| spans(contour, column))
     }
 
     fn keeps_out(&self, top: f64, height: f64, (left, right): (f64, f64), width: f64) -> bool {
@@ -134,21 +130,10 @@ impl Band {
     }
 }
 
-fn spans(contour: &Contour, (left, right): (f64, f64)) -> bool {
-    contour
-        .across(contour.top(), contour.bottom())
-        .is_some_and(|(start, end)| start <= left + EPSILON && end >= right - EPSILON)
-}
-
-fn obstacles<'a>(
-    story: StoryId,
-    floating: &'a [Floating],
-    column: (f64, f64),
-) -> impl Iterator<Item = Obstacle> + 'a {
+fn obstacles(story: StoryId, floating: &[Floating]) -> impl Iterator<Item = Obstacle> + '_ {
     floating.iter().filter_map(move |floating| {
-        let contour = (floating.keeps == Keeps::Contour)
-            .then(|| Contour::new(&floating.anchor, floating.rect))
-            .filter(|contour| !spans(contour, column));
+        let contour = (floating.keeps == Keeps::ContourSide)
+            .then(|| Contour::new(&floating.anchor, floating.rect));
         Obstacle::of(floating, contour.as_ref(), story)
     })
 }
@@ -305,19 +290,16 @@ impl<'m> Furniture<'m> {
             bottom: bottom.max(top + MIN_BODY),
             contour: None,
         };
-        let column = (page.left, page.left + page.text_width);
         let (body, mut moved) = open.clear(&bands);
-        let body = body.step_past(&bands, column);
-        moved.extend(
-            (0..bands.len()).filter(|&i| bands[i].spans(column) && body.steps_past(&bands[i])),
-        );
+        let (body, past) = body.step_past(&bands);
+        moved.extend(past);
         let no_room = top + MIN_BODY > bottom;
         for band in &bands {
             let unmodelled = match &band.contour {
                 Some(contour) => {
                     charge(Work::steps(contour.points()))?;
                     no_room
-                        || band.spans(column)
+                        || band.spans
                             && (band.bottom >= bottom - EPSILON
                                 || body.crosses(band) && !body.steps_past(band))
                 }
@@ -346,7 +328,7 @@ impl<'m> Furniture<'m> {
             (story(footer_story), &footer),
         ]
         .into_iter()
-        .filter_map(|(story, room)| Some(obstacles(story?, &room.floating, column)))
+        .filter_map(|(story, room)| Some(obstacles(story?, &room.floating)))
         .flatten()
         .collect();
         self.obstacles_bottom = self
@@ -961,7 +943,7 @@ fn bands(story: StoryId, floating: &[Floating], mode_15: bool) -> Vec<Band> {
                     let (top, bottom) = floating.reach();
                     (top, bottom, None)
                 }
-                Keeps::Contour => {
+                Keeps::ContourSpan | Keeps::ContourSide => {
                     let contour = Contour::new(&floating.anchor, floating.rect);
                     (contour.top(), contour.bottom(), Some(contour))
                 }
@@ -974,6 +956,7 @@ fn bands(story: StoryId, floating: &[Floating], mode_15: bool) -> Vec<Band> {
                 moves_lines,
                 floating: index,
                 contour,
+                spans: floating.keeps == Keeps::ContourSpan,
             })
         })
         .collect()
@@ -1027,12 +1010,10 @@ fn below_bands(
                 None => {}
                 Some(contour) => {
                     let step = above + line.fit;
-                    while step > EPSILON && {
+                    top = anchor::step_past(top, step, |top| {
                         charge(Work::steps(contour.points()))?;
-                        band.keeps_out(top, step, column, line.width)
-                    } {
-                        top += step;
-                    }
+                        Ok(band.keeps_out(top, step, column, line.width))
+                    })?;
                 }
             }
         }

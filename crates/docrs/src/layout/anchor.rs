@@ -2,6 +2,7 @@ use super::flow::{EPSILON, Line, Point};
 use super::model::{
     Anchor, BoxFrame, Model, Object, Page, Para, Place, Position, Relative, StoryId, Wrap,
 };
+use crate::Result;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Rect {
@@ -160,7 +161,8 @@ pub(crate) fn place(anchor: &Anchor, object: &Object, spot: &Spot<'_>) -> Rect {
 pub(crate) enum Keeps {
     Nothing,
     Band,
-    Contour,
+    ContourSpan,
+    ContourSide,
     Beside,
 }
 
@@ -169,7 +171,7 @@ impl Keeps {
         match self {
             Keeps::Nothing => "nothing",
             Keeps::Band => "band",
-            Keeps::Contour => "contour",
+            Keeps::ContourSpan | Keeps::ContourSide => "contour",
             Keeps::Beside => "beside",
         }
     }
@@ -222,7 +224,11 @@ fn keeps(anchor: &Anchor, rect: Rect, bounds: Rect, spot: &Spot<'_>) -> Keeps {
             let contour = Contour::new(anchor, rect);
             match contour.across(contour.top(), contour.bottom()) {
                 Some((start, end)) if start < right - EPSILON && end > left + EPSILON => {
-                    Keeps::Contour
+                    if start <= left + EPSILON && end >= right - EPSILON {
+                        Keeps::ContourSpan
+                    } else {
+                        Keeps::ContourSide
+                    }
                 }
                 _ => Keeps::Nothing,
             }
@@ -299,6 +305,17 @@ impl Contour {
         let [left, right] = self.beside;
         (start <= end).then_some((start - left, end + right))
     }
+}
+
+pub(crate) fn step_past(
+    mut top: f64,
+    step: f64,
+    mut blocked: impl FnMut(f64) -> Result<bool>,
+) -> Result<f64> {
+    while step > EPSILON && blocked(top)? {
+        top += step;
+    }
+    Ok(top)
 }
 
 pub(crate) fn para_top(para: &Para, line_top: f64, previous: Option<f64>) -> f64 {

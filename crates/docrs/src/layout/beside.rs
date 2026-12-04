@@ -70,7 +70,7 @@ impl Obstacle {
                     story,
                 })
             }
-            (Keeps::Contour, Some(contour)) => Some(Obstacle {
+            (Keeps::ContourSide, Some(contour)) => Some(Obstacle {
                 top: contour.top(),
                 bottom: contour.bottom(),
                 shape: Shape::Contour(contour.clone()),
