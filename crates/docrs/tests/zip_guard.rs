@@ -522,3 +522,16 @@ fn a_file_over_the_archive_budget_is_refused_as_its_bytes_are() {
     let missing = Document::open_path(dir.path().join("missing.docx"), &limits).unwrap_err();
     assert_eq!(missing.reason(), "read_failed");
 }
+
+#[test]
+fn a_file_too_large_to_hold_is_a_read_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sparse.docx");
+    let size = 1 << 46;
+    let file = std::fs::File::create(&path).unwrap();
+    if file.set_len(size).is_err() || Vec::<u8>::new().try_reserve_exact(size as usize).is_ok() {
+        return;
+    }
+    let err = Document::open_path(&path, &Limits::trusted()).unwrap_err();
+    assert_eq!(err.reason(), "read_failed");
+}

@@ -229,7 +229,7 @@ fn rels_source_base(member: &str) -> String {
 /// A validated OPC package.
 #[derive(Debug)]
 pub struct Package {
-    source: Option<Shared>,
+    source: Option<Arc<Vec<u8>>>,
     parts: Vec<Part>,
     index: HashMap<String, usize>,
     fold_index: HashMap<String, usize>,
@@ -278,7 +278,8 @@ impl Package {
         limits: &Limits,
         tolerance: zip_read::Tolerance,
     ) -> Result<(Package, Vec<String>)> {
-        Self::open_owned(bytes.to_vec(), limits, tolerance)
+        let contents = zip_read::read_archive_shared(bytes, limits, tolerance)?;
+        Self::from_read(contents, Arc::new(bytes.to_vec()), limits)
     }
 
     pub(crate) fn open_owned(
@@ -286,8 +287,15 @@ impl Package {
         limits: &Limits,
         tolerance: zip_read::Tolerance,
     ) -> Result<(Package, Vec<String>)> {
-        let archive = Arc::new(bytes);
-        let contents = zip_read::read_archive_shared(&archive, limits, tolerance)?;
+        let contents = zip_read::read_archive_shared(&bytes, limits, tolerance)?;
+        Self::from_read(contents, Arc::new(bytes), limits)
+    }
+
+    fn from_read(
+        contents: zip_read::ReadArchive,
+        archive: Arc<Vec<u8>>,
+        limits: &Limits,
+    ) -> Result<(Package, Vec<String>)> {
         let set_aside = contents.set_aside;
         let mut index = HashMap::new();
         let mut fold_index = HashMap::new();
@@ -317,7 +325,7 @@ impl Package {
             });
         }
         let mut package = Package {
-            source: set_aside.is_empty().then(|| Shared::whole(archive)),
+            source: set_aside.is_empty().then_some(archive),
             parts,
             index,
             fold_index,
@@ -668,7 +676,7 @@ impl Package {
 
     /// Original archive bytes.
     pub fn source_bytes(&self) -> Option<&[u8]> {
-        self.source.as_ref().map(Shared::as_slice)
+        self.source.as_deref().map(Vec::as_slice)
     }
 
     /// Parsed content types (as opened).

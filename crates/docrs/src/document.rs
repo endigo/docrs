@@ -13,11 +13,16 @@ use crate::{Error, Limits, Result};
 
 fn read_within(path: &Path, limits: &Limits) -> Result<Vec<u8>> {
     let failed = |err| Error::io("read_failed", format!("reading {}", path.display()), err);
-    let mut file = File::open(path).map_err(failed)?;
+    let file = File::open(path).map_err(failed)?;
     let size = file.metadata().map_err(failed)?.len();
     Limits::check("max_archive_bytes", limits.max_archive_bytes, size)?;
-    let mut bytes = Vec::with_capacity(size as usize);
-    file.read_to_end(&mut bytes).map_err(failed)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(usize::try_from(size).unwrap_or(usize::MAX))
+        .map_err(|err| failed(err.into()))?;
+    file.take(limits.max_archive_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
     Ok(bytes)
 }
 
