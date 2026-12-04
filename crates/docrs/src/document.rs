@@ -1,6 +1,8 @@
 //! The document handle.
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -8,6 +10,21 @@ use crate::package::patch::PatchReport;
 use crate::package::zip_read::Tolerance;
 use crate::package::{Package, ct, save};
 use crate::{Error, Limits, Result};
+
+fn read_within(path: &Path, limits: &Limits) -> Result<Vec<u8>> {
+    let failed = |err| Error::io("read_failed", format!("reading {}", path.display()), err);
+    let file = File::open(path).map_err(failed)?;
+    let size = file.metadata().map_err(failed)?.len();
+    Limits::check("max_archive_bytes", limits.max_archive_bytes, size)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(usize::try_from(size).unwrap_or(usize::MAX))
+        .map_err(|err| failed(err.into()))?;
+    file.take(limits.max_archive_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    Ok(bytes)
+}
 
 static NEXT_DOCUMENT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -44,7 +61,12 @@ impl Document {
         limits: &Limits,
         tolerance: Tolerance,
     ) -> Result<(Document, Vec<String>)> {
-        let (package, set_aside) = Package::open_with(bytes, limits, tolerance)?;
+        Self::from_package(Package::open_with(bytes, limits, tolerance)?)
+    }
+
+    fn from_package(
+        (package, set_aside): (Package, Vec<String>),
+    ) -> Result<(Document, Vec<String>)> {
         let main = package
             .part(package.main_part_name())
             .ok_or_else(|| Error::internal("main_part", "main part vanished"))?;
@@ -81,9 +103,9 @@ impl Document {
         tolerance: Tolerance,
     ) -> Result<(Document, Vec<String>)> {
         let path = path.as_ref();
-        let bytes = std::fs::read(path)
-            .map_err(|err| Error::io("read_failed", format!("reading {}", path.display()), err))?;
-        let (mut document, set_aside) = Self::open_bytes_with(&bytes, limits, tolerance)?;
+        let bytes = read_within(path, limits)?;
+        let (mut document, set_aside) =
+            Self::from_package(Package::open_owned(bytes, limits, tolerance)?)?;
         document.source_path = Some(path.to_path_buf());
         Ok((document, set_aside))
     }

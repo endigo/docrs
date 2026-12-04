@@ -1,6 +1,7 @@
 //! Guarded ZIP reading for OPC packages.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use flate2::{Decompress, FlushDecompress, Status};
 
@@ -81,6 +82,31 @@ impl Tolerance {
 
 const OFFICE_TRASH_PREFIX: &str = "[trash]/";
 
+pub(crate) enum MemberBytes {
+    Inflated(Vec<u8>),
+    Stored(Range<usize>),
+}
+
+impl MemberBytes {
+    pub(crate) fn of<'a>(&'a self, archive: &'a [u8]) -> &'a [u8] {
+        match self {
+            MemberBytes::Inflated(data) => data,
+            MemberBytes::Stored(range) => &archive[range.clone()],
+        }
+    }
+}
+
+pub(crate) struct ReadMember {
+    pub(crate) name: String,
+    pub(crate) bytes: MemberBytes,
+}
+
+pub(crate) struct ReadArchive {
+    pub(crate) members: Vec<ReadMember>,
+    pub(crate) directories: Vec<String>,
+    pub(crate) set_aside: Vec<String>,
+}
+
 impl ZipContents {
     /// Member bytes by exact name.
     pub fn get(&self, name: &str) -> Option<&[u8]> {
@@ -143,6 +169,30 @@ pub fn read_archive_with(
     limits: &Limits,
     tolerance: Tolerance,
 ) -> Result<ZipContents> {
+    let read = read_archive_shared(archive, limits, tolerance)?;
+    let members = read
+        .members
+        .into_iter()
+        .map(|member| ZipMember {
+            name: member.name,
+            data: match member.bytes {
+                MemberBytes::Inflated(data) => data,
+                MemberBytes::Stored(range) => archive[range].to_vec(),
+            },
+        })
+        .collect();
+    Ok(ZipContents {
+        members,
+        directories: read.directories,
+        set_aside: read.set_aside,
+    })
+}
+
+pub(crate) fn read_archive_shared(
+    archive: &[u8],
+    limits: &Limits,
+    tolerance: Tolerance,
+) -> Result<ReadArchive> {
     read_archive_keeping(archive, limits, tolerance, true)
 }
 
@@ -151,7 +201,7 @@ fn read_archive_keeping(
     limits: &Limits,
     tolerance: Tolerance,
     keep: bool,
-) -> Result<ZipContents> {
+) -> Result<ReadArchive> {
     let archive_size = archive.len() as u64;
     Limits::check("max_archive_bytes", limits.max_archive_bytes, archive_size)?;
 
@@ -222,7 +272,7 @@ fn read_archive_keeping(
             kept.push(part);
         }
     }
-    Ok(ZipContents {
+    Ok(ReadArchive {
         members: kept,
         directories: directories
             .into_iter()
@@ -754,7 +804,7 @@ fn read_members(
     directories: &[Entry],
     limits: &Limits,
     keep: bool,
-) -> Result<Vec<ZipMember>> {
+) -> Result<Vec<ReadMember>> {
     if members.is_empty() && directories.is_empty() {
         return Ok(Vec::new());
     }
@@ -786,7 +836,10 @@ fn read_members(
     }
 
     let mut actual_total: u64 = 0;
-    let mut inflated: Vec<Vec<u8>> = vec![Vec::new(); members.len()];
+    let mut inflated: Vec<MemberBytes> = members
+        .iter()
+        .map(|_| MemberBytes::Inflated(Vec::new()))
+        .collect();
     let content_types = members
         .iter()
         .position(|entry| entry.name == CONTENT_TYPES_NAME);
@@ -794,7 +847,7 @@ fn read_members(
         let entry = &members[index];
         let start = validate_local_header(archive, entry, boundaries[&entry.header_offset])?;
         let data = inflate_member(archive, entry, start, limits, &mut actual_total)?;
-        parse_content_types_within(&data, limits)?;
+        parse_content_types_within(data.of(archive), limits)?;
         if keep {
             inflated[index] = data;
         }
@@ -812,9 +865,9 @@ fn read_members(
     Ok(members
         .iter()
         .zip(inflated)
-        .map(|(entry, data)| ZipMember {
+        .map(|(entry, bytes)| ReadMember {
             name: entry.name.clone(),
-            data,
+            bytes,
         })
         .collect())
 }
@@ -896,7 +949,7 @@ fn validate_local_header(archive: &[u8], entry: &Entry, boundary: u64) -> Result
     let data_start =
         entry.header_offset + LOCAL_HEADER_SIZE as u64 + name_length as u64 + extra_length as u64;
     let data_end = data_start.saturating_add(entry.compressed);
-    if data_start > boundary || data_end > boundary {
+    if data_start > boundary || data_end > boundary || data_end > archive.len() as u64 {
         return Err(malformed(
             "zip_overlapping_data",
             format!("ZIP member {name:?} overlaps another ZIP record"),
@@ -923,7 +976,7 @@ fn validate_data_descriptor(
         }
         return Ok(());
     }
-    if !matches!(descriptor_size, 12 | 16 | 20 | 24) {
+    if !matches!(descriptor_size, 12 | 16 | 20 | 24) || boundary > archive.len() as u64 {
         return Err(malformed(
             "zip_data_descriptor",
             format!("ZIP member {name:?} has an invalid data descriptor"),
@@ -968,18 +1021,20 @@ fn inflate_member(
     data_start: u64,
     limits: &Limits,
     total: &mut u64,
-) -> Result<Vec<u8>> {
+) -> Result<MemberBytes> {
     let name = &entry.name;
     let start = data_start as usize;
-    let raw = &archive[start..start + entry.compressed as usize];
-    let mut out: Vec<u8> = Vec::with_capacity(entry.expanded.min(64 << 20) as usize);
+    let range = start..start + entry.compressed as usize;
+    let raw = &archive[range.clone()];
+    let mut out: Vec<u8> = Vec::new();
+    let mut size: u64 = 0;
     let mut hasher = crc32fast::Hasher::new();
 
-    let mut consume = |chunk: &[u8], out: &mut Vec<u8>| -> Result<()> {
+    let mut consume = |chunk: &[u8]| -> Result<()> {
         if chunk.is_empty() {
             return Ok(());
         }
-        let size = out.len() as u64 + chunk.len() as u64;
+        size += chunk.len() as u64;
         if size > entry.expanded {
             return Err(malformed(
                 "zip_inflates_past_declared_size",
@@ -989,13 +1044,14 @@ fn inflate_member(
         *total += chunk.len() as u64;
         Limits::check("max_total_part_bytes", limits.max_total_part_bytes, *total)?;
         hasher.update(chunk);
-        out.extend_from_slice(chunk);
         Ok(())
     };
 
-    if entry.method == METHOD_STORED {
-        consume(raw, &mut out)?;
+    let stored = entry.method == METHOD_STORED;
+    if stored {
+        consume(raw)?;
     } else {
+        out.reserve_exact(entry.expanded.min(64 << 20) as usize);
         let mut decompressor = Decompress::new(false);
         let mut buffer = vec![0u8; READ_CHUNK];
         let mut position = 0usize;
@@ -1013,7 +1069,8 @@ fn inflate_member(
             let consumed = (decompressor.total_in() - before_in) as usize;
             let produced = (decompressor.total_out() - before_out) as usize;
             position += consumed;
-            consume(&buffer[..produced], &mut out)?;
+            consume(&buffer[..produced])?;
+            out.extend_from_slice(&buffer[..produced]);
             if status == Status::StreamEnd {
                 if position < raw.len() {
                     return Err(malformed(
@@ -1031,12 +1088,11 @@ fn inflate_member(
             }
         }
     }
-    if out.len() as u64 != entry.expanded {
+    if size != entry.expanded {
         return Err(malformed(
             "zip_size_mismatch",
             format!(
-                "ZIP member {name:?} actual expanded size {} bytes does not match declared size {} bytes",
-                out.len(),
+                "ZIP member {name:?} actual expanded size {size} bytes does not match declared size {} bytes",
                 entry.expanded
             ),
         ));
@@ -1047,7 +1103,11 @@ fn inflate_member(
             format!("ZIP member {name:?} fails its CRC check"),
         ));
     }
-    Ok(out)
+    Ok(if stored {
+        MemberBytes::Stored(range)
+    } else {
+        MemberBytes::Inflated(out)
+    })
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {

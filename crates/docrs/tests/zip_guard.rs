@@ -1,7 +1,7 @@
 mod support;
 
 use docrs::package::zip_read::read_archive;
-use docrs::{Document, ErrorKind, Limits, RefusalKind};
+use docrs::{Document, ErrorKind, Limits, RefusalKind, Tolerance};
 use support::*;
 
 fn reason_of(bytes: &[u8]) -> String {
@@ -144,7 +144,6 @@ fn directory_records_are_inert() {
 
 #[test]
 fn word_tolerated_irregularities_open_only_on_request() {
-    use docrs::Tolerance;
     let mut members = minimal_members();
     members.insert(0, RawMember::new("word/", b""));
     members.push(RawMember::new(
@@ -469,4 +468,116 @@ fn part_names_are_read_up_to_1024_bytes_under_every_profile() {
             ("max_part_name_bytes", 1_024, 1_025)
         );
     }
+}
+
+#[test]
+fn stored_parts_are_read_in_place_from_the_one_copy_of_the_archive() {
+    let mut members = minimal_members();
+    members.push(RawMember::new("customXml/item1.xml", b"<stored/>").stored());
+    let bytes = build_zip(&members);
+    let document = Document::open_bytes(&bytes, &Limits::default()).unwrap();
+    let package = document.package();
+    let archive = package.source_bytes().unwrap().as_ptr_range();
+    let stored = package
+        .part("customXml/item1.xml")
+        .unwrap()
+        .original()
+        .unwrap();
+    let deflated = package
+        .part("word/document.xml")
+        .unwrap()
+        .original()
+        .unwrap();
+    assert_eq!(stored, b"<stored/>");
+    assert!(archive.contains(&stored.as_ptr()));
+    assert!(!archive.contains(&deflated.as_ptr()));
+    assert_eq!(deflated, DOCUMENT_XML.as_bytes());
+    let read = read_archive(&bytes, &Limits::default()).unwrap();
+    assert_eq!(read.get("customXml/item1.xml"), Some(&b"<stored/>"[..]));
+
+    members.push(RawMember::new("[trash]/0001.dat", b"scratch").stored());
+    let (document, set_aside) =
+        Document::open_bytes_with(&build_zip(&members), &Limits::default(), Tolerance::word())
+            .unwrap();
+    assert_eq!(set_aside.len(), 1);
+    assert!(document.package().source_bytes().is_none());
+    let stored = document.package().part("customXml/item1.xml").unwrap();
+    assert_eq!(stored.original(), Some(&b"<stored/>"[..]));
+}
+
+#[test]
+fn a_file_over_the_archive_budget_is_refused_as_its_bytes_are() {
+    let bytes = build_zip(&minimal_members());
+    let limits = Limits {
+        max_archive_bytes: 10,
+        ..Limits::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("in.docx");
+    std::fs::write(&path, &bytes).unwrap();
+    let from_path = Document::open_path(&path, &limits).unwrap_err();
+    let from_bytes = Document::open_bytes(&bytes, &limits).unwrap_err();
+    assert_eq!(from_path.to_string(), from_bytes.to_string());
+    assert_eq!(from_path.limit_exceeded(), from_bytes.limit_exceeded());
+    let missing = Document::open_path(dir.path().join("missing.docx"), &limits).unwrap_err();
+    assert_eq!(missing.reason(), "read_failed");
+}
+
+fn reaching_past_the_archive(member: RawMember, descriptor: u32, past: u32) -> Vec<u8> {
+    let name = member.name.clone();
+    let build = |beyond_offset: u32| {
+        let mut members = minimal_members();
+        members.push(member.clone());
+        let mut beyond = RawMember::new("word/beyond.xml", b"<x/>");
+        beyond.header_offset_override = Some(beyond_offset);
+        members.push(beyond);
+        build_zip(&members)
+    };
+    let boundary = build(0).len() as u32 + past;
+    let mut bytes = build(boundary);
+    let at = |from: usize| {
+        from + bytes[from..]
+            .windows(name.len())
+            .position(|window| window == name.as_slice())
+            .unwrap()
+    };
+    let local = at(0);
+    let central = at(local + 1);
+    let size = (boundary - descriptor - (local + name.len()) as u32).to_le_bytes();
+    for field in [local - 12, local - 8, central - 26, central - 22] {
+        bytes[field..field + 4].copy_from_slice(&size);
+    }
+    bytes
+}
+
+#[test]
+fn a_member_reaching_past_the_end_of_the_archive_is_refused() {
+    let stored = RawMember::new("word/media/a.bin", b"abcd").stored();
+    let deflated = RawMember::new("word/media/a.bin", b"abcd");
+    let mut described = RawMember::new("word/media/a.bin", b"abcd").stored();
+    described.flags = 0x8;
+    described.data_descriptor = Some(Vec::new());
+    for (member, descriptor, past, reason) in [
+        (stored, 0, 100, "zip_overlapping_data"),
+        (deflated, 0, 100, "zip_overlapping_data"),
+        (described, 12, 8, "zip_data_descriptor"),
+    ] {
+        let bytes = reaching_past_the_archive(member, descriptor, past);
+        assert_eq!(reason_of(&bytes), reason);
+        let err = read_archive(&bytes, &Limits::trusted()).unwrap_err();
+        assert_eq!(err.reason(), reason);
+    }
+}
+
+#[test]
+fn a_file_too_large_to_hold_is_a_read_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sparse.docx");
+    let size = 1 << 46;
+    let file = std::fs::File::create(&path).unwrap();
+    if file.set_len(size).is_err() || Vec::<u8>::new().try_reserve_exact(size as usize).is_ok() {
+        return;
+    }
+    let err = Document::open_path(&path, &Limits::trusted()).unwrap_err();
+    assert_eq!(err.reason(), "read_failed");
 }
