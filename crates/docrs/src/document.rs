@@ -44,7 +44,12 @@ impl Document {
         limits: &Limits,
         tolerance: Tolerance,
     ) -> Result<(Document, Vec<String>)> {
-        let (package, set_aside) = Package::open_with(bytes, limits, tolerance)?;
+        Self::from_package(Package::open_with(bytes, limits, tolerance)?)
+    }
+
+    fn from_package(
+        (package, set_aside): (Package, Vec<String>),
+    ) -> Result<(Document, Vec<String>)> {
         let main = package
             .part(package.main_part_name())
             .ok_or_else(|| Error::internal("main_part", "main part vanished"))?;
@@ -83,7 +88,8 @@ impl Document {
         let path = path.as_ref();
         let bytes = std::fs::read(path)
             .map_err(|err| Error::io("read_failed", format!("reading {}", path.display()), err))?;
-        let (mut document, set_aside) = Self::open_bytes_with(&bytes, limits, tolerance)?;
+        let (mut document, set_aside) =
+            Self::from_package(Package::open_owned(bytes, limits, tolerance)?)?;
         document.source_path = Some(path.to_path_buf());
         Ok((document, set_aside))
     }

@@ -1,7 +1,7 @@
 mod support;
 
 use docrs::package::zip_read::read_archive;
-use docrs::{Document, ErrorKind, Limits, RefusalKind};
+use docrs::{Document, ErrorKind, Limits, RefusalKind, Tolerance};
 use support::*;
 
 fn reason_of(bytes: &[u8]) -> String {
@@ -144,7 +144,6 @@ fn directory_records_are_inert() {
 
 #[test]
 fn word_tolerated_irregularities_open_only_on_request() {
-    use docrs::Tolerance;
     let mut members = minimal_members();
     members.insert(0, RawMember::new("word/", b""));
     members.push(RawMember::new(
@@ -469,4 +468,39 @@ fn part_names_are_read_up_to_1024_bytes_under_every_profile() {
             ("max_part_name_bytes", 1_024, 1_025)
         );
     }
+}
+
+#[test]
+fn stored_parts_are_read_in_place_from_the_one_copy_of_the_archive() {
+    let mut members = minimal_members();
+    members.push(RawMember::new("customXml/item1.xml", b"<stored/>").stored());
+    let bytes = build_zip(&members);
+    let document = Document::open_bytes(&bytes, &Limits::default()).unwrap();
+    let package = document.package();
+    let archive = package.source_bytes().unwrap().as_ptr_range();
+    let stored = package
+        .part("customXml/item1.xml")
+        .unwrap()
+        .original()
+        .unwrap();
+    let deflated = package
+        .part("word/document.xml")
+        .unwrap()
+        .original()
+        .unwrap();
+    assert_eq!(stored, b"<stored/>");
+    assert!(archive.contains(&stored.as_ptr()));
+    assert!(!archive.contains(&deflated.as_ptr()));
+    assert_eq!(deflated, DOCUMENT_XML.as_bytes());
+    let read = read_archive(&bytes, &Limits::default()).unwrap();
+    assert_eq!(read.get("customXml/item1.xml"), Some(&b"<stored/>"[..]));
+
+    members.push(RawMember::new("[trash]/0001.dat", b"scratch").stored());
+    let (document, set_aside) =
+        Document::open_bytes_with(&build_zip(&members), &Limits::default(), Tolerance::word())
+            .unwrap();
+    assert_eq!(set_aside.len(), 1);
+    assert!(document.package().source_bytes().is_none());
+    let stored = document.package().part("customXml/item1.xml").unwrap();
+    assert_eq!(stored.original(), Some(&b"<stored/>"[..]));
 }

@@ -11,6 +11,7 @@ pub mod zip_read;
 pub mod zip_write;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -19,6 +20,7 @@ use rels::{
     Relationship, is_relationship_type, parse_relationships_counted, parse_relationships_within,
     rels_member_for, rt,
 };
+use zip_read::MemberBytes;
 
 use crate::unicode::casefold;
 use crate::xml::{self, XmlTree};
@@ -127,7 +129,7 @@ pub fn is_xml_part_name(name: &str) -> bool {
 #[derive(Debug, Clone)]
 pub struct Part {
     name: String,
-    original: Option<Arc<[u8]>>,
+    original: Option<Shared>,
     content_type: Option<String>,
     tree: OnceLock<XmlTree>,
     units: OnceLock<u64>,
@@ -161,7 +163,7 @@ impl Part {
     /// of a removed member keeps that member's bytes here, so a patch save
     /// can tell an unchanged re-addition from a change.
     pub fn original(&self) -> Option<&[u8]> {
-        self.original.as_deref()
+        self.original.as_ref().map(Shared::as_slice)
     }
 
     /// Whether the part changed in memory since open.
@@ -195,7 +197,24 @@ impl Part {
         {
             return std::borrow::Cow::Owned(xml::serialize(tree));
         }
-        std::borrow::Cow::Borrowed(self.original.as_deref().unwrap_or(&[]))
+        std::borrow::Cow::Borrowed(self.original().unwrap_or(&[]))
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Shared {
+    buffer: Arc<Vec<u8>>,
+    range: Range<usize>,
+}
+
+impl Shared {
+    fn whole(buffer: Arc<Vec<u8>>) -> Shared {
+        let range = 0..buffer.len();
+        Shared { buffer, range }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        &self.buffer[self.range.clone()]
     }
 }
 
@@ -210,7 +229,7 @@ fn rels_source_base(member: &str) -> String {
 /// A validated OPC package.
 #[derive(Debug)]
 pub struct Package {
-    source: Option<Arc<[u8]>>,
+    source: Option<Shared>,
     parts: Vec<Part>,
     index: HashMap<String, usize>,
     fold_index: HashMap<String, usize>,
@@ -259,7 +278,16 @@ impl Package {
         limits: &Limits,
         tolerance: zip_read::Tolerance,
     ) -> Result<(Package, Vec<String>)> {
-        let contents = zip_read::read_archive_with(bytes, limits, tolerance)?;
+        Self::open_owned(bytes.to_vec(), limits, tolerance)
+    }
+
+    pub(crate) fn open_owned(
+        bytes: Vec<u8>,
+        limits: &Limits,
+        tolerance: zip_read::Tolerance,
+    ) -> Result<(Package, Vec<String>)> {
+        let archive = Arc::new(bytes);
+        let contents = zip_read::read_archive_shared(&archive, limits, tolerance)?;
         let set_aside = contents.set_aside;
         let mut index = HashMap::new();
         let mut fold_index = HashMap::new();
@@ -267,9 +295,16 @@ impl Package {
         for (position, member) in contents.members.into_iter().enumerate() {
             index.insert(member.name.clone(), position);
             fold_index.insert(casefold(&member.name), position);
+            let original = match member.bytes {
+                MemberBytes::Inflated(data) => Shared::whole(Arc::new(data)),
+                MemberBytes::Stored(range) => Shared {
+                    buffer: Arc::clone(&archive),
+                    range,
+                },
+            };
             parts.push(Part {
                 name: member.name,
-                original: Some(Arc::from(member.data.into_boxed_slice())),
+                original: Some(original),
                 content_type: None,
                 tree: OnceLock::new(),
                 units: OnceLock::new(),
@@ -282,9 +317,7 @@ impl Package {
             });
         }
         let mut package = Package {
-            source: set_aside
-                .is_empty()
-                .then(|| Arc::from(bytes.to_vec().into_boxed_slice())),
+            source: set_aside.is_empty().then(|| Shared::whole(archive)),
             parts,
             index,
             fold_index,
@@ -635,7 +668,7 @@ impl Package {
 
     /// Original archive bytes.
     pub fn source_bytes(&self) -> Option<&[u8]> {
-        self.source.as_deref()
+        self.source.as_ref().map(Shared::as_slice)
     }
 
     /// Parsed content types (as opened).
