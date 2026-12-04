@@ -139,6 +139,7 @@ fn obstacles(story: StoryId, floating: &[Floating]) -> impl Iterator<Item = Obst
 }
 
 struct Room {
+    story: StoryId,
     top: f64,
     height: f64,
     keeps: f64,
@@ -147,15 +148,20 @@ struct Room {
 }
 
 impl Room {
-    fn none() -> Self {
-        Room {
-            top: 0.0,
-            height: 0.0,
-            keeps: 0.0,
-            bands: Vec::new(),
-            floating: Vec::new(),
+    fn extent(&self) -> Extent {
+        Extent {
+            story: self.story,
+            top: self.top,
+            bottom: self.top + self.height,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct OnPage<'a> {
+    story: StoryId,
+    at: PageAt,
+    context: &'a Context<'a>,
 }
 
 #[derive(Debug, Clone)]
@@ -208,7 +214,6 @@ pub(super) struct Furniture<'m> {
     warnings: Vec<LayoutWarning>,
     restarted: Option<i64>,
     obstacles: Vec<Obstacle>,
-    obstacles_bottom: f64,
 }
 
 impl<'m> Furniture<'m> {
@@ -222,7 +227,6 @@ impl<'m> Furniture<'m> {
             warnings: model.warnings.clone(),
             restarted: None,
             obstacles: Vec::new(),
-            obstacles_bottom: f64::NEG_INFINITY,
         }
     }
 
@@ -231,7 +235,10 @@ impl<'m> Furniture<'m> {
     }
 
     pub(super) fn obstacles_bottom(&self) -> f64 {
-        self.obstacles_bottom
+        self.obstacles
+            .iter()
+            .map(Obstacle::bottom)
+            .fold(f64::NEG_INFINITY, f64::max)
     }
 
     pub(super) fn warn(&mut self, warning: LayoutWarning) {
@@ -273,18 +280,22 @@ impl<'m> Furniture<'m> {
             .pick(section.footers, at, number)
             .or(self.model.background_footer.filter(|_| !at.blank));
         let header = self.place(header_story, Side::Header, at, &context, sink, charge)?;
-        let top = page.body_top(header_story.map(|_| header.keeps));
+        let top = page.body_top(header.as_ref().map(|room| room.keeps));
         sink.margin_from(top)?;
         let room = page.height - page.footer - top - MIN_BODY;
         let side = Side::Footer { room, top };
         let footer = self.place(footer_story, side, at, &context, sink, charge)?;
-        let bottom = page.height - page.body_bottom(footer_story.map(|_| footer.keeps));
-        let shift = header.floating.len();
-        let footer_bands = footer.bands.iter().map(|band| Band {
-            floating: band.floating + shift,
-            ..band.clone()
-        });
-        let bands: Vec<Band> = header.bands.iter().cloned().chain(footer_bands).collect();
+        let bottom = page.height - page.body_bottom(footer.as_ref().map(|room| room.keeps));
+        let rooms = [header, footer];
+        let mut bands = Vec::new();
+        let mut shift = 0;
+        for room in rooms.iter().flatten() {
+            bands.extend(room.bands.iter().map(|band| Band {
+                floating: band.floating + shift,
+                ..band.clone()
+            }));
+            shift += room.floating.len();
+        }
         let open = Body {
             top,
             bottom: bottom.max(top + MIN_BODY),
@@ -313,44 +324,23 @@ impl<'m> Furniture<'m> {
             top: body.top.min(body.bottom),
             ..body
         };
-        let extent = |index: Option<usize>, room: &Room| {
-            index.map(|index| Extent {
-                story: self.model.stories[index].id,
-                top: room.top,
-                bottom: room.top + room.height,
-            })
-        };
-        let (header_extent, footer_extent) =
-            (extent(header_story, &header), extent(footer_story, &footer));
-        let story = |index: Option<usize>| index.map(|index| self.model.stories[index].id);
-        self.obstacles = [
-            (story(header_story), &header),
-            (story(footer_story), &footer),
-        ]
-        .into_iter()
-        .filter_map(|(story, room)| Some(obstacles(story?, &room.floating)))
-        .flatten()
-        .collect();
-        self.obstacles_bottom = self
-            .obstacles
+        let [header, footer] = rooms.each_ref().map(|room| room.as_ref().map(Room::extent));
+        self.obstacles = rooms
             .iter()
-            .map(Obstacle::bottom)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let stories = [
-            (header_story, header.floating),
-            (footer_story, footer.floating),
-        ];
-        let mut floating: Vec<_> = stories
+            .flatten()
+            .flat_map(|room| obstacles(room.story, &room.floating))
+            .collect();
+        let mut floating: Vec<_> = rooms
             .into_iter()
-            .filter_map(|(index, floating)| Some((self.model.stories[index?].id, floating)))
-            .flat_map(|(story, floating)| floating.into_iter().map(move |f| (story, f)))
+            .flatten()
+            .flat_map(|room| room.floating.into_iter().map(move |f| (room.story, f)))
             .collect();
         for index in moved {
             floating[bands[index].floating].1.took_room = true;
         }
         sink.frame(&Frame {
-            header: header_extent,
-            footer: footer_extent,
+            header,
+            footer,
             open,
             body,
             floating: &floating,
@@ -413,17 +403,22 @@ impl<'m> Furniture<'m> {
         context: &Context<'_>,
         sink: &mut S,
         charge: &mut dyn FnMut(Work) -> Result<u64>,
-    ) -> Result<Room> {
+    ) -> Result<Option<Room>> {
         let Some(index) = story else {
-            return Ok(Room::none());
+            return Ok(None);
         };
         let model = self.model;
         let page = model.sections[at.section].page.on(at.odd);
         let story = &model.stories[index];
+        let on = OnPage {
+            story: story.id,
+            at,
+            context,
+        };
         let mut shown = Vec::new();
         let owned;
         let layout: &CellLayout<'_> = if story.fields {
-            shown = self.shown(&story.blocks, story.id, at, context);
+            shown = self.shown(&story.blocks, on);
             owned = laid_out(&shown, model, page.text_width, charge)?;
             &owned
         } else {
@@ -504,11 +499,8 @@ impl<'m> Furniture<'m> {
             Side::Footer { top, .. } => top,
         };
         sink.margin_from(margin_top)?;
-        let column = (page.left, page.left + page.text_width);
         let wrap = |top: f64, charge: &mut dyn FnMut(Work) -> Result<u64>| {
-            lay_out_at(
-                model, &page, at.odd, story.id, &items, top, margin_top, column, charge,
-            )
+            lay_out_at(model, &page, on, &items, (top, margin_top), charge)
         };
         let below = |height: f64| page.height - page.footer - height.min(room);
         let long_header = margin_top > page.top + EPSILON;
@@ -648,47 +640,39 @@ impl<'m> Furniture<'m> {
             self.warn_wrap(story.id, at.page);
         }
         for (blocks, framed) in text_boxes {
-            self.text_box(blocks, framed, story.id, at, context, sink, charge)?;
+            self.text_box(blocks, framed, on, sink, charge)?;
         }
         for (beside, from) in story.beside.iter().zip(froms) {
-            self.beside(beside, story.id, from, &page, at, context, sink, charge)?;
+            self.beside(beside, (from, &page), on, sink, charge)?;
         }
-        Ok(Room {
+        Ok(Some(Room {
+            story: story.id,
             top,
             height,
             keeps,
             bands,
             floating,
-        })
+        }))
     }
 
-    fn shown(
-        &mut self,
-        blocks: &[Block],
-        story: StoryId,
-        at: PageAt,
-        context: &Context<'_>,
-    ) -> Vec<Block> {
+    fn shown(&mut self, blocks: &[Block], on: OnPage<'_>) -> Vec<Block> {
         let mut shown = blocks.to_vec();
-        let doubts = fields::show(&mut shown, context);
-        self.warnings.extend(doubts.warnings(story, Some(at.page)));
+        let doubts = fields::show(&mut shown, on.context);
+        self.warnings
+            .extend(doubts.warnings(on.story, Some(on.at.page)));
         shown
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn beside<S: Sink>(
         &mut self,
         beside: &Beside,
-        story: StoryId,
-        from: f64,
-        page: &Page,
-        at: PageAt,
-        context: &Context<'_>,
+        (from, page): (f64, &Page),
+        on: OnPage<'_>,
         sink: &mut S,
         charge: &mut dyn FnMut(Work) -> Result<u64>,
     ) -> Result<()> {
         let model = self.model;
-        let blocks = self.shown(&beside.blocks, story, at, context);
+        let blocks = self.shown(&beside.blocks, on);
         let wide = laid_out(&blocks, model, page.text_width, charge)?;
         let width = wide
             .drawn
@@ -701,7 +685,7 @@ impl<'m> Furniture<'m> {
         drop(wide);
         let layout = laid_out(&blocks, model, width, charge)?;
         let place = beside.place;
-        let x = frame_x(&place, page, at.odd, width);
+        let x = frame_x(&place, page, on.at.odd, width);
         let y = from + place.y.unwrap_or(0.0);
         for drawn in &layout.drawn {
             let point = drawn.at(Point { x, y });
@@ -711,20 +695,17 @@ impl<'m> Furniture<'m> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn text_box<S: Sink>(
         &mut self,
         blocks: &[Block],
         mut framed: Framed,
-        story: StoryId,
-        at: PageAt,
-        context: &Context<'_>,
+        on: OnPage<'_>,
         sink: &mut S,
         charge: &mut dyn FnMut(Work) -> Result<u64>,
     ) -> Result<()> {
         let shown;
         let blocks = if fields::per_page(blocks) {
-            shown = self.shown(blocks, story, at, context);
+            shown = self.shown(blocks, on);
             &shown
         } else {
             blocks
@@ -865,18 +846,15 @@ impl Wrapped<'_> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lay_out_at<'a>(
     model: &'a Model,
     page: &'a Page,
-    odd: bool,
-    story: StoryId,
+    on: OnPage<'_>,
     items: &[&'a Drawn<'a>],
-    top: f64,
-    margin_top: f64,
-    column: (f64, f64),
+    (top, margin_top): (f64, f64),
     charge: &mut dyn FnMut(Work) -> Result<u64>,
 ) -> Result<Wrapped<'a>> {
+    let column = (page.left, page.left + page.text_width);
     let mut previous = None;
     let lines: Vec<_> = items
         .iter()
@@ -906,7 +884,7 @@ fn lay_out_at<'a>(
             }
         })
         .collect();
-    let anchored = anchored(page, odd, &lines, margin_top);
+    let anchored = anchored(page, on.at.odd, &lines, margin_top);
     let floating: Vec<Floating> = anchored
         .iter()
         .map(|(anchor, spot, _)| {
@@ -922,7 +900,7 @@ fn lay_out_at<'a>(
             }
         })
         .collect();
-    let bands = bands(story, &floating, model.compat.mode_15);
+    let bands = bands(on.story, &floating, model.compat.mode_15);
     let walks = 3 + lines.len() as u64;
     for floating in floating.iter().filter(|f| f.anchor.wrap == Wrap::Contour) {
         charge(Work::steps(
