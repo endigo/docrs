@@ -140,7 +140,7 @@ pub fn diagnose_bytes(path: &str, bytes: &[u8], limits: &Limits) -> PackageDiagn
         .collect();
     let mut main_part = "word/document.xml".to_string();
     let rels = contents.get("_rels/.rels").map(|rels| {
-        parse_relationships_within(rels, "/", "parsing XML part \"_rels/.rels\"", limits)
+        parse_relationships_within(rels, "/", &xml::part_context("_rels/.rels"), limits)
     });
     if let Some(Err(err)) = &rels
         && err.kind() == ErrorKind::ResourceLimit

@@ -281,12 +281,7 @@ pub fn build(
         let refresh =
             docrs::layout::refresh_toc_page_numbers_if_settled_with(&mut document, true, fonts)?;
         match refresh {
-            Some(refresh) => {
-                toc.pages = refresh.layout.pages;
-                toc.missing_fonts = refresh.layout.missing_fonts;
-                toc.missing_font_candidates = refresh.layout.missing_font_candidates;
-                toc.embedded_fonts = refresh.layout.embedded_fonts;
-            }
+            Some(refresh) => toc.set_layout(refresh.layout),
             None if options.strict => {
                 return Err(markdown::strict_refusal(&[toc_page_numbers_skipped()]));
             }

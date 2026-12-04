@@ -690,9 +690,8 @@ impl Document {
             mut binaries,
             removed,
         } = staged;
-        let regraph = !removed.is_empty()
-            || !new_parts.is_empty()
-            || trees.keys().any(|name| casefold(name).ends_with(".rels"));
+        let regraph =
+            !removed.is_empty() || !new_parts.is_empty() || trees.keys().any(|name| is_rels(name));
         if let Some((name, _)) = new_parts
             .iter()
             .find(|(name, _)| !binaries.contains_key(name) && !trees.contains_key(name))
@@ -714,7 +713,7 @@ impl Document {
             trees.get(CONTENT_TYPES),
             trees
                 .iter()
-                .filter(|(name, _)| casefold(name).ends_with(".rels"))
+                .filter(|(name, _)| is_rels(name))
                 .map(|(name, tree)| (name.as_str(), tree)),
         )?;
         for name in &removed {

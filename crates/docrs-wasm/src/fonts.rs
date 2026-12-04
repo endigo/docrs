@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use docrs::Error;
+use docrs::layout::fonts::collection_face_bytes;
 use docrs::layout::{FontInfo, FontSet};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
@@ -108,46 +109,6 @@ impl Tally {
     }
 }
 
-const MAX_COLLECTION_FACES: usize = 64;
-
-fn face_bytes(data: &[u8]) -> u64 {
-    let whole = data.len() as u64;
-    let count = be32(data, 8).map_or(0, |count| count as usize);
-    (0..count.min(MAX_COLLECTION_FACES))
-        .map(|face| {
-            be32(data, 12 + 4 * face)
-                .and_then(|offset| one_face_bytes(data, offset as usize))
-                .unwrap_or(whole)
-        })
-        .max()
-        .unwrap_or(whole)
-}
-
-fn one_face_bytes(data: &[u8], offset: usize) -> Option<u64> {
-    let tables = usize::from(be16(data, offset.checked_add(4)?)?);
-    let directory = 12 + 16 * tables;
-    offset.checked_add(directory)?;
-    let mut total = directory as u64;
-    for record in (0..tables).map(|at| offset + 12 + 16 * at) {
-        let start = be32(data, record + 8)? as usize;
-        let length = be32(data, record + 12)? as usize;
-        total = total.saturating_add(length.min(data.len().saturating_sub(start)) as u64);
-    }
-    Some(total)
-}
-
-fn be16(data: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_be_bytes(
-        data.get(at..at.checked_add(2)?)?.try_into().ok()?,
-    ))
-}
-
-fn be32(data: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(
-        data.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct LoadedFonts {
     pub set: FontSet,
@@ -181,8 +142,8 @@ pub fn load(
     let mut builder = FontSet::builder();
     let mut per_file = Vec::with_capacity(sizes.len());
     for (at, file) in files.enumerate() {
-        let face = if file.starts_with(b"ttcf") {
-            face_bytes(&file)
+        let face = if sizes[at].collection {
+            collection_face_bytes(&file)
         } else {
             file.len() as u64
         };
@@ -502,20 +463,20 @@ pub(crate) mod tests {
         let tables = usize::from(u16::from_be_bytes([serif[4], serif[5]]));
         let one = collection(&serif, 1, 4096);
         let two = collection(&serif, 2, 0);
-        let read = face_bytes(&one);
-        assert_eq!(face_bytes(&two), read);
+        let read = collection_face_bytes(&one);
+        assert_eq!(collection_face_bytes(&two), read);
         assert!(read < one.len() as u64 - 4096);
         assert!(read > (serif.len() - 12 - 16 * tables) as u64);
         let mut overlapping = two.clone();
         overlapping[12 + 4..12 + 8].copy_from_slice(&12_u32.to_be_bytes());
-        assert_eq!(face_bytes(&overlapping), read);
+        assert_eq!(collection_face_bytes(&overlapping), read);
     }
 
     #[test]
     fn a_face_s_overlapping_tables_count_as_often_as_they_are_copied() {
         let serif = font("liberation/LiberationSerif-Regular.ttf");
         let one = collection(&serif, 1, 0);
-        let read = face_bytes(&one);
+        let read = collection_face_bytes(&one);
         let at = usize::try_from(u32::from_be_bytes(one[12..16].try_into().unwrap())).unwrap();
         let (first, second) = (at + 12, at + 28);
         let mut doubled = one.clone();
@@ -527,7 +488,7 @@ pub(crate) mod tests {
             ))
         };
         assert_eq!(
-            face_bytes(&doubled),
+            collection_face_bytes(&doubled),
             read - lengths(second) + lengths(first)
         );
     }
@@ -536,7 +497,7 @@ pub(crate) mod tests {
     fn a_face_too_short_to_measure_counts_as_the_whole_collection() {
         let mut broken = b"ttcf\0\x01\0\0\0\0\0\x01\x7f\0\0\0".to_vec();
         broken.resize(64, 0);
-        assert_eq!(face_bytes(&broken), 64);
+        assert_eq!(collection_face_bytes(&broken), 64);
     }
 
     #[test]
@@ -548,7 +509,7 @@ pub(crate) mod tests {
         assert_eq!(loaded.set.faces().len(), 2);
         assert!(loaded.check(&FontLimits::SERVERLESS).is_ok());
         let tight = FontLimits {
-            file_bytes: face_bytes(&large) - 1,
+            file_bytes: collection_face_bytes(&large) - 1,
             ..FontLimits::SERVERLESS
         };
         assert_eq!(

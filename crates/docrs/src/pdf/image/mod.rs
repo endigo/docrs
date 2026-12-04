@@ -368,6 +368,15 @@ impl Budget<'_> {
         })
     }
 
+    fn size(&self, width: u32, height: u32, whole: Option<Unreduced>) -> Result<[u32; 2]> {
+        match whole {
+            Some(why) => self
+                .check_whole(width, height, why)
+                .map(|()| [width, height]),
+            None => self.check(width, height),
+        }
+    }
+
     fn check_whole(&self, width: u32, height: u32, why: Unreduced) -> Result<()> {
         if u64::from(width) * u64::from(height) > self.limits.max_image_pixels {
             return Err(self.unreduced(width, height, why));
@@ -432,12 +441,31 @@ fn fit(width: u32, height: u32, allowed: u64) -> [u32; 2] {
     [fit_width, within(side(height), fit_width)]
 }
 
+const REDUCED_ROW: &str = "a reduced image row";
+
+const ENCODED_JPEG: &str = "an encoded JPEG";
+
 fn zeroed(len: usize) -> Result<Vec<u8>> {
+    filled(len, 0, format_args!("{len} bytes"))
+}
+
+fn filled<T: Clone>(len: usize, value: T, what: impl std::fmt::Display) -> Result<Vec<T>> {
     let mut out = Vec::new();
     out.try_reserve_exact(len)
-        .map_err(|_| Error::out_of_memory(format_args!("{len} bytes")))?;
-    out.resize(len, 0);
+        .map_err(|_| Error::out_of_memory(what))?;
+    out.resize(len, value);
     Ok(out)
+}
+
+fn extend(out: &mut Vec<u8>, bytes: &[u8], what: impl std::fmt::Display) -> Result<()> {
+    out.try_reserve(bytes.len())
+        .map_err(|_| Error::out_of_memory(what))?;
+    out.extend_from_slice(bytes);
+    Ok(())
+}
+
+fn sample(value: f32) -> u8 {
+    (value + 0.5).clamp(0.0, 255.0) as u8
 }
 
 fn grow(plane: &mut Vec<u8>, len: usize, full: usize) -> Result<()> {
@@ -460,6 +488,13 @@ fn copied(data: &[u8]) -> Result<Vec<u8>> {
         .map_err(|_| Error::out_of_memory(format_args!("{} bytes", data.len())))?;
     out.extend_from_slice(data);
     Ok(out)
+}
+
+fn outside() -> Error {
+    Error::internal(
+        "pdf_image_pixel_outside",
+        "a decoded pixel outside its image",
+    )
 }
 
 fn too_large() -> Error {
@@ -522,6 +557,23 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn out_of_memory_names_what_was_being_reserved() {
+        let message = |err: Error| err.message().to_string();
+        assert_eq!(
+            message(filled(usize::MAX, 0u8, REDUCED_ROW).unwrap_err()),
+            "could not reserve memory for a reduced image row"
+        );
+        assert_eq!(
+            message(Error::out_of_memory(ENCODED_JPEG)),
+            "could not reserve memory for an encoded JPEG"
+        );
+        assert_eq!(
+            message(zeroed(usize::MAX).unwrap_err()),
+            format!("could not reserve memory for {} bytes", usize::MAX)
+        );
+    }
 
     #[test]
     fn the_format_comes_from_the_bytes() {

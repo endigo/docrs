@@ -4,7 +4,7 @@ use flate2::read::ZlibDecoder;
 
 use super::reduce::Canvas;
 use super::{
-    ANIMATED, Budget, Image, PROFILE_IGNORED, Samples, Space, Unreduced, be32, byte, bytes,
+    ANIMATED, Budget, Image, PROFILE_IGNORED, Samples, Space, Unreduced, be32, byte, bytes, extend,
     malformed, paeth, too_large, unsupported, zeroed,
 };
 use crate::{Error, Result};
@@ -95,23 +95,12 @@ fn read_chunks<'a>(data: &'a [u8], budget: &Budget) -> Result<(Header, Chunks<'a
         }
         match kind {
             b"IHDR" if header.is_none() => {
-                let mut read = read_header(body)?;
-                read.size = if read.interlaced {
-                    budget.check_whole(read.width, read.height, Unreduced::InterlacedPng)?;
-                    [read.width, read.height]
-                } else {
-                    budget.check(read.width, read.height)?
-                };
-                header = Some(read);
+                header = Some(read_header(body, budget)?);
             }
             b"PLTE" => chunks.palette = Some(body),
             b"tRNS" => chunks.transparency = Some(body),
             b"IDAT" => {
-                chunks
-                    .data
-                    .try_reserve(body.len())
-                    .map_err(|_| Error::out_of_memory(format_args!("{} bytes", body.len())))?;
-                chunks.data.extend_from_slice(body);
+                extend(&mut chunks.data, body, format_args!("{} bytes", body.len()))?;
             }
             b"iCCP" => chunks.profile = true,
             b"acTL" => chunks.animated = true,
@@ -125,32 +114,39 @@ fn read_chunks<'a>(data: &'a [u8], budget: &Budget) -> Result<(Header, Chunks<'a
     Ok((header, chunks))
 }
 
-fn read_header(body: &[u8]) -> Result<Header> {
-    let header = Header {
-        width: be32(body, 0)?,
-        height: be32(body, 4)?,
-        depth: byte(body, 8)?,
-        color: byte(body, 9)?,
-        interlaced: byte(body, 12)? == 1,
-        size: [0, 0],
-    };
-    let depth_allowed: &[u8] = match header.color {
+fn read_header(body: &[u8], budget: &Budget) -> Result<Header> {
+    let (width, height) = (be32(body, 0)?, be32(body, 4)?);
+    let (depth, color) = (byte(body, 8)?, byte(body, 9)?);
+    let interlaced = byte(body, 12)? == 1;
+    let depth_allowed: &[u8] = match color {
         GREY => &[1, 2, 4, 8, 16],
         PALETTE => &[1, 2, 4, 8],
         RGB | GREY_ALPHA | RGBA => &[8, 16],
         _ => &[],
     };
     if body.len() != 13
-        || !depth_allowed.contains(&header.depth)
+        || !depth_allowed.contains(&depth)
         || byte(body, 10)? != 0
         || byte(body, 11)? != 0
         || byte(body, 12)? > 1
-        || header.width > i32::MAX as u32
-        || header.height > i32::MAX as u32
+        || width > i32::MAX as u32
+        || height > i32::MAX as u32
     {
         return Err(malformed("the PNG header is invalid"));
     }
-    Ok(header)
+    let size = budget.size(
+        width,
+        height,
+        interlaced.then_some(Unreduced::InterlacedPng),
+    )?;
+    Ok(Header {
+        width,
+        height,
+        depth,
+        color,
+        interlaced,
+        size,
+    })
 }
 
 fn check_palette(header: &Header, chunks: &Chunks) -> Result<()> {

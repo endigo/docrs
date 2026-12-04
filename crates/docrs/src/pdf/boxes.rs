@@ -1,4 +1,4 @@
-use super::writer::write_number;
+use super::writer::write_numbers;
 use crate::Result;
 use crate::layout::anchor::Framed;
 use crate::layout::flow::ParaBox;
@@ -159,10 +159,9 @@ pub(super) fn draw(
     if let (Some(pattern), Some(&(from, to))) = (dash(border.style), bands.first()) {
         let band = edge.band(from, to);
         out.extend_from_slice(b"RG ");
-        numbers(out, &[thick])?;
+        write_numbers(out, [thick])?;
         out.extend_from_slice(b"w [");
-        let lengths: Vec<f64> = pattern.iter().map(|unit| unit * thick).collect();
-        numbers(out, &lengths)?;
+        write_numbers(out, pattern.iter().map(|unit| unit * thick))?;
         out.extend_from_slice(b"] 0 d ");
         let (from, to) = if edge.side {
             let x = (band.left + band.right) / 2.0;
@@ -171,9 +170,9 @@ pub(super) fn draw(
             let y = (band.top + band.bottom) / 2.0;
             ((band.left, y), (band.right, y))
         };
-        numbers(out, &[from.0, page_height - from.1])?;
+        write_numbers(out, [from.0, page_height - from.1])?;
         out.extend_from_slice(b"m ");
-        numbers(out, &[to.0, page_height - to.1])?;
+        write_numbers(out, [to.0, page_height - to.1])?;
         out.extend_from_slice(b"l S Q\n");
         return Ok(());
     }
@@ -202,7 +201,7 @@ pub(super) fn open_text_box(out: &mut Vec<u8>, framed: &Framed, page_height: f64
     if let Some(outline) = framed.frame.outline {
         colour(out, outline.colour)?;
         out.extend_from_slice(b"RG ");
-        numbers(out, &[outline.width])?;
+        write_numbers(out, [outline.width])?;
         out.extend_from_slice(b"w ");
         rectangle(out, rect, page_height)?;
         out.extend_from_slice(b"S\n");
@@ -213,9 +212,9 @@ pub(super) fn open_text_box(out: &mut Vec<u8>, framed: &Framed, page_height: f64
 }
 
 pub(super) fn rectangle(out: &mut Vec<u8>, rect: Rect, page_height: f64) -> Result<()> {
-    numbers(
+    write_numbers(
         out,
-        &[
+        [
             rect.left,
             page_height - rect.bottom,
             rect.right - rect.left,
@@ -227,15 +226,7 @@ pub(super) fn rectangle(out: &mut Vec<u8>, rect: Rect, page_height: f64) -> Resu
 }
 
 pub(super) fn colour(out: &mut Vec<u8>, rgb: Rgb) -> Result<()> {
-    numbers(out, &[rgb.r, rgb.g, rgb.b].map(|v| f64::from(v) / 255.0))
-}
-
-fn numbers(out: &mut Vec<u8>, values: &[f64]) -> Result<()> {
-    for &value in values {
-        write_number(out, value)?;
-        out.push(b' ');
-    }
-    Ok(())
+    write_numbers(out, [rgb.r, rgb.g, rgb.b].map(|v| f64::from(v) / 255.0))
 }
 
 #[cfg(test)]

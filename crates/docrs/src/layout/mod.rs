@@ -211,14 +211,14 @@ pub fn layout_with(txn: &Txn<'_>, main: &str, fonts: &FontSet) -> Result<Layout>
     let values = Values::default();
     show_body(&mut model, &values);
     let (pages, record) = paginate_merges(&mut model, &values)?;
-    let missing = missing_fonts(&book.missing, unread);
+    let (missing_fonts, missing_font_candidates) = font_report(&book.missing, unread, &model);
     Ok(Layout {
         bookmarks: bookmark_pages(&model, &record),
         placed: record.placed,
         pages: pages.count,
         first_page_number: first_page_number(&model),
-        missing_font_candidates: font_candidates(&missing, &model),
-        missing_fonts: missing,
+        missing_fonts,
+        missing_font_candidates,
         embedded_fonts: embedded_names,
         numbers: pages.numbers,
     })
@@ -327,14 +327,15 @@ pub(crate) fn settle(
             warnings.extend(doubts.warnings(StoryId::Body, None));
             let shown = model.texts().filter(|(story, _)| model.shows(*story));
             warnings.extend(fields::unplaced_references(shown, &values));
-            let missing = missing_fonts(&book.missing, unread);
+            let (missing_fonts, missing_font_candidates) =
+                font_report(&book.missing, unread, &model);
             let layout = Layout {
                 bookmarks,
                 placed: record.placed,
                 pages: pages.count,
                 first_page_number: first_page_number(&model),
-                missing_font_candidates: font_candidates(&missing, &model),
-                missing_fonts: missing,
+                missing_fonts,
+                missing_font_candidates,
                 embedded_fonts: embedded_names,
                 numbers: pages.numbers,
             };
@@ -490,14 +491,20 @@ impl flow::Sink for PassRecord {
     }
 }
 
-fn font_candidates(names: &[String], model: &model::Model) -> Vec<FontCandidates> {
-    names
+fn font_report(
+    substituted: &[String],
+    unread: Vec<String>,
+    model: &model::Model,
+) -> (Vec<String>, Vec<FontCandidates>) {
+    let missing = missing_fonts(substituted, unread);
+    let candidates = missing
         .iter()
         .map(|name| FontCandidates {
             name: name.clone(),
             candidates: model.font_table.candidates(name),
         })
-        .collect()
+        .collect();
+    (missing, candidates)
 }
 
 fn missing_fonts(substituted: &[String], unread: Vec<String>) -> Vec<String> {

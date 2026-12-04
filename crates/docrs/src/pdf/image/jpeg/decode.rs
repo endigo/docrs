@@ -1,5 +1,5 @@
 use super::super::reduce::Canvas;
-use super::super::{be16, byte, bytes, malformed, zeroed};
+use super::super::{be16, byte, bytes, malformed, sample, zeroed};
 use super::{IDCT, ZIGZAG};
 use crate::Result;
 
@@ -442,7 +442,7 @@ fn ycc_to_rgb(pixel: &mut [u8]) {
         y - 0.344_136 * cb - 0.714_136 * cr,
         y + 1.772 * cb,
     ];
-    for (sample, value) in pixel.iter_mut().zip(rgb) {
-        *sample = (value + 0.5).clamp(0.0, 255.0) as u8;
+    for (slot, value) in pixel.iter_mut().zip(rgb) {
+        *slot = sample(value);
     }
 }

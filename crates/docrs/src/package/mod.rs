@@ -140,6 +140,12 @@ pub struct Part {
 }
 
 impl Part {
+    fn release(&mut self, charged: &AtomicU64) {
+        if let Some(units) = self.units.take() {
+            charged.fetch_sub(units, Ordering::Relaxed);
+        }
+    }
+
     /// Member name (part name without the leading `/`).
     pub fn name(&self) -> &str {
         &self.name
@@ -354,9 +360,7 @@ impl Package {
         match self.index.get(&part.name).copied() {
             Some(position) => {
                 let slot = &mut self.parts[position];
-                if let Some(units) = slot.units.take() {
-                    self.units.0.fetch_sub(units, Ordering::Relaxed);
-                }
+                slot.release(&self.units.0);
                 part.original = slot.original.take();
                 part.generation = slot.generation + 1;
                 part.incarnation = slot.incarnation.wrapping_add(1);
@@ -392,7 +396,7 @@ impl Package {
         relationships: impl IntoIterator<Item = (&'a str, &'a XmlTree)>,
     ) -> Result<Option<ContentTypes>> {
         for (name, tree) in relationships {
-            let what = format!("parsing XML part {name:?}");
+            let what = xml::part_context(name);
             let base = rels_source_base(name);
             parse_relationships_within(&xml::serialize(tree), &base, &what, &self.limits)?;
         }
@@ -584,7 +588,7 @@ impl Package {
             Some(index) if !self.parts[index].removed => {
                 let part = &self.parts[index];
                 let bytes = part.current_bytes();
-                let what = format!("parsing XML part {:?}", part.name);
+                let what = xml::part_context(&part.name);
                 let charge = !part.is_modified() && part.units.get().is_none();
                 let before = if charge {
                     self.charged_besides(part)
@@ -659,10 +663,7 @@ impl Package {
 
     /// Parsed XML for member `name` (parsed on first use).
     pub fn xml(&self, name: &str) -> Result<&XmlTree> {
-        let index = *self
-            .index
-            .get(name)
-            .ok_or_else(|| Error::internal("unknown_part", format!("no part named {name:?}")))?;
+        let index = self.index_of(name)?;
         let part = &self.parts[index];
         if let Some(tree) = part.tree.get() {
             return Ok(tree);
@@ -677,6 +678,13 @@ impl Package {
         part.tree
             .get()
             .ok_or_else(|| Error::internal("tree_cell", "parsed tree was not retained"))
+    }
+
+    fn index_of(&self, name: &str) -> Result<usize> {
+        self.index
+            .get(name)
+            .copied()
+            .ok_or_else(|| Error::internal("unknown_part", format!("no part named {name:?}")))
     }
 
     fn charged_besides(&self, part: &Part) -> u64 {
@@ -694,7 +702,7 @@ impl Package {
         if total > self.limits.max_xml_units {
             return Err(
                 Error::limit("max_xml_units", self.limits.max_xml_units, total)
-                    .context(format!("parsing XML part {name:?}")),
+                    .context(xml::part_context(name)),
             );
         }
         self.units.0.fetch_add(units, Ordering::Relaxed);
@@ -704,10 +712,7 @@ impl Package {
 
     /// Replace the parsed tree of `name` (transaction commit).
     pub fn commit_tree(&mut self, name: &str, mut tree: XmlTree) -> Result<()> {
-        let index = *self
-            .index
-            .get(name)
-            .ok_or_else(|| Error::internal("unknown_part", format!("no part named {name:?}")))?;
+        let index = self.index_of(name)?;
         let part = &mut self.parts[index];
         if tree.incarnation() != part.incarnation {
             part.incarnation = part.incarnation.wrapping_add(1);
@@ -715,9 +720,7 @@ impl Package {
         }
         part.tree = OnceLock::new();
         let _ = part.tree.set(tree);
-        if let Some(units) = part.units.take() {
-            self.units.0.fetch_sub(units, Ordering::Relaxed);
-        }
+        part.release(&self.units.0);
         part.dirty = true;
         part.generation += 1;
         Ok(())
@@ -725,15 +728,10 @@ impl Package {
 
     /// Replace a part's raw bytes (binary replacement).
     pub fn commit_bytes(&mut self, name: &str, bytes: Vec<u8>) -> Result<()> {
-        let index = *self
-            .index
-            .get(name)
-            .ok_or_else(|| Error::internal("unknown_part", format!("no part named {name:?}")))?;
+        let index = self.index_of(name)?;
         let part = &mut self.parts[index];
         part.tree = OnceLock::new();
-        if let Some(units) = part.units.take() {
-            self.units.0.fetch_sub(units, Ordering::Relaxed);
-        }
+        part.release(&self.units.0);
         part.replaced = Some(bytes);
         part.dirty = false;
         part.generation += 1;

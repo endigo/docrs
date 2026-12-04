@@ -32,38 +32,26 @@ pub(super) fn read(data: &[u8], budget: &Budget) -> Result<Image> {
     };
     let width = screen(6, frame.left + frame.width)?;
     let height = screen(8, frame.top + frame.height)?;
-    let size = if frame.interlaced {
-        budget.check_whole(width, height, Unreduced::InterlacedGif)?;
-        [width, height]
-    } else {
-        budget.check(width, height)?
-    };
+    let interlaced = frame.interlaced.then_some(Unreduced::InterlacedGif);
+    let size = budget.size(width, height, interlaced)?;
     if frame.left + frame.width > width || frame.top + frame.height > height {
         return Err(malformed("the first GIF frame lies outside the image"));
     }
     let mut canvas = Canvas::new([width, height], size, 3)?;
     let mut line = zeroed(width as usize * 4)?;
     let rows = stored_rows(frame.height, frame.interlaced);
-    let mut next = 0;
     let after = decompress(data, data_at, &frame, |stored, indices| {
         let y = frame.top + rows.get(stored).copied().unwrap_or(0);
-        line.fill(0);
         if !frame.interlaced {
-            while next < y {
-                canvas.row(next, &line)?;
-                next += 1;
-            }
+            canvas.blank_to(y)?;
         }
+        line.fill(0);
         color(&frame, indices, &mut line)?;
         canvas.row(y, &line)?;
-        next = y + 1;
         Ok(())
     })?;
     if !frame.interlaced {
-        line.fill(0);
-        for y in next..height {
-            canvas.row(y, &line)?;
-        }
+        canvas.blank_to(height)?;
     }
     let mut image = canvas.finish(Space::Rgb)?;
     if later_frame(data, after) {

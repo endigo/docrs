@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::image::{self, ImageResources};
 use super::preflight::unsupported_image;
-use super::writer::{Dict, Writer, write_name, write_number};
+use super::writer::{Dict, Matrix, Writer, write_name, write_number, write_numbers};
 use super::{IMAGE_DOWNSAMPLED, PdfLimits, Tally};
 use crate::layout::anchor::Placed;
 pub(super) use crate::layout::anchor::Rect;
@@ -26,46 +26,6 @@ pub(super) struct Pictures {
     layered: usize,
     pub(super) tally: Tally,
     pub(super) notes: Tally,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Matrix([f64; 6]);
-
-impl Matrix {
-    fn translate(x: f64, y: f64) -> Matrix {
-        Matrix([1.0, 0.0, 0.0, 1.0, x, y])
-    }
-
-    fn scale(x: f64, y: f64) -> Matrix {
-        Matrix([x, 0.0, 0.0, y, 0.0, 0.0])
-    }
-
-    fn clockwise(degrees: f64) -> Matrix {
-        let (sin, cos) = (-degrees.to_radians()).sin_cos();
-        Matrix([cos, sin, -sin, cos, 0.0, 0.0])
-    }
-
-    fn then(self, next: Matrix) -> Matrix {
-        let [a, b, c, d, e, f] = self.0;
-        let [a2, b2, c2, d2, e2, f2] = next.0;
-        Matrix([
-            a * a2 + b * c2,
-            a * b2 + b * d2,
-            c * a2 + d * c2,
-            c * b2 + d * d2,
-            e * a2 + f * c2 + e2,
-            e * b2 + f * d2 + f2,
-        ])
-    }
-
-    fn write(self, out: &mut Vec<u8>) -> Result<()> {
-        for value in self.0 {
-            write_number(out, value)?;
-            out.push(b' ');
-        }
-        out.extend_from_slice(b"cm\n");
-        Ok(())
-    }
 }
 
 impl Pictures {
@@ -278,10 +238,7 @@ fn placeholder(out: &mut Vec<u8>, frame: Matrix, rect: Rect) -> Result<()> {
     out.extend_from_slice(b"0.9 g 0.6 G 0.5 w\n");
     rectangle(out, rect)?;
     out.extend_from_slice(b"B\n0 0 m ");
-    for value in [rect.width, rect.height] {
-        write_number(out, value)?;
-        out.push(b' ');
-    }
+    write_numbers(out, [rect.width, rect.height])?;
     out.extend_from_slice(b"l ");
     write_number(out, rect.width)?;
     out.extend_from_slice(b" 0 m 0 ");
@@ -292,19 +249,16 @@ fn placeholder(out: &mut Vec<u8>, frame: Matrix, rect: Rect) -> Result<()> {
 
 fn rectangle(out: &mut Vec<u8>, rect: Rect) -> Result<()> {
     out.extend_from_slice(b"0 0 ");
-    for value in [rect.width, rect.height] {
-        write_number(out, value)?;
-        out.push(b' ');
-    }
+    write_numbers(out, [rect.width, rect.height])?;
     out.extend_from_slice(b"re\n");
     Ok(())
 }
 
 pub(super) fn clip_to(out: &mut Vec<u8>, band: Rect, page: f64) -> Result<()> {
-    for value in [band.x, page - band.y - band.height, band.width, band.height] {
-        write_number(out, value)?;
-        out.push(b' ');
-    }
+    write_numbers(
+        out,
+        [band.x, page - band.y - band.height, band.width, band.height],
+    )?;
     out.extend_from_slice(b"re W n\n");
     Ok(())
 }
