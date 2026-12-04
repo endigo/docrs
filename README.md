@@ -427,16 +427,16 @@ the worst measured sources, refused or not:
 
 | source shape | serverless 1 MiB | serverless 2 MiB | default 2 MiB | default 4 MiB |
 |---|--:|--:|--:|--:|
-| Plain paragraphs | 34 | 56 | 59 | 101 |
-| Links | 135 | 259 | 811 | 1,168 |
-| Pictures | 123 | 210 | 1,007 | 740 |
-| Footnotes | 101 | 93 | 179 | 326 |
-| Nested lists and quotes | 110 | 155 | 692 | 1,233 |
-| Tables | 180 | 317 | 948 | 856 |
-| Short styled runs | 164 | 258 | 601 | 650 |
-| Flat lists | 121 | 200 | 1,135 | 818 |
+| Plain paragraphs | 160 | 285 | 679 | 889 |
+| Links | 182 | 259 | 811 | 1,236 |
+| Pictures | 123 | 210 | 1,007 | 965 |
+| Footnotes | 100 | 92 | 182 | 328 |
+| Nested lists and quotes | 197 | 340 | 1,261 | 1,583 |
+| Tables | 180 | 317 | 977 | 857 |
+| Short styled runs | 164 | 258 | 584 | 646 |
+| Flat lists | 174 | 297 | 1,135 | 866 |
 
-The default profile's worst case is about 1.2 GB, so a small serverless
+The default profile's worst case is about 1.6 GB, so a small serverless
 function should convert with `Limits::serverless()`.
 
 Runnable examples in `crates/docrs/examples/`: `safe_replace`,
