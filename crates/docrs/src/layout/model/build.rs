@@ -56,13 +56,13 @@ struct LiveField {
 }
 
 impl LiveField {
-    fn new((kind, case): (FieldKind, Case), para: &Para, pen: Option<FieldPen>) -> LiveField {
+    fn new((kind, case): (FieldKind, Case), para: &Para) -> LiveField {
         LiveField {
             kind,
             case,
             piece: para.pieces.len() as u32,
             span: para.fields.len(),
-            pen,
+            pen: None,
         }
     }
 
@@ -847,7 +847,7 @@ impl Builder<'_> {
                             None => para_rpr.clone(),
                         };
                         let pen = self.field_pen(&kind, &rpr, self.link);
-                        (LiveField::new(kind, para, None), pen)
+                        (LiveField::new(kind, para), pen)
                     });
                     let outer_field = self.simple_field;
                     self.simple_field = live.as_ref().map(|(live, _)| live.piece).or(outer_field);
@@ -934,7 +934,10 @@ impl Builder<'_> {
                             let pen = (!merge_format).then(|| {
                                 self.field_pen(&kind, last.code_rpr.as_ref().unwrap_or(&rpr), link)
                             });
-                            last.live = Some(LiveField::new(kind, para, pen));
+                            last.live = Some(LiveField {
+                                pen,
+                                ..LiveField::new(kind, para)
+                            });
                         }
                     }
                     Some("end") => {
@@ -953,7 +956,7 @@ impl Builder<'_> {
                                 kind.flatten().map(|kind| {
                                     let format = field.code_rpr.as_ref().unwrap_or(&rpr);
                                     let pen = self.field_pen(&kind, format, link);
-                                    (LiveField::new(kind, para, None), pen)
+                                    (LiveField::new(kind, para), pen)
                                 })
                             }
                             _ => field.live.map(|mut live| {
@@ -1025,7 +1028,7 @@ impl Builder<'_> {
                 "pgNum" => {
                     let kind = (FieldKind::Page(Default::default()), Case::AsIs);
                     let pen = self.field_pen(&kind, &rpr, link);
-                    LiveField::new(kind, para, None).close(para, pen);
+                    LiveField::new(kind, para).close(para, pen);
                 }
                 name @ ("tab" | "ptab") => {
                     let pen = self.pen(&mut pen, &rpr, link);
