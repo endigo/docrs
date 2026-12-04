@@ -773,7 +773,7 @@ impl Breaker<'_, '_> {
     }
 
     fn fits(&self, width: f64) -> bool {
-        let shrink = if self.para.align.justified() && self.compat.mode_15 {
+        let shrink = if self.para.align.justified() && self.compat.mode_15() {
             JUSTIFIED_SHRINK * self.line.spaces
         } else {
             0.0
@@ -784,7 +784,7 @@ impl Breaker<'_, '_> {
     fn earlier_break(&self) -> Option<(usize, End)> {
         let line = &self.line;
         let over = line.content - line.limit;
-        if !(self.para.align.justified() && self.compat.mode_15) || over <= TEXT_EPSILON {
+        if !(self.para.align.justified() && self.compat.mode_15()) || over <= TEXT_EPSILON {
             return None;
         }
         let (at, before) = line.last_break.filter(|(at, _)| *at > line.first_piece)?;
@@ -822,14 +822,14 @@ impl Breaker<'_, '_> {
     }
 
     fn after_overflowing_object(&self, index: usize) -> bool {
-        !self.compat.mode_15
+        !self.compat.mode_15()
             && self.line.x > self.line.limit + EPSILON
             && index > self.line.first_piece
             && matches!(self.para.pieces[index - 1], Piece::Object { .. })
     }
 
     fn after_leading_spaces(&self, index: usize) -> bool {
-        !self.compat.mode_15 && !self.line.has_content && index > self.line.first_piece
+        !self.compat.mode_15() && !self.line.has_content && index > self.line.first_piece
     }
 
     fn char(&mut self, index: usize, ch: char, width: f64, metric: u32) -> usize {
@@ -951,7 +951,7 @@ impl Breaker<'_, '_> {
             TabKind::Center => stop.pos - segment / 2.0,
             _ => stop.pos,
         };
-        let at_limit = self.compat.mode_15 && stop.pos > self.line.limit - EPSILON;
+        let at_limit = self.compat.mode_15() && stop.pos > self.line.limit - EPSILON;
         let clamped = kind != TabKind::Left && (stop.pos > self.line.limit + EPSILON || at_limit);
         let target = if clamped {
             target.min(self.line.limit - segment)
@@ -989,7 +989,7 @@ impl Breaker<'_, '_> {
     }
 
     fn pass_limit(&mut self, stop: TabStop) {
-        if !self.compat.mode_15 {
+        if !self.compat.mode_15() {
             self.line.limit = WIDEST_LINE.max(stop.pos);
         } else if stop.pos <= self.width + EPSILON {
             self.line.limit = self.width;
@@ -2599,7 +2599,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let previous = self.previous;
             self.cause = PageCause::PageBreakBefore;
             self.new_page()?;
-            if !self.model.compat.mode_15 {
+            if !self.model.compat.mode_15() {
                 space_after_break(previous, para, self.model.compat.html_spacing)
             } else {
                 0.0
@@ -2621,7 +2621,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             && total <= self.body_height()
             && !lines.iter().any(|l| l.page_break)
             && (self.ends_past_bottom(self.y + total)
-                || self.model.compat.mode_15 && {
+                || self.model.compat.mode_15() && {
                     let mut area = self.notes.area.clone();
                     self.admitted(&mut area, para, &lines, self.y + lead)? < lines.len()
                 })
@@ -2799,7 +2799,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let starts_chain = table.held_with_next(row_index)
                 && (row_index == 0 || !table.held_with_next(row_index - 1));
             let kept_with = match row_index {
-                0 if in_chain => self.model.compat.mode_15.then_some(&[][..]),
+                0 if in_chain => self.model.compat.mode_15().then_some(&[][..]),
                 _ => Some(rest),
             };
             if let Some(kept_with) = kept_with.filter(|_| !self.at_top && starts_chain)
@@ -2954,7 +2954,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                             count = lines.len();
                         }
                         count = count.min(to_break.unwrap_or(count));
-                        let under_notes = self.model.compat.mode_15 && !self.notes.area.is_empty();
+                        let under_notes =
+                            self.model.compat.mode_15() && !self.notes.area.is_empty();
                         let whole = count == lines.len();
                         let taken = &lines[..count];
                         admitted &= self.admitted(&mut area, para, taken, top)? == count;
@@ -3113,7 +3114,6 @@ mod tests {
 
     pub(super) const LEGACY: Compat = Compat {
         mode: None,
-        mode_15: false,
         spread_breaks: false,
         html_spacing: true,
         balance_byte_widths: false,
@@ -3123,7 +3123,6 @@ mod tests {
 
     const MODE_15: Compat = Compat {
         mode: Some(15),
-        mode_15: true,
         ..LEGACY
     };
 

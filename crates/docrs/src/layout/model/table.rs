@@ -518,7 +518,7 @@ impl Builder<'_> {
             .unwrap_or(0.0);
         let first = rows.first().and_then(|row| row.cells.first());
         let shift = first.map_or(0.0, |cell| half_border(&edges, 0, cell.column));
-        if !self.compat.mode_15 && self.depth == 1 && align == TableAlign::Left {
+        if !self.compat.mode_15() && self.depth == 1 && align == TableAlign::Left {
             let written = margins(tree, pr("tblCellMar"))[2].is_some();
             let margin = first
                 .filter(|_| any_style && (written || !apart_margin))

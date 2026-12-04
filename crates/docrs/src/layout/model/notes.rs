@@ -424,7 +424,7 @@ impl Builder<'_> {
                 self.separator_spacing(tree, part.separator, &story.separator);
             (story.continuation_spacing, story.continuation_own) =
                 self.separator_spacing(tree, part.continuation, &story.continuation);
-            let takes_spacing = kind == NoteKind::Footnote && story.listed && self.compat.mode_15;
+            let takes_spacing = kind == NoteKind::Footnote && story.listed && self.compat.mode_15();
             story.continuation_unlike = continuation_unlike(story, takes_spacing);
             if takes_spacing {
                 take_spacing(&story.separator, &mut story.continuation);

@@ -544,7 +544,7 @@ impl Builder<'_> {
             kern: rpr
                 .kern
                 .is_some_and(|from| from > 0.0 && size >= from)
-                .then_some(if self.compat.mode_15 {
+                .then_some(if self.compat.mode_15() {
                     Kerning::Mode15
                 } else {
                     Kerning::KernTable
@@ -1073,7 +1073,7 @@ impl Builder<'_> {
                     let pen = self.pen(&mut pen, &rpr, link);
                     para.pieces.push(Piece::Separator {
                         full: name == "continuationSeparator"
-                            && (!self.compat.mode_15 || self.story == StoryId::Endnotes),
+                            && (!self.compat.mode_15() || self.story == StoryId::Endnotes),
                         metric: pen.measurer.metric,
                         look: pen.look,
                     });

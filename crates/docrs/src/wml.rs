@@ -188,7 +188,6 @@ fn choice_is_supported(tree: &XmlTree, choice: NodeId) -> bool {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Compat {
     pub(crate) mode: Option<i64>,
-    pub(crate) mode_15: bool,
     pub(crate) spread_breaks: bool,
     pub(crate) html_spacing: bool,
     #[cfg_attr(
@@ -201,6 +200,10 @@ pub(crate) struct Compat {
 }
 
 impl Compat {
+    pub(crate) fn mode_15(self) -> bool {
+        is_mode_15(self.mode)
+    }
+
     pub(crate) fn read(settings: Option<&XmlTree>) -> Compat {
         let on = |name: &str| {
             settings.is_some_and(|s| {
@@ -211,19 +214,21 @@ impl Compat {
         };
         let setting = |name: &str| settings.and_then(|s| compat_setting(s, name));
         let mode = settings.and_then(compatibility_mode);
-        let mode_15 = mode.is_some_and(|mode| mode >= 15);
         Compat {
             mode,
-            mode_15,
             spread_breaks: !on("doNotExpandShiftReturn"),
             html_spacing: !on("doNotUseHTMLParagraphAutoSpacing"),
             balance_byte_widths: on("balanceSingleByteDoubleByteWidth"),
             table_style_order: setting("overrideTableStyleFontSizeAndJustification")
                 .is_some_and(crate::styles::on_off),
             grouped_heads: setting("differentiateMultirowTableHeaders")
-                .map_or(mode_15, crate::styles::on_off),
+                .map_or(is_mode_15(mode), crate::styles::on_off),
         }
     }
+}
+
+fn is_mode_15(mode: Option<i64>) -> bool {
+    mode.is_some_and(|mode| mode >= 15)
 }
 
 pub(crate) fn setting_on(settings: Option<&XmlTree>, name: &str) -> bool {

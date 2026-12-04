@@ -130,7 +130,7 @@ impl Placer {
                 };
                 let object = &model.objects[anchor.object as usize];
                 let rect = if furniture {
-                    self::furniture(anchor, object, &spot, model.compat.mode_15).0
+                    self::furniture(anchor, object, &spot, model.compat.mode_15()).0
                 } else {
                     place(anchor, object, &spot)
                 };

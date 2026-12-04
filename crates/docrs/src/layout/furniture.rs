@@ -463,7 +463,7 @@ impl<'m> Furniture<'m> {
             Item::Row(..) | Item::Box(_) => false,
         };
         let past_half = |drawn: &&Drawn<'_>| {
-            !model.compat.mode_15 && holds_object(drawn) && bottom(drawn, false) > half
+            !model.compat.mode_15() && holds_object(drawn) && bottom(drawn, false) > half
         };
         let end = layout
             .drawn
@@ -619,7 +619,7 @@ impl<'m> Furniture<'m> {
         }
         let unmodelled = unmeasured
             || text_beside(story.id, &floating, &lines, &moves, charge)?
-            || wraps_over(&lines, &bands, &moves, model.compat.mode_15);
+            || wraps_over(&lines, &bands, &moves, model.compat.mode_15());
         let text_boxes: Vec<_> = anchored
             .iter()
             .filter_map(|(anchor, spot, _)| {
@@ -890,7 +890,7 @@ fn lay_out_at<'a>(
         .map(|(anchor, spot, _)| {
             let object = &model.objects[anchor.object as usize];
             let (rect, bounds, keeps) =
-                anchor::furniture(anchor, object, spot, model.compat.mode_15);
+                anchor::furniture(anchor, object, spot, model.compat.mode_15());
             Floating {
                 anchor: (*anchor).clone(),
                 rect,
@@ -900,7 +900,7 @@ fn lay_out_at<'a>(
             }
         })
         .collect();
-    let bands = bands(on.story, &floating, model.compat.mode_15);
+    let bands = bands(on.story, &floating, model.compat.mode_15());
     let walks = 3 + lines.len() as u64;
     for floating in floating.iter().filter(|f| f.anchor.wrap == Wrap::Contour) {
         charge(Work::steps(

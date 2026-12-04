@@ -547,7 +547,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             &self.notes,
             &footnotes,
             line_bottom,
-            self.model.compat.mode_15,
+            self.model.compat.mode_15(),
         ))
     }
 
@@ -564,12 +564,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         line: &Line,
         line_bottom: f64,
     ) -> Result<bool> {
-        if self.notes.in_endnotes && self.model.compat.mode_15 && !self.notes.area.is_empty() {
+        if self.notes.in_endnotes && self.model.compat.mode_15() && !self.notes.area.is_empty() {
             self.doubt(StoryId::Endnotes, "an endnote above footnotes");
         }
         let refs = self.refs(para, line);
         let top = line_bottom - line.fit;
-        let bottom = if !self.model.compat.mode_15 || area.is_empty() {
+        let bottom = if !self.model.compat.mode_15() || area.is_empty() {
             note_bottom(&refs, para, line, top)
         } else {
             citing_bottom(para, line, top)
@@ -586,7 +586,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn check_kept_spacing(&mut self, para: &Para, line: &Line, top: f64, bottom: f64) {
         let area = &self.notes.area;
-        if self.model.compat.mode_15 || area.is_empty() || !self.model.notes.footnotes.listed {
+        if self.model.compat.mode_15() || area.is_empty() || !self.model.notes.footnotes.listed {
             return;
         }
         let ends = line.ends(para);
@@ -611,7 +611,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
         let mut area = std::mem::take(&mut self.notes.area);
         let footnotes = self.new_footnotes(refs, &area)?;
-        let mode_15 = self.model.compat.mode_15;
+        let mode_15 = self.model.compat.mode_15();
         if !footnotes.is_empty() && !area.admit(&self.notes, &footnotes, line_bottom, mode_15) {
             area.force(&self.notes, &footnotes, line_bottom, mode_15);
         }
@@ -679,7 +679,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
         let separator = self
             .notes
-            .separator_height(true, true, self.model.compat.mode_15);
+            .separator_height(true, true, self.model.compat.mode_15());
         let mut area = Area {
             continued: true,
             height: separator,
@@ -727,7 +727,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             - self.top
             - self
                 .notes
-                .separator_height(true, true, self.model.compat.mode_15);
+                .separator_height(true, true, self.model.compat.mode_15());
         if rest > room + EPSILON {
             self.new_page()?;
         } else if !blank {
@@ -752,16 +752,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.check_split(&laid, separator, slot);
         }
         let unlisted = !self.model.notes.footnotes.listed;
-        if !self.model.compat.mode_15 && unlisted && slot == 1 && !self.at_top {
+        if !self.model.compat.mode_15() && unlisted && slot == 1 && !self.at_top {
             self.doubt(StoryId::Footnotes, "body text above a note going on");
         }
-        if !self.model.compat.mode_15
+        if !self.model.compat.mode_15()
             && self.notes.notice > 0.0
             && self.notes.area.going_on().is_some()
         {
             self.doubt(StoryId::Footnotes, "a continuation notice's room");
         }
-        if !self.model.compat.mode_15
+        if !self.model.compat.mode_15()
             && self
                 .notes
                 .area
@@ -779,7 +779,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     fn check_separator(&mut self, separator: &Separator<'m>, slot: usize) {
         let going_on = self.notes.area.going_on().is_some();
         let unlike = slot == 1 && self.model.notes.footnotes.continuation_unlike;
-        if unlike || !separator.measured(slot == 1, going_on, !self.model.compat.mode_15) {
+        if unlike || !separator.measured(slot == 1, going_on, !self.model.compat.mode_15()) {
             self.doubt(StoryId::Footnotes, "a note separator's spacing");
         }
         if slot == 1 && separator.indented_full_rule() {
@@ -798,7 +798,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             return;
         };
         let note = &laid[&rest.note];
-        if self.model.compat.mode_15 {
+        if self.model.compat.mode_15() {
             if note.widowed(rest.from) {
                 self.doubt(StoryId::Footnotes, "widow control in a split note");
             }
@@ -912,7 +912,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     fn check_endnote_separator(&mut self, story: &NoteStory) {
         let plain = story.separator_spacing == SeparatorSpacing::Plain;
         let unlisted_own = story.separator_own && !story.listed;
-        if unlisted_own || !plain && (!story.listed || !self.model.compat.mode_15) {
+        if unlisted_own || !plain && (!story.listed || !self.model.compat.mode_15()) {
             self.doubt(StoryId::Endnotes, "a note separator's spacing");
         }
     }
@@ -921,7 +921,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let Some(separator) = self.notes.endnote_continuation.take() else {
             return Ok(());
         };
-        if !separator.listed || !self.model.compat.mode_15 {
+        if !separator.listed || !self.model.compat.mode_15() {
             self.doubt(StoryId::Endnotes, "an endnote continuation separator");
         }
         if self.model.notes.endnotes.continuation_unlike {
