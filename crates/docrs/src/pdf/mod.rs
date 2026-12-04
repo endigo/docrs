@@ -712,18 +712,18 @@ fn add_used(
     let possible = optional || !sure;
     let known = used
         .iter_mut()
-        .find(|u| u.family == run.name && (u.bold, u.italic) == (run.bold, run.italic));
+        .find(|u| *u.family == *run.name && (u.bold, u.italic) == (run.bold, run.italic));
     match known {
         Some(font) => {
             font.optional &= optional;
             font.possible &= possible;
         }
         None => used.push(UsedFont {
-            family: run.name.clone(),
+            family: run.name.to_string(),
             bold: run.bold,
             italic: run.italic,
             resolved: if run.source == FaceSource::Document {
-                run.family.clone()
+                run.family.to_string()
             } else {
                 model.font_table.resolved(&run.family)
             },

@@ -20,6 +20,7 @@ mod theme;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::fields::{
@@ -63,7 +64,7 @@ pub use object::{Anchor, Object, ObjectKind, Wrap};
 #[cfg(feature = "pdf")]
 pub(crate) use object::{Picture, is_watermark, wrap_of};
 pub(crate) use object::{Place, Relative};
-use props::twips;
+use props::{FontRef, twips};
 #[cfg(feature = "pdf")]
 pub(crate) use props::{Frame, RPr, horizontal};
 #[cfg(feature = "pdf")]
@@ -875,8 +876,8 @@ pub struct Section {
     allow(dead_code, reason = "the PDF painter reads it")
 )]
 pub struct RunFace {
-    pub family: String,
-    pub name: String,
+    pub family: Rc<str>,
+    pub name: Rc<str>,
     pub theme: bool,
     pub bold: bool,
     pub italic: bool,
@@ -954,6 +955,7 @@ pub(super) struct Builder<'a> {
     metric_index: HashMap<(u64, u64), u32>,
     looks: HashMap<Appearance, u32>,
     faces: Vec<RunFace>,
+    font_names: HashMap<Option<FontRef>, build::FontName>,
     face_index: HashMap<(build::FontName, Style, usize), u32>,
     glyph_pens: HashMap<(u32, usize), (build::Measurer, u32)>,
     tabs: HashSet<Arc<[TabStop]>>,
@@ -1048,6 +1050,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         metric_index: HashMap::new(),
         looks: HashMap::new(),
         faces: Vec::new(),
+        font_names: HashMap::new(),
         face_index: HashMap::new(),
         glyph_pens: HashMap::new(),
         tabs: HashSet::new(),

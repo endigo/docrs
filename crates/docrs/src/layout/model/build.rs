@@ -1,5 +1,6 @@
 use super::equation::lone_equation;
 use super::formatting::ParaFormat;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
@@ -164,8 +165,8 @@ pub(super) struct Pen {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct FontName {
-    name: String,
-    family: String,
+    name: Rc<str>,
+    family: Rc<str>,
     theme: bool,
 }
 
@@ -452,22 +453,25 @@ impl Builder<'_> {
         }
     }
 
-    pub(super) fn font_name(&self, font: &Option<FontRef>) -> String {
+    pub(super) fn font_name(&mut self, font: &Option<FontRef>) -> Rc<str> {
         self.font_named(font).family
     }
 
-    fn font_named(&self, font: &Option<FontRef>) -> FontName {
-        let (name, theme) = match font {
-            Some(FontRef::Name(name)) => (name.to_string(), false),
+    fn font_named(&mut self, font: &Option<FontRef>) -> FontName {
+        if let Some(known) = self.font_names.get(font) {
+            return known.clone();
+        }
+        let (name, theme): (Rc<str>, bool) = match font {
+            Some(FontRef::Name(name)) => (name.clone(), false),
             Some(FontRef::Theme(major)) => {
                 let theme = if *major {
                     &self.fmt.theme.major
                 } else {
                     &self.fmt.theme.minor
                 };
-                (theme.clone().unwrap_or_else(|| "Calibri".to_string()), true)
+                (theme.as_deref().unwrap_or("Calibri").into(), true)
             }
-            None => ("Times New Roman".to_string(), true),
+            None => ("Times New Roman".into(), true),
         };
         let family = if self.fonts.knows(&name) {
             name.clone()
@@ -476,13 +480,15 @@ impl Builder<'_> {
                 .alt_name(&name)
                 .filter(|alt| self.fonts.knows(alt))
                 .or_else(|| word_reads_as(&name, self.kind(&name)))
-                .map_or_else(|| name.clone(), str::to_string)
+                .map_or_else(|| name.clone(), Rc::from)
         };
-        FontName {
+        let named = FontName {
             name,
             family,
             theme,
-        }
+        };
+        self.font_names.insert(font.clone(), named.clone());
+        named
     }
 
     fn kind(&self, name: &str) -> FontKind {

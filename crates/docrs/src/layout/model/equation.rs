@@ -221,8 +221,11 @@ impl Builder<'_> {
         named: &Option<FontRef>,
         paragraph: &Option<FontRef>,
     ) -> Option<FontRef> {
-        if named != paragraph && self.fonts.supplies(&self.font_name(named)) {
-            return named.clone();
+        if named != paragraph {
+            let family = self.font_name(named);
+            if self.fonts.supplies(&family) {
+                return named.clone();
+            }
         }
         if self.fonts.supplies(MATH_FONT) {
             return Some(FontRef::Name(MATH_FONT.into()));

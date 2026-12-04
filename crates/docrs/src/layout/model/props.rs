@@ -135,7 +135,7 @@ impl TabStop {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum FontRef {
     Name(Rc<str>),
     Theme(bool),
