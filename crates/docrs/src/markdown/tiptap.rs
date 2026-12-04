@@ -1,8 +1,8 @@
 use serde_json::{Map, Value};
 
 use super::ast::{
-    Align, Block, CellSpan, Inline, ListItem, MAX_NESTING_DEPTH, Parsed, TABLE_CLAMPED_MESSAGE,
-    note_once, paragraph, tight, warn_once,
+    Align, Block, CellSpan, Inline, InlineImage, InlineLink, ListItem, MAX_NESTING_DEPTH, Parsed,
+    TABLE_CLAMPED_MESSAGE, note_once, paragraph, tight, warn_once,
 };
 use super::html::{HtmlCell, HtmlRow, SpanFormat, aligned, assemble_table, css_align, css_pixels};
 use crate::{Error, Result};
@@ -203,20 +203,11 @@ fn is_page_break(kind: &str) -> bool {
 fn push(out: &mut Vec<Inline>, inline: Inline) {
     match (out.last_mut(), inline) {
         (Some(Inline::Text(last)), Inline::Text(text)) => last.push_str(&text),
-        (
-            Some(Inline::Link {
-                url,
-                title,
-                content,
-            }),
-            Inline::Link {
-                url: next_url,
-                title: next_title,
-                content: next_content,
-            },
-        ) if *url == next_url && *title == next_title => {
-            for inline in next_content {
-                push(content, inline);
+        (Some(Inline::Link(link)), Inline::Link(next))
+            if link.url == next.url && link.title == next.title =>
+        {
+            for inline in next.content {
+                push(&mut link.content, inline);
             }
         }
         (_, inline) => out.push(inline),
@@ -415,11 +406,11 @@ impl Converter {
             "youtube" => {
                 if let Some(src) = node.text_attr("src") {
                     out.push(paragraph(
-                        vec![Inline::Link {
+                        vec![Inline::Link(Box::new(InlineLink {
                             url: src.to_string(),
                             title: String::new(),
                             content: vec![Inline::Text(src.to_string())],
-                        }],
+                        }))],
                         plain,
                     ));
                 }
@@ -571,11 +562,11 @@ impl Converter {
         }];
         let mut content = format.wrap(content);
         if let Some((url, title)) = link {
-            content = vec![Inline::Link {
+            content = vec![Inline::Link(Box::new(InlineLink {
                 url,
                 title,
                 content,
-            }];
+            }))];
         }
         Ok(content)
     }
@@ -601,7 +592,7 @@ impl Converter {
                 }
             };
         }
-        Inline::Image {
+        Inline::Image(Box::new(InlineImage {
             url: node.text_attr("src").unwrap_or("").to_string(),
             title: node.text_attr("title").unwrap_or("").to_string(),
             alt: vec![Inline::Text(
@@ -610,7 +601,7 @@ impl Converter {
             line: LINE,
             width: size[0],
             height: size[1],
-        }
+        }))
     }
 
     fn list(&mut self, node: &Node) -> Result<Block> {
@@ -745,10 +736,10 @@ mod tests {
         };
         assert_eq!(inlines.len(), 2, "{inlines:?}");
         assert!(
-            matches!(&inlines[0], Inline::Link { url, content, .. }
-                if url == "https://e.org" && content.len() == 2
-                    && matches!(&content[0], Inline::Strong(_))
-                    && matches!(&content[1], Inline::Text(t) if t == "b")),
+            matches!(&inlines[0], Inline::Link(link)
+                if link.url == "https://e.org" && link.content.len() == 2
+                    && matches!(&link.content[0], Inline::Strong(_))
+                    && matches!(&link.content[1], Inline::Text(t) if t == "b")),
             "{inlines:?}"
         );
         assert!(

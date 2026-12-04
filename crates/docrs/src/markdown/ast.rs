@@ -247,26 +247,29 @@ pub(crate) enum Inline {
     Subscript(Vec<Inline>),
     Underline(Vec<Inline>),
     Highlight(Vec<Inline>),
-    Styled(RunStyle, Vec<Inline>),
-    Link {
-        url: String,
-        title: String,
-        content: Vec<Inline>,
-    },
-    Image {
-        url: String,
-        title: String,
-        alt: Vec<Inline>,
-        line: usize,
-        width: Option<f64>,
-        height: Option<f64>,
-    },
-    FootnoteRef {
-        label: String,
-        line: usize,
-    },
+    Styled(Box<RunStyle>, Vec<Inline>),
+    Link(Box<InlineLink>),
+    Image(Box<InlineImage>),
+    FootnoteRef { label: String, line: usize },
     SoftBreak,
     HardBreak,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct InlineLink {
+    pub url: String,
+    pub title: String,
+    pub content: Vec<Inline>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct InlineImage {
+    pub url: String,
+    pub title: String,
+    pub alt: Vec<Inline>,
+    pub line: usize,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -668,15 +671,10 @@ fn scripts(inlines: Vec<Inline>) -> Vec<Inline> {
             Inline::Underline(c) => out.push(Inline::Underline(scripts(c))),
             Inline::Highlight(c) => out.push(Inline::Highlight(scripts(c))),
             Inline::Styled(style, c) => out.push(Inline::Styled(style, scripts(c))),
-            Inline::Link {
-                url,
-                title,
-                content,
-            } => out.push(Inline::Link {
-                url,
-                title,
-                content: scripts(content),
-            }),
+            Inline::Link(mut link) => {
+                link.content = scripts(std::mem::take(&mut link.content));
+                out.push(Inline::Link(link));
+            }
             other => out.push(other),
         }
     }
@@ -734,11 +732,9 @@ pub(crate) fn inline_text(inlines: &[Inline]) -> String {
             | Inline::Subscript(children)
             | Inline::Underline(children)
             | Inline::Highlight(children)
-            | Inline::Styled(_, children)
-            | Inline::Link {
-                content: children, ..
-            }
-            | Inline::Image { alt: children, .. } => out.push_str(&inline_text(children)),
+            | Inline::Styled(_, children) => out.push_str(&inline_text(children)),
+            Inline::Link(link) => out.push_str(&inline_text(&link.content)),
+            Inline::Image(image) => out.push_str(&inline_text(&image.alt)),
             Inline::SoftBreak | Inline::HardBreak => out.push(' '),
             Inline::FootnoteRef { .. } => {}
         }
@@ -1193,8 +1189,10 @@ impl Folder {
         let Level {
             frame,
             mut blocks,
-            inlines,
+            mut inlines,
         } = self.stack.pop().expect("level to close");
+        blocks.shrink_to_fit();
+        inlines.shrink_to_fit();
         if frame.nests() {
             self.depth -= 1;
         }
@@ -1319,14 +1317,16 @@ impl Folder {
                 let inline = span_inline(kind, inlines);
                 parent.inlines.push(inline);
             }
-            Frame::Image { url, title, line } => parent.inlines.push(Inline::Image {
-                url,
-                title,
-                alt: inlines,
-                line,
-                width: None,
-                height: None,
-            }),
+            Frame::Image { url, title, line } => {
+                parent.inlines.push(Inline::Image(Box::new(InlineImage {
+                    url,
+                    title,
+                    alt: inlines,
+                    line,
+                    width: None,
+                    height: None,
+                })))
+            }
         }
     }
 }
@@ -1357,14 +1357,14 @@ fn span_inline(kind: SpanKind, children: Vec<Inline>) -> Inline {
             if wrapped.len() == 1 {
                 wrapped.pop().expect("one inline")
             } else {
-                Inline::Styled(RunStyle::default(), wrapped)
+                Inline::Styled(Box::default(), wrapped)
             }
         }
-        SpanKind::Link { url, title } => Inline::Link {
+        SpanKind::Link { url, title } => Inline::Link(Box::new(InlineLink {
             url,
             title,
             content: children,
-        },
+        })),
     }
 }
 
@@ -1453,21 +1453,15 @@ fn scrub_inlines(inlines: &mut [Inline], scrub: &mut impl FnMut(&mut String)) {
             | Inline::Underline(children)
             | Inline::Highlight(children)
             | Inline::Styled(_, children) => scrub_inlines(children, scrub),
-            Inline::Link {
-                url,
-                title,
-                content,
-            } => {
-                scrub(url);
-                scrub(title);
-                scrub_inlines(content, scrub);
+            Inline::Link(link) => {
+                scrub(&mut link.url);
+                scrub(&mut link.title);
+                scrub_inlines(&mut link.content, scrub);
             }
-            Inline::Image {
-                url, title, alt, ..
-            } => {
-                scrub(url);
-                scrub(title);
-                scrub_inlines(alt, scrub);
+            Inline::Image(image) => {
+                scrub(&mut image.url);
+                scrub(&mut image.title);
+                scrub_inlines(&mut image.alt, scrub);
             }
             Inline::FootnoteRef { label, .. } => scrub(label),
             Inline::SoftBreak | Inline::HardBreak => {}

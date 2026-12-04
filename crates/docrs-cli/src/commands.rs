@@ -17,6 +17,46 @@ fn read(path: &Path) -> Result<Vec<u8>> {
         .map_err(|err| Error::io("read_failed", format!("reading {}", path.display()), err))
 }
 
+fn read_source(input: &Path, cap: u64) -> Result<String> {
+    use std::io::Read;
+    let refuse = |observed: u64| Error::limit("max_source_bytes", cap, observed);
+    let mut bytes = Vec::new();
+    if input.as_os_str() == "-" {
+        let failed = |err| Error::io("read_failed", "reading standard input", err);
+        std::io::stdin()
+            .take(cap.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(failed)?;
+        if bytes.len() as u64 > cap {
+            return Err(refuse(bytes.len() as u64));
+        }
+        return String::from_utf8(bytes).map_err(|_| {
+            failed(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "stream did not contain valid UTF-8",
+            ))
+        });
+    }
+    let failed = |err| Error::io("read_failed", format!("reading {}", input.display()), err);
+    let file = std::fs::File::open(input).map_err(failed)?;
+    let size = file.metadata().map_err(failed)?.len();
+    if size > cap {
+        return Err(refuse(size));
+    }
+    file.take(cap.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    if bytes.len() as u64 > cap {
+        return Err(refuse(bytes.len() as u64));
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        Error::invalid_argument(
+            "markdown_not_utf8",
+            format!("{} is not UTF-8 text", input.display()),
+        )
+    })
+}
+
 fn emit(json_mode: bool, value: Value, human: impl FnOnce() -> String) {
     if json_mode {
         let mut value = value;
@@ -891,19 +931,7 @@ fn convert(
         fonts,
     } = source;
     let fonts = fonts::load(fonts)?;
-    let text = if input.as_os_str() == "-" {
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
-            .map_err(|err| Error::io("read_failed", "reading standard input", err))?;
-        text
-    } else {
-        String::from_utf8(read(input)?).map_err(|_| {
-            Error::invalid_argument(
-                "markdown_not_utf8",
-                format!("{} is not UTF-8 text", input.display()),
-            )
-        })?
-    };
+    let text = read_source(input, limits.max_source_bytes)?;
     let resource_dir = resource_path.clone().or_else(|| {
         Some(if input.as_os_str() == "-" {
             std::path::PathBuf::from(".")

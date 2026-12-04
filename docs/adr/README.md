@@ -62,3 +62,4 @@
 | [0058](0058-building-packing-and-testing-the-npm-packages.md) | Building, packing and testing the npm packages | Accepted |
 | [0059](0059-synthetic-parity-fixtures-mirror-upstream-tests-and-are.md) | Synthetic parity fixtures mirror upstream tests and are generated, compact and shared | Accepted |
 | [0060](0060-ci-release-workspace-dependencies-and-build-profiles.md) | CI, release, workspace dependencies and build profiles | Accepted |
+| [0061](0061-a-conversion-is-held-to-its-profiles-budgets.md) | A conversion is held to its profile's budgets | Accepted |

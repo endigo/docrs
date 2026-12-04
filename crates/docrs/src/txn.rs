@@ -9,7 +9,7 @@ use crate::package::rels::{
 };
 use crate::unicode::casefold;
 use crate::xml::{self, XmlTree};
-use crate::{Document, Error, Result};
+use crate::{Document, Error, Limits, Result};
 
 const DEFAULT_CONTENT_TYPES: &[(&str, &str)] = &[
     (
@@ -142,6 +142,22 @@ pub struct Staged {
     new_parts: Vec<(String, String)>,
     binaries: BTreeMap<String, Vec<u8>>,
     removed: BTreeSet<String>,
+    #[cfg_attr(
+        not(feature = "markdown"),
+        allow(dead_code, reason = "a conversion reads it")
+    )]
+    measures: BTreeMap<String, Measure>,
+}
+
+#[derive(Debug)]
+#[cfg_attr(
+    not(feature = "markdown"),
+    allow(dead_code, reason = "a conversion reads it")
+)]
+struct Measure {
+    bytes: u64,
+    units: u64,
+    refusal: Option<Error>,
 }
 
 impl Staged {
@@ -170,6 +186,53 @@ impl Staged {
     }
 }
 
+#[cfg(feature = "markdown")]
+impl Staged {
+    pub(crate) fn check_within(&mut self, package: &crate::package::Package) -> Result<()> {
+        let limits = package.limits();
+        let kept: Vec<_> = package
+            .parts()
+            .filter(|part| {
+                let name = part.name();
+                !self.removed.contains(name)
+                    && !self.trees.contains_key(name)
+                    && !self.binaries.contains_key(name)
+            })
+            .collect();
+        let entries = kept.len() + self.trees.len() + self.binaries.len();
+        Limits::check("max_entries", limits.max_entries, entries as u64)?;
+        let sizes = kept
+            .iter()
+            .map(|part| part.current_bytes().len() as u64)
+            .chain(self.measures.values().map(|measure| measure.bytes))
+            .chain(self.binaries.values().map(|bytes| bytes.len() as u64));
+        let mut total = 0u64;
+        for size in sizes {
+            Limits::check("max_part_bytes", limits.max_part_bytes, size)?;
+            total = total.saturating_add(size);
+            Limits::check("max_total_part_bytes", limits.max_total_part_bytes, total)?;
+        }
+        let mut units = kept.iter().map(|part| part.charged_units()).sum::<u64>();
+        for measure in self.measures.values_mut() {
+            if let Some(refusal) = measure.refusal.take() {
+                return Err(refusal);
+            }
+            units = units.saturating_add(measure.units);
+        }
+        Limits::check("max_xml_units", limits.max_xml_units, units)
+    }
+}
+
+#[derive(Default)]
+#[cfg_attr(
+    not(feature = "markdown"),
+    allow(dead_code, reason = "a conversion reads it")
+)]
+struct Built {
+    unbuilt: HashMap<String, usize>,
+    binary_bytes: u64,
+}
+
 /// A transaction over one document.
 pub struct Txn<'d> {
     doc: &'d Document,
@@ -181,6 +244,72 @@ pub struct Txn<'d> {
     rel_indexes: HashMap<String, RelIndex>,
     digests: HashMap<String, String>,
     image_walk: Option<ImageWalk>,
+    built: Built,
+}
+
+#[cfg(feature = "markdown")]
+impl Txn<'_> {
+    pub(crate) fn discard(&mut self, part: &str, node: xml::NodeId) -> Result<()> {
+        let tree = self.tree_mut(part)?;
+        let size = tree.descendants(node).count();
+        crate::authoring::remove(tree, node)?;
+        *self.built.unbuilt.entry(part.to_string()).or_default() += size;
+        Ok(())
+    }
+
+    fn built_nodes(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.trees.iter().map(|(name, tree)| {
+            let unbuilt = self.built.unbuilt.get(name).copied().unwrap_or(0);
+            (
+                name.as_str(),
+                tree.arena_len().saturating_sub(unbuilt) as u64,
+            )
+        })
+    }
+
+    pub(crate) fn room(&self, part: &str) -> u64 {
+        let limits = self.doc.package().limits();
+        let (own, total) = self
+            .built_nodes()
+            .fold((0, 0), |(own, total), (name, built)| {
+                (if name == part { built } else { own }, total + built)
+            });
+        limits
+            .max_xml_nodes
+            .saturating_sub(own)
+            .min(limits.max_xml_units.saturating_sub(total))
+    }
+
+    pub(crate) fn charge_built(&self) -> Result<()> {
+        self.charge(None)
+    }
+
+    pub(crate) fn charge_ahead(&self, part: &str, ahead: u64) -> Result<()> {
+        self.charge(Some((part, ahead)))
+    }
+
+    fn charge(&self, ahead: Option<(&str, u64)>) -> Result<()> {
+        let limits = self.doc.package().limits();
+        let added = self.new_parts.len() as u64;
+        Limits::check("max_entries", limits.max_entries, added)?;
+        let binary_bytes = self.built.binary_bytes;
+        Limits::check(
+            "max_total_part_bytes",
+            limits.max_total_part_bytes,
+            binary_bytes,
+        )?;
+        let mut total = ahead.map_or(0, |(_, ahead)| ahead);
+        for (name, built) in self.built_nodes() {
+            let charged = match ahead {
+                Some((part, ahead)) if part == name => built + ahead,
+                _ => built,
+            };
+            Limits::check("max_xml_nodes", limits.max_xml_nodes, charged)
+                .map_err(|err| err.context(format!("building XML part {name:?}")))?;
+            total = total.saturating_add(built);
+        }
+        Limits::check("max_xml_units", limits.max_xml_units, total)
+    }
 }
 
 impl<'d> Txn<'d> {
@@ -196,6 +325,7 @@ impl<'d> Txn<'d> {
             rel_indexes: HashMap::new(),
             digests: HashMap::new(),
             image_walk: None,
+            built: Built::default(),
         }
     }
 
@@ -241,7 +371,9 @@ impl<'d> Txn<'d> {
         let rels_member = rels_member_for(&format!("/{member}"));
         self.drop_content_type_override(&member)?;
         self.trees.remove(&member);
-        self.binaries.remove(&member);
+        if let Some(bytes) = self.binaries.remove(&member) {
+            self.built.binary_bytes -= bytes.len() as u64;
+        }
         self.digests.remove(&member);
         self.rel_indexes.remove(&member);
         self.image_walk = None;
@@ -274,6 +406,9 @@ impl<'d> Txn<'d> {
     fn staged_tree_mut(&mut self, part: &str) -> Result<&mut XmlTree> {
         if !self.trees.contains_key(part) {
             let tree = self.doc.package().xml(part)?.clone();
+            self.built
+                .unbuilt
+                .insert(part.to_string(), tree.arena_len());
             self.trees.insert(part.to_string(), tree);
         }
         self.trees
@@ -373,6 +508,8 @@ impl<'d> Txn<'d> {
             ));
         }
         self.declare_content_type(name, content_type)?;
+        let detached = tree.arena_len() - tree.descendants(tree.root()).count();
+        self.built.unbuilt.insert(name.to_string(), detached);
         self.trees.insert(name.to_string(), tree);
         self.record_new_part(name, content_type);
         Ok(())
@@ -393,6 +530,7 @@ impl<'d> Txn<'d> {
             ));
         }
         self.declare_content_type(name, content_type)?;
+        self.built.binary_bytes += bytes.len() as u64;
         self.binaries.insert(name.to_string(), bytes);
         self.record_new_part(name, content_type);
         Ok(())
@@ -658,26 +796,51 @@ impl<'d> Txn<'d> {
 
     /// Validate every staged tree and hand back the change set.
     pub fn finish(self) -> Result<Staged> {
+        let mut measures = BTreeMap::new();
+        let within = Limits {
+            max_xml_units: u64::MAX,
+            ..self.doc.package().limits().clone()
+        };
         for (part, tree) in &self.trees {
             let bytes = xml::serialize(tree);
-            let reparsed = xml::parse(&bytes, &crate::Limits::trusted()).map_err(|err| {
-                Error::internal(
-                    "staged_reparse",
-                    format!("staged {part} does not reparse: {err}"),
-                )
-            })?;
+            let reparse = |limits: &Limits| {
+                xml::parse_counted(&bytes, limits, 0).map_err(|err| match err {
+                    xml::XmlError::Limit(err) => err,
+                    err => Error::internal(
+                        "staged_reparse",
+                        format!("staged {part} does not reparse: {err}"),
+                    ),
+                })
+            };
+            let (reparsed, units, refusal) = match reparse(&within) {
+                Ok((reparsed, units)) => (reparsed, units, None),
+                Err(err) if err.kind() == crate::ErrorKind::ResourceLimit => {
+                    let (reparsed, units) = reparse(&Limits::trusted())?;
+                    (reparsed, units, Some(err.context(xml::part_context(part))))
+                }
+                Err(err) => return Err(err),
+            };
             if !xml::trees_equivalent(tree, &reparsed) {
                 return Err(Error::internal(
                     "staged_roundtrip",
                     format!("staged {part} does not round-trip"),
                 ));
             }
+            measures.insert(
+                part.clone(),
+                Measure {
+                    bytes: bytes.len() as u64,
+                    units,
+                    refusal,
+                },
+            );
         }
         Ok(Staged {
             trees: self.trees,
             new_parts: self.new_parts,
             binaries: self.binaries,
             removed: self.removed,
+            measures,
         })
     }
 }
@@ -689,6 +852,7 @@ impl Document {
             new_parts,
             mut binaries,
             removed,
+            measures: _,
         } = staged;
         let regraph =
             !removed.is_empty() || !new_parts.is_empty() || trees.keys().any(|name| is_rels(name));

@@ -476,11 +476,10 @@ fn html_elements_browsers_do_not_display_are_dropped() {
 fn a_long_row_over_many_short_rows_is_narrowed_cheaply() {
     let long: String = (0..5000).map(|i| format!("<td>c{i}</td>")).collect();
     let short = "<tr><td>s</td></tr>".repeat(6000);
-    let converted = reopen_within(
-        html_result(&format!("<table><tr>{long}</tr>{short}</table>")),
-        "a long row",
-        &Limits::trusted(),
-    );
+    let mut doc = Document::new_with(&Limits::trusted()).unwrap();
+    let source = format!("<table><tr>{long}</tr>{short}</table>");
+    let result = insert_html(&mut doc, &source, &MarkdownOptions::default()).map(|r| (doc, r));
+    let converted = reopen_within(result, "a long row", &Limits::trusted());
     assert_eq!(converted.body().matches("<w:gridCol ").count(), 63);
     assert_eq!(converted.warnings("table_columns_clamped"), 1);
     let text = converted.text();

@@ -67,8 +67,9 @@ ignored without a report, as `class` is in HTML. Strict conversions
   scan refuses the source before it is parsed, `markdown_nesting_too_deep`.
   A node and its `content` are two levels, so about sixty nested quotes or
   lists is the limit.
-- Over the size budgets, when `limits: "serverless"` is set: 384 KiB of
-  source, refused before it is copied into WebAssembly memory.
+- Over `max_source_bytes` (4 MiB by default, 2 MiB with `limits:
+  "serverless"`): `resource_limit`, refused before it is copied into
+  WebAssembly memory (by its UTF-16 length; exactly in bytes once copied).
 
 All three leave the document unchanged.
 

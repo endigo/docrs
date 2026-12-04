@@ -4915,18 +4915,28 @@ fn table_cells_the_source_did_not_write_are_bounded_by_max_xml_nodes() {
             error.message()
         );
     }
+    insert_serverless(&wide(604), Html).unwrap();
     for (source, format) in [
         (short(604), Markdown),
-        (wide(604), Html),
         (empty(594), Html),
         (tall(604), Html),
     ] {
-        insert_serverless(&source, format).unwrap();
+        let error = insert_serverless(&source, format).err().unwrap();
+        assert_over_max_xml_nodes_as_written(&error);
     }
 }
 
+fn assert_over_max_xml_nodes_as_written(error: &docrs::Error) {
+    assert_eq!(error.reason(), "max_xml_nodes");
+    assert!(
+        !error.message().contains("the source did not write"),
+        "{}",
+        error.message()
+    );
+}
+
 #[test]
-fn blank_table_cells_the_source_wrote_are_not_bounded() {
+fn blank_table_cells_the_source_wrote_count_as_built_not_unwritten() {
     let rows = |row: String| pipe_table(10, &format!("{row}\n").repeat(3_800));
     let html = format!(
         "<table>{}</table>",
@@ -4937,7 +4947,8 @@ fn blank_table_cells_the_source_wrote_are_not_bounded() {
         (rows("| ".repeat(10) + "|"), InputFormat::Markdown),
         (html, InputFormat::Html),
     ] {
-        insert_serverless(&source, format).unwrap();
+        let error = insert_serverless(&source, format).err().unwrap();
+        assert_over_max_xml_nodes_as_written(&error);
     }
 }
 

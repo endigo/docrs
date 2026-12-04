@@ -98,14 +98,37 @@ and `limit`; a refusal produces nothing.
 
 `limits` applies to every function that takes options. Inputs over budget
 are refused by their size before they are copied into WebAssembly memory:
-the source text, the reference document (`max_archive_bytes`: 1 GiB by
-default, 8 MiB with `serverless`) and, with `serverless`, 384 KiB of source
-and 12 MiB of reference and images together. `serverless` also holds each part
+the source text (`max_source_bytes`: 4 MiB by default, 2 MiB with
+`serverless`; a string is sized by its UTF-16 length first, and exactly in
+bytes once copied), the reference document (`max_archive_bytes`: 512 MiB by
+default, 8 MiB with `serverless`) and, with `serverless`, 12 MiB of
+reference and images together. `serverless` also holds each part
 of the output to 12 MiB. The XML a `.docx` given to a call holds, the reference
 included, is budgeted across all its parts (`max_xml_units`: a unit a node, per 8
 attributes and per 16 bytes of text): 2,000,000 by default, about 3,000 pages of
 an ordinary document, and 200,000 with `serverless`, about 300 pages. `now` must be a finite number
-of milliseconds from 0 to the end of the year 9999.
+of milliseconds from 0 to the end of the year 9999. A conversion whose
+output would exceed the budgets is refused while it is built, with
+`resource_limit` and a budget it passes (the one a reopen of the output
+gives, when it passes only one). An output archive over
+`max_archive_bytes` is refused.
+
+Peak memory (MB of 10^6 bytes, a native process) converting the worst measured sources, refused or
+not:
+
+| source shape | serverless 1 MiB | serverless 2 MiB | default 2 MiB | default 4 MiB |
+|---|--:|--:|--:|--:|
+| Plain paragraphs | 34 | 56 | 59 | 101 |
+| Links | 219 | 315 | 1,041 | 1,331 |
+| Pictures | 145 | 256 | 1,012 | 737 |
+| Footnotes | 101 | 92 | 179 | 323 |
+| Nested lists and quotes | 110 | 155 | 684 | 1,235 |
+| Tables | 180 | 317 | 951 | 854 |
+| Short styled runs | 164 | 264 | 734 | 840 |
+| Flat lists | 122 | 202 | 1,136 | 826 |
+
+The default profile's worst case is about 1.3 GB, so a small serverless
+function should convert with `limits: "serverless"`.
 
 A panic is a bug in docrs-wasm, and the package recovers from one by
 itself. The module is built to abort on a panic (WebAssembly has no

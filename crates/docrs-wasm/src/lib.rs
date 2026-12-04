@@ -72,7 +72,6 @@ pub struct Options {
 }
 
 struct InputLimits {
-    source: u64,
     input: u64,
     fields: u64,
     #[cfg(feature = "pdf")]
@@ -90,7 +89,6 @@ fn profile(name: Option<&str>) -> Result<(Limits, InputLimits), Error> {
         None | Some("default") => Ok((
             Limits::default(),
             InputLimits {
-                source: u64::MAX,
                 input: u64::MAX,
                 fields: u64::MAX,
                 #[cfg(feature = "pdf")]
@@ -102,7 +100,6 @@ fn profile(name: Option<&str>) -> Result<(Limits, InputLimits), Error> {
         Some("serverless") => Ok((
             Limits::serverless(),
             InputLimits {
-                source: 384 << 10,
                 input: 12 << 20,
                 fields: 384 << 10,
                 #[cfg(feature = "pdf")]
@@ -125,8 +122,12 @@ fn check_sizes(
     reference: u64,
     images: u64,
 ) -> Result<(), Error> {
-    if source > input.source {
-        return Err(Error::limit("max_source_bytes", input.source, source));
+    if source > limits.max_source_bytes {
+        return Err(Error::limit(
+            "max_source_bytes",
+            limits.max_source_bytes,
+            source,
+        ));
     }
     if reference > limits.max_archive_bytes {
         return Err(Error::limit(
@@ -525,7 +526,7 @@ export interface FromMarkdownOptions {
   acknowledgeProtection?: boolean;
   /** Milliseconds since the Unix epoch for created document properties (default: now); 0 to the end of 9999. */
   now?: number;
-  /** Resource budgets: `"default"`, or `"serverless"` for a 512 MB function. */
+  /** Resource budgets: `"default"` (4 MiB of source, 512 MiB of reference), or `"serverless"` for a 512 MB function (2 MiB of source, 8 MiB of reference). */
   limits?: "default" | "serverless";
   /** Warnings and error messages carry no text taken from the input (codes, lines and budgets only). */
   redact?: boolean;
@@ -1619,7 +1620,7 @@ mod tests {
         let warnings = converted.report["warnings"].to_string();
         assert!(warnings.contains("remote_image_skipped"), "{warnings}");
         assert!(!warnings.contains("missing-client-name"), "{warnings}");
-        let big = "x".repeat((384 << 10) + 1);
+        let big = "x".repeat((2 << 20) + 1);
         let err = convert(
             &big,
             InputFormat::Markdown,
@@ -1680,7 +1681,7 @@ mod tests {
         assert_eq!(err.reason(), "tiptap_json_invalid");
         let big = format!(
             "{{\"type\":\"doc\",\"content\":[{}]}}",
-            "1,".repeat(200 << 10)
+            "1,".repeat(1 << 20)
         );
         let err = convert(
             &big,

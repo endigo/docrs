@@ -1,6 +1,7 @@
 use super::ast::{
-    Align, Block, CellSpan, Inline, ListItem, MAX_NESTING_DEPTH, MAX_TABLE_COLUMNS, RunStyle, Slot,
-    TableLayout, VAlign, note_once, paragraph, place, tight, too_deep,
+    Align, Block, CellSpan, Inline, InlineImage, InlineLink, ListItem, MAX_NESTING_DEPTH,
+    MAX_TABLE_COLUMNS, RunStyle, Slot, TableLayout, VAlign, note_once, paragraph, place, tight,
+    too_deep,
 };
 use crate::Result;
 
@@ -61,50 +62,66 @@ fn decode_entities(text: &str) -> String {
     out
 }
 
-fn tokenize(html: &str) -> Vec<Token> {
-    let mut tokens = Vec::new();
-    let mut rest = html;
-    while !rest.is_empty() {
-        if let Some(comment) = rest.strip_prefix("<!--") {
-            rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
-            continue;
-        }
-        if rest.starts_with('<')
-            && let Some(end) = tag_end(rest).or_else(|| rest.find('>'))
-        {
-            let inner = rest[1..end].trim();
-            rest = &rest[end + 1..];
-            if let Some(name) = inner.strip_prefix('/') {
-                tokens.push(Token::Close(name.trim().to_ascii_lowercase()));
-                continue;
-            }
-            if inner.starts_with('!') || inner.starts_with('?') {
-                continue;
-            }
-            let self_closing = inner.ends_with('/');
-            let inner = inner.trim_end_matches('/');
-            let name_end = inner.find(char::is_whitespace).unwrap_or(inner.len());
-            let name = inner[..name_end].to_ascii_lowercase();
-            let raw = !self_closing && RAW_TEXT.contains(&name.as_str());
-            tokens.push(Token::Open {
-                attrs: attributes(&inner[name_end..]),
-                name: name.clone(),
-                self_closing,
-            });
-            if raw {
-                let end = find_ignore_case(rest, &format!("</{name}")).unwrap_or(rest.len());
-                if end > 0 {
-                    tokens.push(Token::Text(rest[..end].to_string()));
-                }
-                rest = &rest[end..];
-            }
-            continue;
-        }
-        let end = rest.find('<').filter(|i| *i > 0).unwrap_or(rest.len());
-        tokens.push(Token::Text(decode_entities(&rest[..end])));
-        rest = &rest[end..];
+fn tokenize(html: &str) -> Tokens<'_> {
+    Tokens {
+        rest: html,
+        raw_text: None,
     }
-    tokens
+}
+
+struct Tokens<'a> {
+    rest: &'a str,
+    raw_text: Option<Token>,
+}
+
+impl Iterator for Tokens<'_> {
+    type Item = Token;
+
+    fn next(&mut self) -> Option<Token> {
+        if let Some(token) = self.raw_text.take() {
+            return Some(token);
+        }
+        while !self.rest.is_empty() {
+            let rest = self.rest;
+            if let Some(comment) = rest.strip_prefix("<!--") {
+                self.rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
+                continue;
+            }
+            if rest.starts_with('<')
+                && let Some(end) = tag_end(rest).or_else(|| rest.find('>'))
+            {
+                let inner = rest[1..end].trim();
+                self.rest = &rest[end + 1..];
+                if let Some(name) = inner.strip_prefix('/') {
+                    return Some(Token::Close(name.trim().to_ascii_lowercase()));
+                }
+                if inner.starts_with('!') || inner.starts_with('?') {
+                    continue;
+                }
+                let self_closing = inner.ends_with('/');
+                let inner = inner.trim_end_matches('/');
+                let name_end = inner.find(char::is_whitespace).unwrap_or(inner.len());
+                let name = inner[..name_end].to_ascii_lowercase();
+                if !self_closing && RAW_TEXT.contains(&name.as_str()) {
+                    let end = find_ignore_case(self.rest, &format!("</{name}"))
+                        .unwrap_or(self.rest.len());
+                    if end > 0 {
+                        self.raw_text = Some(Token::Text(self.rest[..end].to_string()));
+                    }
+                    self.rest = &self.rest[end..];
+                }
+                return Some(Token::Open {
+                    attrs: attributes(&inner[name_end..]),
+                    name,
+                    self_closing,
+                });
+            }
+            let end = rest.find('<').filter(|i| *i > 0).unwrap_or(rest.len());
+            self.rest = &rest[end..];
+            return Some(Token::Text(decode_entities(&rest[..end])));
+        }
+        None
+    }
 }
 
 fn tag_end(tag: &str) -> Option<usize> {
@@ -201,7 +218,7 @@ enum Node {
     Text(String),
 }
 
-fn tree(tokens: Vec<Token>, depth: usize) -> Result<Vec<Node>> {
+fn tree(tokens: impl Iterator<Item = Token>, depth: usize) -> Result<Vec<Node>> {
     let mut stack: Vec<OpenElement> = vec![(String::new(), Vec::new(), Vec::new())];
     for token in tokens {
         match token {
@@ -335,7 +352,8 @@ fn open_target(stack: &[OpenElement], rule: &Implied) -> Option<usize> {
 }
 
 fn close_top(stack: &mut Vec<OpenElement>) {
-    let (name, attrs, children) = stack.pop().expect("an open element");
+    let (name, attrs, mut children) = stack.pop().expect("an open element");
+    children.shrink_to_fit();
     stack.last_mut().expect("parent").2.push(Node::Element {
         name,
         attrs,
@@ -763,7 +781,7 @@ impl SpanFormat {
             Highlight::Background(color) | Highlight::Color(color) => self.style.highlight = color,
         }
         if self.style != RunStyle::default() {
-            content = vec![Inline::Styled(self.style, content)];
+            content = vec![Inline::Styled(Box::new(self.style), content)];
         }
         for (on, wrap) in [
             (self.bold, Inline::Strong as fn(Vec<Inline>) -> Inline),
@@ -782,7 +800,7 @@ impl SpanFormat {
 }
 
 pub(crate) fn tag_format(html: &str) -> Option<SpanFormat> {
-    match tokenize(html).into_iter().next()? {
+    match tokenize(html).next()? {
         Token::Open { name, attrs, .. } => Some(span_format(&name, &attrs)),
         _ => None,
     }
@@ -881,14 +899,14 @@ impl Converter {
                 _ => self.note_style("img", &property),
             }
         }
-        Inline::Image {
+        Inline::Image(Box::new(InlineImage {
             url: attr(attrs, "src").unwrap_or("").to_string(),
             title: attr(attrs, "title").unwrap_or("").to_string(),
             alt: vec![Inline::Text(attr(attrs, "alt").unwrap_or("").to_string())],
             line: self.line,
             width: size[0].1,
             height: size[1].1,
-        }
+        }))
     }
 
     fn inlines(&mut self, nodes: &[Node]) -> Vec<Inline> {
@@ -940,11 +958,11 @@ impl Converter {
                             let content = self.inlines(children);
                             vec![Inline::Code(super::ast::inline_text(&content))]
                         }
-                        "a" => vec![Inline::Link {
+                        "a" => vec![Inline::Link(Box::new(InlineLink {
                             url: attr(attrs, "href").unwrap_or("").to_string(),
                             title: attr(attrs, "title").unwrap_or("").to_string(),
                             content: self.inlines(children),
-                        }],
+                        }))],
                         "mark" | "span" | "font" | "small" | "big" | "abbr" => {
                             self.inlines(children)
                         }
@@ -1605,11 +1623,11 @@ mod tests {
         let (blocks, _) = read("<p><a href=\"https://e.com\" title=\"x > y\">go</a></p>");
         assert_eq!(
             blocks,
-            vec![Block::Paragraph(vec![Inline::Link {
+            vec![Block::Paragraph(vec![Inline::Link(Box::new(InlineLink {
                 url: "https://e.com".into(),
                 title: "x > y".into(),
                 content: vec![Inline::Text("go".into())],
-            }])]
+            }))])]
         );
         let (blocks, _) = read("<p title='a>b' class=c\"d>e</p>");
         assert_eq!(
@@ -1619,7 +1637,7 @@ mod tests {
         let (blocks, _) = read("<p><a title=\"open>go</a></p>");
         assert!(
             matches!(&blocks[..], [Block::Paragraph(i)]
-                if matches!(&i[..], [Inline::Link { content, .. }] if content == &[Inline::Text("go".into())])),
+                if matches!(&i[..], [Inline::Link(link)] if link.content == [Inline::Text("go".into())])),
             "{blocks:?}"
         );
     }
@@ -1735,7 +1753,7 @@ mod tests {
             panic!("{blocks:?}")
         };
         assert!(matches!(&**image, Block::Paragraph(i)
-            if matches!(&i[..], [Inline::Image { width: Some(w), height: Some(h), .. }] if *w == 200.0 && *h == 80.0)));
+            if matches!(&i[..], [Inline::Image(image)] if image.width == Some(200.0) && image.height == Some(80.0))));
         assert_eq!(blocks[3], Block::PageBreak);
         assert_eq!(blocks[4], Block::PageBreak);
         assert!(matches!(&blocks[5], Block::Paragraph(_)));
@@ -1746,7 +1764,7 @@ mod tests {
         ] {
             assert!(
                 matches!(block, Block::Aligned(a, b) if *a == align
-                    && matches!(&**b, Block::Paragraph(i) if matches!(&i[..], [Inline::Image { .. }]))),
+                    && matches!(&**b, Block::Paragraph(i) if matches!(&i[..], [Inline::Image(_)]))),
                 "{block:?}"
             );
         }

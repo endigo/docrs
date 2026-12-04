@@ -142,6 +142,11 @@ pub struct Part {
 }
 
 impl Part {
+    #[cfg(feature = "markdown")]
+    pub(crate) fn charged_units(&self) -> u64 {
+        self.units.get().copied().unwrap_or(0)
+    }
+
     fn release(&mut self, charged: &AtomicU64) {
         if let Some(units) = self.units.take() {
             charged.fetch_sub(units, Ordering::Relaxed);

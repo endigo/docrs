@@ -33,7 +33,7 @@ export const PNG = Uint8Array.from(
 );
 
 export const LOGO = { "https://store.example/logo.png?token=t": PNG };
-export const OVER_BUDGET = "x".repeat((384 << 10) + 1);
+export const OVER_BUDGET = "x".repeat((2 << 20) + 1);
 
 export const EDITOR_HTML =
   '<h2 style="text-align: center;">Advice</h2>' +

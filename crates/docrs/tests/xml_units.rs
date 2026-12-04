@@ -252,7 +252,13 @@ fn a_contents_page_left_to_word_past_the_line_budget() {
         toc: Some(true),
         ..Default::default()
     };
-    let text = format!("# One\n\n{}", "Text\n\n".repeat(3_000));
+    let cell = format!("{}|", "x ".repeat(80));
+    let rows = format!("|{}\n", cell.repeat(12)).repeat(4);
+    let text = format!(
+        "# One\n\n{}|\n{}|\n{rows}",
+        "|h".repeat(12),
+        "|-".repeat(12)
+    );
     let skipped = |max_xml_units: u64| {
         let reference = Document::open_bytes(&theme_package(""), &units(max_xml_units)).unwrap();
         let (_, report) = docrs::markdown::convert(&text, Some(reference), &options).unwrap();
