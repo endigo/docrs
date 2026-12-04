@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Memory
+
+- Opening a package holds each part once. An uncompressed (stored) part is read in place from the archive, which is kept once, and a compressed part is kept as it is inflated, without a second copy. Peak memory at open was about twice the package's part bytes, and four to five times for stored parts opened from a file; it is now about once. Limits and errors are unchanged.
+- `Document::open_path` refuses a file over `max_archive_bytes` before reading it, with the same error as before.
+
 ## 1.2.0 (2026-12-04)
 
 Layout changes below follow measurements of Word for Mac 16.115, and each applies both when drawing a PDF and when computing a `.docx`'s contents page numbers.
