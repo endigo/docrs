@@ -394,3 +394,56 @@ fn a_paragraph_of_more_runs_than_the_room_is_refused_before_it_is_written() {
         assert_eq!(support::snapshot(&document), before);
     }
 }
+
+const WEBASSEMBLY_STACK_BYTES: usize = 1 << 20;
+
+fn emphasis(depth: usize, inner: &str) -> String {
+    format!("{}{inner}{}", "*a ".repeat(depth), " a*".repeat(depth))
+}
+
+fn deepest_and_one_deeper() -> [(InputFormat, String, String); 3] {
+    let quotes = |depth: usize| {
+        format!(
+            "{}b [^1] c\n\n[^1]: {}\n",
+            "> ".repeat(depth),
+            emphasis(depth - 1, "n")
+        )
+    };
+    let inline = |depth: usize| {
+        format!(
+            "{}\n\n[^1]: {}\n",
+            emphasis(depth, "b [^1] [l*i*](https://example.com) c"),
+            emphasis(depth, "n [l](https://example.org) m")
+        )
+    };
+    let html = |depth: usize| {
+        format!(
+            "{}<p>x</p>{}",
+            "<blockquote>".repeat(depth),
+            "</blockquote>".repeat(depth)
+        )
+    };
+    [
+        (InputFormat::Markdown, quotes(128), quotes(129)),
+        (InputFormat::Markdown, inline(126), inline(127)),
+        (InputFormat::Html, html(127), html(128)),
+    ]
+}
+
+#[test]
+fn the_deepest_nesting_converts_under_each_profile_on_a_bounded_stack() {
+    std::thread::Builder::new()
+        .stack_size(WEBASSEMBLY_STACK_BYTES)
+        .spawn(|| {
+            for limits in [Limits::default(), Limits::serverless()] {
+                for (format, deepest, deeper) in deepest_and_one_deeper() {
+                    convert(&deepest, format, &limits).unwrap();
+                    let error = convert(&deeper, format, &limits).unwrap_err();
+                    assert_eq!(error.reason(), "markdown_nesting_too_deep");
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
