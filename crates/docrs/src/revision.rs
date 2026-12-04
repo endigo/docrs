@@ -13,11 +13,10 @@ use crate::protection::{OperationClass, refuse_if_protected};
 use crate::story::{self, BlockKind, Story, View};
 use crate::styles::py_int;
 use crate::txn::Txn;
-use crate::wml::{MC, R, W, first_choice_children, leading_text, node_children, w_attr};
+use crate::wml::{MC, OFFICE, R, W, first_choice_children, leading_text, node_children, w_attr};
 use crate::xml::{NodeData, NodeId, XmlTree};
 use crate::{Document, DocumentId, Error, RefusalKind, Result};
 
-const O_NS: &str = "urn:schemas-microsoft-com:office:office";
 pub(crate) const W15: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
 
 /// Revision types `accept`/`reject` can resolve.
@@ -1627,7 +1626,7 @@ fn note_ids_inside(tree: &XmlTree, node: NodeId, reference_tag: &'static str) ->
 fn is_relationship_attr(tree: &XmlTree, attr: &crate::xml::Attr) -> bool {
     match attr.ns.map(|ns| tree.uri(ns)) {
         Some(R) => true,
-        Some(O_NS) => &*attr.name.local == "relid",
+        Some(OFFICE) => &*attr.name.local == "relid",
         _ => false,
     }
 }

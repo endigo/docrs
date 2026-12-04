@@ -159,7 +159,7 @@ fn weight(border: &Border) -> u32 {
 fn brightness(colour: Colour) -> (u32, u32, u32) {
     let Rgb { r, g, b } = match colour {
         Colour::Rgb(rgb) => rgb,
-        _ => Rgb { r: 0, g: 0, b: 0 },
+        _ => Rgb::BLACK,
     };
     let (r, g, b) = (u32::from(r), u32::from(g), u32::from(b));
     (r + b + 2 * g, b + 2 * g, g)
