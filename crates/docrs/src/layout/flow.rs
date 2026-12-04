@@ -82,6 +82,10 @@ pub(crate) struct Line {
 }
 
 impl Line {
+    fn top(&self, y: f64, row_top: f64) -> f64 {
+        if self.beside { row_top } else { y + self.skip }
+    }
+
     pub(crate) fn ends(&self, para: &Para) -> bool {
         self.pieces.end as usize >= para.pieces.len()
     }
@@ -457,6 +461,9 @@ struct Open {
     tabs: Vec<TabPlace>,
     rules: Vec<RulePlace>,
     limit: f64,
+    skip: f64,
+    beside: bool,
+    shift: f64,
 }
 
 impl Open {
@@ -480,6 +487,9 @@ impl Open {
             tabs: Vec::new(),
             rules: Vec::new(),
             limit,
+            skip: 0.0,
+            beside: false,
+            shift: 0.0,
         }
     }
 
@@ -537,13 +547,10 @@ impl Open {
     }
 }
 
-struct Breaker<'a> {
+struct Breaker<'a, 'l> {
     para: &'a Para,
-    lanes: Option<Lanes<'a>>,
+    lanes: Option<&'l mut Lanes<'a>>,
     y: f64,
-    skip: f64,
-    beside: bool,
-    shift: f64,
     row_top: f64,
     row_start: usize,
     row: Vec<(f64, f64)>,
@@ -561,7 +568,7 @@ struct Breaker<'a> {
     line: Open,
 }
 
-impl Breaker<'_> {
+impl Breaker<'_, '_> {
     fn heights(&self, paragraph_end: bool) -> Heights {
         let text = &self.line.text.or_blank(self.line.blank);
         let height = text.height(self.mark_single, self.extra);
@@ -602,7 +609,7 @@ impl Breaker<'_> {
             &mut self.line,
             Open::new(next_piece, para.left, self.right_limit),
         );
-        let shift = self.shift;
+        let shift = open.shift;
         let alone = open.object > 0.0 && !end.ink && open.text.label.is_none();
         let descent = if alone { heights.below } else { 0.0 };
         let tail = heights.text - heights.ascent - descent;
@@ -640,8 +647,8 @@ impl Breaker<'_> {
             height,
             fit,
             page_break: ending == Ending::PageBreak,
-            skip: self.skip,
-            beside: self.beside,
+            skip: open.skip,
+            beside: open.beside,
             pieces: open.first_piece as u32..next_piece as u32,
             baseline: baseline(para, height, &heights, open.object),
             below: heights.below,
@@ -708,43 +715,44 @@ impl Breaker<'_> {
             .iter()
             .position(|&(a, b)| beside::holds(a, b, word))
             .filter(|_| wrapped);
-        let (x, limit) = match beside {
+        let (skip, (x, limit)) = match beside {
             Some(at) => {
                 let stretch = self.row[at];
                 self.row.drain(..=at);
-                self.skip = 0.0;
-                stretch
+                (0.0, stretch)
             }
             None => {
                 self.settle_row();
                 let (skip, stretch) = self.next_row(word, (indent, right));
-                self.skip = skip;
                 self.row_top = self.y + skip;
                 self.row_start = self.out.len();
-                stretch
+                (skip, stretch)
             }
         };
         let x = match label {
             Some(label) if x > indent + EPSILON => x + label.lead(),
             _ => x,
         };
-        self.beside = beside.is_some();
-        self.shift = x - indent;
         self.right_limit = limit;
-        self.line = Open::new(piece, x, limit);
+        self.line = Open {
+            skip,
+            beside: beside.is_some(),
+            shift: x - indent,
+            ..Open::new(piece, x, limit)
+        };
     }
 
     fn next_row(&mut self, word: f64, line: (f64, f64)) -> (f64, (f64, f64)) {
         self.row.clear();
         let first = self.out.is_empty();
-        let height = match (self.out.last(), &self.lanes) {
+        let height = match (self.out.last(), self.lanes.as_deref()) {
             (Some(line), _) => line.height,
             (None, Some(lanes)) => lanes.height,
             (None, None) => self.mark,
         };
         let mut offset = self.y;
         loop {
-            let Some(lanes) = &mut self.lanes else {
+            let Some(lanes) = self.lanes.as_deref_mut() else {
                 return (offset - self.y, line);
             };
             let Some(stretches) = lanes.room(offset, height) else {
@@ -1012,7 +1020,7 @@ impl Model {
 }
 
 fn lines_within(para: &Para, typeset: Typeset<'_>, width: f64, most: u64) -> Vec<Line> {
-    lines_from(para, typeset, width, 0, None, most).0
+    lines_from(para, typeset, width, 0, None, most)
 }
 
 pub(super) fn lines_from<'a>(
@@ -1024,9 +1032,9 @@ pub(super) fn lines_from<'a>(
     }: Typeset<'a>,
     width: f64,
     from: usize,
-    lanes: Option<Lanes<'a>>,
+    lanes: Option<&mut Lanes<'a>>,
     most: u64,
-) -> (Vec<Line>, Option<Lanes<'a>>) {
+) -> Vec<Line> {
     let extra = match para.line {
         LineSpacing::Multiple(multiple) => multiple - 1.0,
         _ => 0.0,
@@ -1036,9 +1044,6 @@ pub(super) fn lines_from<'a>(
         para,
         lanes,
         y: 0.0,
-        skip: 0.0,
-        beside: false,
-        shift: 0.0,
         row_top: 0.0,
         row_start: 0,
         row: Vec::new(),
@@ -1114,7 +1119,7 @@ pub(super) fn lines_from<'a>(
         b.close(Ending::Paragraph, pieces.len(), b.line.end());
     }
     b.settle_row();
-    (b.out, b.lanes)
+    b.out
 }
 
 fn first_word(pieces: &[Piece], most: f64) -> f64 {
@@ -2526,7 +2531,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let from = line.pieces.start as usize;
         let left = self.column_left();
         let width = self.column_width();
-        let lanes = Lanes::new(
+        let mut lanes = Lanes::new(
             self.furniture.obstacles(),
             (left, left + width),
             (top, self.bottom),
@@ -2534,10 +2539,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.budget.steps.saturating_sub(self.work.steps),
         );
         let most = self.lines_left();
-        let (lines, lanes) = lines_from(para, self.model.typeset(), width, from, Some(lanes), most);
-        let (work, touched, unplaced) = lanes.map_or((0, false, false), |lanes| {
-            (lanes.work, lanes.touched, lanes.unplaced)
-        });
+        let typeset = self.model.typeset();
+        let lines = lines_from(para, typeset, width, from, Some(&mut lanes), most);
+        let (work, touched, unplaced) = (lanes.work, lanes.touched, lanes.unplaced);
         self.charge(Work::steps(work) + Work::breaking(para.pieces.len() - from, lines.len()))?;
         if unplaced {
             self.warn_obstacles();
@@ -2682,11 +2686,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let left = self.column_left();
             let mut row_top = self.y;
             for line in &lines[index..index + fit] {
-                self.y = if line.beside {
-                    row_top
-                } else {
-                    self.y + line.skip
-                };
+                self.y = line.top(self.y, row_top);
                 row_top = self.y;
                 self.reserve_line(para, line, self.y)?;
                 self.line(Point { x: left, y: self.y }, para, line)?;
@@ -2736,7 +2736,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let mut count = 0;
         let mut row_top = y;
         for line in lines {
-            y = if line.beside { row_top } else { y + line.skip };
+            y = line.top(y, row_top);
             row_top = y;
             if !self.admit_line(area, para, line, y + line.fit)? {
                 break;
@@ -4235,14 +4235,14 @@ mod tests {
                 }),
                 ..Para::default()
             };
-            let lanes = Lanes::new(
+            let mut lanes = Lanes::new(
                 &obstacles,
                 (0.0, 200.0),
                 (0.0, 500.0),
                 (0.0, 10.0),
                 u64::MAX,
             );
-            let (laid, _) = lines_from(&p, typeset(LEGACY), 200.0, 0, Some(lanes), u64::MAX);
+            let laid = lines_from(&p, typeset(LEGACY), 200.0, 0, Some(&mut lanes), u64::MAX);
             assert_eq!(laid[0].label, Some(50.0), "{align:?}");
             assert_eq!(laid[0].start, 60.0, "{align:?}");
         }
@@ -4256,14 +4256,14 @@ mod tests {
             tabs: vec![stop(150.0, TabKind::Left)].into(),
             ..Para::default()
         };
-        let lanes = Lanes::new(
+        let mut lanes = Lanes::new(
             &obstacles,
             (0.0, 200.0),
             (0.0, 500.0),
             (0.0, 10.0),
             u64::MAX,
         );
-        let (laid, _) = lines_from(&p, typeset(MODE_15), 200.0, 0, Some(lanes), u64::MAX);
+        let laid = lines_from(&p, typeset(MODE_15), 200.0, 0, Some(&mut lanes), u64::MAX);
         assert!(laid.iter().all(|l| l.start + l.width <= 100.0), "{laid:?}");
     }
 
