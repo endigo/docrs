@@ -1609,10 +1609,17 @@ pub(crate) fn bundled(family: &str) -> bool {
 }
 
 pub(crate) fn symbol_font(family: &str) -> bool {
-    matches!(
-        family.trim().to_lowercase().as_str(),
-        "symbol" | "wingdings" | "wingdings 2" | "wingdings 3" | "webdings" | "ms gothic"
-    )
+    let family = family.trim();
+    [
+        "symbol",
+        "wingdings",
+        "wingdings 2",
+        "wingdings 3",
+        "webdings",
+        "ms gothic",
+    ]
+    .iter()
+    .any(|name| family.eq_ignore_ascii_case(name))
 }
 
 pub(crate) fn symbol_encoded(family: &str) -> bool {

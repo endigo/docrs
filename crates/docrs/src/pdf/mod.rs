@@ -662,13 +662,13 @@ pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>> {
     show_body_properties(&mut model);
     let formats = chain::number_formats(&model);
     let mut alphabets = HashMap::new();
-    let mut used: Vec<UsedFont> = Vec::new();
+    let mut used = Used::new(&model);
     chain::each_drawn_para(&model, &mut |para, shown| {
         chain::each_char(para, &mut |g| {
-            add_used(&model, &mut used, (g.look, g.ch, g.label), shown && g.sure)
+            used.add((g.look, g.ch, g.label), shown && g.sure)
         });
         for field in chain::field_chars(para, &formats) {
-            add_one_of(&model, &mut used, &field, shown);
+            used.add_one_of(&field, shown);
         }
         let marks = para.pieces.iter().filter_map(|piece| match piece {
             Piece::NoteRef { note, look, .. } => Some((*note, model.notes.note(*note)?, *look)),
@@ -682,56 +682,78 @@ pub fn used_fonts(document: &Document) -> Result<Vec<UsedFont>> {
                 .chain(note.mark.chars())
                 .map(|ch| (look, ch))
                 .collect();
-            add_one_of(&model, &mut used, &chars, shown);
+            used.add_one_of(&chars, shown);
         }
     });
+    let mut used = used.fonts;
     for font in &mut used {
         font.possible &= !font.optional;
     }
     Ok(used)
 }
 
-fn add_one_of(model: &Model, used: &mut Vec<UsedFont>, chars: &[(u32, char)], shown: bool) {
-    let face = |(look, ch): (u32, char)| model.looks[look as usize].face(ch);
-    let one_face = chars.windows(2).all(|pair| face(pair[0]) == face(pair[1]));
-    for (look, ch) in chars {
-        add_used(model, used, (*look, *ch, false), shown && one_face);
-    }
+struct Used<'m> {
+    model: &'m Model,
+    fonts: Vec<UsedFont>,
+    at: HashMap<u32, usize>,
+    optional: HashMap<(u32, char, bool), bool>,
 }
 
-fn add_used(
-    model: &Model,
-    used: &mut Vec<UsedFont>,
-    (look, ch, label): (u32, char, bool),
-    sure: bool,
-) {
-    let look = &model.looks[look as usize];
-    let run = &model.faces[look.face(ch) as usize];
-    let drawn = look.caps.apply(ch, look.size).0;
-    let optional = chain::needs_no_program(run, drawn, label);
-    let possible = optional || !sure;
-    let known = used
-        .iter_mut()
-        .find(|u| *u.family == *run.name && (u.bold, u.italic) == (run.bold, run.italic));
-    match known {
-        Some(font) => {
-            font.optional &= optional;
-            font.possible &= possible;
+impl<'m> Used<'m> {
+    fn new(model: &'m Model) -> Self {
+        Used {
+            model,
+            fonts: Vec::new(),
+            at: HashMap::new(),
+            optional: HashMap::new(),
         }
-        None => used.push(UsedFont {
-            family: run.name.to_string(),
-            bold: run.bold,
-            italic: run.italic,
-            resolved: if run.source == FaceSource::Document {
-                run.family.to_string()
-            } else {
-                model.font_table.resolved(&run.family)
-            },
-            candidates: model.font_table.candidates(&run.name),
-            embedded: run.source == FaceSource::Document,
-            optional,
-            possible,
-        }),
+    }
+
+    fn add_one_of(&mut self, chars: &[(u32, char)], shown: bool) {
+        let face = |(look, ch): (u32, char)| self.model.looks[look as usize].face(ch);
+        let one_face = chars.windows(2).all(|pair| face(pair[0]) == face(pair[1]));
+        for (look, ch) in chars {
+            self.add((*look, *ch, false), shown && one_face);
+        }
+    }
+
+    fn add(&mut self, (look, ch, label): (u32, char, bool), sure: bool) {
+        let model = self.model;
+        let look = &model.looks[look as usize];
+        let face = look.face(ch);
+        let run = &model.faces[face as usize];
+        let drawn = look.caps.apply(ch, look.size).0;
+        let optional = *self
+            .optional
+            .entry((face, drawn, label))
+            .or_insert_with(|| chain::needs_no_program(run, drawn, label));
+        let possible = optional || !sure;
+        let fonts = &mut self.fonts;
+        let at = *self.at.entry(face).or_insert_with(|| {
+            let known = fonts.iter().position(|u| {
+                *u.family == *run.name && (u.bold, u.italic) == (run.bold, run.italic)
+            });
+            known.unwrap_or_else(|| {
+                fonts.push(UsedFont {
+                    family: run.name.to_string(),
+                    bold: run.bold,
+                    italic: run.italic,
+                    resolved: if run.source == FaceSource::Document {
+                        run.family.to_string()
+                    } else {
+                        model.font_table.resolved(&run.family)
+                    },
+                    candidates: model.font_table.candidates(&run.name),
+                    embedded: run.source == FaceSource::Document,
+                    optional: true,
+                    possible: true,
+                });
+                fonts.len() - 1
+            })
+        });
+        let font = &mut fonts[at];
+        font.optional &= optional;
+        font.possible &= possible;
     }
 }
 
