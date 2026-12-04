@@ -48,7 +48,7 @@ const FORMATS: [InputFormat; 3] = [
 #[test]
 fn a_source_is_refused_one_byte_past_its_profiles_cap() {
     for (limits, cap) in [
-        (Limits::default(), 8 << 20),
+        (Limits::default(), 4 << 20),
         (Limits::serverless(), 2 << 20),
     ] {
         assert_eq!(limits.max_source_bytes, cap);
@@ -69,7 +69,7 @@ fn trusted_has_no_source_cap() {
     let limits = Limits::trusted();
     assert_eq!(limits.max_source_bytes, u64::MAX);
     for format in FORMATS {
-        convert(&padded(format, (8 << 20) + 1), format, &limits).unwrap();
+        convert(&padded(format, (4 << 20) + 1), format, &limits).unwrap();
     }
 }
 

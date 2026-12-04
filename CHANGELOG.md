@@ -4,14 +4,14 @@
 
 ### Limits
 
-- **A conversion reads at most `max_source_bytes` of source (breaking for struct literals of `Limits`).** The new `Limits::max_source_bytes` caps the Markdown, HTML or editor JSON one conversion reads, refused before parsing with `resource_limit` `max_source_bytes`; the command line reads at most one byte past it. It is 8 MiB by default, 2 MiB with `serverless()` (it was 384 KiB in `docrs-wasm`) and unlimited with `trusted()`. Code that builds `Limits` with a struct literal needs the new field (`..Limits::default()` keeps the defaults).
+- **A conversion reads at most `max_source_bytes` of source (breaking for struct literals of `Limits`).** The new `Limits::max_source_bytes` caps the Markdown, HTML or editor JSON one conversion reads, refused before parsing with `resource_limit` `max_source_bytes`; the command line reads at most one byte past it. It is 4 MiB by default, 2 MiB with `serverless()` (it was 384 KiB in `docrs-wasm`) and unlimited with `trusted()`. Code that builds `Limits` with a struct literal needs the new field (`..Limits::default()` keeps the defaults).
 - The default `max_archive_bytes` drops from 1 GiB to 512 MiB and `max_total_part_bytes` from 2 GiB to 512 MiB.
 - A conversion whose output would exceed the reference document's budgets is refused with `resource_limit` (`max_entries`, `max_part_bytes`, `max_total_part_bytes`, `max_xml_nodes`, `max_xml_units` or `max_text_node_bytes`), while it is built where it can be; it used to commit and fail when reopened. The reason is the one a reopen gives when the output passes one budget; past several it can name another.
 - Saving refuses an archive over `max_archive_bytes` (`resource_limit` `max_archive_bytes`, as a reopen under the same limits refuses it); it was written.
 
 ### Memory
 
-- A conversion's peak memory is lower: link, picture and styled runs take less memory while parsing, tables and long paragraphs are refused before they are built past the budgets. The worst measured source shapes peak at about 320 MB under `serverless()` and about 2.1 GB under the default profile.
+- A conversion's peak memory is lower: link, picture and styled runs take less memory while parsing, tables and long paragraphs are refused before they are built past the budgets. The worst measured source shapes peak at about 320 MB under `serverless()` and about 1.3 GB under the default profile.
 - Opening a package holds each part once. An uncompressed (stored) part is read in place from the archive, which is kept once, and a compressed part is kept as it is inflated, without a second copy. Peak memory at open was about twice the package's part bytes, and four to five times for stored parts opened from a file; it is now about once. Limits and errors are unchanged.
 - `Document::open_path` refuses a file over `max_archive_bytes` before reading it, with the same error as before.
 

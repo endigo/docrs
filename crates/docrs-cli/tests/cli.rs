@@ -1755,7 +1755,7 @@ fn a_closed_output_pipe_ends_outline_and_layout_with_exit_0() {
 fn from_markdown_stops_reading_a_source_past_max_source_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.docx");
-    let cap = 8usize << 20;
+    let cap = 4usize << 20;
     let source = |len: usize| format!("a{}", " ".repeat(len - 1));
     let markdown = dir.path().join("in.md");
     std::fs::write(&markdown, source(cap)).unwrap();
@@ -1774,7 +1774,7 @@ fn from_markdown_stops_reading_a_source_past_max_source_bytes() {
     assert_eq!(refused.status.code(), Some(4));
     let report = String::from_utf8_lossy(&refused.stdout).to_string();
     assert!(
-        report.contains("max_source_bytes") && report.contains("8388611"),
+        report.contains("max_source_bytes") && report.contains("4194307"),
         "{report}"
     );
 
@@ -1795,7 +1795,7 @@ fn from_markdown_stops_reading_a_source_past_max_source_bytes() {
     assert_eq!(refused.status.code(), Some(4));
     let report = String::from_utf8_lossy(&refused.stdout).to_string();
     assert!(
-        report.contains("max_source_bytes") && report.contains("8388609"),
+        report.contains("max_source_bytes") && report.contains("4194305"),
         "{report}"
     );
 }

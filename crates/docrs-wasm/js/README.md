@@ -98,7 +98,7 @@ and `limit`; a refusal produces nothing.
 
 `limits` applies to every function that takes options. Inputs over budget
 are refused by their size before they are copied into WebAssembly memory:
-the source text (`max_source_bytes`: 8 MiB by default, 2 MiB with
+the source text (`max_source_bytes`: 4 MiB by default, 2 MiB with
 `serverless`; a string is sized by its UTF-16 length first, and exactly in
 bytes once copied), the reference document (`max_archive_bytes`: 512 MiB by
 default, 8 MiB with `serverless`) and, with `serverless`, 12 MiB of
@@ -116,18 +116,18 @@ gives, when it passes only one). An output archive over
 Peak memory (MB of 10^6 bytes, a native process) converting the worst measured sources, refused or
 not:
 
-| source shape | serverless 1 MiB | serverless 2 MiB | default 2 MiB | default 4 MiB | default 8 MiB |
-|---|--:|--:|--:|--:|--:|
-| Plain paragraphs | 34 | 56 | 59 | 101 | 176 |
-| Links | 219 | 315 | 1,041 | 1,331 | 2,087 |
-| Pictures | 145 | 256 | 1,012 | 737 | 1,143 |
-| Footnotes | 101 | 92 | 179 | 323 | 643 |
-| Nested lists and quotes | 110 | 155 | 684 | 1,235 | 1,158 |
-| Tables | 180 | 317 | 951 | 854 | 1,226 |
-| Short styled runs | 164 | 264 | 734 | 840 | 1,219 |
-| Flat lists | 122 | 202 | 1,136 | 826 | 1,142 |
+| source shape | serverless 1 MiB | serverless 2 MiB | default 2 MiB | default 4 MiB |
+|---|--:|--:|--:|--:|
+| Plain paragraphs | 34 | 56 | 59 | 101 |
+| Links | 219 | 315 | 1,041 | 1,331 |
+| Pictures | 145 | 256 | 1,012 | 737 |
+| Footnotes | 101 | 92 | 179 | 323 |
+| Nested lists and quotes | 110 | 155 | 684 | 1,235 |
+| Tables | 180 | 317 | 951 | 854 |
+| Short styled runs | 164 | 264 | 734 | 840 |
+| Flat lists | 122 | 202 | 1,136 | 826 |
 
-The default profile's worst case is about 2.1 GB, so a small serverless
+The default profile's worst case is about 1.3 GB, so a small serverless
 function should convert with `limits: "serverless"`.
 
 A panic is a bug in docrs-wasm, and the package recovers from one by

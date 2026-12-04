@@ -58,7 +58,7 @@ impl Default for Limits {
             max_normalized_chars: 200_000_000,
             max_output_bytes: 0xFFFF_FFFE,
             max_diff_work: 100_000_000,
-            max_source_bytes: 8 << 20,
+            max_source_bytes: 4 << 20,
         }
     }
 }
