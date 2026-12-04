@@ -1,6 +1,8 @@
 //! The document handle.
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -8,6 +10,16 @@ use crate::package::patch::PatchReport;
 use crate::package::zip_read::Tolerance;
 use crate::package::{Package, ct, save};
 use crate::{Error, Limits, Result};
+
+fn read_within(path: &Path, limits: &Limits) -> Result<Vec<u8>> {
+    let failed = |err| Error::io("read_failed", format!("reading {}", path.display()), err);
+    let mut file = File::open(path).map_err(failed)?;
+    let size = file.metadata().map_err(failed)?.len();
+    Limits::check("max_archive_bytes", limits.max_archive_bytes, size)?;
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.read_to_end(&mut bytes).map_err(failed)?;
+    Ok(bytes)
+}
 
 static NEXT_DOCUMENT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -86,8 +98,7 @@ impl Document {
         tolerance: Tolerance,
     ) -> Result<(Document, Vec<String>)> {
         let path = path.as_ref();
-        let bytes = std::fs::read(path)
-            .map_err(|err| Error::io("read_failed", format!("reading {}", path.display()), err))?;
+        let bytes = read_within(path, limits)?;
         let (mut document, set_aside) =
             Self::from_package(Package::open_owned(bytes, limits, tolerance)?)?;
         document.source_path = Some(path.to_path_buf());

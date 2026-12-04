@@ -504,3 +504,21 @@ fn stored_parts_are_read_in_place_from_the_one_copy_of_the_archive() {
     let stored = document.package().part("customXml/item1.xml").unwrap();
     assert_eq!(stored.original(), Some(&b"<stored/>"[..]));
 }
+
+#[test]
+fn a_file_over_the_archive_budget_is_refused_as_its_bytes_are() {
+    let bytes = build_zip(&minimal_members());
+    let limits = Limits {
+        max_archive_bytes: 10,
+        ..Limits::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("in.docx");
+    std::fs::write(&path, &bytes).unwrap();
+    let from_path = Document::open_path(&path, &limits).unwrap_err();
+    let from_bytes = Document::open_bytes(&bytes, &limits).unwrap_err();
+    assert_eq!(from_path.to_string(), from_bytes.to_string());
+    assert_eq!(from_path.limit_exceeded(), from_bytes.limit_exceeded());
+    let missing = Document::open_path(dir.path().join("missing.docx"), &limits).unwrap_err();
+    assert_eq!(missing.reason(), "read_failed");
+}
