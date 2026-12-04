@@ -172,6 +172,7 @@ pub(super) struct Notes<'m> {
     endnote_continuation: Option<Separator<'m>>,
     pub(super) note_opens: bool,
     pub(super) warnings: Vec<LayoutWarning>,
+    mode_15: bool,
 }
 
 impl<'m> Notes<'m> {
@@ -192,21 +193,22 @@ impl<'m> Notes<'m> {
             endnote_continuation: None,
             note_opens: false,
             warnings: Vec::new(),
+            mode_15: model.compat.mode_15(),
         }
     }
 
-    fn separator_height(&self, continued: bool, going_on: bool, mode_15: bool) -> f64 {
+    fn separator_height(&self, continued: bool, going_on: bool) -> f64 {
         let Some(separator) = self.separators[usize::from(continued)].as_ref() else {
             return 0.0;
         };
-        if !separator.listed && !continued && mode_15 {
+        if !separator.listed && !continued && self.mode_15 {
             return separator.single_height();
         }
         let line_alone = !separator.listed
             && if continued {
                 separator.spacing == SeparatorSpacing::Inherited
             } else {
-                !mode_15 && !going_on
+                !self.mode_15 && !going_on
             };
         if line_alone {
             separator.layout.lines.iter().map(|l| l.height).sum()
@@ -239,13 +241,7 @@ impl Area {
         self.parts.iter().chain(&self.carry).any(|p| p.note == note)
     }
 
-    fn admit(
-        &mut self,
-        notes: &Notes<'_>,
-        refs: &[NoteId],
-        line_bottom: f64,
-        mode_15: bool,
-    ) -> bool {
+    fn admit(&mut self, notes: &Notes<'_>, refs: &[NoteId], line_bottom: f64) -> bool {
         if self.full_at.is_some() {
             return false;
         }
@@ -259,7 +255,7 @@ impl Area {
             .collect();
         let whole: f64 = heights.iter().sum();
         let room = notes.page_bottom - line_bottom - self.height;
-        let opening = self.opening(notes, refs, false, mode_15);
+        let opening = self.opening(notes, refs, false);
         if fits_above_bottom(whole, room - opening) {
             self.open(opening);
             self.take_whole(notes, refs);
@@ -274,9 +270,9 @@ impl Area {
             let room = room - opening - (whole - last_height) - notes.notice - lead;
             (room, laid.fitting(0, room))
         };
-        let mut opening = self.opening(notes, refs, true, mode_15);
+        let mut opening = self.opening(notes, refs, true);
         let (mut left, mut fit) = lines(opening);
-        let whole_opening = self.opening(notes, refs, false, mode_15);
+        let whole_opening = self.opening(notes, refs, false);
         if fit == laid.len() && opening < whole_opening {
             opening = whole_opening;
             (left, fit) = lines(opening);
@@ -290,8 +286,8 @@ impl Area {
         true
     }
 
-    fn force(&mut self, notes: &Notes<'_>, refs: &[NoteId], line_bottom: f64, mode_15: bool) {
-        let opening = self.opening(notes, refs, true, mode_15);
+    fn force(&mut self, notes: &Notes<'_>, refs: &[NoteId], line_bottom: f64) {
+        let opening = self.opening(notes, refs, true);
         let mut room = notes.page_bottom - line_bottom - self.height - opening;
         for &note in refs {
             let laid = notes.laid(note);
@@ -319,11 +315,11 @@ impl Area {
         }
     }
 
-    fn opening(&self, notes: &Notes<'_>, refs: &[NoteId], going_on: bool, mode_15: bool) -> f64 {
+    fn opening(&self, notes: &Notes<'_>, refs: &[NoteId], going_on: bool) -> f64 {
         if self.continued || refs.is_empty() {
             return 0.0;
         }
-        (notes.separator_height(false, going_on, mode_15) - self.separator).max(0.0)
+        (notes.separator_height(false, going_on) - self.separator).max(0.0)
     }
 
     fn open(&mut self, opening: f64) {
@@ -543,12 +539,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         line_bottom: f64,
     ) -> Result<bool> {
         let footnotes = self.new_footnotes(refs, area)?;
-        Ok(area.admit(
-            &self.notes,
-            &footnotes,
-            line_bottom,
-            self.model.compat.mode_15(),
-        ))
+        Ok(area.admit(&self.notes, &footnotes, line_bottom))
     }
 
     pub(super) fn row_admits(&mut self, refs: &[NoteId], bottom: f64) -> Result<(bool, bool)> {
@@ -611,9 +602,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
         let mut area = std::mem::take(&mut self.notes.area);
         let footnotes = self.new_footnotes(refs, &area)?;
-        let mode_15 = self.model.compat.mode_15();
-        if !footnotes.is_empty() && !area.admit(&self.notes, &footnotes, line_bottom, mode_15) {
-            area.force(&self.notes, &footnotes, line_bottom, mode_15);
+        if !footnotes.is_empty() && !area.admit(&self.notes, &footnotes, line_bottom) {
+            area.force(&self.notes, &footnotes, line_bottom);
         }
         self.notes.area = area;
         self.bottom = self.notes.body_bottom();
@@ -677,9 +667,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if carry.is_empty() {
             return Ok(false);
         }
-        let separator = self
-            .notes
-            .separator_height(true, true, self.model.compat.mode_15());
+        let separator = self.notes.separator_height(true, true);
         let mut area = Area {
             continued: true,
             height: separator,
@@ -723,11 +711,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 lead(laid, part.from, index == 0) + laid.height(part.from, part.to)
             })
             .sum();
-        let room = self.notes.page_bottom
-            - self.top
-            - self
-                .notes
-                .separator_height(true, true, self.model.compat.mode_15());
+        let room = self.notes.page_bottom - self.top - self.notes.separator_height(true, true);
         if rest > room + EPSILON {
             self.new_page()?;
         } else if !blank {
