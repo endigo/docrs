@@ -59,8 +59,8 @@ impl std::fmt::Display for Colour {
 }
 
 impl Rgb {
-    pub(super) const WHITE: Rgb = Rgb::packed(0xFFFFFF);
-    pub(super) const BLACK: Rgb = Rgb::packed(0);
+    pub(crate) const WHITE: Rgb = Rgb::packed(0xFFFFFF);
+    pub(crate) const BLACK: Rgb = Rgb::packed(0);
 
     const fn packed(value: u32) -> Rgb {
         Rgb {

@@ -14,12 +14,16 @@ pub(crate) fn meaning(family: &str, ch: char) -> Option<char> {
         return Some(ch);
     };
     let at = (low - 0x20) as usize;
-    let mapped = match family.trim().to_lowercase().as_str() {
-        "symbol" => u32::from(SYMBOL[at]),
-        "wingdings" => WINGDINGS[at],
-        "wingdings 2" | "wingdings 3" | "webdings" => 0,
-        _ if code <= 0xFF => code,
-        _ => 0,
+    let family = family.trim();
+    let named = |names: &[&str]| names.iter().any(|name| family.eq_ignore_ascii_case(name));
+    let mapped = if named(&["symbol"]) {
+        u32::from(SYMBOL[at])
+    } else if named(&["wingdings"]) {
+        WINGDINGS[at]
+    } else if named(&["wingdings 2", "wingdings 3", "webdings"]) || code > 0xFF {
+        0
+    } else {
+        code
     };
     char::from_u32(mapped).filter(|_| mapped != 0)
 }

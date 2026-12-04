@@ -20,13 +20,12 @@ use crate::story;
 use crate::txn::{RelTarget, Txn};
 use crate::unicode::{casefold, is_py_alnum, is_py_alpha};
 use crate::wml::{
-    A, R, W, iter_nodes, leading_text, node_children, set_leading_text, w_attr, w_child,
+    A, OFFICE, R, VML, W, iter_nodes, leading_text, node_children, set_leading_text, w_attr,
+    w_child,
 };
 use crate::xml::{NodeData, NodeId, XmlTree};
 use crate::{Document, Error, Result};
 
-const VML_NS: &str = "urn:schemas-microsoft-com:vml";
-const OFFICE_NS: &str = "urn:schemas-microsoft-com:office:office";
 const MAIN_STORY: &str = "word/document.xml";
 
 const BODY_BLOCK_TAGS: &[&str] = &["p", "tbl", "sdt"];
@@ -728,7 +727,7 @@ fn preflight_relationships(
             for attr in &data.attrs {
                 let ns = attr.ns.map(|ns| tree.uri(ns));
                 let local = &*attr.name.local;
-                if !(ns == Some(R) || (ns == Some(OFFICE_NS) && local == "relid")) {
+                if !(ns == Some(R) || (ns == Some(OFFICE) && local == "relid")) {
                     continue;
                 }
                 let r_id = attr.value.as_str();
@@ -748,7 +747,7 @@ fn preflight_relationships(
                         Some("embedded image"),
                     ));
                 }
-                if tree.is(node, VML_NS, "imagedata") && is_r && local == "id" {
+                if tree.is(node, VML, "imagedata") && is_r && local == "id" {
                     if image_ok() {
                         continue;
                     }
@@ -788,7 +787,7 @@ fn image_references(tree: &XmlTree, elements: &[NodeId]) -> Vec<(NodeId, &'stati
         for node in tree.descendants(element) {
             let attr = if tree.is(node, A, "blip") {
                 "embed"
-            } else if tree.is(node, VML_NS, "imagedata") {
+            } else if tree.is(node, VML, "imagedata") {
                 "id"
             } else {
                 continue;

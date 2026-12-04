@@ -4,9 +4,9 @@ use super::boxes::BoxIndex;
 use super::merge::continues;
 use super::{
     CellPart, EPSILON, Flow, HANGING_LINE, Headers, Item, MIN_SKIP, ParaOffset, Placed, Point,
-    RowLayout, Sink, TopEdge, closing, notes,
+    RowLayout, Sink, TopEdge, closing, drawn_between, notes,
 };
-use super::{RowSlice, Table};
+use super::{RowSlice, Table, UNPROBED_BOTTOM_EPSILON};
 use crate::Result;
 use crate::layout::model::NoteId;
 use crate::layout::model::{Cell, Row};
@@ -157,10 +157,7 @@ impl<'a, 'm> Rest<'a, 'm> {
         if self.done {
             return 0..0;
         }
-        let drawn = &self.part.layout.drawn;
-        let from = drawn.partition_point(|d| d.offset < self.start - EPSILON);
-        let to = drawn.partition_point(|d| d.offset < self.end(cut) - EPSILON);
-        from..to.max(from)
+        drawn_between(&self.part.layout.drawn, (self.start, self.end(cut)))
     }
 
     fn end(&self, cut: Option<usize>) -> f64 {
@@ -248,7 +245,7 @@ fn every_cell_lets_split(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
     fn set_height_overflows(&self, row: &Row, y: f64) -> bool {
-        matches!(row.height, Some((set, false)) if y + set + row.border_close > self.bottom + EPSILON)
+        matches!(row.height, Some((set, false)) if y + set + row.border_close > self.bottom + UNPROBED_BOTTOM_EPSILON)
     }
 
     pub(super) fn splits_at(
@@ -263,7 +260,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if self.set_height_overflows(row, y) {
             return Ok(false);
         }
-        let rests = rests(layout, table, index, !self.model.compat.mode_15);
+        let rests = rests(layout, table, index, !self.model.compat.mode_15());
         let available = self.bottom - y - row.border_close;
         let cuts = self.cuts_with_notes(layout, &rests, true, (y, available))?;
         Ok(every_cell_lets_split(&rests, &cuts) && cuts.iter().any(Option::is_some))
@@ -281,7 +278,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if !self.at_top && self.set_height_overflows(row, self.y) {
             return Ok(false);
         }
-        let mut rests = rests(layout, table, row_index, !self.model.compat.mode_15);
+        let mut rests = rests(layout, table, row_index, !self.model.compat.mode_15());
         let paras: u64 = rests.iter().map(|rest| rest.paras.len() as u64).sum();
         self.charge(paras)?;
         let mut first = true;
@@ -307,8 +304,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             if first && last {
                 return Ok(false);
             }
-            let (refs, looked) = notes::row_refs(layout, |cell, _| rests[cell].held(cuts[cell]));
-            self.charge(looked)?;
+            let refs = self.row_refs(layout, |cell, _| rests[cell].held(cuts[cell]))?;
             let kept = slice_bottom(layout, &rests, &cuts, first);
             self.reserve(&refs, self.y + kept)?;
             if !last && (unmeasured || self.hanging > self.y + kept + EPSILON) {
@@ -451,8 +447,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 self.charge(1 + looked)?;
                 cuts.push(cut);
             }
-            let (refs, looked) = notes::row_refs(layout, |cell, _| rests[cell].held(cuts[cell]));
-            self.charge(looked)?;
+            let refs = self.row_refs(layout, |cell, _| rests[cell].held(cuts[cell]))?;
             let Some(kept) = kept_bottom(rests, &cuts, first) else {
                 return Ok(cuts);
             };
@@ -493,13 +488,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.charge(looked)?;
         for item in boxes.into_iter().map(|index| &drawn[index]) {
             if let Item::Box(boxed) = &item.item {
-                let at = Point {
-                    x: origin.x + item.x,
-                    y: origin.y + item.offset + item.down,
-                };
-                if let Some(boxed) = boxed.moved(at).within(from, origin.y + end) {
-                    self.para_box(boxed)?;
-                }
+                self.emit_box(boxed, item.at(origin), (from, origin.y + end))?;
             }
         }
         let mut above = rest.open_borders();
@@ -509,12 +498,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             above -= rest.cut_top(index);
         }
         while let Some(item) = drawn.get(rest.item).filter(|d| d.offset < end - EPSILON) {
-            let at = Point {
-                x: origin.x + item.x,
-                y: origin.y + item.offset + item.down,
-            };
             match &item.item {
-                Item::Line(para, line) => self.line(at, para, line)?,
+                Item::Line(para, line) => self.line(item.at(origin), para, line)?,
                 Item::Row(..) => self.draw_part(rest, rest.item, origin, end, 0.0)?,
                 Item::Box(_) => {}
             }
@@ -537,9 +522,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         };
         let from = (rest.start - drawn.offset).max(0.0);
         let to = (end - drawn.offset).min(whole.height);
+        let at = drawn.at(origin);
         let at = Point {
-            x: origin.x + drawn.x,
-            y: origin.y + drawn.offset + drawn.down + from - above,
+            y: at.y + from - above,
+            ..at
         };
         let mut slice = whole.part(&table.rows[*row], from, to);
         slice.height += above;

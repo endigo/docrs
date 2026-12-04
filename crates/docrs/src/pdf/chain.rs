@@ -294,11 +294,11 @@ impl<'b> Chain<'b> {
             return Some(self.shape(run, Shape::Blank, ch.to_string(), None));
         }
         if run.restricted {
-            self.restricted.insert(run.family.clone());
+            self.restricted.insert(run.family.to_string());
         }
         self.missing
-            .entry((run.name.clone(), run.bold, run.italic))
-            .or_insert_with(|| run.family.clone());
+            .entry((run.name.to_string(), run.bold, run.italic))
+            .or_insert_with(|| run.family.to_string());
         None
     }
 
@@ -403,7 +403,7 @@ impl<'b> Chain<'b> {
     ) -> Drawn {
         let selected = (run.source == FaceSource::Symbols).then(|| run.face.family.clone());
         let entry = PdfFontUse {
-            requested_family: run.family.clone(),
+            requested_family: run.family.to_string(),
             bold: run.bold,
             italic: run.italic,
             selected_family: selected,
@@ -422,7 +422,7 @@ impl<'b> Chain<'b> {
 
     fn used(&mut self, run: &RunFace, selected: &str, source: &'static str, face: &Face) {
         let entry = PdfFontUse {
-            requested_family: run.family.clone(),
+            requested_family: run.family.to_string(),
             bold: run.bold,
             italic: run.italic,
             selected_family: Some(selected.to_string()),

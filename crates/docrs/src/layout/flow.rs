@@ -5,7 +5,6 @@ mod split;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
-use std::iter::Sum;
 use std::ops::{Add, AddAssign, Range};
 
 use boxes::Joins;
@@ -16,7 +15,7 @@ pub(crate) use merge::{MergeKey, Placement};
 use notes::Area;
 
 use super::FEATURE_IGNORED;
-use super::anchor::Framed;
+use super::anchor::{self, Framed};
 use super::beside::{self, Lanes};
 use super::fields::{LayoutWarning, Values};
 use super::furniture::{Across, Frame, Furniture, PageAt, Pages};
@@ -82,6 +81,10 @@ pub(crate) struct Line {
 }
 
 impl Line {
+    fn top(&self, y: f64, row_top: f64) -> f64 {
+        if self.beside { row_top } else { y + self.skip }
+    }
+
     pub(crate) fn ends(&self, para: &Para) -> bool {
         self.pieces.end as usize >= para.pieces.len()
     }
@@ -251,6 +254,7 @@ fn gap_pieces(pieces: &[Piece], from: usize) -> Vec<bool> {
 
 pub(super) const EPSILON: f64 = 0.01;
 pub(super) const BOTTOM_EPSILON: f64 = 0.0001;
+pub(super) const UNPROBED_BOTTOM_EPSILON: f64 = EPSILON;
 const TEXT_EPSILON: f64 = 0.001;
 
 const MIN_SKIP: f64 = 1.0;
@@ -456,6 +460,9 @@ struct Open {
     tabs: Vec<TabPlace>,
     rules: Vec<RulePlace>,
     limit: f64,
+    skip: f64,
+    beside: bool,
+    shift: f64,
 }
 
 impl Open {
@@ -479,6 +486,9 @@ impl Open {
             tabs: Vec::new(),
             rules: Vec::new(),
             limit,
+            skip: 0.0,
+            beside: false,
+            shift: 0.0,
         }
     }
 
@@ -536,13 +546,10 @@ impl Open {
     }
 }
 
-struct Breaker<'a> {
+struct Breaker<'a, 'l> {
     para: &'a Para,
-    lanes: Option<Lanes<'a>>,
+    lanes: Option<&'l mut Lanes<'a>>,
     y: f64,
-    skip: f64,
-    beside: bool,
-    shift: f64,
     row_top: f64,
     row_start: usize,
     row: Vec<(f64, f64)>,
@@ -560,7 +567,7 @@ struct Breaker<'a> {
     line: Open,
 }
 
-impl Breaker<'_> {
+impl Breaker<'_, '_> {
     fn heights(&self, paragraph_end: bool) -> Heights {
         let text = &self.line.text.or_blank(self.line.blank);
         let height = text.height(self.mark_single, self.extra);
@@ -601,7 +608,7 @@ impl Breaker<'_> {
             &mut self.line,
             Open::new(next_piece, para.left, self.right_limit),
         );
-        let shift = self.shift;
+        let shift = open.shift;
         let alone = open.object > 0.0 && !end.ink && open.text.label.is_none();
         let descent = if alone { heights.below } else { 0.0 };
         let tail = heights.text - heights.ascent - descent;
@@ -639,8 +646,8 @@ impl Breaker<'_> {
             height,
             fit,
             page_break: ending == Ending::PageBreak,
-            skip: self.skip,
-            beside: self.beside,
+            skip: open.skip,
+            beside: open.beside,
             pieces: open.first_piece as u32..next_piece as u32,
             baseline: baseline(para, height, &heights, open.object),
             below: heights.below,
@@ -707,43 +714,44 @@ impl Breaker<'_> {
             .iter()
             .position(|&(a, b)| beside::holds(a, b, word))
             .filter(|_| wrapped);
-        let (x, limit) = match beside {
+        let (skip, (x, limit)) = match beside {
             Some(at) => {
                 let stretch = self.row[at];
                 self.row.drain(..=at);
-                self.skip = 0.0;
-                stretch
+                (0.0, stretch)
             }
             None => {
                 self.settle_row();
                 let (skip, stretch) = self.next_row(word, (indent, right));
-                self.skip = skip;
                 self.row_top = self.y + skip;
                 self.row_start = self.out.len();
-                stretch
+                (skip, stretch)
             }
         };
         let x = match label {
             Some(label) if x > indent + EPSILON => x + label.lead(),
             _ => x,
         };
-        self.beside = beside.is_some();
-        self.shift = x - indent;
         self.right_limit = limit;
-        self.line = Open::new(piece, x, limit);
+        self.line = Open {
+            skip,
+            beside: beside.is_some(),
+            shift: x - indent,
+            ..Open::new(piece, x, limit)
+        };
     }
 
     fn next_row(&mut self, word: f64, line: (f64, f64)) -> (f64, (f64, f64)) {
         self.row.clear();
         let first = self.out.is_empty();
-        let height = match (self.out.last(), &self.lanes) {
+        let height = match (self.out.last(), self.lanes.as_deref()) {
             (Some(line), _) => line.height,
             (None, Some(lanes)) => lanes.height,
             (None, None) => self.mark,
         };
         let mut offset = self.y;
         loop {
-            let Some(lanes) = &mut self.lanes else {
+            let Some(lanes) = self.lanes.as_deref_mut() else {
                 return (offset - self.y, line);
             };
             let Some(stretches) = lanes.room(offset, height) else {
@@ -765,7 +773,7 @@ impl Breaker<'_> {
     }
 
     fn fits(&self, width: f64) -> bool {
-        let shrink = if self.para.align.justified() && self.compat.mode_15 {
+        let shrink = if self.para.align.justified() && self.compat.mode_15() {
             JUSTIFIED_SHRINK * self.line.spaces
         } else {
             0.0
@@ -776,7 +784,7 @@ impl Breaker<'_> {
     fn earlier_break(&self) -> Option<(usize, End)> {
         let line = &self.line;
         let over = line.content - line.limit;
-        if !(self.para.align.justified() && self.compat.mode_15) || over <= TEXT_EPSILON {
+        if !(self.para.align.justified() && self.compat.mode_15()) || over <= TEXT_EPSILON {
             return None;
         }
         let (at, before) = line.last_break.filter(|(at, _)| *at > line.first_piece)?;
@@ -814,14 +822,14 @@ impl Breaker<'_> {
     }
 
     fn after_overflowing_object(&self, index: usize) -> bool {
-        !self.compat.mode_15
+        !self.compat.mode_15()
             && self.line.x > self.line.limit + EPSILON
             && index > self.line.first_piece
             && matches!(self.para.pieces[index - 1], Piece::Object { .. })
     }
 
     fn after_leading_spaces(&self, index: usize) -> bool {
-        !self.compat.mode_15 && !self.line.has_content && index > self.line.first_piece
+        !self.compat.mode_15() && !self.line.has_content && index > self.line.first_piece
     }
 
     fn char(&mut self, index: usize, ch: char, width: f64, metric: u32) -> usize {
@@ -943,7 +951,7 @@ impl Breaker<'_> {
             TabKind::Center => stop.pos - segment / 2.0,
             _ => stop.pos,
         };
-        let at_limit = self.compat.mode_15 && stop.pos > self.line.limit - EPSILON;
+        let at_limit = self.compat.mode_15() && stop.pos > self.line.limit - EPSILON;
         let clamped = kind != TabKind::Left && (stop.pos > self.line.limit + EPSILON || at_limit);
         let target = if clamped {
             target.min(self.line.limit - segment)
@@ -981,7 +989,7 @@ impl Breaker<'_> {
     }
 
     fn pass_limit(&mut self, stop: TabStop) {
-        if !self.compat.mode_15 {
+        if !self.compat.mode_15() {
             self.line.limit = WIDEST_LINE.max(stop.pos);
         } else if stop.pos <= self.width + EPSILON {
             self.line.limit = self.width;
@@ -1011,7 +1019,7 @@ impl Model {
 }
 
 fn lines_within(para: &Para, typeset: Typeset<'_>, width: f64, most: u64) -> Vec<Line> {
-    lines_from(para, typeset, width, 0, None, most).0
+    lines_from(para, typeset, width, 0, None, most)
 }
 
 pub(super) fn lines_from<'a>(
@@ -1023,9 +1031,9 @@ pub(super) fn lines_from<'a>(
     }: Typeset<'a>,
     width: f64,
     from: usize,
-    lanes: Option<Lanes<'a>>,
+    lanes: Option<&mut Lanes<'a>>,
     most: u64,
-) -> (Vec<Line>, Option<Lanes<'a>>) {
+) -> Vec<Line> {
     let extra = match para.line {
         LineSpacing::Multiple(multiple) => multiple - 1.0,
         _ => 0.0,
@@ -1035,9 +1043,6 @@ pub(super) fn lines_from<'a>(
         para,
         lanes,
         y: 0.0,
-        skip: 0.0,
-        beside: false,
-        shift: 0.0,
         row_top: 0.0,
         row_start: 0,
         row: Vec::new(),
@@ -1113,7 +1118,7 @@ pub(super) fn lines_from<'a>(
         b.close(Ending::Paragraph, pieces.len(), b.line.end());
     }
     b.settle_row();
-    (b.out, b.lanes)
+    b.out
 }
 
 fn first_word(pieces: &[Piece], most: f64) -> f64 {
@@ -1260,6 +1265,13 @@ pub(super) struct Drawn<'m> {
 }
 
 impl Drawn<'_> {
+    pub(super) fn at(&self, origin: Point) -> Point {
+        Point {
+            x: origin.x + self.x,
+            y: origin.y + self.offset + self.down,
+        }
+    }
+
     fn baseline(&self) -> Option<f64> {
         let Item::Line(para, line) = &self.item else {
             return None;
@@ -1310,9 +1322,9 @@ fn cell_layout<'m>(
     let mut previous: Option<&Para> = None;
     let mut open: Option<(ParaBox, bool)> = None;
     for (index, block) in blocks.iter().enumerate() {
-        if out.work.lines > most {
+        let Some(allowed) = out.work.lines_left(most) else {
             break;
-        }
+        };
         match block {
             Block::Para(para) if cell && closes_nested_table(blocks, index) => {
                 out.paras.push(ParaOffset {
@@ -1347,8 +1359,7 @@ fn cell_layout<'m>(
                     down: 0.0,
                     row_end: false,
                 });
-                let room = most.saturating_sub(out.work.lines) / KEPT_LINE;
-                let para_lines = lines_within(para, typeset, width, room);
+                let para_lines = lines_within(para, typeset, width, allowed / KEPT_LINE);
                 let count = para_lines.len();
                 let broken = Work::breaking(para.pieces.len(), count);
                 out.work += Work {
@@ -1383,11 +1394,8 @@ fn cell_layout<'m>(
                 y += tail;
                 open = ParaBox::new(para, (0.0, width), (box_top, y), joins, (true, true)).map(
                     |boxed| {
-                        let mut boxed = if cell { boxed.in_cell() } else { boxed };
-                        if previous.is_some() {
-                            boxed.reach_up(space - after, joins.previous);
-                        }
-                        (boxed, joins.next)
+                        let boxed = if cell { boxed.in_cell() } else { boxed };
+                        boxed.opened(previous.is_some().then_some(space - after), joins)
                     },
                 );
                 previous = Some(para);
@@ -1406,23 +1414,19 @@ fn cell_layout<'m>(
                     Column::Cell {
                         measuring: true, ..
                     } => Merges::measuring(),
-                    _ => {
-                        let room = most.saturating_sub(out.work.lines);
-                        Merges::of(table, typeset, room)
-                    }
+                    _ => Merges::of(table, typeset, allowed),
                 };
                 out.work += merges.work;
                 for (row_index, row) in table.rows.iter().enumerate() {
-                    if out.work.lines > most {
+                    let Some(room) = out.work.lines_left(most) else {
                         break;
-                    }
-                    let room = most.saturating_sub(out.work.lines);
+                    };
                     let layout = row_layout(table, row_index, typeset, &mut merges, room);
                     out.work += layout.work;
                     let drawn = layout.cells.iter().flat_map(|part| &part.layout.drawn);
                     out.work.lines +=
                         drawn.filter(|d| matches!(d.item, Item::Line(..))).count() as u64;
-                    if out.work.lines > most {
+                    if out.work.lines_left(most).is_none() {
                         break;
                     }
                     out.overrun |= layout.overrun;
@@ -1506,16 +1510,22 @@ fn cell_layout<'m>(
     out
 }
 
+fn drawn_between(drawn: &[Drawn<'_>], (from, to): (f64, f64)) -> Range<usize> {
+    let start = drawn.partition_point(|d| d.offset < from - EPSILON);
+    let end = drawn.partition_point(|d| d.offset < to - EPSILON);
+    start..end.max(start)
+}
+
 fn push_box(
     drawn: &mut Vec<Drawn<'_>>,
     open: Option<(ParaBox, bool)>,
     (after, gap): (f64, f64),
     next: Option<&Para>,
 ) {
-    let Some((mut boxed, joined)) = open else {
+    let Some(open) = open else {
         return;
     };
-    boxed.reach_down(after, gap, next.filter(|_| joined));
+    let boxed = ParaBox::closed(open, (after, gap), next);
     let top = boxed.top;
     drawn.push(Drawn {
         offset: top,
@@ -1584,36 +1594,10 @@ fn splittable(row: &Row, layout: &RowLayout<'_>) -> bool {
     !row.cant_split && !row.header && layout.height > 0.0
 }
 
-fn keeps_with_next(mut row: &Row) -> bool {
-    loop {
-        match row.cells.first().and_then(|cell| cell.blocks.first()) {
-            Some(Block::Para(para)) => return para.keep_next,
-            Some(Block::Table(nested)) => match nested.rows.first() {
-                Some(first) => row = first,
-                None => return false,
-            },
-            None => return false,
-        }
-    }
-}
-
-fn held_with_next(table: &Table, headers: usize, row: usize) -> bool {
-    let kept = |row: usize| table.rows.get(row).is_some_and(keeps_with_next);
-    kept(row) || row < headers && kept(headers)
-}
-
-fn chain_next(table: &Table, headers: usize, from: usize) -> Option<usize> {
-    (from..table.rows.len()).find(|&row| !held_with_next(table, headers, row))
-}
-
-fn leading_headers(table: &Table) -> usize {
-    table.rows.iter().take_while(|row| row.header).count()
-}
-
 fn reaches_kept_rows(blocks: &[Block]) -> bool {
     for block in blocks {
         if let Block::Table(table) = block
-            && held_with_next(table, leading_headers(table), 0)
+            && table.held_with_next(0)
         {
             return true;
         }
@@ -1631,7 +1615,7 @@ fn holds_next(block: &Block) -> bool {
             .rows
             .len()
             .checked_sub(1)
-            .is_some_and(|last| held_with_next(table, leading_headers(table), last)),
+            .is_some_and(|last| table.held_with_next(last)),
     }
 }
 
@@ -1668,9 +1652,9 @@ fn row_layout<'m>(
     let mut merged = Vec::new();
     let mut others: Option<f64> = None;
     for (index_in_row, (cell, x)) in row.cells.iter().zip(lefts).enumerate() {
-        if work.lines > most {
+        let Some(room) = work.lines_left(most) else {
             break;
-        }
+        };
         let width = (cell.width - cell.margins[2] - cell.margins[3]).max(1.0);
         let next = row.cells.get(index_in_row + 1);
         let column = Column::Cell {
@@ -1681,7 +1665,6 @@ fn row_layout<'m>(
             },
             measuring: merges.measuring,
         };
-        let room = most.saturating_sub(work.lines);
         let mut layout = cell_layout(&cell.blocks, typeset, width, column, room);
         let edges = (-cell.margins[2], cell.width - cell.margins[2]);
         for drawn in &mut layout.drawn {
@@ -1971,6 +1954,10 @@ impl Work {
         Work { steps, lines: 0 }
     }
 
+    fn lines_left(self, most: u64) -> Option<u64> {
+        most.checked_sub(self.lines)
+    }
+
     fn breaking(pieces: usize, lines: usize) -> Work {
         Work {
             steps: (pieces + lines) as u64,
@@ -1999,12 +1986,6 @@ impl Add for Work {
 impl AddAssign for Work {
     fn add_assign(&mut self, other: Work) {
         *self = *self + other;
-    }
-}
-
-impl Sum for Work {
-    fn sum<I: Iterator<Item = Work>>(iter: I) -> Work {
-        iter.fold(Work::default(), Add::add)
     }
 }
 
@@ -2086,7 +2067,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     fn lines_left(&self) -> u64 {
-        self.budget.lines.saturating_sub(self.work.lines)
+        self.work.lines_left(self.budget.lines).unwrap_or(0)
     }
 
     fn lines(&mut self, para: &Para) -> Result<Vec<Line>> {
@@ -2168,7 +2149,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let body = furniture.page(at, *sink, &mut |cost| {
             *work += cost;
             within(*work, *budget)?;
-            Ok(budget.lines.saturating_sub(work.lines))
+            Ok(work.lines_left(budget.lines).unwrap_or(0))
         })?;
         self.top = body.top;
         self.bottom = body.bottom;
@@ -2177,24 +2158,25 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         Ok(())
     }
 
-    fn past_contour(&mut self, y: f64, height: f64) -> f64 {
+    fn ends_past_bottom(&self, y: f64) -> bool {
+        y > self.bottom + BOTTOM_EPSILON
+    }
+
+    fn past_contour(&mut self, y: f64, height: f64) -> Result<f64> {
         let Some(contour) = self.contour else {
-            return y;
+            return Ok(y);
         };
         let above = y - self.top;
         let step = above + height;
-        let mut start = self.top;
-        while step > EPSILON
-            && start < contour.bottom.min(self.bottom) - EPSILON
-            && start + step > contour.top + EPSILON
-        {
-            start += step;
-        }
+        let start = anchor::step_past(self.top, step, |start| {
+            Ok(start < contour.bottom.min(self.bottom) - EPSILON
+                && start + step > contour.top + EPSILON)
+        })?;
         let moved = start > self.top + EPSILON;
         if moved && start + step > self.bottom + EPSILON {
             self.furniture.warn_wrap(contour.story, self.page);
         }
-        start.min(self.bottom) + above
+        Ok(start.min(self.bottom) + above)
     }
 
     fn new_page(&mut self) -> Result<()> {
@@ -2255,14 +2237,21 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     fn close_box(&mut self, after: f64, gap: f64, next: Option<&Para>) -> Result<()> {
-        let Some((mut boxed, joined)) = self.open_box.take() else {
+        let Some(open) = self.open_box.take() else {
             return Ok(());
         };
-        boxed.reach_down(after, gap, next.filter(|_| joined));
+        let mut boxed = ParaBox::closed(open, (after, gap), next);
         if !self.notes.area.is_empty() {
             boxed.end_by(self.bottom);
         }
         self.para_box(boxed)
+    }
+
+    fn emit_box(&mut self, boxed: &ParaBox, at: Point, (from, to): (f64, f64)) -> Result<()> {
+        match boxed.moved(at).within(from, to) {
+            Some(boxed) => self.para_box(boxed),
+            None => Ok(()),
+        }
     }
 
     fn para_box(&mut self, boxed: ParaBox) -> Result<()> {
@@ -2371,20 +2360,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.row(Point { x: left, y }, table, row, &slice.cut_at(paper - y))?;
         for part in &layout.cells {
             for drawn in &part.layout.drawn {
-                let at = Point {
-                    x: left + part.x + drawn.x,
-                    y: y + part.top + part.shift + drawn.offset + drawn.down,
-                };
+                let at = drawn.at(Point {
+                    x: left + part.x,
+                    y: y + part.top + part.shift,
+                });
                 match &drawn.item {
                     Item::Line(para, line) if at.y < paper => self.line(at, para, line)?,
                     Item::Row(table, row, slice) if at.y < paper => {
                         self.row(at, table, *row, &slice.clone().cut_at(paper - at.y))?
                     }
-                    Item::Box(boxed) => {
-                        if let Some(boxed) = boxed.moved(at).within(f64::NEG_INFINITY, paper) {
-                            self.para_box(boxed)?
-                        }
-                    }
+                    Item::Box(boxed) => self.emit_box(boxed, at, (f64::NEG_INFINITY, paper))?,
                     _ => {}
                 }
             }
@@ -2460,8 +2445,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         layout: &RowLayout<'m>,
         y: f64,
     ) -> Result<bool> {
-        let (refs, looked) = notes::row_refs(layout, |_, cell| 0..cell.drawn.len());
-        self.charge(looked)?;
+        let refs = self.row_refs(layout, |_, cell| 0..cell.drawn.len())?;
         let reach = reach(table, row, layout, (y, self.hanging));
         let (whole, _) = self.row_admits(&refs, y + reach)?;
         Ok(whole
@@ -2550,7 +2534,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let from = line.pieces.start as usize;
         let left = self.column_left();
         let width = self.column_width();
-        let lanes = Lanes::new(
+        let mut lanes = Lanes::new(
             self.furniture.obstacles(),
             (left, left + width),
             (top, self.bottom),
@@ -2558,10 +2542,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.budget.steps.saturating_sub(self.work.steps),
         );
         let most = self.lines_left();
-        let (lines, lanes) = lines_from(para, self.model.typeset(), width, from, Some(lanes), most);
-        let (work, touched, unplaced) = lanes.map_or((0, false, false), |lanes| {
-            (lanes.work, lanes.touched, lanes.unplaced)
-        });
+        let typeset = self.model.typeset();
+        let lines = lines_from(para, typeset, width, from, Some(&mut lanes), most);
+        let (work, touched, unplaced) = (lanes.work, lanes.touched, lanes.unplaced);
         self.charge(Work::steps(work) + Work::breaking(para.pieces.len() - from, lines.len()))?;
         if unplaced {
             self.warn_obstacles();
@@ -2616,7 +2599,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let previous = self.previous;
             self.cause = PageCause::PageBreakBefore;
             self.new_page()?;
-            if !self.model.compat.mode_15 {
+            if !self.model.compat.mode_15() {
                 space_after_break(previous, para, self.model.compat.html_spacing)
             } else {
                 0.0
@@ -2637,8 +2620,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             && !self.at_top
             && total <= self.body_height()
             && !lines.iter().any(|l| l.page_break)
-            && (self.y + total > self.bottom + BOTTOM_EPSILON
-                || self.model.compat.mode_15 && {
+            && (self.ends_past_bottom(self.y + total)
+                || self.model.compat.mode_15() && {
                     let mut area = self.notes.area.clone();
                     self.admitted(&mut area, para, &lines, self.y + lead)? < lines.len()
                 })
@@ -2653,7 +2636,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         while index < lines.len() {
             let lead = if first { lead } else { 0.0 };
             if self.at_top {
-                self.y = self.past_contour(self.y, lead + lines[index].fit);
+                self.y = self.past_contour(self.y, lead + lines[index].fit)?;
             }
             if narrowed || self.furniture.obstacles_bottom() > self.y + lead + EPSILON {
                 let line = &lines[index];
@@ -2706,11 +2689,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             let left = self.column_left();
             let mut row_top = self.y;
             for line in &lines[index..index + fit] {
-                self.y = if line.beside {
-                    row_top
-                } else {
-                    self.y + line.skip
-                };
+                self.y = line.top(self.y, row_top);
                 row_top = self.y;
                 self.reserve_line(para, line, self.y)?;
                 self.line(Point { x: left, y: self.y }, para, line)?;
@@ -2760,7 +2739,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let mut count = 0;
         let mut row_top = y;
         for line in lines {
-            y = if line.beside { row_top } else { y + line.skip };
+            y = line.top(y, row_top);
             row_top = y;
             if !self.admit_line(area, para, line, y + line.fit)? {
                 break;
@@ -2783,12 +2762,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     ) {
         let column = (self.column_left(), self.column_width());
         let ends = (opening, closing);
-        self.open_box = ParaBox::new(para, column, (top, self.y), joins, ends).map(|mut boxed| {
-            if opening {
-                boxed.reach_up(gap - after, joins.previous);
-            }
-            (boxed, joins.next)
-        });
+        self.open_box = ParaBox::new(para, column, (top, self.y), joins, ends)
+            .map(|boxed| boxed.opened(opening.then_some(gap - after), joins));
     }
 
     fn place_table(&mut self, table: &'m Table, rest: &'m [Block], in_chain: bool) -> Result<()> {
@@ -2799,7 +2774,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.close_box(after, after, None)?;
         self.y += after;
         self.hanging = 0.0;
-        let headers = leading_headers(table);
+        let headers = table.headers;
         let room = self.lines_left();
         let mut merges = Merges::of(table, self.model.typeset(), room);
         self.charge(merges.work)?;
@@ -2821,20 +2796,23 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 .then_some((header_layouts.as_slice(), header_height));
             self.y = self.below_obstacles(table, self.y, layout.height)?;
             let mut top = TopEdge::Row;
-            let starts_chain = held_with_next(table, headers, row_index)
-                && (row_index == 0 || !held_with_next(table, headers, row_index - 1));
+            let starts_chain = table.held_with_next(row_index)
+                && (row_index == 0 || !table.held_with_next(row_index - 1));
             let kept_with = match row_index {
-                0 if in_chain => self.model.compat.mode_15.then_some(&[][..]),
+                0 if in_chain => self.model.compat.mode_15().then_some(&[][..]),
                 _ => Some(rest),
             };
-            if let Some(kept_with) = kept_with.filter(|_| !self.at_top && starts_chain) {
-                let rows = (table, headers, row_index);
-                if self.chain_breaks(rows, &layout, (&mut ahead, &mut merges), kept_with)? {
-                    top = self.break_before_row((table, row_index), &mut layout, repeated)?;
-                }
+            if let Some(kept_with) = kept_with.filter(|_| !self.at_top && starts_chain)
+                && self.chain_breaks(
+                    (table, row_index),
+                    &layout,
+                    (&mut ahead, &mut merges),
+                    kept_with,
+                )?
+            {
+                top = self.break_before_row((table, row_index), &mut layout, repeated)?;
             }
-            let (refs, looked) = notes::row_refs(&layout, |_, cell| 0..cell.drawn.len());
-            self.charge(looked)?;
+            let refs = self.row_refs(&layout, |_, cell| 0..cell.drawn.len())?;
             let splittable = splittable(row, &layout);
             let needed = reach(table, row_index, &layout, (self.y, self.hanging));
             let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
@@ -2851,8 +2829,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 }
                 if !whole && !self.at_top {
                     top = self.break_before_row((table, row_index), &mut layout, repeated)?;
-                    let (refs, looked) = notes::row_refs(&layout, |_, cell| 0..cell.drawn.len());
-                    self.charge(looked)?;
+                    let refs = self.row_refs(&layout, |_, cell| 0..cell.drawn.len())?;
                     let needed = reach(table, row_index, &layout, (self.y, self.hanging));
                     let (whole, going_on) = self.row_admits(&refs, self.y + needed)?;
                     let own = layout.height + closing(table, row_index);
@@ -2977,7 +2954,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                             count = lines.len();
                         }
                         count = count.min(to_break.unwrap_or(count));
-                        let under_notes = self.model.compat.mode_15 && !self.notes.area.is_empty();
+                        let under_notes =
+                            self.model.compat.mode_15() && !self.notes.area.is_empty();
                         let whole = count == lines.len();
                         let taken = &lines[..count];
                         admitted &= self.admitted(&mut area, para, taken, top)? == count;
@@ -3017,13 +2995,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
         Ok(Chain {
             need,
-            fits: admitted && y + need <= self.bottom + BOTTOM_EPSILON,
+            fits: admitted && !self.ends_past_bottom(y + need),
         })
     }
 
     fn leading_rows(&mut self, table: &'m Table, y: f64) -> Result<(f64, Option<bool>)> {
         let mut merges = Merges::default();
-        let next = chain_next(table, leading_headers(table), 0);
+        let next = table.chain_next(0);
         let mut height = 0.0;
         for row in 0..next.unwrap_or(table.rows.len()) {
             if height > self.body_height() {
@@ -3045,16 +3023,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn chain_breaks(
         &mut self,
-        (table, headers, from): (&'m Table, usize, usize),
+        (table, from): (&'m Table, usize),
         layout: &RowLayout<'m>,
         (ahead, merges): (&mut VecDeque<RowLayout<'m>>, &mut Merges<'m>),
         rest: &'m [Block],
     ) -> Result<bool> {
-        let next = chain_next(table, headers, from);
+        let next = table.chain_next(from);
         let last = next.unwrap_or(table.rows.len()).min(table.rows.len() - 1);
         let mut height = layout.height;
         for row in from + 1..=last {
-            if self.y + height > self.bottom + EPSILON {
+            if self.y + height > self.bottom + UNPROBED_BOTTOM_EPSILON {
                 return Ok(true);
             }
             let at = row - from - 1;
@@ -3136,7 +3114,6 @@ mod tests {
 
     pub(super) const LEGACY: Compat = Compat {
         mode: None,
-        mode_15: false,
         spread_breaks: false,
         html_spacing: true,
         balance_byte_widths: false,
@@ -3146,7 +3123,6 @@ mod tests {
 
     const MODE_15: Compat = Compat {
         mode: Some(15),
-        mode_15: true,
         ..LEGACY
     };
 
@@ -4255,14 +4231,14 @@ mod tests {
                 }),
                 ..Para::default()
             };
-            let lanes = Lanes::new(
+            let mut lanes = Lanes::new(
                 &obstacles,
                 (0.0, 200.0),
                 (0.0, 500.0),
                 (0.0, 10.0),
                 u64::MAX,
             );
-            let (laid, _) = lines_from(&p, typeset(LEGACY), 200.0, 0, Some(lanes), u64::MAX);
+            let laid = lines_from(&p, typeset(LEGACY), 200.0, 0, Some(&mut lanes), u64::MAX);
             assert_eq!(laid[0].label, Some(50.0), "{align:?}");
             assert_eq!(laid[0].start, 60.0, "{align:?}");
         }
@@ -4276,14 +4252,14 @@ mod tests {
             tabs: vec![stop(150.0, TabKind::Left)].into(),
             ..Para::default()
         };
-        let lanes = Lanes::new(
+        let mut lanes = Lanes::new(
             &obstacles,
             (0.0, 200.0),
             (0.0, 500.0),
             (0.0, 10.0),
             u64::MAX,
         );
-        let (laid, _) = lines_from(&p, typeset(MODE_15), 200.0, 0, Some(lanes), u64::MAX);
+        let laid = lines_from(&p, typeset(MODE_15), 200.0, 0, Some(&mut lanes), u64::MAX);
         assert!(laid.iter().all(|l| l.start + l.width <= 100.0), "{laid:?}");
     }
 
@@ -4419,6 +4395,7 @@ mod tests {
                 header: true,
                 ..Row::default()
             }],
+            headers: 1,
             ..Table::default()
         };
         table.rows.extend((0..rows).map(|_| Row {
@@ -4445,6 +4422,7 @@ mod tests {
         );
         let mut plain = repeated.clone();
         plain.rows[0].header = false;
+        plain.headers = 0;
         assert!(need(repeated) - need(plain) >= 3 * (26 + 5 + 1));
     }
 
@@ -4458,6 +4436,7 @@ mod tests {
                 })],
                 ..Default::default()
             }],
+            keep_next,
             ..Row::default()
         };
         Table {

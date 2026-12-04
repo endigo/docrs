@@ -1,5 +1,6 @@
 use super::equation::lone_equation;
 use super::formatting::ParaFormat;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
@@ -56,13 +57,13 @@ struct LiveField {
 }
 
 impl LiveField {
-    fn new((kind, case): (FieldKind, Case), para: &Para, pen: Option<FieldPen>) -> LiveField {
+    fn new((kind, case): (FieldKind, Case), para: &Para) -> LiveField {
         LiveField {
             kind,
             case,
             piece: para.pieces.len() as u32,
             span: para.fields.len(),
-            pen,
+            pen: None,
         }
     }
 
@@ -164,8 +165,8 @@ pub(super) struct Pen {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct FontName {
-    name: String,
-    family: String,
+    name: Rc<str>,
+    family: Rc<str>,
     theme: bool,
 }
 
@@ -452,22 +453,25 @@ impl Builder<'_> {
         }
     }
 
-    pub(super) fn font_name(&self, font: &Option<FontRef>) -> String {
+    pub(super) fn font_name(&mut self, font: &Option<FontRef>) -> Rc<str> {
         self.font_named(font).family
     }
 
-    fn font_named(&self, font: &Option<FontRef>) -> FontName {
-        let (name, theme) = match font {
-            Some(FontRef::Name(name)) => (name.to_string(), false),
+    fn font_named(&mut self, font: &Option<FontRef>) -> FontName {
+        if let Some(known) = self.font_names.get(font) {
+            return known.clone();
+        }
+        let (name, theme): (Rc<str>, bool) = match font {
+            Some(FontRef::Name(name)) => (name.clone(), false),
             Some(FontRef::Theme(major)) => {
                 let theme = if *major {
                     &self.fmt.theme.major
                 } else {
                     &self.fmt.theme.minor
                 };
-                (theme.clone().unwrap_or_else(|| "Calibri".to_string()), true)
+                (theme.as_deref().unwrap_or("Calibri").into(), true)
             }
-            None => ("Times New Roman".to_string(), true),
+            None => ("Times New Roman".into(), true),
         };
         let family = if self.fonts.knows(&name) {
             name.clone()
@@ -476,13 +480,15 @@ impl Builder<'_> {
                 .alt_name(&name)
                 .filter(|alt| self.fonts.knows(alt))
                 .or_else(|| word_reads_as(&name, self.kind(&name)))
-                .map_or_else(|| name.clone(), str::to_string)
+                .map_or_else(|| name.clone(), Rc::from)
         };
-        FontName {
+        let named = FontName {
             name,
             family,
             theme,
-        }
+        };
+        self.font_names.insert(font.clone(), named.clone());
+        named
     }
 
     fn kind(&self, name: &str) -> FontKind {
@@ -544,7 +550,7 @@ impl Builder<'_> {
             kern: rpr
                 .kern
                 .is_some_and(|from| from > 0.0 && size >= from)
-                .then_some(if self.compat.mode_15 {
+                .then_some(if self.compat.mode_15() {
                     Kerning::Mode15
                 } else {
                     Kerning::KernTable
@@ -610,7 +616,26 @@ impl Builder<'_> {
         if !unsupplied_text && !face.lacks(face.shown_as(drawn)) {
             return None;
         }
-        let requested = asked.clone();
+        if let Some(known) = self.lacking_pens.get(&(pen.look, ch)) {
+            return known.clone();
+        }
+        let found = self.lacking_pen(rpr, pen, ch, unsupplied_text);
+        self.lacking_pens.insert((pen.look, ch), found.clone());
+        found
+    }
+
+    fn lacking_pen(
+        &mut self,
+        rpr: &RPr,
+        pen: &Pen,
+        ch: char,
+        unsupplied_text: bool,
+    ) -> Option<(Measurer, u32)> {
+        let m = &pen.measurer;
+        let drawn = m.caps.apply(ch, m.size).0;
+        let face = m.face(ch);
+        let asked_face = &self.faces[m.faces[usize::from(!is_ascii_slot(ch))] as usize];
+        let requested = asked_face.family.clone();
         let font = FontName {
             name: asked_face.name.clone(),
             family: requested.clone(),
@@ -847,7 +872,7 @@ impl Builder<'_> {
                             None => para_rpr.clone(),
                         };
                         let pen = self.field_pen(&kind, &rpr, self.link);
-                        (LiveField::new(kind, para, None), pen)
+                        (LiveField::new(kind, para), pen)
                     });
                     let outer_field = self.simple_field;
                     self.simple_field = live.as_ref().map(|(live, _)| live.piece).or(outer_field);
@@ -934,7 +959,10 @@ impl Builder<'_> {
                             let pen = (!merge_format).then(|| {
                                 self.field_pen(&kind, last.code_rpr.as_ref().unwrap_or(&rpr), link)
                             });
-                            last.live = Some(LiveField::new(kind, para, pen));
+                            last.live = Some(LiveField {
+                                pen,
+                                ..LiveField::new(kind, para)
+                            });
                         }
                     }
                     Some("end") => {
@@ -953,7 +981,7 @@ impl Builder<'_> {
                                 kind.flatten().map(|kind| {
                                     let format = field.code_rpr.as_ref().unwrap_or(&rpr);
                                     let pen = self.field_pen(&kind, format, link);
-                                    (LiveField::new(kind, para, None), pen)
+                                    (LiveField::new(kind, para), pen)
                                 })
                             }
                             _ => field.live.map(|mut live| {
@@ -1025,7 +1053,7 @@ impl Builder<'_> {
                 "pgNum" => {
                     let kind = (FieldKind::Page(Default::default()), Case::AsIs);
                     let pen = self.field_pen(&kind, &rpr, link);
-                    LiveField::new(kind, para, None).close(para, pen);
+                    LiveField::new(kind, para).close(para, pen);
                 }
                 name @ ("tab" | "ptab") => {
                     let pen = self.pen(&mut pen, &rpr, link);
@@ -1073,7 +1101,7 @@ impl Builder<'_> {
                     let pen = self.pen(&mut pen, &rpr, link);
                     para.pieces.push(Piece::Separator {
                         full: name == "continuationSeparator"
-                            && (!self.compat.mode_15 || self.story == StoryId::Endnotes),
+                            && (!self.compat.mode_15() || self.story == StoryId::Endnotes),
                         metric: pen.measurer.metric,
                         look: pen.look,
                     });

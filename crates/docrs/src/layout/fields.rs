@@ -99,14 +99,14 @@ impl NumberFormat {
         )
     }
 
-    pub(crate) fn write(self, n: i64) -> String {
-        match self {
+    pub(crate) fn write(self, n: i64) -> Written {
+        Written::Text(match self {
             _ if n == 0 && self.is_letters_or_roman() => " ".to_string(),
             NumberFormat::LowerRoman | NumberFormat::UpperRoman if n > MAX_ROMAN => {
-                PAST_FORMAT_TEXT.to_string()
+                return Written::PastFormat;
             }
             NumberFormat::LowerLetter | NumberFormat::UpperLetter if n > MAX_LETTERS => {
-                PAST_FORMAT_TEXT.to_string()
+                return Written::PastFormat;
             }
             NumberFormat::LowerRoman | NumberFormat::UpperRoman if n > 0 => {
                 let roman = roman(n);
@@ -128,7 +128,7 @@ impl NumberFormat {
             NumberFormat::NumberInDash => format!("- {n} -"),
             NumberFormat::DecimalZero if (0..10).contains(&n) => format!("0{n}"),
             _ => n.to_string(),
-        }
+        })
     }
 }
 
@@ -734,6 +734,21 @@ impl FieldSpan {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Written {
+    Text(String),
+    PastFormat,
+}
+
+impl Written {
+    pub(crate) fn into_text(self) -> String {
+        match self {
+            Written::Text(text) => text,
+            Written::PastFormat => PAST_FORMAT_TEXT.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Number {
     pub shown: i64,
@@ -743,7 +758,7 @@ pub(crate) struct Number {
 
 impl Number {
     pub(crate) fn write(self, format: NumberFormat) -> String {
-        format.or(self.format).write(self.shown)
+        format.or(self.format).write(self.shown).into_text()
     }
 }
 
@@ -864,7 +879,7 @@ pub(crate) struct Context<'v> {
 }
 
 impl Context<'_> {
-    fn value(&self, kind: &FieldKind, node: Option<NodeId>, at: u32) -> Option<(String, Doubts)> {
+    fn value(&self, kind: &FieldKind, node: Option<NodeId>, at: u32) -> Option<(Written, Doubts)> {
         let values = self.values;
         let page = || {
             self.page.or_else(|| {
@@ -886,7 +901,14 @@ impl Context<'_> {
                 let page = values.bookmarks.get(bookmark)?;
                 (format.or(page.format), page.shown)
             }
-            FieldKind::Text(text) => return Some((text.to_string(), Doubts::default())),
+            FieldKind::Text(text) => {
+                let written = if text.as_ref() == PAST_FORMAT_TEXT {
+                    Written::PastFormat
+                } else {
+                    Written::Text(text.to_string())
+                };
+                return Some((written, Doubts::default()));
+            }
         };
         let doubts = Doubts {
             past_format: format.is_past(number),
@@ -974,10 +996,9 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubt
             Some((text, doubt)) => {
                 doubts |= doubt;
                 result.for_each(drop);
-                let text = if text == PAST_FORMAT_TEXT {
-                    text
-                } else {
-                    span.case.apply(text)
+                let text = match text {
+                    Written::Text(text) => span.case.apply(text),
+                    Written::PastFormat => PAST_FORMAT_TEXT.to_string(),
                 };
                 pieces.extend(text.chars().map(|ch| span.pen.piece(ch)).inspect(count));
                 shifts.push((end, pieces.len() as i64 - end as i64));
@@ -1094,7 +1115,7 @@ mod tests {
 
     #[test]
     fn numbers_are_written_in_arabic_roman_and_letters() {
-        let write = |format: NumberFormat, n| format.write(n);
+        let write = |format: NumberFormat, n| format.write(n).into_text();
         assert_eq!(write(NumberFormat::Arabic, 12), "12");
         assert_eq!(write(NumberFormat::LowerRoman, 1994), "mcmxciv");
         assert_eq!(write(NumberFormat::UpperRoman, 9), "IX");
@@ -1114,7 +1135,7 @@ mod tests {
 
     #[test]
     fn numbers_past_letters_and_roman_numerals_are_written_as_word_writes_them() {
-        let write = |format: NumberFormat, n| format.write(n);
+        let write = |format: NumberFormat, n| format.write(n).into_text();
         let ms = |count| "M".repeat(count);
         assert_eq!(write(NumberFormat::UpperRoman, 3999), "MMMCMXCIX");
         assert_eq!(write(NumberFormat::UpperRoman, 4000), ms(4));
@@ -1150,7 +1171,7 @@ mod tests {
         let extremes = [0, -1, i64::MIN, i32::MAX.into(), u32::MAX.into(), i64::MAX];
         for format in formats {
             for n in extremes {
-                let written = format.write(n);
+                let written = format.write(n).into_text();
                 assert!(
                     written.len() <= PAST_FORMAT_TEXT.len(),
                     "{format:?} {n}: {written}"
@@ -1189,7 +1210,11 @@ mod tests {
     fn a_case_switch_applies_to_the_written_number() {
         let read = kind(" PAGE \\* roman \\* Upper ");
         assert_eq!(read.kind, Some(FieldKind::Page(NumberFormat::LowerRoman)));
-        assert_eq!(read.case.apply(NumberFormat::LowerRoman.write(14)), "XIV");
+        assert_eq!(
+            read.case
+                .apply(NumberFormat::LowerRoman.write(14).into_text()),
+            "XIV"
+        );
         assert_eq!(kind("PAGE \\* FirstCap").case.apply("xiv".into()), "Xiv");
         assert_eq!(kind("PAGE \\* Lower").case.apply("XIV".into()), "xiv");
         assert!(kind("PAGE \\* Upper").warnings.is_empty());
@@ -1250,9 +1275,9 @@ mod tests {
     #[test]
     fn section_formats_in_dashes_and_two_digits_are_written() {
         let of = |fmt| NumberFormat::of_section(Some(fmt));
-        assert_eq!(of("numberInDash").unwrap().write(3), "- 3 -");
-        assert_eq!(of("decimalZero").unwrap().write(3), "03");
-        assert_eq!(of("decimalZero").unwrap().write(12), "12");
+        assert_eq!(of("numberInDash").unwrap().write(3).into_text(), "- 3 -");
+        assert_eq!(of("decimalZero").unwrap().write(3).into_text(), "03");
+        assert_eq!(of("decimalZero").unwrap().write(12).into_text(), "12");
         assert_eq!(of("decimal"), Some(NumberFormat::Arabic));
         assert_eq!(NumberFormat::of_section(None), Some(NumberFormat::Arabic));
         for fmt in ["cardinalText", "ordinal", "ordinalText", "hex", "chicago"] {

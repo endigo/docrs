@@ -4,7 +4,7 @@ use std::ops::Range;
 use super::boxes::BoxIndex;
 use super::{
     BOTTOM_EPSILON, CellLayout, Column, EPSILON, Flow, Item, Line, Point, RowLayout, Sink,
-    cell_layout,
+    UNPROBED_BOTTOM_EPSILON, cell_layout, drawn_between,
 };
 use crate::Result;
 use crate::layout::FEATURE_IGNORED;
@@ -19,7 +19,6 @@ struct Part {
     note: NoteId,
     from: usize,
     to: usize,
-    lead: f64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -39,6 +38,14 @@ struct Laid<'m> {
     keeps_after: bool,
     lead: f64,
     boxes: BoxIndex,
+}
+
+fn lead(laid: &Laid<'_>, from: usize, first_in_area: bool) -> f64 {
+    if from == 0 && !first_in_area {
+        laid.lead
+    } else {
+        0.0
+    }
 }
 
 impl Laid<'_> {
@@ -165,6 +172,7 @@ pub(super) struct Notes<'m> {
     endnote_continuation: Option<Separator<'m>>,
     pub(super) note_opens: bool,
     pub(super) warnings: Vec<LayoutWarning>,
+    mode_15: bool,
 }
 
 impl<'m> Notes<'m> {
@@ -185,21 +193,22 @@ impl<'m> Notes<'m> {
             endnote_continuation: None,
             note_opens: false,
             warnings: Vec::new(),
+            mode_15: model.compat.mode_15(),
         }
     }
 
-    fn separator_height(&self, continued: bool, going_on: bool, mode_15: bool) -> f64 {
+    fn separator_height(&self, continued: bool, going_on: bool) -> f64 {
         let Some(separator) = self.separators[usize::from(continued)].as_ref() else {
             return 0.0;
         };
-        if !separator.listed && !continued && mode_15 {
+        if !separator.listed && !continued && self.mode_15 {
             return separator.single_height();
         }
         let line_alone = !separator.listed
             && if continued {
                 separator.spacing == SeparatorSpacing::Inherited
             } else {
-                !mode_15 && !going_on
+                !self.mode_15 && !going_on
             };
         if line_alone {
             separator.layout.lines.iter().map(|l| l.height).sum()
@@ -232,13 +241,7 @@ impl Area {
         self.parts.iter().chain(&self.carry).any(|p| p.note == note)
     }
 
-    fn admit(
-        &mut self,
-        notes: &Notes<'_>,
-        refs: &[NoteId],
-        line_bottom: f64,
-        mode_15: bool,
-    ) -> bool {
+    fn admit(&mut self, notes: &Notes<'_>, refs: &[NoteId], line_bottom: f64) -> bool {
         if self.full_at.is_some() {
             return false;
         }
@@ -247,18 +250,13 @@ impl Area {
             .enumerate()
             .map(|(index, &note)| {
                 let laid = notes.laid(note);
-                let lead = if index == 0 {
-                    self.lead(notes, note, 0)
-                } else {
-                    laid.lead
-                };
-                lead + laid.whole()
+                lead(laid, 0, index == 0 && self.parts.is_empty()) + laid.whole()
             })
             .collect();
         let whole: f64 = heights.iter().sum();
         let room = notes.page_bottom - line_bottom - self.height;
-        let opening = self.opening(notes, refs, false, mode_15);
-        if whole <= room - opening + BOTTOM_EPSILON {
+        let opening = self.opening(notes, refs, false);
+        if fits_above_bottom(whole, room - opening) {
             self.open(opening);
             self.take_whole(notes, refs);
             return true;
@@ -272,9 +270,9 @@ impl Area {
             let room = room - opening - (whole - last_height) - notes.notice - lead;
             (room, laid.fitting(0, room))
         };
-        let mut opening = self.opening(notes, refs, true, mode_15);
+        let mut opening = self.opening(notes, refs, true);
         let (mut left, mut fit) = lines(opening);
-        let whole_opening = self.opening(notes, refs, false, mode_15);
+        let whole_opening = self.opening(notes, refs, false);
         if fit == laid.len() && opening < whole_opening {
             opening = whole_opening;
             (left, fit) = lines(opening);
@@ -288,20 +286,19 @@ impl Area {
         true
     }
 
-    fn force(&mut self, notes: &Notes<'_>, refs: &[NoteId], line_bottom: f64, mode_15: bool) {
-        let opening = self.opening(notes, refs, true, mode_15);
+    fn force(&mut self, notes: &Notes<'_>, refs: &[NoteId], line_bottom: f64) {
+        let opening = self.opening(notes, refs, true);
         let mut room = notes.page_bottom - line_bottom - self.height - opening;
         for &note in refs {
             let laid = notes.laid(note);
-            let lead = self.lead(notes, note, 0);
+            let lead = lead(laid, 0, self.parts.is_empty());
             if self.full_at.is_some() {
                 self.carry.push(Part {
                     note,
                     from: 0,
                     to: laid.len(),
-                    lead: 0.0,
                 });
-            } else if lead + laid.whole() <= room + EPSILON {
+            } else if lead + laid.whole() <= room + UNPROBED_BOTTOM_EPSILON {
                 self.take_whole(notes, &[note]);
                 room -= lead + laid.whole();
             } else {
@@ -318,11 +315,11 @@ impl Area {
         }
     }
 
-    fn opening(&self, notes: &Notes<'_>, refs: &[NoteId], going_on: bool, mode_15: bool) -> f64 {
+    fn opening(&self, notes: &Notes<'_>, refs: &[NoteId], going_on: bool) -> f64 {
         if self.continued || refs.is_empty() {
             return 0.0;
         }
-        (notes.separator_height(false, going_on, mode_15) - self.separator).max(0.0)
+        (notes.separator_height(false, going_on) - self.separator).max(0.0)
     }
 
     fn open(&mut self, opening: f64) {
@@ -330,24 +327,15 @@ impl Area {
         self.height += opening;
     }
 
-    fn lead(&self, notes: &Notes<'_>, note: NoteId, from: usize) -> f64 {
-        if from == 0 && !self.parts.is_empty() {
-            notes.laid(note).lead
-        } else {
-            0.0
-        }
-    }
-
     fn take_whole(&mut self, notes: &Notes<'_>, refs: &[NoteId]) {
         for &note in refs {
-            let lead = self.lead(notes, note, 0);
+            let laid = notes.laid(note);
+            self.height += lead(laid, 0, self.parts.is_empty()) + laid.whole();
             self.parts.push(Part {
                 note,
                 from: 0,
                 to: usize::MAX,
-                lead,
             });
-            self.height += lead + notes.laid(note).whole();
         }
     }
 
@@ -363,14 +351,8 @@ impl Area {
         let to = from + fit;
         let rest = to < laid.len();
         if fit > 0 || !rest {
-            let lead = self.lead(notes, note, from);
-            self.parts.push(Part {
-                note,
-                from,
-                to,
-                lead,
-            });
-            self.height += lead + laid.height(from, to);
+            self.height += lead(laid, from, self.parts.is_empty()) + laid.height(from, to);
+            self.parts.push(Part { note, from, to });
         }
         if rest {
             if fit > 0 {
@@ -380,11 +362,14 @@ impl Area {
                 note,
                 from: to,
                 to: laid.len(),
-                lead: 0.0,
             });
             self.full_at = Some(line_bottom);
         }
     }
+}
+
+fn fits_above_bottom(need: f64, room: f64) -> bool {
+    need <= room + BOTTOM_EPSILON
 }
 
 fn note_bottom(refs: &[NoteId], para: &Para, line: &Line, top: f64) -> f64 {
@@ -426,25 +411,27 @@ fn line_refs(para: &Para, line: &Line) -> Vec<NoteId> {
         .collect()
 }
 
-pub(super) fn row_refs(
-    layout: &RowLayout<'_>,
-    held: impl Fn(usize, &CellLayout<'_>) -> Range<usize>,
-) -> (Vec<NoteId>, u64) {
-    let mut refs = Vec::new();
-    let mut looked = 0;
-    for (cell, part) in layout.cells.iter().enumerate() {
-        let items = &part.layout.drawn[held(cell, &part.layout)];
-        looked += items.len() as u64;
-        for drawn in items {
-            if let Item::Line(para, line) = &drawn.item {
-                refs.extend(line_refs(para, line));
+impl<'m, S: Sink> Flow<'m, '_, S> {
+    pub(super) fn row_refs(
+        &mut self,
+        layout: &RowLayout<'_>,
+        held: impl Fn(usize, &CellLayout<'_>) -> Range<usize>,
+    ) -> Result<Vec<NoteId>> {
+        let mut refs = Vec::new();
+        let mut looked = 0;
+        for (cell, part) in layout.cells.iter().enumerate() {
+            let items = &part.layout.drawn[held(cell, &part.layout)];
+            looked += items.len() as u64;
+            for drawn in items {
+                if let Item::Line(para, line) = &drawn.item {
+                    refs.extend(line_refs(para, line));
+                }
             }
         }
+        self.charge(looked)?;
+        Ok(refs)
     }
-    (refs, looked)
-}
 
-impl<'m, S: Sink> Flow<'m, '_, S> {
     fn new_footnotes(&mut self, refs: &[NoteId], area: &Area) -> Result<Vec<NoteId>> {
         let mut out: Vec<NoteId> = Vec::new();
         for &note in refs {
@@ -552,12 +539,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         line_bottom: f64,
     ) -> Result<bool> {
         let footnotes = self.new_footnotes(refs, area)?;
-        Ok(area.admit(
-            &self.notes,
-            &footnotes,
-            line_bottom,
-            self.model.compat.mode_15,
-        ))
+        Ok(area.admit(&self.notes, &footnotes, line_bottom))
     }
 
     pub(super) fn row_admits(&mut self, refs: &[NoteId], bottom: f64) -> Result<(bool, bool)> {
@@ -573,12 +555,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         line: &Line,
         line_bottom: f64,
     ) -> Result<bool> {
-        if self.notes.in_endnotes && self.model.compat.mode_15 && !self.notes.area.is_empty() {
+        if self.notes.in_endnotes && self.model.compat.mode_15() && !self.notes.area.is_empty() {
             self.doubt(StoryId::Endnotes, "an endnote above footnotes");
         }
         let refs = self.refs(para, line);
         let top = line_bottom - line.fit;
-        let bottom = if !self.model.compat.mode_15 || area.is_empty() {
+        let bottom = if !self.model.compat.mode_15() || area.is_empty() {
             note_bottom(&refs, para, line, top)
         } else {
             citing_bottom(para, line, top)
@@ -595,7 +577,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn check_kept_spacing(&mut self, para: &Para, line: &Line, top: f64, bottom: f64) {
         let area = &self.notes.area;
-        if self.model.compat.mode_15 || area.is_empty() || !self.model.notes.footnotes.listed {
+        if self.model.compat.mode_15() || area.is_empty() || !self.model.notes.footnotes.listed {
             return;
         }
         let ends = line.ends(para);
@@ -620,9 +602,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         }
         let mut area = std::mem::take(&mut self.notes.area);
         let footnotes = self.new_footnotes(refs, &area)?;
-        let mode_15 = self.model.compat.mode_15;
-        if !footnotes.is_empty() && !area.admit(&self.notes, &footnotes, line_bottom, mode_15) {
-            area.force(&self.notes, &footnotes, line_bottom, mode_15);
+        if !footnotes.is_empty() && !area.admit(&self.notes, &footnotes, line_bottom) {
+            area.force(&self.notes, &footnotes, line_bottom);
         }
         self.notes.area = area;
         self.bottom = self.notes.body_bottom();
@@ -686,9 +667,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         if carry.is_empty() {
             return Ok(false);
         }
-        let separator = self
-            .notes
-            .separator_height(true, true, self.model.compat.mode_15);
+        let separator = self.notes.separator_height(true, true);
         let mut area = Area {
             continued: true,
             height: separator,
@@ -698,12 +677,12 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         for part in carry {
             let laid = self.notes.laid(part.note);
             let room = self.notes.page_bottom - self.top - area.height;
-            let lead = area.lead(&self.notes, part.note, part.from);
+            let lead = lead(laid, part.from, area.parts.is_empty());
             let rest = lead + laid.height(part.from, part.to);
             if area.full_at.is_some() {
                 area.carry.push(part);
             } else if rest <= room + EPSILON {
-                area.parts.push(Part { lead, ..part });
+                area.parts.push(part);
                 area.height += rest;
             } else {
                 let fit = laid
@@ -729,19 +708,10 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             .enumerate()
             .map(|(index, part)| {
                 let laid = self.notes.laid(part.note);
-                let lead = if index > 0 && part.from == 0 {
-                    laid.lead
-                } else {
-                    0.0
-                };
-                lead + laid.height(part.from, part.to)
+                lead(laid, part.from, index == 0) + laid.height(part.from, part.to)
             })
             .sum();
-        let room = self.notes.page_bottom
-            - self.top
-            - self
-                .notes
-                .separator_height(true, true, self.model.compat.mode_15);
+        let room = self.notes.page_bottom - self.top - self.notes.separator_height(true, true);
         if rest > room + EPSILON {
             self.new_page()?;
         } else if !blank {
@@ -766,16 +736,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.check_split(&laid, separator, slot);
         }
         let unlisted = !self.model.notes.footnotes.listed;
-        if !self.model.compat.mode_15 && unlisted && slot == 1 && !self.at_top {
+        if !self.model.compat.mode_15() && unlisted && slot == 1 && !self.at_top {
             self.doubt(StoryId::Footnotes, "body text above a note going on");
         }
-        if !self.model.compat.mode_15
+        if !self.model.compat.mode_15()
             && self.notes.notice > 0.0
             && self.notes.area.going_on().is_some()
         {
             self.doubt(StoryId::Footnotes, "a continuation notice's room");
         }
-        if !self.model.compat.mode_15
+        if !self.model.compat.mode_15()
             && self
                 .notes
                 .area
@@ -793,7 +763,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     fn check_separator(&mut self, separator: &Separator<'m>, slot: usize) {
         let going_on = self.notes.area.going_on().is_some();
         let unlike = slot == 1 && self.model.notes.footnotes.continuation_unlike;
-        if unlike || !separator.measured(slot == 1, going_on, !self.model.compat.mode_15) {
+        if unlike || !separator.measured(slot == 1, going_on, !self.model.compat.mode_15()) {
             self.doubt(StoryId::Footnotes, "a note separator's spacing");
         }
         if slot == 1 && separator.indented_full_rule() {
@@ -812,7 +782,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             return;
         };
         let note = &laid[&rest.note];
-        if self.model.compat.mode_15 {
+        if self.model.compat.mode_15() {
             if note.widowed(rest.from) {
                 self.doubt(StoryId::Footnotes, "widow control in a split note");
             }
@@ -844,9 +814,9 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.draw_separator(&separator.layout, left, y + down)?;
             y += self.notes.area.separator;
         }
-        for part in parts {
+        for (index, part) in parts.iter().enumerate() {
             let note = &laid[&part.note];
-            y += part.lead;
+            y += lead(note, part.from, index == 0);
             self.draw_note_part(note, part, left, y)?;
             y += note.height(part.from, part.to);
         }
@@ -856,11 +826,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     fn draw_separator(&mut self, separator: &CellLayout<'m>, left: f64, y: f64) -> Result<()> {
         for drawn in &separator.drawn {
             if let Item::Line(para, line) = &drawn.item {
-                let at = Point {
-                    x: left + drawn.x,
-                    y: y + drawn.offset + drawn.down,
-                };
-                self.line(at, para, line)?;
+                self.line(drawn.at(Point { x: left, y }), para, line)?;
             }
         }
         Ok(())
@@ -871,40 +837,29 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let last = part.to >= note.len();
         let drawn = &note.layout.drawn;
         let first = part.from == 0;
-        let from = if first {
-            0
-        } else {
-            drawn.partition_point(|d| d.offset < start - EPSILON)
-        };
-        let to = if last {
-            drawn.len()
-        } else {
-            drawn.partition_point(|d| d.offset < end - EPSILON)
-        };
-        let (mut order, looked) = note.boxes.between(
+        let bounds = (
             if first { f64::NEG_INFINITY } else { start },
             if last { f64::INFINITY } else { end },
         );
-        order.extend((from..to).filter(|&i| !matches!(drawn[i].item, Item::Box(_))));
+        let range = drawn_between(drawn, bounds);
+        let (mut order, looked) = note.boxes.between(bounds.0, bounds.1);
+        self.charge(looked + range.len() as u64)?;
+        order.extend(range.filter(|&i| !matches!(drawn[i].item, Item::Box(_))));
         order.sort_unstable();
-        self.charge(looked + (to - from) as u64)?;
+        let cut = (
+            if first { f64::NEG_INFINITY } else { y },
+            if last { f64::INFINITY } else { y + end - start },
+        );
         for item in order.into_iter().map(|index| &drawn[index]) {
+            let at = item.at(Point { x: left, y });
             let at = Point {
-                x: left + item.x,
-                y: y + item.offset + item.down - start,
+                y: at.y - start,
+                ..at
             };
-            if let Item::Box(boxed) = &item.item {
-                let from = if first { f64::NEG_INFINITY } else { y };
-                let to = if last { f64::INFINITY } else { y + end - start };
-                if let Some(boxed) = boxed.moved(at).within(from, to) {
-                    self.para_box(boxed)?;
-                }
-                continue;
-            }
             match &item.item {
                 Item::Line(para, line) => self.line(at, para, line)?,
                 Item::Row(table, row, slice) => self.row(at, table, *row, slice)?,
-                Item::Box(_) => {}
+                Item::Box(boxed) => self.emit_box(boxed, at, cut)?,
             }
         }
         Ok(())
@@ -941,7 +896,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     fn check_endnote_separator(&mut self, story: &NoteStory) {
         let plain = story.separator_spacing == SeparatorSpacing::Plain;
         let unlisted_own = story.separator_own && !story.listed;
-        if unlisted_own || !plain && (!story.listed || !self.model.compat.mode_15) {
+        if unlisted_own || !plain && (!story.listed || !self.model.compat.mode_15()) {
             self.doubt(StoryId::Endnotes, "a note separator's spacing");
         }
     }
@@ -950,7 +905,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let Some(separator) = self.notes.endnote_continuation.take() else {
             return Ok(());
         };
-        if !separator.listed || !self.model.compat.mode_15 {
+        if !separator.listed || !self.model.compat.mode_15() {
             self.doubt(StoryId::Endnotes, "an endnote continuation separator");
         }
         if self.model.notes.endnotes.continuation_unlike {

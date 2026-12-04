@@ -685,7 +685,7 @@ pub(crate) fn story_blocks(
 fn count_blind_regions(tree: &XmlTree, counts: &mut BTreeMap<String, usize>) {
     const SURFACED_GRAPHIC_URIS: &[&str] = &[
         "http://schemas.openxmlformats.org/drawingml/2006/picture",
-        "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+        wml::WPS,
     ];
     const FORMAT_CHANGES: &[&str] = &[
         "rPrChange",

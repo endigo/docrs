@@ -6,8 +6,6 @@ use crate::layout::model::{Border, BorderStyle, Colour, Rgb};
 
 pub(super) const DEVICE: f64 = 0.24;
 
-const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Rect {
     pub left: f64,
@@ -151,7 +149,7 @@ pub(super) fn draw(
 ) -> Result<()> {
     let rgb = match border.colour {
         Colour::Rgb(rgb) => rgb,
-        _ => BLACK,
+        _ => Rgb::BLACK,
     };
     let thick = drawn(border.width);
     out.extend_from_slice(b"q ");

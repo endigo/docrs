@@ -10,7 +10,7 @@ use super::styles::{self, TableStyle, band_size};
 use super::{Block, Builder, Cell, Formatting, FramePlace, Row, Table, TableAlign};
 use crate::layout::DECORATION_APPROXIMATED;
 use crate::layout::fields::LayoutWarning;
-use crate::wml::{W, w_attr, w_child, w_children};
+use crate::wml::{W, on_off, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
 const MAX_GRID_COLUMNS: usize = 63;
@@ -220,9 +220,8 @@ impl TableReader {
             cells.push(cell);
             grid_row.push(grid_cell);
         }
-        let flag = |name: &str| prop(name).is_some_and(|n| super::on_off(tree, n));
+        let flag = |name: &str| prop(name).is_some_and(|n| on_off(tree, n));
         let row = Row {
-            cells,
             height: prop("trHeight").and_then(|h| {
                 twips(tree, h, "val").map(|v| (v, w_attr(tree, h, "hRule") == Some("exact")))
             }),
@@ -230,6 +229,8 @@ impl TableReader {
             border_bottom: 0.0,
             border_cut: 0.0,
             border_close: 0.0,
+            keep_next: keeps_with_next(&cells),
+            cells,
             cant_split: flag("cantSplit"),
             header: flag("tblHeader"),
             node: Some(tr),
@@ -517,7 +518,7 @@ impl Builder<'_> {
             .unwrap_or(0.0);
         let first = rows.first().and_then(|row| row.cells.first());
         let shift = first.map_or(0.0, |cell| half_border(&edges, 0, cell.column));
-        if !self.compat.mode_15 && self.depth == 1 && align == TableAlign::Left {
+        if !self.compat.mode_15() && self.depth == 1 && align == TableAlign::Left {
             let written = margins(tree, pr("tblCellMar"))[2].is_some();
             let margin = first
                 .filter(|_| any_style && (written || !apart_margin))
@@ -554,6 +555,7 @@ impl Builder<'_> {
             && pr("tblW").is_none_or(|w| !matches!(w_attr(tree, w, "type"), Some("dxa" | "pct")));
         Table {
             story: self.story,
+            headers: rows.iter().take_while(|row| row.header).count(),
             rows,
             grid: lines,
             auto_width,
@@ -563,6 +565,14 @@ impl Builder<'_> {
             edges,
             floating: pr("tblpPr").map(|p| FramePlace::table(tree, p)),
         }
+    }
+}
+
+fn keeps_with_next(cells: &[Cell]) -> bool {
+    match cells.first().and_then(|cell| cell.blocks.first()) {
+        Some(Block::Para(para)) => para.keep_next,
+        Some(Block::Table(nested)) => nested.rows.first().is_some_and(|row| row.keep_next),
+        None => false,
     }
 }
 
@@ -742,7 +752,7 @@ pub(crate) fn header_rows(tree: &XmlTree, tbl: NodeId) -> usize {
         .take_while(|&tr| {
             w_child(tree, tr, "trPr")
                 .and_then(|pr| w_child(tree, pr, "tblHeader"))
-                .is_some_and(|h| super::on_off(tree, h))
+                .is_some_and(|h| on_off(tree, h))
         })
         .count()
 }

@@ -346,6 +346,38 @@ fn a_character_its_face_lacks_is_measured_and_drawn_by_the_next_face() {
 }
 
 #[test]
+fn a_character_its_face_lacks_is_measured_by_the_next_face_at_each_looks_own_size() {
+    let sized = |size: u32| {
+        format!(
+            r#"<p><span style="font-family: 'Liberation Serif'; font-size: {size}pt">a&#x2318;b</span></p>"#
+        )
+    };
+    let document = html(&[sized(12), sized(24), sized(12)].concat());
+    let fallback = set(vec![font(SERIF), font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+    });
+    let (_, _, drawn) = pdf(&document, &options(&fallback));
+    let at = |text: &str| -> Vec<(f64, f64)> {
+        drawn
+            .iter()
+            .filter(|g| g.text == text)
+            .map(|g| (g.y, g.x))
+            .collect()
+    };
+    let (commands, after) = (at("\u{2318}"), at("b"));
+    assert_eq!(commands.len(), 3);
+    let advances: Vec<f64> = commands
+        .iter()
+        .map(|&(y, x)| after.iter().find(|b| (b.0 - y).abs() < 1e-6).unwrap().1 - x)
+        .collect();
+    assert!(
+        (advances[1] / advances[0] - 2.0).abs() < 0.01,
+        "{advances:?}"
+    );
+    assert!((advances[2] - advances[0]).abs() < 1e-6, "{advances:?}");
+}
+
+#[test]
 fn a_common_symbol_its_face_lacks_is_measured_in_words_cascade_and_drawn_by_the_built_in_font() {
     let document = html(&format!(
         "{}{}",

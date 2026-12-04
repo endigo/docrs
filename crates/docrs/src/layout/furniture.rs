@@ -1,5 +1,6 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use super::anchor::{self, Contour, Framed, Keeps, Rect, Spot};
 use super::beside::Obstacle;
@@ -9,7 +10,7 @@ use super::flow::{
 };
 use super::model::{
     Anchor, Beside, BesideFrom, Block, BoxAlign, FramePlace, Model, ObjectKind, Page, Para, Piece,
-    Relative, Section, Slots, StoryId, Wrap,
+    Place, Relative, Section, Slots, StoryId, Wrap,
 };
 use super::{FEATURE_IGNORED, WRAP_IGNORED};
 use crate::Result;
@@ -76,10 +77,11 @@ impl Body {
         band.bottom > self.top + EPSILON && band.top < self.bottom - EPSILON
     }
 
-    fn step_past(mut self, bands: &[Band], column: (f64, f64)) -> Body {
-        let across = bands
-            .iter()
-            .filter(|band| band.spans(column) && self.steps_past(band));
+    fn step_past(mut self, bands: &[Band]) -> (Body, Vec<usize>) {
+        let past: Vec<usize> = (0..bands.len())
+            .filter(|&index| bands[index].spans && self.steps_past(&bands[index]))
+            .collect();
+        let across = past.iter().map(|&index| &bands[index]);
         self.contour = across.fold(None, |span: Option<Across>, band| {
             let span = span.unwrap_or(Across {
                 top: band.top,
@@ -92,7 +94,7 @@ impl Body {
                 ..span
             })
         });
-        self
+        (self, past)
     }
 
     fn steps_past(&self, band: &Band) -> bool {
@@ -107,18 +109,13 @@ struct Band {
     story: StoryId,
     moves_lines: bool,
     floating: usize,
-    contour: Option<Contour>,
+    contour: Option<Rc<Contour>>,
+    spans: bool,
 }
 
 impl Band {
     fn crosses(&self, top: f64, height: f64) -> bool {
         top < self.bottom - EPSILON && top + height > self.top + EPSILON
-    }
-
-    fn spans(&self, column: (f64, f64)) -> bool {
-        self.contour
-            .as_ref()
-            .is_some_and(|contour| spans(contour, column))
     }
 
     fn keeps_out(&self, top: f64, height: f64, (left, right): (f64, f64), width: f64) -> bool {
@@ -134,26 +131,14 @@ impl Band {
     }
 }
 
-fn spans(contour: &Contour, (left, right): (f64, f64)) -> bool {
-    contour
-        .across(contour.top(), contour.bottom())
-        .is_some_and(|(start, end)| start <= left + EPSILON && end >= right - EPSILON)
-}
-
-fn obstacles<'a>(
-    story: StoryId,
-    floating: &'a [Floating],
-    column: (f64, f64),
-) -> impl Iterator<Item = Obstacle> + 'a {
-    floating.iter().filter_map(move |floating| {
-        let contour = (floating.keeps == Keeps::Contour)
-            .then(|| Contour::new(&floating.anchor, floating.rect))
-            .filter(|contour| !spans(contour, column));
-        Obstacle::of(floating, contour.as_ref(), story)
-    })
+fn obstacles(story: StoryId, floating: &[Floating]) -> impl Iterator<Item = Obstacle> + '_ {
+    floating
+        .iter()
+        .filter_map(move |floating| Obstacle::of(floating, story))
 }
 
 struct Room {
+    story: StoryId,
     top: f64,
     height: f64,
     keeps: f64,
@@ -162,23 +147,28 @@ struct Room {
 }
 
 impl Room {
-    fn none() -> Self {
-        Room {
-            top: 0.0,
-            height: 0.0,
-            keeps: 0.0,
-            bands: Vec::new(),
-            floating: Vec::new(),
+    fn extent(&self) -> Extent {
+        Extent {
+            story: self.story,
+            top: self.top,
+            bottom: self.top + self.height,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct OnPage<'a> {
+    story: StoryId,
+    at: PageAt,
+    context: &'a Context<'a>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct Floating {
     pub anchor: Anchor,
-    pub rect: Rect,
     pub bounds: Rect,
     pub keeps: Keeps,
+    pub contour: Option<Rc<Contour>>,
     pub took_room: bool,
 }
 
@@ -223,7 +213,6 @@ pub(super) struct Furniture<'m> {
     warnings: Vec<LayoutWarning>,
     restarted: Option<i64>,
     obstacles: Vec<Obstacle>,
-    obstacles_bottom: f64,
 }
 
 impl<'m> Furniture<'m> {
@@ -237,7 +226,6 @@ impl<'m> Furniture<'m> {
             warnings: model.warnings.clone(),
             restarted: None,
             obstacles: Vec::new(),
-            obstacles_bottom: f64::NEG_INFINITY,
         }
     }
 
@@ -246,7 +234,10 @@ impl<'m> Furniture<'m> {
     }
 
     pub(super) fn obstacles_bottom(&self) -> f64 {
-        self.obstacles_bottom
+        self.obstacles
+            .iter()
+            .map(Obstacle::bottom)
+            .fold(f64::NEG_INFINITY, f64::max)
     }
 
     pub(super) fn warn(&mut self, warning: LayoutWarning) {
@@ -288,36 +279,37 @@ impl<'m> Furniture<'m> {
             .pick(section.footers, at, number)
             .or(self.model.background_footer.filter(|_| !at.blank));
         let header = self.place(header_story, Side::Header, at, &context, sink, charge)?;
-        let top = page.body_top(header_story.map(|_| header.keeps));
+        let top = page.body_top(header.as_ref().map(|room| room.keeps));
         sink.margin_from(top)?;
         let room = page.height - page.footer - top - MIN_BODY;
         let side = Side::Footer { room, top };
         let footer = self.place(footer_story, side, at, &context, sink, charge)?;
-        let bottom = page.height - page.body_bottom(footer_story.map(|_| footer.keeps));
-        let shift = header.floating.len();
-        let footer_bands = footer.bands.iter().map(|band| Band {
-            floating: band.floating + shift,
-            ..band.clone()
-        });
-        let bands: Vec<Band> = header.bands.iter().cloned().chain(footer_bands).collect();
+        let bottom = page.height - page.body_bottom(footer.as_ref().map(|room| room.keeps));
+        let rooms = [header, footer];
+        let mut bands = Vec::new();
+        let mut shift = 0;
+        for room in rooms.iter().flatten() {
+            bands.extend(room.bands.iter().map(|band| Band {
+                floating: band.floating + shift,
+                ..band.clone()
+            }));
+            shift += room.floating.len();
+        }
         let open = Body {
             top,
             bottom: bottom.max(top + MIN_BODY),
             contour: None,
         };
-        let column = (page.left, page.left + page.text_width);
         let (body, mut moved) = open.clear(&bands);
-        let body = body.step_past(&bands, column);
-        moved.extend(
-            (0..bands.len()).filter(|&i| bands[i].spans(column) && body.steps_past(&bands[i])),
-        );
+        let (body, past) = body.step_past(&bands);
+        moved.extend(past);
         let no_room = top + MIN_BODY > bottom;
         for band in &bands {
             let unmodelled = match &band.contour {
                 Some(contour) => {
                     charge(Work::steps(contour.points()))?;
                     no_room
-                        || band.spans(column)
+                        || band.spans
                             && (band.bottom >= bottom - EPSILON
                                 || body.crosses(band) && !body.steps_past(band))
                 }
@@ -331,44 +323,23 @@ impl<'m> Furniture<'m> {
             top: body.top.min(body.bottom),
             ..body
         };
-        let extent = |index: Option<usize>, room: &Room| {
-            index.map(|index| Extent {
-                story: self.model.stories[index].id,
-                top: room.top,
-                bottom: room.top + room.height,
-            })
-        };
-        let (header_extent, footer_extent) =
-            (extent(header_story, &header), extent(footer_story, &footer));
-        let story = |index: Option<usize>| index.map(|index| self.model.stories[index].id);
-        self.obstacles = [
-            (story(header_story), &header),
-            (story(footer_story), &footer),
-        ]
-        .into_iter()
-        .filter_map(|(story, room)| Some(obstacles(story?, &room.floating, column)))
-        .flatten()
-        .collect();
-        self.obstacles_bottom = self
-            .obstacles
+        let [header, footer] = rooms.each_ref().map(|room| room.as_ref().map(Room::extent));
+        self.obstacles = rooms
             .iter()
-            .map(Obstacle::bottom)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let stories = [
-            (header_story, header.floating),
-            (footer_story, footer.floating),
-        ];
-        let mut floating: Vec<_> = stories
+            .flatten()
+            .flat_map(|room| obstacles(room.story, &room.floating))
+            .collect();
+        let mut floating: Vec<_> = rooms
             .into_iter()
-            .filter_map(|(index, floating)| Some((self.model.stories[index?].id, floating)))
-            .flat_map(|(story, floating)| floating.into_iter().map(move |f| (story, f)))
+            .flatten()
+            .flat_map(|room| room.floating.into_iter().map(move |f| (room.story, f)))
             .collect();
         for index in moved {
             floating[bands[index].floating].1.took_room = true;
         }
         sink.frame(&Frame {
-            header: header_extent,
-            footer: footer_extent,
+            header,
+            footer,
             open,
             body,
             floating: &floating,
@@ -431,32 +402,29 @@ impl<'m> Furniture<'m> {
         context: &Context<'_>,
         sink: &mut S,
         charge: &mut dyn FnMut(Work) -> Result<u64>,
-    ) -> Result<Room> {
+    ) -> Result<Option<Room>> {
         let Some(index) = story else {
-            return Ok(Room::none());
+            return Ok(None);
         };
         let model = self.model;
         let page = model.sections[at.section].page.on(at.odd);
         let story = &model.stories[index];
+        let on = OnPage {
+            story: story.id,
+            at,
+            context,
+        };
         let mut shown = Vec::new();
         let owned;
         let layout: &CellLayout<'_> = if story.fields {
-            let mut blocks = story.blocks.clone();
-            let doubts = fields::show(&mut blocks, context);
-            self.warnings
-                .extend(doubts.warnings(story.id, Some(at.page)));
-            shown = blocks;
-            owned = story_layout(&shown, model, page.text_width, charge(Work::default())?);
-            charge(owned.work)?;
+            shown = self.shown(&story.blocks, on);
+            owned = laid_out(&shown, model, page.text_width, charge)?;
             &owned
         } else {
             match self.laid_out.entry((index, page.text_width.to_bits())) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
-                    let most = charge(Work::default())?;
-                    let layout = story_layout(&story.blocks, model, page.text_width, most);
-                    charge(layout.work)?;
-                    entry.insert(layout)
+                    entry.insert(laid_out(&story.blocks, model, page.text_width, charge)?)
                 }
             }
         };
@@ -494,7 +462,7 @@ impl<'m> Furniture<'m> {
             Item::Row(..) | Item::Box(_) => false,
         };
         let past_half = |drawn: &&Drawn<'_>| {
-            !model.compat.mode_15 && holds_object(drawn) && bottom(drawn, false) > half
+            !model.compat.mode_15() && holds_object(drawn) && bottom(drawn, false) > half
         };
         let end = layout
             .drawn
@@ -530,11 +498,8 @@ impl<'m> Furniture<'m> {
             Side::Footer { top, .. } => top,
         };
         sink.margin_from(margin_top)?;
-        let column = (page.left, page.left + page.text_width);
         let wrap = |top: f64, charge: &mut dyn FnMut(Work) -> Result<u64>| {
-            lay_out_at(
-                model, &page, at.odd, story.id, &items, top, margin_top, column, charge,
-            )
+            lay_out_at(model, &page, on, &items, (top, margin_top), charge)
         };
         let below = |height: f64| page.height - page.footer - height.min(room);
         let long_header = margin_top > page.top + EPSILON;
@@ -578,9 +543,11 @@ impl<'m> Furniture<'m> {
             bands,
             moves,
         } = wrapped;
-        let point = |drawn: &Drawn<'_>| Point {
-            x: page.left + drawn.x,
-            y: top + drawn.offset + drawn.down,
+        let point = |drawn: &Drawn<'_>| {
+            drawn.at(Point {
+                x: page.left,
+                y: top,
+            })
         };
         let height = height + moves.total();
         let mut moved = 0.0;
@@ -651,7 +618,7 @@ impl<'m> Furniture<'m> {
         }
         let unmodelled = unmeasured
             || text_beside(story.id, &floating, &lines, &moves, charge)?
-            || wraps_over(&lines, &bands, &moves, model.compat.mode_15);
+            || wraps_over(&lines, &bands, &moves, model.compat.mode_15());
         let text_boxes: Vec<_> = anchored
             .iter()
             .filter_map(|(anchor, spot, _)| {
@@ -672,38 +639,40 @@ impl<'m> Furniture<'m> {
             self.warn_wrap(story.id, at.page);
         }
         for (blocks, framed) in text_boxes {
-            self.text_box(blocks, framed, story.id, at, context, sink, charge)?;
+            self.text_box(blocks, framed, on, sink, charge)?;
         }
         for (beside, from) in story.beside.iter().zip(froms) {
-            self.beside(beside, story.id, from, &page, at, context, sink, charge)?;
+            self.beside(beside, (from, &page), on, sink, charge)?;
         }
-        Ok(Room {
+        Ok(Some(Room {
+            story: story.id,
             top,
             height,
             keeps,
             bands,
             floating,
-        })
+        }))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    fn shown(&mut self, blocks: &[Block], on: OnPage<'_>) -> Vec<Block> {
+        let mut shown = blocks.to_vec();
+        let doubts = fields::show(&mut shown, on.context);
+        self.warnings
+            .extend(doubts.warnings(on.story, Some(on.at.page)));
+        shown
+    }
+
     fn beside<S: Sink>(
         &mut self,
         beside: &Beside,
-        story: StoryId,
-        from: f64,
-        page: &Page,
-        at: PageAt,
-        context: &Context<'_>,
+        (from, page): (f64, &Page),
+        on: OnPage<'_>,
         sink: &mut S,
         charge: &mut dyn FnMut(Work) -> Result<u64>,
     ) -> Result<()> {
         let model = self.model;
-        let mut blocks = beside.blocks.clone();
-        let doubts = fields::show(&mut blocks, context);
-        self.warnings.extend(doubts.warnings(story, Some(at.page)));
-        let wide = story_layout(&blocks, model, page.text_width, charge(Work::default())?);
-        charge(wide.work)?;
+        let blocks = self.shown(&beside.blocks, on);
+        let wide = laid_out(&blocks, model, page.text_width, charge)?;
         let width = wide
             .drawn
             .iter()
@@ -713,39 +682,29 @@ impl<'m> Furniture<'m> {
             })
             .fold(0.0, f64::max);
         drop(wide);
-        let layout = story_layout(&blocks, model, width, charge(Work::default())?);
-        charge(layout.work)?;
+        let layout = laid_out(&blocks, model, width, charge)?;
         let place = beside.place;
-        let x = frame_x(&place, page, at.odd, width);
+        let x = frame_x(&place, page, on.at.odd, width);
         let y = from + place.y.unwrap_or(0.0);
         for drawn in &layout.drawn {
-            let point = Point {
-                x: x + drawn.x,
-                y: y + drawn.offset + drawn.down,
-            };
+            let point = drawn.at(Point { x, y });
             charge(emit_work(model, drawn, point.x))?;
             emit(sink, point, drawn, y + layout.content)?;
         }
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn text_box<S: Sink>(
         &mut self,
         blocks: &[Block],
         mut framed: Framed,
-        story: StoryId,
-        at: PageAt,
-        context: &Context<'_>,
+        on: OnPage<'_>,
         sink: &mut S,
         charge: &mut dyn FnMut(Work) -> Result<u64>,
     ) -> Result<()> {
         let shown;
         let blocks = if fields::per_page(blocks) {
-            let mut copy = blocks.to_vec();
-            let doubts = fields::show(&mut copy, context);
-            self.warnings.extend(doubts.warnings(story, Some(at.page)));
-            shown = copy;
+            shown = self.shown(blocks, on);
             &shown
         } else {
             blocks
@@ -753,8 +712,7 @@ impl<'m> Furniture<'m> {
         let model = self.model;
         let [left, top, right, bottom] = framed.frame.text_insets();
         let width = (framed.rect.width - left - right).max(0.0);
-        let layout = story_layout(blocks, model, width, charge(Work::default())?);
-        charge(layout.work)?;
+        let layout = laid_out(blocks, model, width, charge)?;
         if framed.frame.fits {
             framed.rect.height = layout.content + top + bottom;
         }
@@ -766,10 +724,10 @@ impl<'m> Furniture<'m> {
         };
         sink.text_box(&framed)?;
         for drawn in &layout.drawn {
-            let point = Point {
-                x: framed.rect.x + left + drawn.x,
-                y: framed.rect.y + top + down + drawn.offset + drawn.down,
-            };
+            let point = drawn.at(Point {
+                x: framed.rect.x + left,
+                y: framed.rect.y + top + down,
+            });
             charge(emit_work(model, drawn, point.x))?;
             emit(sink, point, drawn, framed.rect.y + framed.rect.height)?;
         }
@@ -777,20 +735,31 @@ impl<'m> Furniture<'m> {
     }
 }
 
+fn laid_out<'b>(
+    blocks: &'b [Block],
+    model: &'b Model,
+    width: f64,
+    charge: &mut dyn FnMut(Work) -> Result<u64>,
+) -> Result<CellLayout<'b>> {
+    let layout = story_layout(blocks, model, width, charge(Work::default())?);
+    charge(layout.work)?;
+    Ok(layout)
+}
+
 fn frame_x(place: &FramePlace, page: &Page, odd: bool, width: f64) -> f64 {
     let (start, size) = match place.from_x {
         Some("page") => (0.0, page.width),
         _ => (page.left, page.text_width),
     };
-    let end = start + size - width;
-    match place.x_align {
-        Some("center") => start + (size - width) / 2.0,
-        Some("right") => end,
-        Some("inside") if !odd => end,
-        Some("outside") if odd => end,
-        Some(_) => start,
-        None => start + place.x.unwrap_or(0.0),
-    }
+    let at = match place.x_align {
+        Some("center") => Place::Center,
+        Some("right") => Place::End,
+        Some("inside") => Place::Inside,
+        Some("outside") => Place::Outside,
+        Some(_) => Place::Start,
+        None => Place::Offset(place.x.unwrap_or(0.0)),
+    };
+    anchor::offset(at, start, size, width, odd)
 }
 
 fn emit_work(model: &Model, drawn: &Drawn<'_>, x: f64) -> Work {
@@ -876,29 +845,27 @@ impl Wrapped<'_> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lay_out_at<'a>(
     model: &'a Model,
     page: &'a Page,
-    odd: bool,
-    story: StoryId,
+    on: OnPage<'_>,
     items: &[&'a Drawn<'a>],
-    top: f64,
-    margin_top: f64,
-    column: (f64, f64),
+    (top, margin_top): (f64, f64),
     charge: &mut dyn FnMut(Work) -> Result<u64>,
 ) -> Result<Wrapped<'a>> {
+    let column = (page.left, page.left + page.text_width);
     let mut previous = None;
     let lines: Vec<_> = items
         .iter()
         .filter_map(|drawn| match &drawn.item {
-            Item::Line(para, line) => {
-                let at = Point {
-                    x: page.left + drawn.x,
-                    y: top + drawn.offset + drawn.down,
-                };
-                Some((at, *para, line))
-            }
+            Item::Line(para, line) => Some((
+                drawn.at(Point {
+                    x: page.left,
+                    y: top,
+                }),
+                *para,
+                line,
+            )),
             Item::Row(..) | Item::Box(_) => None,
         })
         .map(|(at, para, line)| {
@@ -916,23 +883,23 @@ fn lay_out_at<'a>(
             }
         })
         .collect();
-    let anchored = anchored(page, odd, &lines, margin_top);
+    let anchored = anchored(page, on.at.odd, &lines, margin_top);
     let floating: Vec<Floating> = anchored
         .iter()
         .map(|(anchor, spot, _)| {
             let object = &model.objects[anchor.object as usize];
-            let (rect, bounds, keeps) =
-                anchor::furniture(anchor, object, spot, model.compat.mode_15);
+            let (_, bounds, keeps, contour) =
+                anchor::furniture(anchor, object, spot, model.compat.mode_15());
             Floating {
                 anchor: (*anchor).clone(),
-                rect,
                 bounds,
                 keeps,
+                contour,
                 took_room: false,
             }
         })
         .collect();
-    let bands = bands(story, &floating, model.compat.mode_15);
+    let bands = bands(on.story, &floating, model.compat.mode_15());
     let walks = 3 + lines.len() as u64;
     for floating in floating.iter().filter(|f| f.anchor.wrap == Wrap::Contour) {
         charge(Work::steps(
@@ -956,16 +923,15 @@ fn bands(story: StoryId, floating: &[Floating], mode_15: bool) -> Vec<Band> {
         .enumerate()
         .filter_map(|(index, floating)| {
             let moves_lines = mode_15 && moves_lines(story, &floating.anchor);
-            let (top, bottom, contour) = match floating.keeps {
-                Keeps::Band => {
+            let (top, bottom, contour) = match (floating.keeps, &floating.contour) {
+                (Keeps::Band, _) => {
                     let (top, bottom) = floating.reach();
                     (top, bottom, None)
                 }
-                Keeps::Contour => {
-                    let contour = Contour::new(&floating.anchor, floating.rect);
-                    (contour.top(), contour.bottom(), Some(contour))
+                (Keeps::ContourSpan | Keeps::ContourSide, Some(contour)) => {
+                    (contour.top(), contour.bottom(), Some(contour.clone()))
                 }
-                Keeps::Nothing | Keeps::Beside => return None,
+                _ => return None,
             };
             Some(Band {
                 top,
@@ -974,6 +940,7 @@ fn bands(story: StoryId, floating: &[Floating], mode_15: bool) -> Vec<Band> {
                 moves_lines,
                 floating: index,
                 contour,
+                spans: floating.keeps == Keeps::ContourSpan,
             })
         })
         .collect()
@@ -987,7 +954,7 @@ fn text_beside(
     charge: &mut dyn FnMut(Work) -> Result<u64>,
 ) -> Result<bool> {
     let beside = floating.iter().filter(|f| f.keeps == Keeps::Beside);
-    for obstacle in beside.filter_map(|floating| Obstacle::of(floating, None, story)) {
+    for obstacle in beside.filter_map(|floating| Obstacle::of(floating, story)) {
         charge(Work::steps(lines.len() as u64))?;
         let crosses = lines.iter().any(|StoryLine { at, line, .. }| {
             let x = at.x + line.start;
@@ -1027,12 +994,10 @@ fn below_bands(
                 None => {}
                 Some(contour) => {
                     let step = above + line.fit;
-                    while step > EPSILON && {
+                    top = anchor::step_past(top, step, |top| {
                         charge(Work::steps(contour.points()))?;
-                        band.keeps_out(top, step, column, line.width)
-                    } {
-                        top += step;
-                    }
+                        Ok(band.keeps_out(top, step, column, line.width))
+                    })?;
                 }
             }
         }
@@ -1064,11 +1029,8 @@ struct Moves(Vec<(f64, f64)>);
 
 impl Moves {
     fn at(&self, y: f64) -> f64 {
-        self.0
-            .iter()
-            .rev()
-            .find(|(from, _)| *from <= y + EPSILON)
-            .map_or(0.0, |(_, by)| *by)
+        let reached = self.0.partition_point(|(from, _)| *from <= y + EPSILON);
+        reached.checked_sub(1).map_or(0.0, |last| self.0[last].1)
     }
 
     fn total(&self) -> f64 {

@@ -20,6 +20,7 @@ mod theme;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::fields::{
@@ -30,7 +31,7 @@ use super::variation::Style;
 use crate::authoring::SectionStart;
 use crate::package::rels::{Relationship, rt};
 use crate::txn::Txn;
-use crate::wml::{Compat, R, W, w_attr, w_child};
+use crate::wml::{Compat, R, W, on_off, w_attr, w_child};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Error, Result};
 pub(crate) use build::Measurer;
@@ -57,12 +58,13 @@ pub(crate) use notes::custom_mark_follows;
 pub use notes::{NoteCounter, NoteId, NoteKind, NoteSettings, NoteStory, Notes, SeparatorSpacing};
 #[cfg(feature = "pdf")]
 pub(crate) use notes::{NoteNumbering, NotePosition, Restart};
+#[cfg(test)]
+pub(crate) use object::Position;
 pub use object::{Anchor, Object, ObjectKind, Wrap};
 #[cfg(feature = "pdf")]
 pub(crate) use object::{Picture, is_watermark, wrap_of};
-pub(crate) use object::{Place, Position, Relative};
-pub(crate) use props::on_off;
-use props::twips;
+pub(crate) use object::{Place, Relative};
+use props::{FontRef, twips};
 #[cfg(feature = "pdf")]
 pub(crate) use props::{Frame, RPr, horizontal};
 #[cfg(feature = "pdf")]
@@ -529,6 +531,7 @@ pub struct Row {
     pub border_close: f64,
     pub cant_split: bool,
     pub header: bool,
+    pub keep_next: bool,
     pub node: Option<NodeId>,
 }
 
@@ -625,6 +628,7 @@ pub enum TableAlign {
 pub struct Table {
     pub story: StoryId,
     pub rows: Vec<Row>,
+    pub headers: usize,
     pub grid: Vec<f64>,
     pub indent: f64,
     pub shift: f64,
@@ -635,6 +639,15 @@ pub struct Table {
 }
 
 impl Table {
+    pub fn held_with_next(&self, row: usize) -> bool {
+        let kept = |row: usize| self.rows.get(row).is_some_and(|row| row.keep_next);
+        kept(row) || row < self.headers && kept(self.headers)
+    }
+
+    pub fn chain_next(&self, from: usize) -> Option<usize> {
+        (from..self.rows.len()).find(|&row| !self.held_with_next(row))
+    }
+
     pub fn width(&self) -> f64 {
         self.grid.last().copied().unwrap_or(0.0)
     }
@@ -863,8 +876,8 @@ pub struct Section {
     allow(dead_code, reason = "the PDF painter reads it")
 )]
 pub struct RunFace {
-    pub family: String,
-    pub name: String,
+    pub family: Rc<str>,
+    pub name: Rc<str>,
     pub theme: bool,
     pub bold: bool,
     pub italic: bool,
@@ -942,8 +955,10 @@ pub(super) struct Builder<'a> {
     metric_index: HashMap<(u64, u64), u32>,
     looks: HashMap<Appearance, u32>,
     faces: Vec<RunFace>,
+    font_names: HashMap<Option<FontRef>, build::FontName>,
     face_index: HashMap<(build::FontName, Style, usize), u32>,
     glyph_pens: HashMap<(u32, usize), (build::Measurer, u32)>,
+    lacking_pens: HashMap<(u32, char), Option<(build::Measurer, u32)>>,
     tabs: HashSet<Arc<[TabStop]>>,
     links: Vec<Link>,
     link_index: HashMap<Link, u32>,
@@ -1036,8 +1051,10 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         metric_index: HashMap::new(),
         looks: HashMap::new(),
         faces: Vec::new(),
+        font_names: HashMap::new(),
         face_index: HashMap::new(),
         glyph_pens: HashMap::new(),
+        lacking_pens: HashMap::new(),
         tabs: HashSet::new(),
         links: Vec::new(),
         link_index: HashMap::new(),
