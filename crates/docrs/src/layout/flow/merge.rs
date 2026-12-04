@@ -147,10 +147,9 @@ impl<'m> Merges<'m> {
         let mut measured = Merges::measuring();
         let mut work = Work::default();
         for row in 0..table.rows.len() {
-            if work.lines > most {
+            let Some(room) = work.lines_left(most) else {
                 break;
-            }
-            let room = most.saturating_sub(work.lines);
+            };
             work += row_layout(table, row, typeset, &mut measured, room).work;
         }
         Merges {

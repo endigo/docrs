@@ -1316,9 +1316,9 @@ fn cell_layout<'m>(
     let mut previous: Option<&Para> = None;
     let mut open: Option<(ParaBox, bool)> = None;
     for (index, block) in blocks.iter().enumerate() {
-        if out.work.lines > most {
+        let Some(allowed) = out.work.lines_left(most) else {
             break;
-        }
+        };
         match block {
             Block::Para(para) if cell && closes_nested_table(blocks, index) => {
                 out.paras.push(ParaOffset {
@@ -1353,8 +1353,7 @@ fn cell_layout<'m>(
                     down: 0.0,
                     row_end: false,
                 });
-                let room = most.saturating_sub(out.work.lines) / KEPT_LINE;
-                let para_lines = lines_within(para, typeset, width, room);
+                let para_lines = lines_within(para, typeset, width, allowed / KEPT_LINE);
                 let count = para_lines.len();
                 let broken = Work::breaking(para.pieces.len(), count);
                 out.work += Work {
@@ -1412,23 +1411,19 @@ fn cell_layout<'m>(
                     Column::Cell {
                         measuring: true, ..
                     } => Merges::measuring(),
-                    _ => {
-                        let room = most.saturating_sub(out.work.lines);
-                        Merges::of(table, typeset, room)
-                    }
+                    _ => Merges::of(table, typeset, allowed),
                 };
                 out.work += merges.work;
                 for (row_index, row) in table.rows.iter().enumerate() {
-                    if out.work.lines > most {
+                    let Some(room) = out.work.lines_left(most) else {
                         break;
-                    }
-                    let room = most.saturating_sub(out.work.lines);
+                    };
                     let layout = row_layout(table, row_index, typeset, &mut merges, room);
                     out.work += layout.work;
                     let drawn = layout.cells.iter().flat_map(|part| &part.layout.drawn);
                     out.work.lines +=
                         drawn.filter(|d| matches!(d.item, Item::Line(..))).count() as u64;
-                    if out.work.lines > most {
+                    if out.work.lines_left(most).is_none() {
                         break;
                     }
                     out.overrun |= layout.overrun;
@@ -1648,9 +1643,9 @@ fn row_layout<'m>(
     let mut merged = Vec::new();
     let mut others: Option<f64> = None;
     for (index_in_row, (cell, x)) in row.cells.iter().zip(lefts).enumerate() {
-        if work.lines > most {
+        let Some(room) = work.lines_left(most) else {
             break;
-        }
+        };
         let width = (cell.width - cell.margins[2] - cell.margins[3]).max(1.0);
         let next = row.cells.get(index_in_row + 1);
         let column = Column::Cell {
@@ -1661,7 +1656,6 @@ fn row_layout<'m>(
             },
             measuring: merges.measuring,
         };
-        let room = most.saturating_sub(work.lines);
         let mut layout = cell_layout(&cell.blocks, typeset, width, column, room);
         let edges = (-cell.margins[2], cell.width - cell.margins[2]);
         for drawn in &mut layout.drawn {
@@ -1951,6 +1945,10 @@ impl Work {
         Work { steps, lines: 0 }
     }
 
+    fn lines_left(self, most: u64) -> Option<u64> {
+        most.checked_sub(self.lines)
+    }
+
     fn breaking(pieces: usize, lines: usize) -> Work {
         Work {
             steps: (pieces + lines) as u64,
@@ -2066,7 +2064,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
     }
 
     fn lines_left(&self) -> u64 {
-        self.budget.lines.saturating_sub(self.work.lines)
+        self.work.lines_left(self.budget.lines).unwrap_or(0)
     }
 
     fn lines(&mut self, para: &Para) -> Result<Vec<Line>> {
@@ -2148,7 +2146,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         let body = furniture.page(at, *sink, &mut |cost| {
             *work += cost;
             within(*work, *budget)?;
-            Ok(budget.lines.saturating_sub(work.lines))
+            Ok(work.lines_left(budget.lines).unwrap_or(0))
         })?;
         self.top = body.top;
         self.bottom = body.bottom;
