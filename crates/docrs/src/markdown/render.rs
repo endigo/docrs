@@ -91,7 +91,15 @@ fn push_text(out: &mut Vec<Piece>, fmt: &Fmt, text: &str, runs: &mut u64) {
     out.push(Piece::Text(fmt.clone(), text.to_string()));
 }
 
-fn flatten(inlines: &[Inline], fmt: &Fmt, out: &mut Vec<Piece>, runs: &mut u64) {
+type Flush<'f> = dyn FnMut(&mut Vec<Piece>) -> Result<()> + 'f;
+
+fn flatten(
+    inlines: &[Inline],
+    fmt: &Fmt,
+    out: &mut Vec<Piece>,
+    runs: &mut u64,
+    flush: &mut Flush<'_>,
+) -> Result<()> {
     let with = |change: fn(&mut Fmt)| {
         let mut changed = fmt.clone();
         change(&mut changed);
@@ -99,26 +107,32 @@ fn flatten(inlines: &[Inline], fmt: &Fmt, out: &mut Vec<Piece>, runs: &mut u64) 
     };
     for inline in inlines {
         if *runs == 0 {
-            return;
+            return Ok(());
         }
         match inline {
             Inline::Text(text) => push_text(out, fmt, text, runs),
             Inline::Code(text) => push_text(out, &with(|f| f.code = true), text, runs),
             Inline::Math(text) => out.push(Piece::Math(text.clone())),
-            Inline::Emphasis(children) => flatten(children, &with(|f| f.italic = true), out, runs),
-            Inline::Strong(children) => flatten(children, &with(|f| f.bold = true), out, runs),
-            Inline::Strike(children) => flatten(children, &with(|f| f.strike = true), out, runs),
+            Inline::Emphasis(children) => {
+                flatten(children, &with(|f| f.italic = true), out, runs, flush)?
+            }
+            Inline::Strong(children) => {
+                flatten(children, &with(|f| f.bold = true), out, runs, flush)?
+            }
+            Inline::Strike(children) => {
+                flatten(children, &with(|f| f.strike = true), out, runs, flush)?
+            }
             Inline::Superscript(children) => {
-                flatten(children, &with(|f| f.superscript = true), out, runs)
+                flatten(children, &with(|f| f.superscript = true), out, runs, flush)?
             }
             Inline::Subscript(children) => {
-                flatten(children, &with(|f| f.subscript = true), out, runs)
+                flatten(children, &with(|f| f.subscript = true), out, runs, flush)?
             }
             Inline::Underline(children) => {
-                flatten(children, &with(|f| f.underline = true), out, runs)
+                flatten(children, &with(|f| f.underline = true), out, runs, flush)?
             }
             Inline::Highlight(children) => {
-                flatten(children, &with(|f| f.highlight = true), out, runs)
+                flatten(children, &with(|f| f.highlight = true), out, runs, flush)?
             }
             Inline::Styled(style, children) => {
                 let mut inner = fmt.clone();
@@ -127,11 +141,17 @@ fn flatten(inlines: &[Inline], fmt: &Fmt, out: &mut Vec<Piece>, runs: &mut u64) 
                 own.highlight = style.highlight.clone().or(own.highlight.take());
                 own.font = style.font.clone().or(own.font.take());
                 own.size = style.size.or(own.size);
-                flatten(children, &inner, out, runs);
+                flatten(children, &inner, out, runs, flush)?;
             }
             Inline::Link(link) => {
                 let mut pieces = Vec::new();
-                flatten(&link.content, &with(|f| f.link = true), &mut pieces, runs);
+                flatten(
+                    &link.content,
+                    &with(|f| f.link = true),
+                    &mut pieces,
+                    runs,
+                    &mut |_| Ok(()),
+                )?;
                 out.push(Piece::Link {
                     url: link.url.clone(),
                     title: link.title.clone(),
@@ -156,7 +176,9 @@ fn flatten(inlines: &[Inline], fmt: &Fmt, out: &mut Vec<Piece>, runs: &mut u64) 
                 out.push(Piece::Break(fmt.clone()));
             }
         }
+        flush(out)?;
     }
+    Ok(())
 }
 
 const HIGHLIGHTS: &[(&str, &str)] = &[
@@ -1535,12 +1557,38 @@ impl<'p> Renderer<'_, '_, 'p> {
     fn inlines(&mut self, part: &str, parent: NodeId, inlines: &[Inline], ctx: Ctx) -> Result<()> {
         let room = self.txn.room(part);
         let mut runs = room.saturating_add(1);
-        let mut pieces = Vec::new();
-        flatten(inlines, &Fmt::default(), &mut pieces, &mut runs);
+        let mut keep_last = |out: &mut Vec<Piece>| {
+            out.drain(..out.len().saturating_sub(1));
+            Ok(())
+        };
+        flatten(
+            inlines,
+            &Fmt::default(),
+            &mut Vec::new(),
+            &mut runs,
+            &mut keep_last,
+        )?;
         if runs == 0 {
             self.txn.charge_ahead(part, room.saturating_add(1))?;
         }
-        self.emit(part, parent, &pieces, ctx)
+        let mut write_all_but_last = |out: &mut Vec<Piece>| {
+            if out.len() > 1 {
+                let done = out.len() - 1;
+                self.emit(part, parent, &out[..done], ctx)?;
+                out.drain(..done);
+            }
+            Ok(())
+        };
+        let mut pending = Vec::new();
+        let mut unbounded = u64::MAX;
+        flatten(
+            inlines,
+            &Fmt::default(),
+            &mut pending,
+            &mut unbounded,
+            &mut write_all_but_last,
+        )?;
+        self.emit(part, parent, &pending, ctx)
     }
 
     fn paragraph(

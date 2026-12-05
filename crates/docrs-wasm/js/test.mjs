@@ -93,6 +93,24 @@ test("refusals throw structured errors", () => {
   );
 });
 
+test("the deepest nesting a source may have converts on the default stack under each profile", () => {
+  const emphasis = (depth, inner) => "*a ".repeat(depth) + inner + " a*".repeat(depth);
+  const quotes = (depth) => "> ".repeat(depth) + "b [^1] c\n\n[^1]: " + emphasis(depth - 1, "n") + "\n";
+  const inline = (depth) =>
+    emphasis(depth, "b [^1] [l*i*](https://example.com) c") + "\n\n[^1]: " + emphasis(depth, "n [l](https://example.org) m") + "\n";
+  const html = (depth) => "<blockquote>".repeat(depth) + "<p>x</p>" + "</blockquote>".repeat(depth);
+  for (const limits of ["default", "serverless"]) {
+    for (const [convert, deepest, deeper] of [
+      [lib.fromMarkdown, quotes(128), quotes(129)],
+      [lib.fromMarkdown, inline(126), inline(127)],
+      [lib.fromHtml, html(127), html(128)],
+    ]) {
+      assert.ok(isZip(convert(deepest, { limits }).docx));
+      assert.throws(() => convert(deeper, { limits }), (err) => err.reason === "markdown_nesting_too_deep");
+    }
+  }
+});
+
 test("reference packages Word tolerates are read unless strictPackage", () => {
   const reference = readBytes(join(templates, "docx-template-missing-pandoc-styles.docx"));
   const { referenceSetAside } = lib.fromMarkdown("# Advice\n", { reference });

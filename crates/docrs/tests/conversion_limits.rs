@@ -330,3 +330,120 @@ fn parts_made_from_templates_are_charged_the_nodes_they_keep() {
         .is_ok()
     );
 }
+
+fn under_nodes(max_xml_nodes: u64) -> Limits {
+    Limits {
+        max_xml_nodes,
+        ..Limits::trusted()
+    }
+}
+
+#[test]
+fn text_of_one_format_is_written_as_one_run_across_inlines() {
+    let link_between = r#"{"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"a"},{"type":"text","text":"b"},
+        {"type":"text","text":"l","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]},
+        {"type":"text","text":"c"},{"type":"text","text":"d"}]}]}"#;
+    for (source, format, runs) in [
+        ("<p>a<span>b</span>c</p>", InputFormat::Html, vec!["abc"]),
+        ("a\nb", InputFormat::Markdown, vec!["a b"]),
+        (link_between, InputFormat::Tiptap, vec!["ab", "l", "cd"]),
+    ] {
+        let document = convert(source, format, &Limits::default()).unwrap();
+        let xml = support::document_xml(&document);
+        let written: Vec<&str> = xml
+            .split("<w:t>")
+            .skip(1)
+            .map(|run| &run[..run.find("</w:t>").unwrap()])
+            .collect();
+        assert_eq!(written, runs, "{source}");
+        assert_eq!(xml.matches("<w:r>").count(), runs.len(), "{source}");
+    }
+}
+
+#[test]
+fn text_that_merges_into_one_run_is_counted_as_one_against_the_room() {
+    let lines = "a\n".repeat(25_000);
+    let document = convert(&lines, InputFormat::Markdown, &under_nodes(21_000)).unwrap();
+    assert_eq!(support::document_xml(&document).matches("<w:r>").count(), 1);
+}
+
+#[test]
+fn a_paragraph_of_more_runs_than_the_room_is_refused_before_it_is_written() {
+    let runs = "*a*b".repeat(11_000);
+    for max_xml_nodes in 21_000..21_010 {
+        let mut document = Document::new_with(&under_nodes(max_xml_nodes)).unwrap();
+        let before = support::snapshot(&document);
+        let Err(error) = insert_source(
+            &mut document,
+            &runs,
+            InputFormat::Markdown,
+            &MarkdownOptions::default(),
+        ) else {
+            panic!("accepted under max_xml_nodes {max_xml_nodes}");
+        };
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "resource_limit (max_xml_nodes): building XML part \"word/document.xml\": \
+                 resource budget max_xml_nodes exceeded: allowed {max_xml_nodes}, observed at \
+                 least {}; this is a configured policy limit, not evidence the input is malformed",
+                max_xml_nodes + 1
+            )
+        );
+        assert_eq!(support::snapshot(&document), before);
+    }
+}
+
+const WEBASSEMBLY_STACK_BYTES: usize = 1 << 20;
+
+fn emphasis(depth: usize, inner: &str) -> String {
+    format!("{}{inner}{}", "*a ".repeat(depth), " a*".repeat(depth))
+}
+
+fn deepest_and_one_deeper() -> [(InputFormat, String, String); 3] {
+    let quotes = |depth: usize| {
+        format!(
+            "{}b [^1] c\n\n[^1]: {}\n",
+            "> ".repeat(depth),
+            emphasis(depth - 1, "n")
+        )
+    };
+    let inline = |depth: usize| {
+        format!(
+            "{}\n\n[^1]: {}\n",
+            emphasis(depth, "b [^1] [l*i*](https://example.com) c"),
+            emphasis(depth, "n [l](https://example.org) m")
+        )
+    };
+    let html = |depth: usize| {
+        format!(
+            "{}<p>x</p>{}",
+            "<blockquote>".repeat(depth),
+            "</blockquote>".repeat(depth)
+        )
+    };
+    [
+        (InputFormat::Markdown, quotes(128), quotes(129)),
+        (InputFormat::Markdown, inline(126), inline(127)),
+        (InputFormat::Html, html(127), html(128)),
+    ]
+}
+
+#[test]
+fn the_deepest_nesting_converts_under_each_profile_on_a_bounded_stack() {
+    std::thread::Builder::new()
+        .stack_size(WEBASSEMBLY_STACK_BYTES)
+        .spawn(|| {
+            for limits in [Limits::default(), Limits::serverless()] {
+                for (format, deepest, deeper) in deepest_and_one_deeper() {
+                    convert(&deepest, format, &limits).unwrap();
+                    let error = convert(&deeper, format, &limits).unwrap_err();
+                    assert_eq!(error.reason(), "markdown_nesting_too_deep");
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

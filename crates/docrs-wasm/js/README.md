@@ -118,16 +118,16 @@ not:
 
 | source shape | serverless 1 MiB | serverless 2 MiB | default 2 MiB | default 4 MiB |
 |---|--:|--:|--:|--:|
-| Plain paragraphs | 34 | 56 | 59 | 101 |
-| Links | 219 | 315 | 1,041 | 1,331 |
-| Pictures | 145 | 256 | 1,012 | 737 |
-| Footnotes | 101 | 92 | 179 | 323 |
-| Nested lists and quotes | 110 | 155 | 684 | 1,235 |
-| Tables | 180 | 317 | 951 | 854 |
-| Short styled runs | 164 | 264 | 734 | 840 |
-| Flat lists | 122 | 202 | 1,136 | 826 |
+| Plain paragraphs | 160 | 274 | 674 | 911 |
+| Links | 182 | 251 | 801 | 1,237 |
+| Pictures | 123 | 210 | 1,007 | 933 |
+| Footnotes | 100 | 93 | 180 | 331 |
+| Nested lists and quotes | 209 | 341 | 1,262 | 1,583 |
+| Tables | 190 | 311 | 937 | 856 |
+| Short styled runs | 170 | 258 | 597 | 650 |
+| Flat lists | 171 | 291 | 1,137 | 908 |
 
-The default profile's worst case is about 1.3 GB, so a small serverless
+The default profile's worst case is about 1.6 GB, so a small serverless
 function should convert with `limits: "serverless"`.
 
 A panic is a bug in docrs-wasm, and the package recovers from one by
