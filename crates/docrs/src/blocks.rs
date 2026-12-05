@@ -1038,7 +1038,6 @@ pub fn insert_blocks_after(
     };
     finish_styles(&mut txn, styles_missing)?;
     let mut list_num_ids = Vec::new();
-    let mut definitions: Vec<(ListKind, i64)> = Vec::new();
     for block in blocks {
         if let RichBlock::List(list) = block {
             let kind = if list.kind == "bullet" {
@@ -1046,15 +1045,7 @@ pub fn insert_blocks_after(
             } else {
                 ListKind::Decimal
             };
-            let num_id = match definitions.iter().find(|(known, _)| *known == kind) {
-                Some(&(_, num_id)) => num_id,
-                None => {
-                    let num_id = ensure_definition_in(&mut txn, kind)?;
-                    definitions.push((kind, num_id));
-                    num_id
-                }
-            };
-            list_num_ids.push(num_id);
+            list_num_ids.push(ensure_definition_in(&mut txn, kind)?);
         }
     }
     let tree = txn.tree_mut(&located.part)?;

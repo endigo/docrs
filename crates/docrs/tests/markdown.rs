@@ -558,6 +558,44 @@ fn new_lists_count_on_from_very_large_and_blank_ids() {
 }
 
 #[test]
+fn new_lists_past_the_largest_id_are_refused_where_they_wrap() {
+    let template = |highest: i64| {
+        synthetic(Synthetic {
+            numbering: &format!(
+                "<w:abstractNum w:abstractNumId=\"0\"/>\
+                 <w:num w:numId=\"{highest}\"><w:abstractNumId w:val=\"0\"/></w:num>"
+            ),
+            ..Synthetic::default()
+        })
+    };
+    for (highest, lists) in [(i64::MAX, 2), (i64::MAX - 1, 3)] {
+        let markdown = "1. item\n\ntext\n\n".repeat(lists);
+        let err = convert(
+            &markdown,
+            Some(template(highest)),
+            &MarkdownOptions::default(),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{highest} with {lists} lists converted"));
+        assert_eq!(
+            (err.code(), err.reason(), err.message()),
+            (
+                "invalid_argument",
+                "malformed_integer",
+                "w:numId \"-9223372036854775808\" is not an integer"
+            )
+        );
+    }
+    let markdown = "1. item\n\ntext\n\n".repeat(2);
+    convert(
+        &markdown,
+        Some(template(i64::MAX - 1)),
+        &MarkdownOptions::default(),
+    )
+    .unwrap();
+}
+
+#[test]
 fn new_lists_in_a_template_without_nums_go_before_the_cleanup_marker() {
     let numbering = lists_into("num-ids-empty", "<w:numIdMacAtCleanup w:val=\"0\"/>", 2);
     assert_eq!(num_ids_in_order(&numbering), ["1", "2"]);

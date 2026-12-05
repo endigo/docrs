@@ -887,7 +887,7 @@ pub(crate) fn next_free_ids(tree: &XmlTree) -> Result<(i64, i64)> {
     for num in w_children(tree, root, "num") {
         max_num = max_num.max(parse(w_attr(tree, num, "numId"), "w:numId")?);
     }
-    Ok((max_abstract + 1, max_num + 1))
+    Ok((max_abstract.wrapping_add(1), max_num.wrapping_add(1)))
 }
 
 pub(crate) fn get_or_create_numbering(txn: &mut Txn<'_>) -> Result<String> {
@@ -944,13 +944,18 @@ pub(crate) fn add_num(
 pub(crate) struct NumAppender {
     next_id: i64,
     last: Option<NodeId>,
+    last_id: Option<i64>,
 }
 
 impl NumAppender {
     pub(crate) fn new(tree: &XmlTree) -> Result<Self> {
         let (_, next_id) = next_free_ids(tree)?;
         let last = w_children(tree, tree.root(), "num").last();
-        Ok(Self { next_id, last })
+        Ok(Self {
+            next_id,
+            last,
+            last_id: None,
+        })
     }
 
     pub(crate) fn add(
@@ -959,6 +964,9 @@ impl NumAppender {
         abstract_id: &str,
         restart: Option<(i64, u64)>,
     ) -> Result<i64> {
+        if let Some(last_id) = self.last_id {
+            require_int(Some(&last_id.to_string()), "w:numId")?;
+        }
         let root = tree.root();
         let num_id = self.next_id;
         let override_xml = match restart {
@@ -982,8 +990,9 @@ impl NumAppender {
                 None => crate::oxml::append(tree, root, num)?,
             },
         }
-        self.next_id = num_id + 1;
+        self.next_id = num_id.wrapping_add(1);
         self.last = Some(num);
+        self.last_id = Some(num_id);
         Ok(num_id)
     }
 }

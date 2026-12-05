@@ -1553,6 +1553,7 @@ impl<'d, 's> Composer<'d, 's> {
         let source_tree = self.source.tree(&source_part)?;
         let destination = self.txn.tree(&numbering_part)?;
         let mut first_num = w_child(destination, destination.root(), "num");
+        let mut first_num_settled = false;
         let cleanup = w_child(destination, destination.root(), "numIdMacAtCleanup");
         let mut numbering_map = HashMap::new();
         for remap in &plan.remaps {
@@ -1595,7 +1596,10 @@ impl<'d, 's> Composer<'d, 's> {
                 Some(cleanup) => add_previous(tree, cleanup, num_clone)?,
                 None => append(tree, root, num_clone)?,
             }
-            first_num.get_or_insert(num_clone);
+            if !first_num_settled {
+                first_num = w_child(tree, root, "num");
+                first_num_settled = true;
+            }
             numbering_map.insert(remap.source_num_id, remap.destination_num_id);
         }
         for (part, nodes) in sets {
