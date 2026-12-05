@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Layout
+
+- In a document with East Asian layout (`w:useFELayout`) and an East Asian language, a closing punctuation mark at the end of a line hangs past the right margin and the line is spread to the margin, as in Word (`w:overflowPunct`; not in table cells; in compatibility mode 15 only in justified paragraphs, outside the shrink allowance). It used to carry its word to the next line. A `.docx`'s contents page numbers can change in such documents.
+
 ### Limits
 
 - **A conversion reads at most `max_source_bytes` of source (breaking for struct literals of `Limits`).** The new `Limits::max_source_bytes` caps the Markdown, HTML or editor JSON one conversion reads, refused before parsing with `resource_limit` `max_source_bytes`; the command line reads at most one byte past it. It is 4 MiB by default, 2 MiB with `serverless()` (it was 384 KiB in `docrs-wasm`) and unlimited with `trusted()`. Code that builds `Limits` with a struct literal needs the new field (`..Limits::default()` keeps the defaults).

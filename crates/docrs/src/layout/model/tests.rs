@@ -1832,3 +1832,88 @@ fn a_paragraph_style_s_list_level_indents_beneath_the_style() {
         assert_eq!(got, *want, "{probe} {style}");
     }
 }
+
+fn hanging_chars(fe_layout: bool, mode: u8, default_lang: &str, run_lang: &str) -> String {
+    let fe = if fe_layout { "<w:useFELayout/>" } else { "" };
+    let settings = format!(
+        r#"<w:settings xmlns:w="{W}"><w:compat>{fe}<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat></w:settings>"#
+    );
+    let lang = |lang: &str| {
+        if lang.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<w:lang w:eastAsia="{lang}"/>"#)
+        }
+    };
+    let styles = format!(
+        "<w:docDefaults><w:rPrDefault><w:rPr>{}</w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>",
+        lang(default_lang)
+    );
+    let body = format!(
+        "<w:p><w:r><w:rPr>{}</w:rPr><w:t>a,.;:!?%)]}}\u{201D}\u{2019}\"'-\u{2013}\u{2014}\u{2026}/*\u{BB}\u{3001}\u{3002}\u{FF0C}</w:t></w:r></w:p>",
+        lang(run_lang)
+    );
+    let model = model_with(&body, &styles, &settings, Vec::new());
+    paras(&model.blocks)[0]
+        .pieces
+        .iter()
+        .filter_map(|piece| match piece {
+            Piece::Char {
+                ch, hangs: true, ..
+            } => Some(*ch),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn closing_marks_hang_under_east_asian_layout_by_the_runs_east_asian_language() {
+    let closing = ",.;:!?)]}\u{201D}\u{2019}\u{3001}\u{3002}\u{FF0C}";
+    let with_percent = ",.;:!?%)]}\u{201D}\u{2019}\u{3001}\u{3002}\u{FF0C}";
+    let cases = [
+        (true, 12, "zh-CN", "", with_percent),
+        (true, 12, "ko-KR", "", with_percent),
+        (true, 12, "ja-JP", "", closing),
+        (true, 12, "zh-TW", "", closing),
+        (true, 12, "zh-HK", "", closing),
+        (true, 12, "en-US", "", ""),
+        (true, 12, "", "", ""),
+        (true, 12, "en-US", "zh-CN", with_percent),
+        (true, 12, "zh-CN", "en-US", ""),
+        (true, 14, "zh-CN", "", with_percent),
+        (false, 12, "zh-CN", "", ""),
+        (false, 14, "zh-CN", "", ""),
+        (false, 15, "zh-CN", "", ""),
+    ];
+    for (fe, mode, default_lang, run_lang, want) in cases {
+        assert_eq!(
+            hanging_chars(fe, mode, default_lang, run_lang),
+            want,
+            "{fe} {mode} {default_lang} {run_lang}"
+        );
+    }
+}
+
+#[test]
+fn overflow_punct_is_on_outside_tables_unless_the_paragraph_turns_it_off() {
+    let body = concat!(
+        "<w:p/>",
+        r#"<w:p><w:pPr><w:overflowPunct w:val="0"/></w:pPr></w:p>"#,
+        r#"<w:p><w:pPr><w:pStyle w:val="Tight"/></w:pPr></w:p>"#,
+        "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>",
+    );
+    let styles = r#"<w:style w:type="paragraph" w:styleId="Tight"><w:pPr><w:overflowPunct w:val="0"/></w:pPr></w:style>"#;
+    let model = model(body, styles);
+    let on: Vec<_> = paras(&model.blocks)
+        .iter()
+        .map(|p| p.overflow_punct)
+        .collect();
+    assert_eq!(on, [true, false, false]);
+    let Block::Table(table) = &model.blocks[3] else {
+        panic!("not a table");
+    };
+    let Block::Para(cell) = &table.rows[0].cells[0].blocks[0] else {
+        panic!("not a paragraph");
+    };
+    assert!(!cell.overflow_punct);
+}

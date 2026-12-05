@@ -36,6 +36,8 @@ The references set one family for headings and body:
 
 The numbered files have no `settings.xml`; `-fe` adds `w:useFELayout`, `-nofe` leaves it out. The test holds page 2's first baseline to Word's.
 
+`hanging/` holds 9 generated documents for a closing punctuation mark at the right margin (`crates/docrs/tests/layout.rs`, `closing_marks_hang_at_the_margin_where_word_hangs_them`). Each row is a small label paragraph, then a body paragraph whose first line ends in `consideration` and a mark, at a width just over or under the margin. `a2-m12-v3-fe-zh` has 252 rows (fonts, sizes, alignments and marks, mode 12, `w:useFELayout`, `w:eastAsia="zh-CN"`), `a3-j-m15-fe-zh` 26 justified rows in mode 15, and the `a3-l-*` files 4 rows each under one East Asian language setting (document default, or a run's). `word.tsv` gives, per file, one digit per row: 1 when Word kept `consideration` and its mark on the first line, 0 when it carried them over. For the justified mode-15 file a third column gives the right edge of each row's first line in Word's PDF; the test holds the drawn line end to it within 0.35 pt. Word for Mac 16.115 made the lines.
+
 `<case>/word.lines.json` is Word's line geometry for the case, and `environment.json` the Word, macOS and font files it was made with (`tools/pdf/check.sh OUT_DIR --fixtures-only --word --update-fixtures`). Word's PDFs themselves are not committed.
 
 `one-page.pdf`, `font-line.pdf` and `image-logo.pdf` are the PDF writer's golden files (`crates/docrs/tests/pdf.rs`, `pdf_fonts.rs` and `pdf_images.rs`): an empty page, a line of Liberation Serif embedded as a subset, and `images/logo.png` with its soft mask.

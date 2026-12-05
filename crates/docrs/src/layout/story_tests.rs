@@ -3032,3 +3032,41 @@ fn lines_beside_a_header_picture_run_to_a_lone_unequal_column_s_edge() {
         "{column:?}"
     );
 }
+
+#[test]
+fn a_comma_hangs_past_the_right_margin_under_east_asian_layout_as_in_word() {
+    let compat = |fe: &str, mode: u8| {
+        format!(
+            r#"<w:compat>{fe}<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
+        )
+    };
+    let text = "xxxx, ".repeat(30);
+    let words_on_first_line = |jc: &str, settings: &str| {
+        let run = format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="20"/><w:lang w:eastAsia="zh-CN"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#
+        );
+        let doc = Doc {
+            body: body(
+                para_with(
+                    &format!(r#"<w:ind w:right="242"/><w:jc w:val="{jc}"/>"#),
+                    &run,
+                ),
+                sect(&[], ""),
+            ),
+            stories: Vec::new(),
+            even_and_odd: false,
+        };
+        doc.lines_with(settings)[0].3.split_whitespace().count()
+    };
+    let fe = "<w:useFELayout/>";
+    let cases = [
+        ("left", compat(fe, 12), 18),
+        ("left", compat("", 12), 17),
+        ("left", compat(fe, 14), 18),
+        ("left", compat(fe, 15), 17),
+        ("both", compat(fe, 15), 18),
+    ];
+    for (jc, settings, want) in cases {
+        assert_eq!(words_on_first_line(jc, &settings), want, "{jc} {settings}");
+    }
+}

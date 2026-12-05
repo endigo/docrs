@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
 use super::numbering::Suffix;
 use super::object::{self, Drawing};
-use super::props::{BODY_TEXT, FontRef, Frame, RPr, indent, length, read_rpr};
+use super::props::{BODY_TEXT, FontRef, Frame, Hanging, RPr, indent, length, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing, Metric,
@@ -596,6 +596,7 @@ impl Builder<'_> {
             width: measurer.width(ch),
             metric: measurer.metric_of(ch),
             look,
+            hangs: rpr.hanging.unwrap_or(Hanging::Off).holds(ch, self.compat),
         }
     }
 
@@ -726,6 +727,7 @@ impl Builder<'_> {
             widow_control: ppr.widow_control.unwrap_or(true),
             contextual: ppr.contextual.unwrap_or(false),
             align: ppr.align.unwrap_or_default(),
+            overflow_punct: self.depth == 0 && ppr.overflow_punct.unwrap_or(true),
             style,
             tabs: self.shared_tabs(&ppr.tabs),
             mark: mark.metric,

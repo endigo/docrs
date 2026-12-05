@@ -81,6 +81,7 @@ impl Builder<'_> {
                 width,
                 metric: pen.metric,
                 look,
+                hangs: false,
             });
         }
         para.equations.push(Equation {
