@@ -3942,3 +3942,43 @@ fn a_row_split_over_pages_takes_work_for_each_cell_on_each_page() {
     let (alone, beside) = (split(0), split(200));
     assert!(beside - alone > 200 * 8 * 2, "{alone} {beside}");
 }
+
+#[test]
+fn closing_marks_hang_at_the_margin_where_word_hangs_them() {
+    let dir = repo_root().join("tests/fixtures/pdf/hanging");
+    let record = std::fs::read_to_string(dir.join("word.tsv")).unwrap();
+    for (name, word) in record.lines().filter_map(|row| row.split_once('\t')) {
+        let doc =
+            Document::open_path(dir.join(format!("{name}.docx")), &Limits::default()).unwrap();
+        let txn = Txn::new(&doc);
+        let main = doc.package().main_part_name().to_string();
+        let mut paragraphs = vec![Vec::new()];
+        docrs::layout::line_records(
+            &txn,
+            &main,
+            Vec::new(),
+            |_, _| Ok(()),
+            |line| {
+                let paragraph = paragraphs.last_mut().unwrap();
+                paragraph.push(line.text.clone());
+                if line.last {
+                    paragraphs.push(Vec::new());
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        let kept: String = paragraphs
+            .iter()
+            .filter(|lines| lines.iter().any(|text| text.contains("consideration")))
+            .map(|lines| {
+                if lines[0].contains("consideration") {
+                    '1'
+                } else {
+                    '0'
+                }
+            })
+            .collect();
+        assert_eq!(kept, word, "{name}");
+    }
+}

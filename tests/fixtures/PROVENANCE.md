@@ -32,5 +32,8 @@ documents (`pdf/README.md`), and images from real encoders
 generated for the Word checks (WordprocessingML only, no `docProps`)
 for PR #62; Word for Mac 16.115.2 saved each as PDF (File → Save As → PDF),
 and those PDFs are on the `pr-proof` branch under `pr62/word/`. The test
-records Word's page-2 baseline for each. `fonts/` holds openly licensed fonts the
+records Word's page-2 baseline for each. `pdf/hanging/` holds 9 minimal
+documents generated for the hanging punctuation checks (WordprocessingML
+only, no `docProps`); Word for Mac 16.115 saved each as PDF, and
+`pdf/hanging/word.tsv` records which rows Word kept on the first line. `fonts/` holds openly licensed fonts the
 fixtures use, with their licences (`fonts/PROVENANCE.md`).

@@ -109,6 +109,7 @@ impl Line {
                     width,
                     metric,
                     look,
+                    hangs: false,
                 });
                 Cow::Owned(drawn)
             }
@@ -418,12 +419,19 @@ fn fitting_width(pieces: &[Piece], room: f64) -> Option<f64> {
 #[derive(Clone, Copy)]
 struct End {
     content: f64,
+    hang: f64,
     gaps: u32,
     spaces: f64,
     tabs: usize,
     rules: usize,
     ink: bool,
     hyphen: bool,
+}
+
+impl End {
+    fn text_end(self) -> f64 {
+        self.content - self.hang
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -453,6 +461,7 @@ struct Open {
     last_break: Option<(usize, End)>,
     start: f64,
     content: f64,
+    hang: f64,
     gaps: u32,
     pending: u32,
     pending_spaces: f64,
@@ -479,6 +488,7 @@ impl Open {
             last_break: None,
             start: x,
             content: x,
+            hang: 0.0,
             gaps: 0,
             pending: 0,
             pending_spaces: 0.0,
@@ -495,6 +505,7 @@ impl Open {
     fn end(&self) -> End {
         End {
             content: self.content,
+            hang: self.hang,
             gaps: self.gaps,
             spaces: self.spaces - self.pending_spaces,
             tabs: self.tabs.len(),
@@ -519,6 +530,7 @@ impl Open {
     fn word(&mut self) {
         self.has_content = true;
         self.content = self.x;
+        self.hang = 0.0;
         if self.words {
             self.gaps += self.pending;
         }
@@ -536,6 +548,7 @@ impl Open {
         });
         self.x = to;
         self.content = to;
+        self.hang = 0.0;
         self.has_content = true;
         self.spaces = 0.0;
         self.gaps = 0;
@@ -619,13 +632,15 @@ impl Breaker<'_, '_> {
             LineSpacing::AtLeast(_) => height - natural_height(heights.text, tail, open.object),
             _ => 0.0,
         };
-        let slack = self.right_limit - end.content;
+        let slack = self.right_limit - end.text_end();
         let spread = match ending {
             Ending::Wrap => true,
             Ending::LineBreak => self.compat.spread_breaks,
             _ => false,
         };
+        let hangs = end.hang > 0.0;
         let offset = match para.align {
+            _ if hangs => 0.0,
             Align::Center => slack.max(0.0) / 2.0,
             Align::Right => slack.max(0.0),
             _ => 0.0,
@@ -660,9 +675,10 @@ impl Breaker<'_, '_> {
             tabs,
             rules,
             last: ending != Ending::Wrap,
-            justified: para.align.justified()
-                && (spread || slack < 0.0)
-                && open.limit <= self.right_limit + EPSILON,
+            justified: hangs
+                || para.align.justified()
+                    && (spread || slack < 0.0)
+                    && open.limit <= self.right_limit + EPSILON,
             label: para
                 .label
                 .as_ref()
@@ -781,15 +797,31 @@ impl Breaker<'_, '_> {
         self.line.x + width <= self.line.limit + TEXT_EPSILON + shrink
     }
 
+    fn hangs(&self, index: usize, width: f64) -> bool {
+        let para = self.para;
+        let line = &self.line;
+        let before_break = para
+            .pieces
+            .get(index + 1)
+            .is_none_or(|next| matches!(next, Piece::Char { ch, .. } if is_space(*ch)));
+        matches!(para.pieces[index], Piece::Char { hangs: true, .. })
+            && para.overflow_punct
+            && (!self.compat.mode_15() || para.align.justified())
+            && line.has_content
+            && before_break
+            && line.x + width > line.limit + TEXT_EPSILON
+            && self.fits(0.0)
+    }
+
     fn earlier_break(&self) -> Option<(usize, End)> {
         let line = &self.line;
-        let over = line.content - line.limit;
+        let over = line.content - line.hang - line.limit;
         if !(self.para.align.justified() && self.compat.mode_15()) || over <= TEXT_EPSILON {
             return None;
         }
         let (at, before) = line.last_break.filter(|(at, _)| *at > line.first_piece)?;
         let shrink = over / (JUSTIFIED_SHRINK * line.spaces);
-        let room = line.limit - before.content;
+        let room = line.limit - before.text_end();
         let other = if room.abs() <= TEXT_EPSILON {
             0.0
         } else if before.spaces <= 0.0 {
@@ -814,6 +846,7 @@ impl Breaker<'_, '_> {
         if after_text && self.fits(width) {
             let end = End {
                 content: line.x + width,
+                hang: 0.0,
                 hyphen: true,
                 ..line.end()
             };
@@ -845,8 +878,9 @@ impl Breaker<'_, '_> {
         {
             return at;
         }
+        let hangs = !is_space && self.hangs(index, width);
         let line = &self.line;
-        if !is_space && !self.fits(width) && line.has_content {
+        if !is_space && !hangs && !self.fits(width) && line.has_content {
             let (restart, end) = match line.last_break {
                 Some((at, end)) if at > line.first_piece => (at, end),
                 _ if index > line.first_piece => (index, line.end()),
@@ -872,6 +906,9 @@ impl Breaker<'_, '_> {
             line.text.add(self.metrics, metric, self.extra);
             line.ink = true;
             line.word();
+            if hangs {
+                line.hang = width;
+            }
             if breaks_after(ch) {
                 if let Some(at) = self.wrap_earlier() {
                     return at;
@@ -3119,6 +3156,7 @@ mod tests {
         balance_byte_widths: false,
         table_style_order: false,
         grouped_heads: false,
+        fe_layout: false,
     };
 
     const MODE_15: Compat = Compat {
@@ -3324,6 +3362,7 @@ mod tests {
                     width: 2.0,
                     metric: 0,
                     look: 0,
+                    hangs: false,
                 });
             }
             for _ in 0..4 {
@@ -3332,6 +3371,7 @@ mod tests {
                     width: width / 4.0,
                     metric: 0,
                     look: 0,
+                    hangs: false,
                 });
             }
         }
@@ -3409,6 +3449,7 @@ mod tests {
                     width,
                     metric: 0,
                     look: 0,
+                    hangs: false,
                 },
             })
             .collect()
@@ -3435,6 +3476,7 @@ mod tests {
             width: 1.0,
             metric,
             look: 0,
+            hangs: false,
         };
         let mut p = Para {
             pieces: vec![char(0), char(1)],
@@ -3474,6 +3516,7 @@ mod tests {
             width: 1.0,
             metric,
             look: 0,
+            hangs: false,
         };
         let tab = Piece::Tab {
             metric: 1,
@@ -4043,6 +4086,7 @@ mod tests {
             width: 1.0,
             metric,
             look: 0,
+            hangs: false,
         };
         let line = |p: &Para| {
             let line = lines(p, &metrics, 100.0, 36.0).remove(0);
@@ -4768,5 +4812,106 @@ mod tests {
         assert_eq!((cells[0].0, cells[0].1), (1, Point { x: 15.0, y: 91.0 }));
         assert_eq!((cells[1].0, cells[1].1), (1, Point { x: 65.0, y: 91.0 }));
         assert_eq!((cells[2].0, cells[2].1), (2, Point { x: 65.0, y: 11.0 }));
+    }
+
+    fn punctuated(text: &str, align: Align) -> Para {
+        let pieces = text
+            .chars()
+            .map(|ch| {
+                let (width, hangs) = match ch {
+                    'x' => (2.5, false),
+                    'W' => (10.0, false),
+                    ' ' => (4.0, false),
+                    ',' | '.' | ')' => (3.0, true),
+                    _ => (3.0, false),
+                };
+                Piece::Char {
+                    ch,
+                    width,
+                    metric: 0,
+                    look: 0,
+                    hangs,
+                }
+            })
+            .collect();
+        Para {
+            pieces,
+            align,
+            overflow_punct: true,
+            style: "Normal".into(),
+            ..Para::default()
+        }
+    }
+
+    fn first_line_ends(compat: Compat, para: &Para, width: f64) -> u32 {
+        lines_in(compat, para, width)[0].pieces.end
+    }
+
+    const MODE_14: Compat = Compat {
+        mode: Some(14),
+        ..LEGACY
+    };
+
+    #[test]
+    fn a_closing_mark_hangs_past_the_margin_when_the_word_before_it_fits() {
+        let p = punctuated("xxxx xxxx, xxxx", Align::Left);
+        for compat in [LEGACY, MODE_14] {
+            let line = &lines_in(compat, &p, 24.1)[0];
+            assert_eq!(line.pieces.end, 11);
+            assert!(close(line.width, 27.0), "{}", line.width);
+            assert!(close(line.slack, 0.1), "{}", line.slack);
+        }
+    }
+
+    #[test]
+    fn a_closing_mark_does_not_carry_a_word_that_is_already_past_the_margin() {
+        let p = punctuated("xxxx xxxx, xxxx", Align::Left);
+        assert_eq!(first_line_ends(LEGACY, &p, 23.9), 5);
+    }
+
+    #[test]
+    fn only_a_single_mark_before_a_space_or_the_paragraph_end_hangs() {
+        for text in ["xxxx xxxx.) xxxx", "xxxx xxxx,x xxxx", "xxxx xxxx\" xxxx"] {
+            assert_eq!(
+                first_line_ends(LEGACY, &punctuated(text, Align::Left), 24.1),
+                5
+            );
+        }
+        let end = lines_in(LEGACY, &punctuated("xxxx xxxx.", Align::Left), 24.1);
+        assert_eq!(end.len(), 1);
+    }
+
+    #[test]
+    fn overflow_punct_off_or_a_mode_15_unjustified_paragraph_keeps_marks_inside() {
+        let mut off = punctuated("xxxx xxxx, xxxx", Align::Left);
+        off.overflow_punct = false;
+        assert_eq!(first_line_ends(LEGACY, &off, 24.1), 5);
+        for align in [Align::Left, Align::Center, Align::Right] {
+            let p = punctuated("xxxx xxxx, xxxx", align);
+            assert_eq!(first_line_ends(MODE_15, &p, 24.1), 5);
+        }
+    }
+
+    #[test]
+    fn a_line_with_a_hanging_mark_is_spread_to_the_margin_and_the_mark_drawn_past_it() {
+        for align in [Align::Left, Align::Center, Align::Right, Align::Both] {
+            let p = punctuated("xxxx xxxx, xxxx", align);
+            let line = &lines_in(LEGACY, &p, 24.1)[0];
+            let (origins, _) = line.origins(&p);
+            assert!(line.justified && close(line.start, 0.0), "{align:?}");
+            assert!(close(origins[9], 24.1), "{align:?}: {}", origins[9]);
+        }
+    }
+
+    #[test]
+    fn a_mode_15_justified_hanging_mark_takes_none_of_the_compression_budget() {
+        let words = "xxxx ".repeat(11) + "WWWW";
+        let bare = punctuated(&format!("{words} xxxx"), Align::Both);
+        let marked = punctuated(&format!("{words}) xxxx"), Align::Both);
+        assert_eq!(first_line_ends(MODE_15, &bare, 184.0), 60);
+        assert_eq!(first_line_ends(MODE_15, &marked, 184.0), 61);
+        let mut plain = marked.clone();
+        plain.overflow_punct = false;
+        assert_eq!(first_line_ends(MODE_15, &plain, 184.0), 55);
     }
 }

@@ -197,6 +197,7 @@ pub(crate) struct Compat {
     pub(crate) balance_byte_widths: bool,
     pub(crate) table_style_order: bool,
     pub(crate) grouped_heads: bool,
+    pub(crate) fe_layout: bool,
 }
 
 impl Compat {
@@ -223,6 +224,7 @@ impl Compat {
                 .is_some_and(crate::styles::on_off),
             grouped_heads: setting("differentiateMultirowTableHeaders")
                 .map_or(is_mode_15(mode), crate::styles::on_off),
+            fe_layout: on("useFELayout"),
         }
     }
 }
