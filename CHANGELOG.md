@@ -20,9 +20,9 @@
 
 - A ZIP member whose data or data descriptor runs past the end of the archive, behind a central-directory record placed beyond it, is refused as `zip_overlapping_data` or `zip_data_descriptor`; opening it panicked.
 
-### npm packages
+### Node packages
 
-- `pdfrs-wasm`'s `docrs_bg.wasm` is about 14 KB smaller (its JavaScript bindings and font subsetter are built for size); conversions are as fast as before and give the same bytes.
+- `pdfrs-wasm`'s `docrs_bg.wasm` is about 13 KB smaller (its JavaScript bindings and font subsetter are built for size); conversions are as fast as before and give the same bytes.
 
 ## 1.2.0 (2026-12-04)
 
