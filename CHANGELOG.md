@@ -20,6 +20,10 @@
 
 - A ZIP member whose data or data descriptor runs past the end of the archive, behind a central-directory record placed beyond it, is refused as `zip_overlapping_data` or `zip_data_descriptor`; opening it panicked.
 
+### Node packages
+
+- `pdfrs-wasm`'s `docrs_bg.wasm` is about 13 KB smaller (its JavaScript bindings and font subsetter are built for size); conversions are as fast as before and give the same bytes.
+
 ## 1.2.0 (2026-12-04)
 
 Layout changes below follow measurements of Word for Mac 16.115, and each applies both when drawing a PDF and when computing a `.docx`'s contents page numbers.

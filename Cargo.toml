@@ -51,5 +51,11 @@ codegen-units = 1
 inherits = "wasm"
 opt-level = "s"
 
+[profile.wasm-pdf.package.docrs-wasm]
+opt-level = "z"
+
+[profile.wasm-pdf.package.subsetter]
+opt-level = "z"
+
 [profile.dev]
 opt-level = 1
