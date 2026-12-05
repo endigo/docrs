@@ -799,17 +799,18 @@ impl Breaker<'_, '_> {
 
     fn hangs(&self, index: usize, width: f64) -> bool {
         let para = self.para;
-        let line = &self.line;
-        let before_break = para
-            .pieces
-            .get(index + 1)
-            .is_none_or(|next| matches!(next, Piece::Char { ch, .. } if is_space(*ch)));
-        matches!(para.pieces[index], Piece::Char { hangs: true, .. })
-            && para.overflow_punct
+        if !matches!(para.pieces[index], Piece::Char { hangs: true, .. }) || !para.overflow_punct {
+            return false;
+        }
+        let before_break = para.pieces.get(index + 1).is_none_or(|next| match next {
+            Piece::Char { ch, .. } => is_space(*ch),
+            Piece::Tab { .. } | Piece::LineBreak { .. } | Piece::PageBreak => true,
+            _ => false,
+        });
+        before_break
             && (!self.compat.mode_15() || para.align.justified())
-            && line.has_content
-            && before_break
-            && line.x + width > line.limit + TEXT_EPSILON
+            && self.line.has_content
+            && !self.fits(width)
             && self.fits(0.0)
     }
 
@@ -961,6 +962,10 @@ impl Breaker<'_, '_> {
     }
 
     fn tab(&mut self, index: usize, metric: u32, positional: Option<Positional>) {
+        if self.line.hang > 0.0 {
+            self.close(Ending::Wrap, index, self.line.end());
+            return self.tab(index, metric, positional);
+        }
         let x = self.line.x;
         let stop = match positional {
             Some(positional) => positional.stop(self.para, self.width),
@@ -4819,6 +4824,14 @@ mod tests {
             .chars()
             .map(|ch| {
                 let (width, hangs) = match ch {
+                    '\t' => {
+                        return Piece::Tab {
+                            metric: 0,
+                            look: 0,
+                            positional: None,
+                        };
+                    }
+                    '\n' => return Piece::LineBreak { metric: 0, look: 0 },
                     'x' => (2.5, false),
                     'W' => (10.0, false),
                     ' ' => (4.0, false),
@@ -4904,14 +4917,42 @@ mod tests {
     }
 
     #[test]
-    fn a_mode_15_justified_hanging_mark_takes_none_of_the_compression_budget() {
+    fn a_mode_15_justified_mark_is_compressed_inside_the_margin_until_it_no_longer_fits() {
         let words = "xxxx ".repeat(11) + "WWWW";
         let bare = punctuated(&format!("{words} xxxx"), Align::Both);
         let marked = punctuated(&format!("{words}) xxxx"), Align::Both);
         assert_eq!(first_line_ends(MODE_15, &bare, 184.0), 60);
-        assert_eq!(first_line_ends(MODE_15, &marked, 184.0), 61);
+        for (width, mark_end) in [(186.0, 186.0), (184.0, 187.0)] {
+            let line = &lines_in(MODE_15, &marked, width)[0];
+            let (origins, _) = line.origins(&marked);
+            assert_eq!(line.pieces.end, 61);
+            assert!(
+                close(origins[59] + 3.0, mark_end),
+                "{width}: {}",
+                origins[59]
+            );
+        }
         let mut plain = marked.clone();
         plain.overflow_punct = false;
         assert_eq!(first_line_ends(MODE_15, &plain, 184.0), 55);
+    }
+
+    #[test]
+    fn a_mark_before_a_tab_hangs_and_the_tab_starts_the_next_line() {
+        let p = punctuated("xxxx xxxx,\txxxx", Align::Left);
+        let lines = lines_in(LEGACY, &p, 24.1);
+        assert_eq!(lines[0].pieces, 0..10);
+        assert!(close(lines[0].width, 27.0), "{}", lines[0].width);
+        assert_eq!(lines[1].pieces.start, 10);
+        assert_eq!(lines[1].tabs.first().map(|tab| tab.piece), Some(10));
+    }
+
+    #[test]
+    fn a_mark_before_a_line_break_hangs() {
+        let p = punctuated("xxxx xxxx,\nxxxx", Align::Left);
+        let lines = lines_in(LEGACY, &p, 24.1);
+        assert_eq!(lines[0].pieces, 0..11);
+        assert!(close(lines[0].width, 27.0), "{}", lines[0].width);
+        assert_eq!(lines.len(), 2);
     }
 }

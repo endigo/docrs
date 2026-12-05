@@ -3947,7 +3947,9 @@ fn a_row_split_over_pages_takes_work_for_each_cell_on_each_page() {
 fn closing_marks_hang_at_the_margin_where_word_hangs_them() {
     let dir = repo_root().join("tests/fixtures/pdf/hanging");
     let record = std::fs::read_to_string(dir.join("word.tsv")).unwrap();
-    for (name, word) in record.lines().filter_map(|row| row.split_once('\t')) {
+    for row in record.lines() {
+        let mut columns = row.split('\t');
+        let (name, word) = (columns.next().unwrap(), columns.next().unwrap());
         let doc =
             Document::open_path(dir.join(format!("{name}.docx")), &Limits::default()).unwrap();
         let txn = Txn::new(&doc);
@@ -3960,7 +3962,7 @@ fn closing_marks_hang_at_the_margin_where_word_hangs_them() {
             |_, _| Ok(()),
             |line| {
                 let paragraph = paragraphs.last_mut().unwrap();
-                paragraph.push(line.text.clone());
+                paragraph.push((line.text.clone(), line.x + line.width + line.slack));
                 if line.last {
                     paragraphs.push(Vec::new());
                 }
@@ -3968,11 +3970,15 @@ fn closing_marks_hang_at_the_margin_where_word_hangs_them() {
             },
         )
         .unwrap();
-        let kept: String = paragraphs
+        let rows: Vec<_> = paragraphs
             .iter()
-            .filter(|lines| lines.iter().any(|text| text.contains("consideration")))
-            .map(|lines| {
-                if lines[0].contains("consideration") {
+            .filter(|lines| lines.iter().any(|(text, _)| text.contains("consideration")))
+            .map(|lines| &lines[0])
+            .collect();
+        let kept: String = rows
+            .iter()
+            .map(|(text, _)| {
+                if text.contains("consideration") {
                     '1'
                 } else {
                     '0'
@@ -3980,5 +3986,14 @@ fn closing_marks_hang_at_the_margin_where_word_hangs_them() {
             })
             .collect();
         assert_eq!(kept, word, "{name}");
+        if let Some(ends) = columns.next() {
+            for ((_, end), word) in rows.iter().zip(ends.split(',')) {
+                let word: f64 = word.parse().unwrap();
+                assert!(
+                    (end - word).abs() <= 0.35,
+                    "{name}: {end} against Word's {word}"
+                );
+            }
+        }
     }
 }
