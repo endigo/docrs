@@ -1519,6 +1519,18 @@ mod tests {
                 if matches!(blocks[..], [Block::Quote { alert: None, levels: 1, .. }])),
             "{alerted:?}"
         );
+        let inner = blocks("> > [!NOTE]\n> > a\n");
+        assert!(
+            matches!(&inner[..], [Block::Quote { alert: Some(AlertKind::Note), levels: 2, blocks }]
+                if matches!(blocks[..], [Block::Paragraph(_)])),
+            "{inner:?}"
+        );
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn a_parsed_block_is_56_bytes() {
+        assert_eq!(std::mem::size_of::<Block>(), 56);
     }
 
     #[test]

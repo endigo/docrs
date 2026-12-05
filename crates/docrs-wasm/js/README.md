@@ -128,8 +128,8 @@ refused or not:
 | Short styled runs | 215 | 312 | 721 | 505 | 579 |
 | Flat lists | 202 | 259 | 870 | 875 | 701 |
 
-The default profile's worst case is about 950 MB (packed Markdown links,
-refused), so a small serverless function should convert with
+The default profile's worst case is about 950 MB (short Markdown links
+with URLs, refused), so a small serverless function should convert with
 `limits: "serverless"`, whose worst is about 320 MB (short styled Markdown
 runs, refused).
 
