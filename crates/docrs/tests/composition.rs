@@ -352,6 +352,47 @@ fn remaps_numbering_to_fresh_restarted_definitions() {
 }
 
 #[test]
+fn appends_ten_thousand_separate_lists_in_linear_time() {
+    const LISTS: i64 = 10_000;
+    let mut definitions = String::new();
+    let mut body = String::new();
+    for i in 0..LISTS {
+        let id = 100 + i;
+        definitions += &format!(
+            "<w:abstractNum w:abstractNumId=\"{id}\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/>\
+             <w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/></w:lvl></w:abstractNum>\
+             <w:num w:numId=\"{id}\"><w:abstractNumId w:val=\"{id}\"/></w:num>"
+        );
+        body += &format!(
+            "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{id}\"/></w:numPr></w:pPr>\
+             <w:r><w:t>item</w:t></w:r></w:p>"
+        );
+    }
+    let source = Pkg::base()
+        .replace(
+            "word/numbering.xml",
+            "</w:numbering>",
+            &format!("{definitions}</w:numbering>"),
+        )
+        .body(&body)
+        .open();
+    let mut doc = destination();
+    let started = std::time::Instant::now();
+    let report = doc
+        .append_document(&source, &AppendOptions::default())
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed.as_secs() < 20, "{LISTS} lists took {elapsed:?}");
+    assert_eq!(report.numbering_map.len(), LISTS as usize);
+    assert!(
+        report
+            .numbering_map
+            .iter()
+            .all(|(from, to)| *to == from - 90)
+    );
+}
+
+#[test]
 fn imports_and_renames_styles() {
     let style = |size: &str| {
         format!(
