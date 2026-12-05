@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 use super::ast::{
     Align, Block, CellSpan, Inline, InlineImage, InlineLink, ListItem, MAX_NESTING_DEPTH, Parsed,
-    TABLE_CLAMPED_MESSAGE, note_once, paragraph, tight, warn_once,
+    TABLE_CLAMPED_MESSAGE, note_once, paragraph, quote, tight, warn_once,
 };
 use super::html::{HtmlCell, HtmlRow, SpanFormat, aligned, assemble_table, css_align, css_pixels};
 use crate::{Error, Result};
@@ -341,10 +341,7 @@ impl Converter {
             "blockquote" => {
                 let blocks = self.blocks(node.content, false, kind)?;
                 let align = self.align(node);
-                out.push(Block::Quote {
-                    alert: None,
-                    blocks: aligned(align, blocks),
-                });
+                out.push(quote(None, aligned(align, blocks)));
             }
             "codeBlock" => out.push(Block::Code {
                 language: node

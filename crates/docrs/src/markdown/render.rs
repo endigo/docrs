@@ -1356,11 +1356,12 @@ impl<'p> Renderer<'_, '_, 'p> {
                 }
                 Block::Quote {
                     alert,
+                    levels,
                     blocks: inner,
                 } => {
                     let inner_ctx = Ctx {
                         paragraph_role: Some(Role::BlockQuote),
-                        quote_depth: ctx.quote_depth.saturating_add(1),
+                        quote_depth: ctx.quote_depth.saturating_add(*levels),
                         top_level: false,
                         ..ctx
                     };

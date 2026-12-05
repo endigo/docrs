@@ -1,7 +1,7 @@
 use super::ast::{
     Align, Block, CellSpan, Inline, InlineImage, InlineLink, ListItem, MAX_NESTING_DEPTH,
-    MAX_TABLE_COLUMNS, RunStyle, Slot, TableLayout, VAlign, note_once, paragraph, place, tight,
-    too_deep,
+    MAX_TABLE_COLUMNS, RunStyle, Slot, TableLayout, VAlign, note_once, paragraph, place, quote,
+    tight, too_deep,
 };
 use crate::Result;
 
@@ -1066,10 +1066,7 @@ impl Converter {
                 "blockquote" => {
                     let align = self.block_align(name, attrs, &[]);
                     let blocks = self.blocks(children, false);
-                    out.push(Block::Quote {
-                        alert: None,
-                        blocks: aligned(align, blocks),
-                    });
+                    out.push(quote(None, aligned(align, blocks)));
                 }
                 "pre" => {
                     self.block_align(name, attrs, &[]);

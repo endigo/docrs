@@ -58,6 +58,20 @@ pub(crate) fn note_once(list: &mut Vec<String>, item: &str) {
     }
 }
 
+pub(crate) fn quote(alert: Option<AlertKind>, mut blocks: Vec<Block>) -> Block {
+    if alert.is_none()
+        && let [Block::Quote { levels, .. }] = &mut blocks[..]
+    {
+        *levels = levels.saturating_add(1);
+        return blocks.pop().expect("one quote");
+    }
+    Block::Quote {
+        alert,
+        levels: 1,
+        blocks,
+    }
+}
+
 pub(crate) fn paragraph(inlines: Vec<Inline>, plain: bool) -> Block {
     if plain {
         Block::Plain(inlines)
@@ -293,6 +307,7 @@ pub(crate) enum Block {
     },
     Quote {
         alert: Option<AlertKind>,
+        levels: u8,
         blocks: Vec<Block>,
     },
     List {
@@ -604,8 +619,13 @@ fn intraword_scripts(block: Block) -> Block {
         },
         Block::Paragraph(content) => Block::Paragraph(scripts(content)),
         Block::Plain(content) => Block::Plain(scripts(content)),
-        Block::Quote { alert, blocks } => Block::Quote {
+        Block::Quote {
             alert,
+            levels,
+            blocks,
+        } => Block::Quote {
+            alert,
+            levels,
             blocks: blocks.into_iter().map(intraword_scripts).collect(),
         },
         Block::List {
@@ -1213,7 +1233,7 @@ impl Folder {
                 if !inlines.is_empty() {
                     blocks.push(Block::Paragraph(inlines));
                 }
-                parent.blocks.push(Block::Quote { alert, blocks });
+                parent.blocks.push(quote(alert, blocks));
             }
             Frame::Code { language, text } => parent.blocks.push(Block::Code { language, text }),
             Frame::Html { html, line } => self.html_block(html, line),
@@ -1475,6 +1495,31 @@ mod tests {
 
     fn blocks(source: &str) -> Vec<Block> {
         parse(source, false).unwrap().blocks
+    }
+
+    #[test]
+    fn a_quote_chain_is_one_block_with_its_levels() {
+        let json = r#"{"type":"doc","content":[{"type":"blockquote","content":[{"type":"blockquote","content":[{"type":"blockquote","content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]}]}]}]}]}"#;
+        for parsed in [
+            parse(">>> a\n", false),
+            parse_html(
+                "<blockquote><blockquote><blockquote>a</blockquote></blockquote></blockquote>",
+            ),
+            super::super::tiptap::parse(json),
+        ] {
+            let blocks = parsed.unwrap().blocks;
+            assert!(
+                matches!(&blocks[..], [Block::Quote { alert: None, levels: 3, blocks }]
+                    if matches!(blocks[..], [Block::Paragraph(_)])),
+                "{blocks:?}"
+            );
+        }
+        let alerted = blocks("> [!NOTE]\n> > a\n");
+        assert!(
+            matches!(&alerted[..], [Block::Quote { alert: Some(AlertKind::Note), levels: 1, blocks }]
+                if matches!(blocks[..], [Block::Quote { alert: None, levels: 1, .. }])),
+            "{alerted:?}"
+        );
     }
 
     #[test]
