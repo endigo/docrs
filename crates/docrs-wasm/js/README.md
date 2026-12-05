@@ -113,22 +113,25 @@ output would exceed the budgets is refused while it is built, with
 gives, when it passes only one). An output archive over
 `max_archive_bytes` is refused.
 
-Peak memory (MB of 10^6 bytes, a native process) converting the worst measured sources, refused or
-not:
+Peak resident memory (MB of 10^6 bytes) of a Node.js process calling
+`fromMarkdown`, `fromHtml` or `fromTiptap` on the worst measured sources,
+refused or not:
 
-| source shape | serverless 1 MiB | serverless 2 MiB | default 2 MiB | default 4 MiB |
-|---|--:|--:|--:|--:|
-| Plain paragraphs | 160 | 274 | 674 | 911 |
-| Links | 182 | 251 | 801 | 1,237 |
-| Pictures | 123 | 210 | 1,007 | 933 |
-| Footnotes | 100 | 93 | 180 | 331 |
-| Nested lists and quotes | 209 | 341 | 1,262 | 1,583 |
-| Tables | 190 | 311 | 937 | 856 |
-| Short styled runs | 170 | 258 | 597 | 650 |
-| Flat lists | 171 | 291 | 1,137 | 908 |
+| source shape | serverless 1 MiB | serverless 2 MiB | default 1 MiB | default 2 MiB | default 4 MiB |
+|---|--:|--:|--:|--:|--:|
+| Plain paragraphs | 206 | 280 | 486 | 765 | 681 |
+| Links | 195 | 243 | 727 | 597 | 954 |
+| Pictures | 185 | 173 | 254 | 381 | 636 |
+| Footnotes | 177 | 195 | 477 | 579 | 617 |
+| Nested lists and quotes | 226 | 306 | 916 | 849 | 947 |
+| Tables | 187 | 272 | 570 | 802 | 609 |
+| Short styled runs | 215 | 312 | 721 | 505 | 579 |
+| Flat lists | 202 | 259 | 870 | 875 | 701 |
 
-The default profile's worst case is about 1.6 GB, so a small serverless
-function should convert with `limits: "serverless"`.
+The default profile's worst case is about 950 MB (packed Markdown links,
+refused), so a small serverless function should convert with
+`limits: "serverless"`, whose worst is about 320 MB (short styled Markdown
+runs, refused).
 
 A panic is a bug in docrs-wasm, and the package recovers from one by
 itself. The module is built to abort on a panic (WebAssembly has no
