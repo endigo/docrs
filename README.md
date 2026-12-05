@@ -422,22 +422,25 @@ refused with `resource_limit` and the limit's name.
 | conversion source (`max_source_bytes`) | 4 MiB | 2 MiB | unlimited |
 
 A conversion is refused before parsing past `max_source_bytes`, and while
-it builds past the others. Peak memory (MB of 10^6 bytes, a native process) converting
-the worst measured sources, refused or not:
+it builds past the others. Peak resident memory (MB of 10^6 bytes) of a native process converting
+the worst measured sources into a `.docx` in memory (the library call, or
+the command line writing the file), refused or not:
 
-| source shape | serverless 1 MiB | serverless 2 MiB | default 2 MiB | default 4 MiB |
-|---|--:|--:|--:|--:|
-| Plain paragraphs | 160 | 274 | 674 | 911 |
-| Links | 182 | 251 | 801 | 1,237 |
-| Pictures | 123 | 210 | 1,007 | 933 |
-| Footnotes | 100 | 93 | 180 | 331 |
-| Nested lists and quotes | 209 | 341 | 1,262 | 1,583 |
-| Tables | 190 | 311 | 937 | 856 |
-| Short styled runs | 170 | 258 | 597 | 650 |
-| Flat lists | 171 | 291 | 1,137 | 908 |
+| source shape | serverless 1 MiB | serverless 2 MiB | default 1 MiB | default 2 MiB | default 4 MiB |
+|---|--:|--:|--:|--:|--:|
+| Plain paragraphs | 152 | 264 | 561 | 996 | 874 |
+| Links | 178 | 256 | 891 | 738 | 1,241 |
+| Pictures | 125 | 87 | 225 | 429 | 673 |
+| Footnotes | 127 | 178 | 553 | 521 | 564 |
+| Nested lists and quotes | 207 | 352 | 1,271 | 1,206 | 1,340 |
+| Tables | 173 | 302 | 717 | 933 | 821 |
+| Short styled runs | 163 | 257 | 818 | 597 | 713 |
+| Flat lists | 167 | 285 | 1,063 | 1,117 | 866 |
 
-The default profile's worst case is about 1.6 GB, so a small serverless
-function should convert with `Limits::serverless()`.
+The default profile's worst case is about 1.35 GB (short Markdown lists
+inside 14 quotes, refused), so a small serverless function should convert
+with `Limits::serverless()`, whose worst is about 350 MB (Markdown lists 20
+deep, refused).
 
 Runnable examples in `crates/docrs/examples/`: `safe_replace`,
 `review` (tracked change + comment), `compose` (append with style

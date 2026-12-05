@@ -11,8 +11,9 @@
 
 ### Memory
 
+- A chain of nested quotes (Markdown `>>>`, nested HTML `blockquote`s, editor JSON blockquotes) is parsed as one block with its level count, and every parsed block is smaller (56 bytes, was 80), so deep quotes take a fraction of the memory while parsed. Output, refusals and their messages are unchanged. Short Markdown lists inside 14 quotes peak at about 1.35 GB at 4 MiB (were 1.6 GB) and deep Markdown quotes at about 1.2 GB (were 1.4 GB).
 - A conversion flattens and writes a paragraph's runs as it goes instead of holding them all first, so a paragraph of many links, pictures or styled runs no longer keeps a second copy of its content. Output, refusals and their messages are unchanged. Packed Markdown links peak at about 0.9 GB at 4 MiB (were 1.3 GB), and at about 1.2 GB at 8 MiB with `max_source_bytes` raised (were 2.1 GB).
-- A conversion's peak memory is lower: link, picture and styled runs take less memory while parsing, tables and long paragraphs are refused before they are built past the budgets. The worst measured source shapes peak at about 340 MB under `serverless()` (at 2 MiB) and about 1.6 GB under the default profile (at 4 MiB).
+- A conversion's peak memory is lower: link, picture and styled runs take less memory while parsing, tables and long paragraphs are refused before they are built past the budgets. Converting into a `.docx` natively, the worst measured source shapes peak at about 350 MB under `serverless()` (at 2 MiB) and about 1.35 GB under the default profile (at 4 MiB); through `docrs-wasm`, at about 320 MB and 950 MB.
 - Opening a package holds each part once. An uncompressed (stored) part is read in place from the archive, which is kept once, and a compressed part is kept as it is inflated, without a second copy. Peak memory at open was about twice the package's part bytes, and four to five times for stored parts opened from a file; it is now about once. Limits and errors are unchanged.
 - `Document::open_path` refuses a file over `max_archive_bytes` before reading it, with the same error as before.
 

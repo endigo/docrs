@@ -447,3 +447,105 @@ fn the_deepest_nesting_converts_under_each_profile_on_a_bounded_stack() {
         .join()
         .unwrap();
 }
+
+fn quote_chain(format: InputFormat, depth: usize, inner: &str) -> String {
+    match format {
+        InputFormat::Markdown => format!("{}{inner}\n\n", ">".repeat(depth)),
+        InputFormat::Html => format!(
+            "{}<p>{inner}</p>{}",
+            "<blockquote>".repeat(depth),
+            "</blockquote>".repeat(depth)
+        ),
+        InputFormat::Tiptap => {
+            let mut node =
+                format!(r#"{{"type":"paragraph","content":[{{"type":"text","text":"{inner}"}}]}}"#);
+            for _ in 0..depth {
+                node = format!(r#"{{"type":"blockquote","content":[{node}]}}"#);
+            }
+            format!(r#"{{"type":"doc","content":[{node}]}}"#)
+        }
+    }
+}
+
+fn left_indents(xml: &str) -> Vec<Option<&str>> {
+    xml.split("<w:p>")
+        .skip(1)
+        .map(|p| {
+            let p = &p[..p.find("</w:p>").unwrap()];
+            p.find("w:left=\"")
+                .map(|at| &p[at + 8..][..p[at + 8..].find('"').unwrap()])
+        })
+        .collect()
+}
+
+#[test]
+fn a_chain_of_quotes_indents_its_text_by_the_chain_s_depth() {
+    for format in FORMATS {
+        for depth in 1..=4 {
+            let document =
+                convert(&quote_chain(format, depth, "a"), format, &Limits::default()).unwrap();
+            let indent = (depth >= 2).then(|| (720 * depth).to_string());
+            assert_eq!(
+                left_indents(&support::document_xml(&document)),
+                [indent.as_deref()],
+                "{format:?} {depth}"
+            );
+        }
+    }
+    let document = convert(
+        "> > > a\n>\n> b\n",
+        InputFormat::Markdown,
+        &Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        left_indents(&support::document_xml(&document)),
+        [Some("2160"), None]
+    );
+}
+
+fn repeated_to(unit: &str, size: usize) -> String {
+    unit.repeat(size / unit.len())
+}
+
+#[test]
+fn deep_quotes_and_lists_at_the_serverless_cap_are_refused_while_built() {
+    let limits = Limits::serverless();
+    let cap = limits.max_source_bytes as usize;
+    let lists_in_quotes = format!("{}- a\n\n", ">".repeat(14));
+    let html_lists = format!("{}a{}", "<ul><li>".repeat(3), "</li></ul>".repeat(3));
+    for (source, format) in [
+        (repeated_to(&lists_in_quotes, cap), InputFormat::Markdown),
+        (
+            repeated_to(&quote_chain(InputFormat::Markdown, 14, "a"), cap),
+            InputFormat::Markdown,
+        ),
+        (repeated_to(&html_lists, cap), InputFormat::Html),
+    ] {
+        let error = convert(&source, format, &limits).unwrap_err();
+        assert_eq!(error.reason(), "max_xml_nodes", "{format:?}");
+        assert!(error.to_string().contains("building XML part"), "{error}");
+    }
+}
+
+#[test]
+fn deep_quote_chains_in_html_and_editor_json_convert_at_the_serverless_cap() {
+    let limits = Limits::serverless();
+    let cap = limits.max_source_bytes as usize;
+    let chain = quote_chain(InputFormat::Tiptap, 14, "a");
+    let node = &chain[r#"{"type":"doc","content":["#.len()..chain.len() - 2];
+    let nodes = vec![node; (cap - 30) / (node.len() + 1)].join(",");
+    for (source, format) in [
+        (
+            repeated_to(&quote_chain(InputFormat::Html, 14, "a"), cap),
+            InputFormat::Html,
+        ),
+        (
+            format!(r#"{{"type":"doc","content":[{nodes}]}}"#),
+            InputFormat::Tiptap,
+        ),
+    ] {
+        let document = convert(&source, format, &limits).unwrap();
+        reopen(&document, &limits).unwrap();
+    }
+}

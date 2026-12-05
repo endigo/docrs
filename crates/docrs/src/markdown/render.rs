@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use super::ast::{
-    AlertKind, Align, Block, Inline, ListItem, MAX_TABLE_COLUMNS, Parsed, RunStyle, Slot,
+    AlertKind, Align, Block, Inline, ListItem, MAX_TABLE_COLUMNS, Parsed, RunStyle, Slot, Table,
     TableLayout, VAlign, inline_text, place,
 };
 use super::frontmatter::Metadata;
@@ -1115,8 +1115,8 @@ fn collect_headings<'a>(blocks: &'a [Block], out: &mut Vec<(Option<&'a str>, Str
                     collect_headings(&item.blocks, out);
                 }
             }
-            Block::Table { head, rows, .. } => {
-                for cell in head.iter().chain(rows.iter().flatten()) {
+            Block::Table(table) => {
+                for cell in table.head.iter().chain(table.rows.iter().flatten()) {
                     collect_headings(cell, out);
                 }
             }
@@ -1356,11 +1356,12 @@ impl<'p> Renderer<'_, '_, 'p> {
                 }
                 Block::Quote {
                     alert,
+                    levels,
                     blocks: inner,
                 } => {
                     let inner_ctx = Ctx {
                         paragraph_role: Some(Role::BlockQuote),
-                        quote_depth: ctx.quote_depth.saturating_add(1),
+                        quote_depth: ctx.quote_depth.saturating_add(*levels),
                         top_level: false,
                         ..ctx
                     };
@@ -1379,12 +1380,13 @@ impl<'p> Renderer<'_, '_, 'p> {
                         list_ends.push(end);
                     }
                 }
-                Block::Table {
-                    aligns,
-                    head,
-                    rows,
-                    layout,
-                } => {
+                Block::Table(table) => {
+                    let Table {
+                        aligns,
+                        head,
+                        rows,
+                        layout,
+                    } = &**table;
                     if let Some(caption) = pending_caption.take() {
                         out.push(self.caption(part, scope, Role::TableCaption, &caption)?);
                     }

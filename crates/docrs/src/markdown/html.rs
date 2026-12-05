@@ -1,7 +1,7 @@
 use super::ast::{
     Align, Block, CellSpan, Inline, InlineImage, InlineLink, ListItem, MAX_NESTING_DEPTH,
-    MAX_TABLE_COLUMNS, RunStyle, Slot, TableLayout, VAlign, note_once, paragraph, place, tight,
-    too_deep,
+    MAX_TABLE_COLUMNS, RunStyle, Slot, Table, TableLayout, VAlign, note_once, paragraph, place,
+    quote, tight, too_deep,
 };
 use crate::Result;
 
@@ -1066,10 +1066,7 @@ impl Converter {
                 "blockquote" => {
                     let align = self.block_align(name, attrs, &[]);
                     let blocks = self.blocks(children, false);
-                    out.push(Block::Quote {
-                        alert: None,
-                        blocks: aligned(align, blocks),
-                    });
+                    out.push(quote(None, aligned(align, blocks)));
                 }
                 "pre" => {
                     self.block_align(name, attrs, &[]);
@@ -1371,7 +1368,7 @@ pub(crate) fn assemble_table(
             }
         }
     }
-    let table = Block::Table {
+    let table = Block::Table(Box::new(Table {
         aligns: vec![Align::None; columns],
         head: Vec::new(),
         rows: rows
@@ -1383,7 +1380,7 @@ pub(crate) fn assemble_table(
             header_rows,
             widths,
         })),
-    };
+    }));
     (table, narrowed)
 }
 
@@ -1520,10 +1517,11 @@ mod tests {
              <td><ul><li><p>Confirm the closing balance</p></li><li><p>Confirm the insurance cover</p></li></ul></td></tr></tbody></table>",
         );
         assert!(unmapped.tags.is_empty(), "{unmapped:?}");
-        let [Block::Table { rows, layout, .. }] = blocks.as_slice() else {
+        let [Block::Table(table)] = blocks.as_slice() else {
             panic!("{blocks:?}")
         };
-        let layout = layout.as_ref().expect("an HTML table has a layout");
+        let rows = &table.rows;
+        let layout = table.layout.as_ref().expect("an HTML table has a layout");
         assert_eq!(layout.header_rows, 1);
         assert_eq!(rows.len(), 2);
         assert!(matches!(&rows[0][1][0], Block::Aligned(Align::Right, _)));
@@ -1607,7 +1605,7 @@ mod tests {
         }
         let (blocks, _) = read("<table><tr><td>a<tr><td>b<tr><td>c</table>");
         assert!(
-            matches!(&blocks[..], [Block::Table { rows, .. }] if rows.len() == 3),
+            matches!(&blocks[..], [Block::Table(table)] if table.rows.len() == 3),
             "{blocks:?}"
         );
         let (blocks, _) = read("<p>intro<blockquote><p>quoted</p></blockquote>");
@@ -1793,10 +1791,10 @@ mod tests {
              <tbody><tr><th colwidth=\"240\">A</th><th colspan=\"2\" colwidth=\"0,140\">B</th></tr>\
              <tr><td rowspan=\"2\" style=\"vertical-align: middle\">C</td><td>D</td><td>E</td></tr><tr><td>F</td><td>G</td></tr></tbody></table>",
         );
-        let [Block::Table { layout, .. }] = blocks.as_slice() else {
+        let [Block::Table(table)] = blocks.as_slice() else {
             panic!("{blocks:?}")
         };
-        let layout = layout.as_ref().unwrap();
+        let layout = table.layout.as_ref().unwrap();
         assert_eq!(layout.widths, vec![Some(240.0), None, Some(140.0)]);
         for (table, widths) in [
             ("<table style=\"width: 400px\">", [Some(280.0), Some(120.0)]),
@@ -1805,15 +1803,10 @@ mod tests {
             let (percent, _) = read(&format!(
                 "{table}<colgroup><col style=\"width:70%\"><col width=\"30%\"></colgroup><tr><td>a</td><td>b</td></tr></table>",
             ));
-            let [
-                Block::Table {
-                    layout: Some(percent),
-                    ..
-                },
-            ] = percent.as_slice()
-            else {
+            let [Block::Table(table)] = percent.as_slice() else {
                 panic!("{percent:?}")
             };
+            let percent = table.layout.as_ref().unwrap();
             assert_eq!(percent.widths, widths);
         }
         let (grid, columns) = place(&layout.spans);

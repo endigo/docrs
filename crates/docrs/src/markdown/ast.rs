@@ -58,6 +58,20 @@ pub(crate) fn note_once(list: &mut Vec<String>, item: &str) {
     }
 }
 
+pub(crate) fn quote(alert: Option<AlertKind>, mut blocks: Vec<Block>) -> Block {
+    if alert.is_none()
+        && let [Block::Quote { levels, .. }] = &mut blocks[..]
+    {
+        *levels = levels.saturating_add(1);
+        return blocks.pop().expect("one quote");
+    }
+    Block::Quote {
+        alert,
+        levels: 1,
+        blocks,
+    }
+}
+
 pub(crate) fn paragraph(inlines: Vec<Inline>, plain: bool) -> Block {
     if plain {
         Block::Plain(inlines)
@@ -293,6 +307,7 @@ pub(crate) enum Block {
     },
     Quote {
         alert: Option<AlertKind>,
+        levels: u8,
         blocks: Vec<Block>,
     },
     List {
@@ -300,12 +315,7 @@ pub(crate) enum Block {
         tight: bool,
         items: Vec<ListItem>,
     },
-    Table {
-        aligns: Vec<Align>,
-        head: Vec<Vec<Block>>,
-        rows: Vec<Vec<Vec<Block>>>,
-        layout: Option<Box<TableLayout>>,
-    },
+    Table(Box<Table>),
     Aligned(Align, Box<Block>),
     DefinitionList(Vec<(Vec<Inline>, Vec<Vec<Block>>)>),
     DisplayMath(String),
@@ -316,6 +326,14 @@ pub(crate) enum Block {
         html: String,
         line: usize,
     },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Table {
+    pub aligns: Vec<Align>,
+    pub head: Vec<Vec<Block>>,
+    pub rows: Vec<Vec<Vec<Block>>>,
+    pub layout: Option<Box<TableLayout>>,
 }
 
 #[derive(Debug, Default)]
@@ -604,8 +622,13 @@ fn intraword_scripts(block: Block) -> Block {
         },
         Block::Paragraph(content) => Block::Paragraph(scripts(content)),
         Block::Plain(content) => Block::Plain(scripts(content)),
-        Block::Quote { alert, blocks } => Block::Quote {
+        Block::Quote {
             alert,
+            levels,
+            blocks,
+        } => Block::Quote {
+            alert,
+            levels,
             blocks: blocks.into_iter().map(intraword_scripts).collect(),
         },
         Block::List {
@@ -623,20 +646,15 @@ fn intraword_scripts(block: Block) -> Block {
                 })
                 .collect(),
         },
-        Block::Table {
-            aligns,
-            head,
-            rows,
-            layout,
-        } => Block::Table {
-            aligns,
-            head: head.into_iter().map(cell_scripts).collect(),
-            rows: rows
+        Block::Table(mut table) => {
+            table.head = table.head.into_iter().map(cell_scripts).collect();
+            table.rows = table
+                .rows
                 .into_iter()
                 .map(|row| row.into_iter().map(cell_scripts).collect())
-                .collect(),
-            layout,
-        },
+                .collect();
+            Block::Table(table)
+        }
         Block::Aligned(align, block) => Block::Aligned(align, Box::new(intraword_scripts(*block))),
         Block::DefinitionList(entries) => Block::DefinitionList(
             entries
@@ -1213,7 +1231,7 @@ impl Folder {
                 if !inlines.is_empty() {
                     blocks.push(Block::Paragraph(inlines));
                 }
-                parent.blocks.push(Block::Quote { alert, blocks });
+                parent.blocks.push(quote(alert, blocks));
             }
             Frame::Code { language, text } => parent.blocks.push(Block::Code { language, text }),
             Frame::Html { html, line } => self.html_block(html, line),
@@ -1271,12 +1289,12 @@ impl Folder {
                     narrowed |= fold_wide_row(row);
                 }
                 aligns.truncate(MAX_TABLE_COLUMNS);
-                parent.blocks.push(Block::Table {
+                parent.blocks.push(Block::Table(Box::new(Table {
                     aligns,
                     head,
                     rows,
                     layout: None,
-                });
+                })));
                 if narrowed {
                     warn_once(
                         &mut self.warnings,
@@ -1421,7 +1439,8 @@ fn scrub_blocks(blocks: &mut [Block], scrub: &mut impl FnMut(&mut String)) {
                     scrub_blocks(&mut item.blocks, scrub);
                 }
             }
-            Block::Table { head, rows, .. } => {
+            Block::Table(table) => {
+                let Table { head, rows, .. } = &mut **table;
                 for cell in head.iter_mut().chain(rows.iter_mut().flatten()) {
                     scrub_blocks(cell, scrub);
                 }
@@ -1475,6 +1494,43 @@ mod tests {
 
     fn blocks(source: &str) -> Vec<Block> {
         parse(source, false).unwrap().blocks
+    }
+
+    #[test]
+    fn a_quote_chain_is_one_block_with_its_levels() {
+        let json = r#"{"type":"doc","content":[{"type":"blockquote","content":[{"type":"blockquote","content":[{"type":"blockquote","content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]}]}]}]}]}"#;
+        for parsed in [
+            parse(">>> a\n", false),
+            parse_html(
+                "<blockquote><blockquote><blockquote>a</blockquote></blockquote></blockquote>",
+            ),
+            super::super::tiptap::parse(json),
+        ] {
+            let blocks = parsed.unwrap().blocks;
+            assert!(
+                matches!(&blocks[..], [Block::Quote { alert: None, levels: 3, blocks }]
+                    if matches!(blocks[..], [Block::Paragraph(_)])),
+                "{blocks:?}"
+            );
+        }
+        let alerted = blocks("> [!NOTE]\n> > a\n");
+        assert!(
+            matches!(&alerted[..], [Block::Quote { alert: Some(AlertKind::Note), levels: 1, blocks }]
+                if matches!(blocks[..], [Block::Quote { alert: None, levels: 1, .. }])),
+            "{alerted:?}"
+        );
+        let inner = blocks("> > [!NOTE]\n> > a\n");
+        assert!(
+            matches!(&inner[..], [Block::Quote { alert: Some(AlertKind::Note), levels: 2, blocks }]
+                if matches!(blocks[..], [Block::Paragraph(_)])),
+            "{inner:?}"
+        );
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn a_parsed_block_is_56_bytes() {
+        assert_eq!(std::mem::size_of::<Block>(), 56);
     }
 
     #[test]
@@ -1547,12 +1603,12 @@ mod tests {
     #[test]
     fn table_head_and_rows() {
         let parsed = blocks("| a | b |\n|:--|--:|\n| 1 | 2 |\n");
-        let Block::Table {
-            aligns, head, rows, ..
-        } = &parsed[0]
-        else {
+        let Block::Table(table) = &parsed[0] else {
             panic!("table")
         };
+        let Table {
+            aligns, head, rows, ..
+        } = &**table;
         assert_eq!(aligns, &[Align::Left, Align::Right]);
         assert_eq!(head.len(), 2);
         assert_eq!(rows.len(), 1);
@@ -1596,9 +1652,9 @@ mod tests {
     }
 
     fn row_lengths(table: &Block) -> Vec<usize> {
-        let Block::Table { rows, .. } = table else {
+        let Block::Table(table) = table else {
             panic!("table")
         };
-        rows.iter().map(Vec::len).collect()
+        table.rows.iter().map(Vec::len).collect()
     }
 }
