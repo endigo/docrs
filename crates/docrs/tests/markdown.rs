@@ -498,6 +498,122 @@ fn ordered_lists_start_where_written_and_restart() {
     assert!(numbering.contains("PaperMarkdownDecimal"));
 }
 
+fn num_ids_in_order(numbering: &str) -> Vec<String> {
+    numbering
+        .split("<w:num")
+        .skip(1)
+        .filter(|num| num.starts_with([' ', '>']))
+        .map(|num| {
+            let id = num.split("w:numId=\"").nth(1).unwrap_or("");
+            id[..id.find('"').unwrap_or(0)].to_string()
+        })
+        .collect()
+}
+
+fn lists_into(name: &str, numbering: &str, lists: usize) -> String {
+    let template = synthetic(Synthetic {
+        numbering,
+        ..Synthetic::default()
+    });
+    let markdown: String = (0..lists)
+        .map(|i| format!("{}. item\n\ntext\n\n", i + 2))
+        .collect();
+    export_with(name, &markdown, Some(template), &MarkdownOptions::default())
+        .part("word/numbering.xml")
+}
+
+#[test]
+fn new_lists_take_ids_after_the_highest_and_follow_the_last_num() {
+    let abstracts = "<w:abstractNum w:abstractNumId=\"4\"/><w:abstractNum w:abstractNumId=\"1\"/>";
+    let nums = "<w:num w:numId=\"7\"><w:abstractNumId w:val=\"4\"/></w:num>\
+                <w:num w:numId=\"12\"><w:abstractNumId w:val=\"1\"/></w:num>\
+                <w:num w:numId=\"3\"><w:abstractNumId w:val=\"4\"/></w:num>";
+    let cleanup = "<w:numIdMacAtCleanup w:val=\"5\"/>";
+    let numbering = lists_into("num-ids-gaps", &format!("{abstracts}{nums}{cleanup}"), 3);
+    assert_eq!(
+        num_ids_in_order(&numbering),
+        ["7", "12", "3", "13", "14", "15"]
+    );
+    assert!(numbering.contains("w:abstractNumId=\"5\""), "{numbering}");
+    assert!(
+        numbering.ends_with(&format!("{cleanup}</w:numbering>")),
+        "{numbering}"
+    );
+}
+
+#[test]
+fn new_lists_count_on_from_very_large_and_blank_ids() {
+    let numbering = lists_into(
+        "num-ids-large",
+        "<w:abstractNum w:abstractNumId=\"0\"/>\
+         <w:num w:numId=\"\"><w:abstractNumId w:val=\"0\"/></w:num>\
+         <w:num w:numId=\"2147483647\"><w:abstractNumId w:val=\"0\"/></w:num>\
+         <w:num><w:abstractNumId w:val=\"0\"/></w:num>",
+        2,
+    );
+    assert_eq!(
+        num_ids_in_order(&numbering),
+        ["", "2147483647", "", "2147483648", "2147483649"]
+    );
+}
+
+#[test]
+fn new_lists_past_the_largest_id_are_refused_where_they_wrap() {
+    let template = |highest: i64| {
+        synthetic(Synthetic {
+            numbering: &format!(
+                "<w:abstractNum w:abstractNumId=\"0\"/>\
+                 <w:num w:numId=\"{highest}\"><w:abstractNumId w:val=\"0\"/></w:num>"
+            ),
+            ..Synthetic::default()
+        })
+    };
+    for (highest, lists) in [(i64::MAX, 2), (i64::MAX - 1, 3)] {
+        let markdown = "1. item\n\ntext\n\n".repeat(lists);
+        let err = convert(
+            &markdown,
+            Some(template(highest)),
+            &MarkdownOptions::default(),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{highest} with {lists} lists converted"));
+        assert_eq!(
+            (err.code(), err.reason(), err.message()),
+            (
+                "invalid_argument",
+                "malformed_integer",
+                "w:numId \"-9223372036854775808\" is not an integer"
+            )
+        );
+    }
+    let markdown = "1. item\n\ntext\n\n".repeat(2);
+    convert(
+        &markdown,
+        Some(template(i64::MAX - 1)),
+        &MarkdownOptions::default(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn new_lists_in_a_template_without_nums_go_before_the_cleanup_marker() {
+    let numbering = lists_into("num-ids-empty", "<w:numIdMacAtCleanup w:val=\"0\"/>", 2);
+    assert_eq!(num_ids_in_order(&numbering), ["1", "2"]);
+    assert!(numbering.ends_with("<w:numIdMacAtCleanup w:val=\"0\"/></w:numbering>"));
+}
+
+#[test]
+fn forty_thousand_separate_ordered_lists_convert_in_linear_time() {
+    const LISTS: usize = 40_000;
+    let markdown = ">1. a\n\n".repeat(LISTS);
+    let started = std::time::Instant::now();
+    let (doc, _) = convert(&markdown, None, &MarkdownOptions::default()).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed.as_secs() < 20, "{LISTS} lists took {elapsed:?}");
+    let numbering = part_xml(&doc, "word/numbering.xml");
+    assert_eq!(count(&numbering, "<w:startOverride w:val=\"1\"/>"), LISTS);
+}
+
 #[test]
 fn task_lists_get_ballot_boxes() {
     let out = export("10-tasks", "- [x] done\n- [ ] open\n");

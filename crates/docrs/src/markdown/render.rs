@@ -17,7 +17,9 @@ use crate::coreprops::{CoreProperty, ensure_part as ensure_core_part, write as w
 use crate::fields::{fld_char_run, instr_text_run, set_update_fields_on_open};
 use crate::image::Image;
 use crate::layout::FontSet;
-use crate::numbering::{add_previous, get_or_create_numbering, import_fragment, next_free_ids};
+use crate::numbering::{
+    NumAppender, add_previous, get_or_create_numbering, import_fragment, next_free_ids,
+};
 use crate::oxml::{
     add_t, append, insert_all_before_successors, insert_before_successors, set_w, w_el,
 };
@@ -288,6 +290,7 @@ struct Lists {
     bullet_abstract: i64,
     decimal_abstract: i64,
     bullet_num: Option<i64>,
+    nums: Option<NumAppender>,
     template_bullet: Option<TemplateList>,
     template_number: Option<TemplateList>,
 }
@@ -2659,6 +2662,7 @@ impl<'p> Renderer<'_, '_, 'p> {
                 bullet_abstract,
                 decimal_abstract,
                 bullet_num: None,
+                nums: None,
                 template_bullet,
                 template_number,
             });
@@ -2918,9 +2922,14 @@ impl<'p> Renderer<'_, '_, 'p> {
     }
 
     fn add_num(&mut self, abstract_id: i64, restart: Option<(i64, u64)>) -> Result<i64> {
-        let part = self.lists()?.part.clone();
-        let tree = self.txn.tree_mut(&part)?;
-        crate::numbering::add_num(tree, &abstract_id.to_string(), restart)
+        self.lists()?;
+        let lists = self.lists.as_mut().expect("lists");
+        let tree = self.txn.tree_mut(&lists.part)?;
+        let nums = match &mut lists.nums {
+            Some(nums) => nums,
+            None => lists.nums.insert(NumAppender::new(tree)?),
+        };
+        nums.add(tree, &abstract_id.to_string(), restart)
     }
 
     fn bullet_num(&mut self) -> Result<i64> {

@@ -336,7 +336,7 @@ struct Progress {
     style_map: OrderedMap,
     imported_styles: Vec<String>,
     renamed_styles: OrderedMap,
-    numbering_map: Vec<(i64, i64)>,
+    numbering_map: HashMap<i64, i64>,
     media_copied: Vec<String>,
     bookmarks_renamed: OrderedMap,
     findings: Vec<CompositionFinding>,
@@ -345,10 +345,7 @@ struct Progress {
 
 impl Progress {
     fn numbering(&self, source_id: i64) -> Option<i64> {
-        self.numbering_map
-            .iter()
-            .find(|(k, _)| *k == source_id)
-            .map(|(_, v)| *v)
+        self.numbering_map.get(&source_id).copied()
     }
 
     fn into_report(self) -> CompositionReport {
@@ -1058,13 +1055,14 @@ fn parse_numbering_id(raw: Option<&str>, prefix: &str) -> Result<i64> {
 
 fn referenced_numbering_ids(elements: &[(&XmlTree, NodeId)]) -> Result<Vec<i64>> {
     let mut referenced = Vec::new();
+    let mut seen = HashSet::new();
     for &(tree, element) in elements {
         for num_id in w_descendants(tree, element, "numId") {
             let value = parse_numbering_id(
                 w_attr(tree, num_id, "val"),
                 "source content has a w:numId with",
             )?;
-            if value > 0 && !referenced.contains(&value) {
+            if value > 0 && seen.insert(value) {
                 referenced.push(value);
             }
         }
@@ -1072,10 +1070,20 @@ fn referenced_numbering_ids(elements: &[(&XmlTree, NodeId)]) -> Result<Vec<i64>>
     Ok(referenced)
 }
 
-type Indexed = Vec<(i64, NodeId)>;
+#[derive(Default)]
+struct Indexed {
+    in_order: Vec<(i64, NodeId)>,
+    by_id: HashMap<i64, NodeId>,
+}
 
-fn lookup_indexed(index: &Indexed, key: i64) -> Option<NodeId> {
-    index.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+impl Indexed {
+    fn get(&self, id: i64) -> Option<NodeId> {
+        self.by_id.get(&id).copied()
+    }
+
+    fn max_id(&self) -> Option<i64> {
+        self.by_id.keys().copied().max()
+    }
 }
 
 fn index_numbering_elements(
@@ -1085,13 +1093,13 @@ fn index_numbering_elements(
     label: &str,
     element_name: &str,
 ) -> Result<Indexed> {
-    let mut indexed: Indexed = Vec::new();
+    let mut indexed = Indexed::default();
     for element in elements {
         let value = parse_numbering_id(
             w_attr(tree, element, attribute),
             &format!("{label} has a {element_name} with"),
         )?;
-        if lookup_indexed(&indexed, value).is_some() {
+        if indexed.by_id.insert(value, element).is_some() {
             return Err(Error::unsupported(
                 "duplicate_numbering_id",
                 format!(
@@ -1099,7 +1107,7 @@ fn index_numbering_elements(
                 ),
             ));
         }
-        indexed.push((value, element));
+        indexed.in_order.push((value, element));
     }
     Ok(indexed)
 }
@@ -1107,7 +1115,7 @@ fn index_numbering_elements(
 struct NumberingGraph {
     nums: Indexed,
     abstracts: Indexed,
-    abstract_refs: Vec<(i64, i64)>,
+    abstract_refs: HashMap<i64, i64>,
 }
 
 fn validated_numbering_graph(tree: &XmlTree, label: &str) -> Result<NumberingGraph> {
@@ -1128,8 +1136,8 @@ fn validated_numbering_graph(tree: &XmlTree, label: &str) -> Result<NumberingGra
     )?;
     let nums =
         index_numbering_elements(tree, w_direct(tree, root, "num"), "numId", label, "w:num")?;
-    let mut abstract_refs = Vec::new();
-    for &(num_id, num) in &nums {
+    let mut abstract_refs = HashMap::new();
+    for &(num_id, num) in &nums.in_order {
         let refs = w_direct(tree, num, "abstractNumId");
         if refs.len() != 1 {
             return Err(Error::unsupported(
@@ -1143,7 +1151,7 @@ fn validated_numbering_graph(tree: &XmlTree, label: &str) -> Result<NumberingGra
             w_attr(tree, refs[0], "val"),
             &format!("{label} w:num {num_id} has a w:abstractNumId with"),
         )?;
-        if lookup_indexed(&abstracts, abstract_id).is_none() {
+        if abstracts.get(abstract_id).is_none() {
             return Err(Error::unsupported(
                 "missing_abstract_numbering",
                 format!(
@@ -1152,15 +1160,15 @@ fn validated_numbering_graph(tree: &XmlTree, label: &str) -> Result<NumberingGra
                 ),
             ));
         }
-        abstract_refs.push((num_id, abstract_id));
+        abstract_refs.insert(num_id, abstract_id);
     }
-    for &(abstract_id, abstract_num) in &abstracts {
+    for &(abstract_id, abstract_num) in &abstracts.in_order {
         for picture_ref in w_descendants(tree, abstract_num, "lvlPicBulletId") {
             let picture_id = parse_numbering_id(
                 w_attr(tree, picture_ref, "val"),
                 &format!("{label} w:abstractNum {abstract_id} has a w:lvlPicBulletId with"),
             )?;
-            if lookup_indexed(&pictures, picture_id).is_none() {
+            if pictures.get(picture_id).is_none() {
                 return Err(Error::unsupported(
                     "missing_picture_bullet",
                     format!(
@@ -1296,23 +1304,11 @@ impl<'d, 's> Composer<'d, 's> {
         let source_graph = validated_numbering_graph(source_tree, "source numbering")?;
         let destination_graph =
             validated_numbering_graph(self.txn.tree(&destination_part)?, "destination numbering")?;
-        let first_num_id = destination_graph
-            .nums
-            .iter()
-            .map(|(k, _)| *k)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let first_abstract_id = destination_graph
-            .abstracts
-            .iter()
-            .map(|(k, _)| *k)
-            .max()
-            .unwrap_or(-1)
-            + 1;
+        let first_num_id = destination_graph.nums.max_id().unwrap_or(0) + 1;
+        let first_abstract_id = destination_graph.abstracts.max_id().unwrap_or(-1) + 1;
         let mut remaps = Vec::new();
         for (offset, source_num_id) in (0i64..).zip(referenced) {
-            let Some(source_num) = lookup_indexed(&source_graph.nums, source_num_id) else {
+            let Some(source_num) = source_graph.nums.get(source_num_id) else {
                 return Err(Error::unsupported(
                     "undefined_source_numbering",
                     format!(
@@ -1322,13 +1318,14 @@ impl<'d, 's> Composer<'d, 's> {
             };
             let abstract_id = source_graph
                 .abstract_refs
-                .iter()
-                .find(|(num, _)| *num == source_num_id)
-                .map(|(_, a)| *a)
+                .get(&source_num_id)
+                .copied()
                 .ok_or_else(|| {
                     Error::internal("numbering_graph", "validated num lost its abstract")
                 })?;
-            let source_abstract = lookup_indexed(&source_graph.abstracts, abstract_id)
+            let source_abstract = source_graph
+                .abstracts
+                .get(abstract_id)
                 .ok_or_else(|| Error::internal("numbering_graph", "validated abstract vanished"))?;
             if source_tree
                 .descendants(source_abstract)
@@ -1521,7 +1518,7 @@ impl<'d, 's> Composer<'d, 's> {
         sets: &[(String, Vec<NodeId>)],
         plan: &NumberingPlan,
     ) -> Result<()> {
-        let mut referenced: Vec<i64> = Vec::new();
+        let mut referenced = HashSet::new();
         for (part, nodes) in sets {
             let tree = self.txn.tree(part)?;
             for &node in nodes {
@@ -1530,9 +1527,8 @@ impl<'d, 's> Composer<'d, 's> {
                         .filter(|v| !v.is_empty())
                         .and_then(py_int)
                         && value > 0
-                        && !referenced.contains(&value)
                     {
-                        referenced.push(value);
+                        referenced.insert(value);
                     }
                 }
             }
@@ -1555,13 +1551,17 @@ impl<'d, 's> Composer<'d, 's> {
                 Error::internal("numbering_part", "validated source numbering vanished")
             })?;
         let source_tree = self.source.tree(&source_part)?;
-        let mut numbering_map: Vec<(i64, i64)> = Vec::new();
+        let destination = self.txn.tree(&numbering_part)?;
+        let mut first_num = w_child(destination, destination.root(), "num");
+        let mut first_num_settled = false;
+        let cleanup = w_child(destination, destination.root(), "numIdMacAtCleanup");
+        let mut numbering_map = HashMap::new();
         for remap in &plan.remaps {
             if !referenced.contains(&remap.source_num_id) {
                 continue;
             }
             if let Some(existing) = self.progress.numbering(remap.source_num_id) {
-                numbering_map.push((remap.source_num_id, existing));
+                numbering_map.insert(remap.source_num_id, existing);
                 continue;
             }
             let tree = self.txn.tree_mut(&numbering_part)?;
@@ -1573,7 +1573,7 @@ impl<'d, 's> Composer<'d, 's> {
                 "abstractNumId",
                 &remap.destination_abstract_id.to_string(),
             )?;
-            match w_child(tree, root, "num") {
+            match first_num {
                 Some(first_num) => add_previous(tree, first_num, abstract_clone)?,
                 None => append(tree, root, abstract_clone)?,
             }
@@ -1592,11 +1592,15 @@ impl<'d, 's> Composer<'d, 's> {
                     &remap.destination_abstract_id.to_string(),
                 )?;
             }
-            match w_child(tree, root, "numIdMacAtCleanup") {
+            match cleanup {
                 Some(cleanup) => add_previous(tree, cleanup, num_clone)?,
                 None => append(tree, root, num_clone)?,
             }
-            numbering_map.push((remap.source_num_id, remap.destination_num_id));
+            if !first_num_settled {
+                first_num = w_child(tree, root, "num");
+                first_num_settled = true;
+            }
+            numbering_map.insert(remap.source_num_id, remap.destination_num_id);
         }
         for (part, nodes) in sets {
             let tree = self.txn.tree_mut(part)?;
@@ -1605,29 +1609,14 @@ impl<'d, 's> Composer<'d, 's> {
                     let mapped = w_attr(tree, num_id, "val")
                         .filter(|v| !v.is_empty())
                         .and_then(py_int)
-                        .and_then(|value| {
-                            numbering_map
-                                .iter()
-                                .find(|(k, _)| *k == value)
-                                .map(|(_, v)| *v)
-                        });
+                        .and_then(|value| numbering_map.get(&value).copied());
                     if let Some(mapped) = mapped {
                         set_w(tree, num_id, "val", &mapped.to_string())?;
                     }
                 }
             }
         }
-        for (k, v) in numbering_map {
-            match self
-                .progress
-                .numbering_map
-                .iter_mut()
-                .find(|(key, _)| *key == k)
-            {
-                Some(entry) => entry.1 = v,
-                None => self.progress.numbering_map.push((k, v)),
-            }
-        }
+        self.progress.numbering_map.extend(numbering_map);
         Ok(())
     }
 

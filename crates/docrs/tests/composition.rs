@@ -352,6 +352,129 @@ fn remaps_numbering_to_fresh_restarted_definitions() {
 }
 
 #[test]
+fn appends_ten_thousand_separate_lists_in_linear_time() {
+    const LISTS: i64 = 10_000;
+    let mut definitions = String::new();
+    let mut body = String::new();
+    for i in 0..LISTS {
+        let id = 100 + i;
+        definitions += &format!(
+            "<w:abstractNum w:abstractNumId=\"{id}\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/>\
+             <w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/></w:lvl></w:abstractNum>\
+             <w:num w:numId=\"{id}\"><w:abstractNumId w:val=\"{id}\"/></w:num>"
+        );
+        body += &format!(
+            "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{id}\"/></w:numPr></w:pPr>\
+             <w:r><w:t>item</w:t></w:r></w:p>"
+        );
+    }
+    let source = Pkg::base()
+        .replace(
+            "word/numbering.xml",
+            "</w:numbering>",
+            &format!("{definitions}</w:numbering>"),
+        )
+        .body(&body)
+        .open();
+    let mut doc = destination();
+    let started = std::time::Instant::now();
+    let report = doc
+        .append_document(&source, &AppendOptions::default())
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed.as_secs() < 20, "{LISTS} lists took {elapsed:?}");
+    assert_eq!(report.numbering_map.len(), LISTS as usize);
+    assert!(
+        report
+            .numbering_map
+            .iter()
+            .all(|(from, to)| *to == from - 90)
+    );
+}
+
+fn numbering_part(inner: &str) -> String {
+    format!(
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n\
+         <w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{inner}</w:numbering>"
+    )
+}
+
+fn decimal_abstract(id: i64) -> String {
+    format!(
+        "<w:abstractNum w:abstractNumId=\"{id}\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/>\
+         <w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/></w:lvl></w:abstractNum>"
+    )
+}
+
+fn num(id: i64, abstract_id: i64) -> String {
+    format!("<w:num w:numId=\"{id}\"><w:abstractNumId w:val=\"{abstract_id}\"/></w:num>")
+}
+
+fn numbered(text: &str, num_id: i64) -> String {
+    format!(
+        "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{num_id}\"/></w:numPr></w:pPr>\
+         <w:r><w:t>{text}</w:t></w:r></w:p>"
+    )
+}
+
+fn numbering_order(doc: &Document) -> Vec<String> {
+    let xml = part_xml(doc, "word/numbering.xml");
+    xml.split("<w:")
+        .skip(1)
+        .filter_map(|element| {
+            let id = |attr: &str| {
+                let value = element.split(&format!("{attr}=\"")).nth(1)?;
+                Some(value[..value.find('"')?].to_string())
+            };
+            if element.starts_with("abstractNum ") {
+                Some(format!("A{}", id("w:abstractNumId")?))
+            } else if element.starts_with("num ") {
+                Some(format!("n{}", id("w:numId")?))
+            } else if element.starts_with("numIdMacAtCleanup") {
+                Some("cleanup".to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn imported_lists_keep_the_order_when_the_cleanup_marker_precedes_the_nums() {
+    let destination = numbering_part(&format!(
+        "{}<w:numIdMacAtCleanup w:val=\"0\"/>{}",
+        decimal_abstract(0),
+        num(1, 0)
+    ));
+    let source = numbering_part(&format!(
+        "{}{}{}{}",
+        decimal_abstract(5),
+        decimal_abstract(6),
+        num(7, 5),
+        num(8, 6)
+    ));
+    let mut doc = Pkg::base()
+        .put("word/numbering.xml", destination)
+        .body(&p("Destination anchor"))
+        .open();
+    let source = Pkg::base()
+        .put("word/numbering.xml", source)
+        .body(&format!(
+            "<w:tbl><w:tr><w:tc>{}{}</w:tc></w:tr></w:tbl>{}",
+            numbered("first", 7),
+            numbered("second", 8),
+            p("after")
+        ))
+        .open();
+    doc.append_document(&source, &AppendOptions::default())
+        .unwrap();
+    assert_eq!(
+        numbering_order(&doc),
+        ["A0", "A2", "n2", "n3", "cleanup", "A1", "n1"]
+    );
+}
+
+#[test]
 fn imports_and_renames_styles() {
     let style = |size: &str| {
         format!(

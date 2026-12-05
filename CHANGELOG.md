@@ -19,6 +19,7 @@
 
 ### Fixes
 
+- A conversion with many separate numbered lists takes time in proportion to them.
 - A ZIP member whose data or data descriptor runs past the end of the archive, behind a central-directory record placed beyond it, is refused as `zip_overlapping_data` or `zip_data_descriptor`; opening it panicked.
 
 ### Node packages
