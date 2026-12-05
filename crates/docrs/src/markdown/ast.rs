@@ -315,12 +315,7 @@ pub(crate) enum Block {
         tight: bool,
         items: Vec<ListItem>,
     },
-    Table {
-        aligns: Vec<Align>,
-        head: Vec<Vec<Block>>,
-        rows: Vec<Vec<Vec<Block>>>,
-        layout: Option<Box<TableLayout>>,
-    },
+    Table(Box<Table>),
     Aligned(Align, Box<Block>),
     DefinitionList(Vec<(Vec<Inline>, Vec<Vec<Block>>)>),
     DisplayMath(String),
@@ -331,6 +326,14 @@ pub(crate) enum Block {
         html: String,
         line: usize,
     },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Table {
+    pub aligns: Vec<Align>,
+    pub head: Vec<Vec<Block>>,
+    pub rows: Vec<Vec<Vec<Block>>>,
+    pub layout: Option<Box<TableLayout>>,
 }
 
 #[derive(Debug, Default)]
@@ -643,20 +646,15 @@ fn intraword_scripts(block: Block) -> Block {
                 })
                 .collect(),
         },
-        Block::Table {
-            aligns,
-            head,
-            rows,
-            layout,
-        } => Block::Table {
-            aligns,
-            head: head.into_iter().map(cell_scripts).collect(),
-            rows: rows
+        Block::Table(mut table) => {
+            table.head = table.head.into_iter().map(cell_scripts).collect();
+            table.rows = table
+                .rows
                 .into_iter()
                 .map(|row| row.into_iter().map(cell_scripts).collect())
-                .collect(),
-            layout,
-        },
+                .collect();
+            Block::Table(table)
+        }
         Block::Aligned(align, block) => Block::Aligned(align, Box::new(intraword_scripts(*block))),
         Block::DefinitionList(entries) => Block::DefinitionList(
             entries
@@ -1291,12 +1289,12 @@ impl Folder {
                     narrowed |= fold_wide_row(row);
                 }
                 aligns.truncate(MAX_TABLE_COLUMNS);
-                parent.blocks.push(Block::Table {
+                parent.blocks.push(Block::Table(Box::new(Table {
                     aligns,
                     head,
                     rows,
                     layout: None,
-                });
+                })));
                 if narrowed {
                     warn_once(
                         &mut self.warnings,
@@ -1441,7 +1439,8 @@ fn scrub_blocks(blocks: &mut [Block], scrub: &mut impl FnMut(&mut String)) {
                     scrub_blocks(&mut item.blocks, scrub);
                 }
             }
-            Block::Table { head, rows, .. } => {
+            Block::Table(table) => {
+                let Table { head, rows, .. } = &mut **table;
                 for cell in head.iter_mut().chain(rows.iter_mut().flatten()) {
                     scrub_blocks(cell, scrub);
                 }
@@ -1592,12 +1591,12 @@ mod tests {
     #[test]
     fn table_head_and_rows() {
         let parsed = blocks("| a | b |\n|:--|--:|\n| 1 | 2 |\n");
-        let Block::Table {
-            aligns, head, rows, ..
-        } = &parsed[0]
-        else {
+        let Block::Table(table) = &parsed[0] else {
             panic!("table")
         };
+        let Table {
+            aligns, head, rows, ..
+        } = &**table;
         assert_eq!(aligns, &[Align::Left, Align::Right]);
         assert_eq!(head.len(), 2);
         assert_eq!(rows.len(), 1);
@@ -1641,9 +1640,9 @@ mod tests {
     }
 
     fn row_lengths(table: &Block) -> Vec<usize> {
-        let Block::Table { rows, .. } = table else {
+        let Block::Table(table) = table else {
             panic!("table")
         };
-        rows.iter().map(Vec::len).collect()
+        table.rows.iter().map(Vec::len).collect()
     }
 }
