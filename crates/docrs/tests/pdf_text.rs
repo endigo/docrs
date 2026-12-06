@@ -2103,3 +2103,24 @@ fn a_shown_footer_and_a_page_field_s_value_refuse_a_family_without_a_program() {
         assert_eq!(families, ["Nowhere Sans"], "{footer}");
     }
 }
+
+#[test]
+fn a_ligature_is_drawn_once_and_reads_back_as_its_letters() {
+    let compat = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+    let drawn = |value: &str| {
+        let body = format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Source Sans 3" w:hAnsi="Source Sans 3"/><w14:ligatures xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:val="{value}"/></w:rPr><w:t>office staff</w:t></w:r></w:p>"#
+        );
+        let pdf = Pdf::parse(&pdf_of(&raw(&body, "", compat))).unwrap();
+        glyphs(&pdf)[0]
+            .iter()
+            .map(|glyph| glyph.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let plain = drawn("none");
+    let ligated = drawn("standard");
+    assert_eq!(plain.concat(), "office staff");
+    assert_eq!(ligated.concat(), "office staff");
+    assert_eq!(ligated.iter().filter(|text| *text == "ff").count(), 2);
+    assert_eq!(ligated.len(), plain.len() - 2);
+}

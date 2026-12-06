@@ -42,7 +42,11 @@ extends the committed table instead (see patch()): a full run drops the
 faces this machine lacks. A row of line_heights.tsv with a style in its
 fourth column ("Bold") is that face's own measurement.
 
-Format (little-endian, zlib-compressed): b"DCFM", u16 version (5), u16
+Ligatures are kept for text faces whose GSUB ligates kerning code points
+('liga', 'calt', 'hlig' and 'dlig', as layout/gsub.rs reads them), and
+the kerning pairs take in the ligature glyphs.
+
+Format (little-endian, zlib-compressed): b"DCFM", u16 version (6), u16
 code point set count, per set a u16 count and the code points (u32 each),
 the kerning code points (u8 count, u32 each),
 u16 face count, then per face a u8 name length and UTF-8 family name, u8
@@ -50,7 +54,11 @@ flags (1 bold, 2 italic, 4 symbol, 8 only in the fallback symbols'
 cascade, 16 sans, 32 serif: PANOSE's serif style), u8 code point set,
 u16 units per em, i16 ascender, i16 descender (positive), i16 line gap,
 u16 average width, one u16 advance per
-code point of its set (0xFFFF when missing, 0xFFFE when unknown), then a
+code point of its set (0xFFFF when missing, 0xFFFE when unknown), then
+the ligatures (a u8 count and one u16 advance per ligature glyph, a u16
+rule count and per rule a u8 lookup ordinal, u8 feature bits, u8 key count,
+the u8 key indices and the u8 ligature index; a key index past the kerning
+code points names a ligature glyph), then a
 u16 kerning pair count and per pair the u8 indices of the left and right
 code points among the kerning code points and the i16 adjustment, sorted
 (mode 15's pairs), then the 'kern' table's pairs the same way, or a count
@@ -101,7 +109,7 @@ BALLOT_BOX_FAMILIES = ("MS Gothic",)
 CASCADE_FAMILIES = ("Apple Color Emoji", "Cambria Math", "Segoe UI Symbol")
 KEPT_FAMILIES = BALLOT_BOX_FAMILIES + CASCADE_FAMILIES
 
-VERSION = 5
+VERSION = 6
 SAME_PAIRS = 0xFFFF
 MISSING = 0xFFFF
 UNKNOWN = 0xFFFE
@@ -168,21 +176,23 @@ def faces():
     return found
 
 
-def kerning_pairs(face, codepoints, table_only=False):
-    """Kerning between code points of the set, as (left index, right
-    index, value), sorted: mode 15's, or the 'kern' table's alone."""
-    glyphs = [face.cmap[c] for c in codepoints if face.cmap.get(c)]
-    try:
-        kern = face.kern_table() if table_only else face.kerning(glyphs)
-    except Exception:  # noqa: BLE001 - a malformed table kerns nothing
-        kern = {}
-    if not kern:
-        return []
+def kerning_pairs(face, codepoints, table_only=False, ligature_glyphs=()):
+    """Kerning between code points of the set and the ligature glyphs
+    after them, as (left index, right index, value), sorted: mode 15's, or
+    the 'kern' table's alone."""
     by_glyph = {}
     for index, c in enumerate(codepoints):
         glyph = face.cmap.get(c)
         if glyph:
             by_glyph.setdefault(glyph, []).append(index)
+    for index, glyph in enumerate(ligature_glyphs):
+        by_glyph.setdefault(glyph, []).append(len(codepoints) + index)
+    try:
+        kern = face.kern_table() if table_only else face.kerning(list(by_glyph))
+    except Exception:  # noqa: BLE001 - a malformed table kerns nothing
+        kern = {}
+    if not kern:
+        return []
     pairs = []
     for (left, right), value in kern.items():
         if value == 0:
@@ -190,6 +200,65 @@ def kerning_pairs(face, codepoints, table_only=False):
         for i in by_glyph.get(left, ()):
             for j in by_glyph.get(right, ()):
                 pairs.append((i, j, value))
+    return sorted(pairs)
+
+
+def ligatures(face):
+    """The face's ligature substitutions over the kerning code points:
+    (ligature glyphs, rules), each rule (lookup ordinal, feature bits, key
+    indices, ligature index); a key index past the kerning code points names
+    a ligature glyph. A rule whose glyphs no kerning code point or earlier
+    ligature reaches is left out."""
+    try:
+        rules = face.ligature_rules()
+    except Exception:  # noqa: BLE001 - a malformed GSUB ligates nothing
+        return [], []
+    by_glyph = {}
+    for index, c in enumerate(KERN_CODEPOINTS):
+        glyph = face.cmap.get(c)
+        if glyph:
+            by_glyph.setdefault(glyph, []).append(index)
+    outputs = []
+    grown = True
+    while grown:
+        grown = False
+        for _, _, glyphs, ligature in rules:
+            if ligature not in outputs and all(g in by_glyph or g in outputs for g in glyphs):
+                outputs.append(ligature)
+                grown = True
+    outputs = outputs[: 255 - len(KERN_CODEPOINTS)]
+    keys = {glyph: list(by_glyph.get(glyph, [])) for glyph in by_glyph}
+    for index, glyph in enumerate(outputs):
+        keys.setdefault(glyph, []).append(len(KERN_CODEPOINTS) + index)
+    reached = [rule for rule in rules if rule[3] in outputs and all(g in keys for g in rule[2])]
+    ordinals = {lookup: k for k, lookup in enumerate(sorted({rule[0] for rule in reached}))}
+    packed = []
+    for lookup, features, glyphs, ligature in reached:
+        sequences = [[]]
+        for glyph in glyphs:
+            sequences = [sequence + [key] for sequence in sequences for key in keys[glyph]]
+        for sequence in sequences:
+            packed.append((ordinals[lookup], features, sequence, outputs.index(ligature)))
+    return outputs, packed
+
+
+WORD_SOURCE = DIRECTORIES.index("/Applications/Microsoft Word.app/Contents/Resources/DFonts")
+
+
+def word_copies(found):
+    """Word's own copy of each face, by key: Word for Mac ligates with it
+    (its Times New Roman draws 'dlig' ligatures the system copy lacks)."""
+    return {key: copy[3] for key, copies in found.items() for copy in copies if copy[5] == WORD_SOURCE}
+
+
+def pairs_with_ligatures(face, shaper, table_only, ligature_glyphs):
+    """The face's kerning pairs, and the shaping copy's pairs that involve
+    a ligature glyph."""
+    limit = len(KERN_CODEPOINTS)
+    pairs = kerning_pairs(face, KERN_CODEPOINTS, table_only)
+    if ligature_glyphs:
+        found = kerning_pairs(shaper, KERN_CODEPOINTS, table_only, ligature_glyphs)
+        pairs += [pair for pair in found if pair[0] >= limit or pair[1] >= limit]
     return sorted(pairs)
 
 
@@ -269,7 +338,9 @@ def measured_entries():
         if abs(em - measured.get("cambria", 0)) < 0.0003 and not family.startswith("cambria")
     }
     substituted.add("times")
-    entries = [e for e in choose(faces(), measured) if e[0].lower() not in substituted]
+    found = faces()
+    shaping = word_copies(found)
+    entries = [e for e in choose(found, measured) if e[0].lower() not in substituted]
     regular = {name.lower(): face for name, bold, italic, face, _ in entries if not bold and not italic}
     records = []
     adjusted = 0
@@ -283,6 +354,8 @@ def measured_entries():
             adjusted += 1
         codepoints = SYMBOL_CODEPOINTS if symbol else CODEPOINTS
         advances = [face.advance(c) for c in codepoints]
+        shaper = shaping.get((name.lower(), bold, italic), face)
+        ligature_glyphs, rules = ([], []) if symbol else ligatures(shaper)
         records.append(
             {
                 "name": name,
@@ -300,8 +373,9 @@ def measured_entries():
                     max(face.x_avg_char_width, 0),
                 ),
                 "advances": [MISSING if a is None else min(a, UNKNOWN - 1) for a in advances],
-                "pairs": [] if symbol else kerning_pairs(face, KERN_CODEPOINTS),
-                "table_pairs": [] if symbol else kerning_pairs(face, KERN_CODEPOINTS, True),
+                "ligatures": ([shaper.glyph_advance(g) for g in ligature_glyphs], rules),
+                "pairs": [] if symbol else pairs_with_ligatures(face, shaper, False, ligature_glyphs),
+                "table_pairs": [] if symbol else pairs_with_ligatures(face, shaper, True, ligature_glyphs),
             }
         )
     return records, adjusted
@@ -338,6 +412,7 @@ def write(records):
         out += struct.pack("<BB", record["flags"], record["set"])
         out += struct.pack("<HhhhH", *record["metrics"])
         out += b"".join(struct.pack("<H", a) for a in record["advances"])
+        out += pack_ligatures(*record["ligatures"])
         out += pack_pairs(record["pairs"])
         if record["table_pairs"] == record["pairs"]:
             out += struct.pack("<H", SAME_PAIRS)
@@ -349,6 +424,29 @@ def write(records):
     families = {record["name"] for record in records}
     kerned = sum(len(record["pairs"]) for record in records)
     print(f"{os.path.normpath(OUT)}: {len(records)} faces, {len(families)} families, {kerned} kerning pairs, {len(out)} bytes, {len(packed)} compressed")
+
+
+def pack_ligatures(advances, rules):
+    out = struct.pack("<B", len(advances)) + b"".join(struct.pack("<H", a) for a in advances)
+    out += struct.pack("<H", len(rules))
+    for lookup, features, keys, ligature in rules:
+        out += struct.pack("<BBB", lookup, features, len(keys)) + bytes(keys) + struct.pack("<B", ligature)
+    return out
+
+
+def read_ligatures(data, at):
+    count = data[at]
+    advances = list(struct.unpack_from(f"<{count}H", data, at + 1))
+    at += 1 + 2 * count
+    (count,) = struct.unpack_from("<H", data, at)
+    at += 2
+    rules = []
+    for _ in range(count):
+        lookup, features, length = data[at], data[at + 1], data[at + 2]
+        keys = list(data[at + 3 : at + 3 + length])
+        rules.append((lookup, features, keys, data[at + 3 + length]))
+        at += 4 + length
+    return (advances, rules), at
 
 
 def pack_pairs(pairs):
@@ -385,6 +483,9 @@ def read():
         codepoints = sets[codepoint_set]
         advances = dict(zip(codepoints, struct.unpack_from(f"<{len(codepoints)}H", data, at)))
         at += 2 * len(codepoints)
+        ligature_record = ([], [])
+        if version >= 6:
+            ligature_record, at = read_ligatures(data, at)
         pairs, at = read_pairs(data, at)
         table_pairs = pairs
         if version >= 5:
@@ -393,7 +494,7 @@ def read():
             else:
                 table_pairs, at = read_pairs(data, at)
         records.append(
-            {"name": name, "flags": flags, "metrics": metrics, "advances": advances, "pairs": pairs, "table_pairs": table_pairs}
+            {"name": name, "flags": flags, "metrics": metrics, "advances": advances, "ligatures": ligature_record, "pairs": pairs, "table_pairs": table_pairs}
         )
     return records
 
@@ -439,6 +540,7 @@ def patch(families=()):
                 "set": 1 if symbol else 0,
                 "advances": advances,
                 "metrics": metrics,
+                "ligatures": source["ligatures"],
                 "pairs": source["pairs"],
                 "table_pairs": source["table_pairs"],
             }

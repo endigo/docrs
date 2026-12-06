@@ -1001,6 +1001,7 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubt
                     Written::PastFormat => PAST_FORMAT_TEXT.to_string(),
                 };
                 pieces.extend(text.chars().map(|ch| span.pen.piece(ch)).inspect(count));
+                span.pen.ligate(&mut pieces[at as usize..]);
                 shifts.push((end, pieces.len() as i64 - end as i64));
             }
             None => pieces.extend(result),

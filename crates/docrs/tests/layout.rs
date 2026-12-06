@@ -4104,3 +4104,69 @@ fn body_lines(path: &std::path::Path) -> Vec<(u32, f64, f64, String)> {
     });
     lines
 }
+
+fn first_lines_after_labels(path: &std::path::Path, labels: &[&str]) -> Vec<(String, f64)> {
+    let doc = Document::open_path(path, &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut paragraphs: Vec<Vec<(String, f64)>> = vec![Vec::new()];
+    docrs::layout::line_records(
+        &txn,
+        &main,
+        Vec::new(),
+        |_, _| Ok(()),
+        |line| {
+            paragraphs
+                .last_mut()
+                .unwrap()
+                .push((line.text.clone(), line.width));
+            if line.last {
+                paragraphs.push(Vec::new());
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    labels
+        .iter()
+        .map(|label| {
+            let at = paragraphs
+                .iter()
+                .position(|lines| lines.len() == 1 && lines[0].0.trim() == *label)
+                .unwrap_or_else(|| panic!("{label}"));
+            paragraphs[at + 1][0].clone()
+        })
+        .collect()
+}
+
+#[test]
+fn ligatures_measure_and_break_as_word_s() {
+    let dir = repo_root().join("tests/fixtures/pdf/ligatures");
+    let record = std::fs::read_to_string(dir.join("word.tsv")).unwrap();
+    let rows: Vec<Vec<&str>> = record
+        .lines()
+        .map(|row| row.split('\t').collect())
+        .collect();
+    let mut disagreements = Vec::new();
+    for file in rows.chunk_by(|a, b| a[0] == b[0]) {
+        let labels: Vec<&str> = file.iter().map(|row| row[1]).collect();
+        let lines = first_lines_after_labels(&dir.join(format!("{}.docx", file[0][0])), &labels);
+        for (row, (text, width)) in file.iter().zip(lines) {
+            let (words, word_width): (usize, f64) =
+                (row[2].parse().unwrap(), row[3].parse().unwrap());
+            let trailing_spacing = row[1]
+                .split(' ')
+                .find_map(|part| part.strip_prefix("sp")?.parse::<f64>().ok())
+                .map_or(0.0, |twips| twips / 20.0);
+            if text.split_whitespace().count() != words
+                || (width - trailing_spacing - word_width).abs() > 0.35
+            {
+                disagreements.push(format!(
+                    "{} {}: {text:?} {width:.2} against {words} words {word_width}",
+                    row[0], row[1]
+                ));
+            }
+        }
+    }
+    assert!(disagreements.is_empty(), "{disagreements:#?}");
+}

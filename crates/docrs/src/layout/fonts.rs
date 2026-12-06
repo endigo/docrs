@@ -6,6 +6,7 @@ use std::io::Read;
 use std::sync::{Arc, OnceLock};
 
 use super::gpos;
+use super::gsub::{self, Cluster, LIGATURE, Ligatures};
 use super::model::MathScripts;
 use super::variation::{Fvar, Style, optical_label};
 use crate::error::{Error, Result};
@@ -35,6 +36,7 @@ pub struct Face {
     widths: Arc<[u16]>,
     glyphs: Arc<[u16]>,
     kerning: [Arc<[KernPair]>; 2],
+    ligatures: Option<Arc<Ligatures>>,
     underline: Option<Stroke>,
     strikeout: Option<Stroke>,
     math: Option<MathScripts>,
@@ -228,7 +230,7 @@ type KernPair = ((u32, u32), i16);
 /// The pairs Word for Mac kerns by: in compatibility mode 15, the `GPOS`
 /// `kern` feature where the font has one, else its `kern` table; below
 /// mode 15 the `kern` table alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kerning {
     /// The `GPOS` `kern` feature's pairs where the font has one, else its
     /// `kern` table's.
@@ -313,6 +315,34 @@ impl Face {
         self.mapped(ch).map(|at| self.widths[at])
     }
 
+    pub(crate) fn ligate(&self, features: u8, text: &[u32]) -> Option<Vec<Cluster>> {
+        self.ligatures
+            .as_ref()
+            .filter(|ligatures| ligatures.offers(features))?
+            .ligate(features, text)
+    }
+
+    pub(crate) fn ligates(&self, features: u8) -> bool {
+        self.ligatures
+            .as_ref()
+            .is_some_and(|ligatures| ligatures.offers(features))
+    }
+
+    pub(crate) fn key_advance(&self, key: u32) -> f64 {
+        match self.ligatures.as_ref().and_then(|l| l.advance(key)) {
+            Some(width) => f64::from(width) / self.units_per_em,
+            None => char::from_u32(key).map_or(0.0, |ch| self.advance(ch)),
+        }
+    }
+
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF painter reads it")
+    )]
+    pub(crate) fn ligature_glyph(&self, key: u32) -> Option<u16> {
+        self.ligatures.as_ref()?.glyph(key)
+    }
+
     pub(crate) fn draws(&self, ch: char) -> bool {
         self.embeddable() && !self.bitmaps && self.glyph(ch).is_some()
     }
@@ -350,11 +380,19 @@ impl Face {
                     .map_or(0, |width| (width.round() as u16).min(u16::MAX - 1))
             })
             .collect();
+        let ligatures = self.ligatures.as_ref().map(|ligatures| {
+            Arc::new(ligatures.with_advances(|glyph| {
+                metrics
+                    .advance_width(GlyphId::new(u32::from(glyph)))
+                    .map_or(0, |width| (width.round() as u16).min(u16::MAX - 1))
+            }))
+        });
         let axis = |tag: &[u8; 4]| variation.iter().find(|(t, _)| t == tag).map(|(_, v)| *v);
         Some(Face {
             bold: self.bold || axis(b"wght").is_some_and(|weight| weight >= 600.0),
             italic: self.italic || axis(b"ital").is_some() || axis(b"slnt").is_some(),
             widths,
+            ligatures,
             instance: Some(style),
             ..self.clone()
         })
@@ -377,8 +415,12 @@ impl Face {
     /// Kerning between `left` and `right` in ems by `source`'s pairs (0
     /// when the face has no pair for them).
     pub fn kern_in(&self, left: char, right: char, source: Kerning) -> f64 {
+        self.kern_keys(left as u32, right as u32, source)
+    }
+
+    pub(crate) fn kern_keys(&self, left: u32, right: u32, source: Kerning) -> f64 {
         let pairs = &self.kerning[source as usize];
-        match pairs.binary_search_by_key(&(left as u32, right as u32), |(key, _)| *key) {
+        match pairs.binary_search_by_key(&(left, right), |(key, _)| *key) {
             Ok(index) => f64::from(pairs[index].1) / self.units_per_em,
             Err(_) => 0.0,
         }
@@ -583,7 +625,10 @@ impl Face {
             let index = usize::from(glyph).min(metrics - 1);
             be16(hmtx, index * 4).map_or(0, |width| width.min(u16::MAX - 1))
         };
-        let kerning = kerning(ttf, &mapping, budget)?;
+        let ligatures = ttf
+            .table(b"GSUB")
+            .and_then(|table| read_ligatures(table, &mapping, advance, budget));
+        let kerning = kerning(ttf, &mapping, ligatures.as_deref(), budget)?;
         Ok(Face {
             family: family.to_string(),
             bold,
@@ -609,6 +654,7 @@ impl Face {
             widths: mapping.iter().map(|(_, glyph)| advance(*glyph)).collect(),
             glyphs: mapping.iter().map(|(_, glyph)| *glyph).collect(),
             kerning,
+            ligatures,
             underline: post.and_then(|post| {
                 Stroke::read(be16(post, 8), be16(post, 10), units_per_em, -0.5..=0.0)
             }),
@@ -624,9 +670,24 @@ impl Face {
     }
 }
 
+fn read_ligatures(
+    table: &[u8],
+    mapping: &[(u32, u16)],
+    advance: impl Fn(u16) -> u16,
+    budget: &mut usize,
+) -> Option<Arc<Ligatures>> {
+    let allowed = *budget / 2;
+    let mut left = allowed;
+    let read = gsub::ligature_rules(table, &mut left)
+        .and_then(|rules| gsub::by_code_point(rules, mapping, advance, &mut left));
+    *budget -= allowed - left;
+    read.ok().flatten().map(Arc::new)
+}
+
 fn kerning(
     ttf: &Ttf<'_>,
     mapping: &[(u32, u16)],
+    ligatures: Option<&Ligatures>,
     budget: &mut usize,
 ) -> Parsed<[Arc<[KernPair]>; 2]> {
     let mut by_glyph: HashMap<u16, Vec<u32>> = HashMap::new();
@@ -634,6 +695,13 @@ fn kerning(
         if KERN_CODEPOINTS.contains(c) {
             by_glyph.entry(*glyph).or_default().push(*c);
         }
+    }
+    let ligature_glyphs = ligatures.map_or(&[][..], Ligatures::glyphs);
+    for (index, glyph) in ligature_glyphs.iter().enumerate() {
+        by_glyph
+            .entry(*glyph)
+            .or_default()
+            .push(LIGATURE + index as u32);
     }
     let mut glyphs: Vec<u16> = by_glyph.keys().copied().collect();
     glyphs.sort_unstable();
@@ -1187,13 +1255,51 @@ fn kern_pairs_at(
     Some(pairs.into())
 }
 
+fn bundled_ligatures(
+    data: &[u8],
+    kern_codepoints: &[u32],
+    at: &mut usize,
+) -> Option<(Option<Arc<Ligatures>>, Vec<u32>)> {
+    let mut byte = || {
+        let value = *data.get(*at)?;
+        *at += 1;
+        Some(value)
+    };
+    let count = byte()?;
+    let mut advances = Vec::with_capacity(usize::from(count));
+    for _ in 0..count {
+        advances.push(u16::from_le_bytes([byte()?, byte()?]));
+    }
+    let keys: Vec<u32> = kern_codepoints
+        .iter()
+        .copied()
+        .chain((0..u32::from(count)).map(|index| LIGATURE + index))
+        .collect();
+    let mut rules = Vec::new();
+    for _ in 0..u16::from_le_bytes([byte()?, byte()?]) {
+        let (lookup, features, length) = (byte()?, byte()?, byte()?);
+        let mut rule_keys = Vec::with_capacity(usize::from(length));
+        for _ in 0..length {
+            rule_keys.push(*keys.get(usize::from(byte()?))?);
+        }
+        rules.push(gsub::KeyRule {
+            lookup: u16::from(lookup),
+            features,
+            keys: rule_keys,
+            ligature: u16::from(byte()?),
+        });
+    }
+    let ligatures = Ligatures::new(rules, advances, Vec::new()).map(Arc::new);
+    Some((ligatures, keys))
+}
+
 fn read_table(packed: &[u8]) -> Option<Table> {
     let mut data = Vec::new();
     flate2::read::ZlibDecoder::new(packed)
         .read_to_end(&mut data)
         .ok()?;
     let le16 = |at: usize| Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]));
-    if data.get(..4)? != b"DCFM" || le16(4)? != 5 {
+    if data.get(..4)? != b"DCFM" || le16(4)? != 6 {
         return None;
     }
     let set_count = usize::from(le16(6)?);
@@ -1242,15 +1348,16 @@ fn read_table(packed: &[u8]) -> Option<Table> {
             widths.push(le16(at)?);
             at += 2;
         }
+        let (ligatures, keys) = bundled_ligatures(&data, &kern_codepoints, &mut at)?;
         let count = usize::from(le16(at)?);
         at += 2;
-        let mode_15 = kern_pairs_at(&data, &kern_codepoints, &mut at, count)?;
+        let mode_15 = kern_pairs_at(&data, &keys, &mut at, count)?;
         let count = le16(at)?;
         at += 2;
         let table = if count == SAME_PAIRS {
             mode_15.clone()
         } else {
-            kern_pairs_at(&data, &kern_codepoints, &mut at, usize::from(count))?
+            kern_pairs_at(&data, &keys, &mut at, usize::from(count))?
         };
         let face = Arc::new(Face {
             east_asian: EastAsian::of_builtin(&family),
@@ -1277,6 +1384,7 @@ fn read_table(packed: &[u8]) -> Option<Table> {
             widths: widths.into(),
             glyphs: Arc::new([]),
             kerning: [mode_15, table],
+            ligatures,
             underline: None,
             strikeout: None,
             math: None,
@@ -2627,6 +2735,63 @@ mod hostile {
             started.elapsed()
         );
         out
+    }
+
+    #[test]
+    fn a_gsub_over_its_budget_ligates_nothing_and_the_face_still_reads() {
+        let ranges: Vec<u16> = (0..40).flat_map(|_| [0, u16::MAX, 0]).collect();
+        let coverage: Vec<u8> = [2, 40]
+            .iter()
+            .chain(&ranges)
+            .flat_map(|v| v.to_be_bytes())
+            .collect();
+        let subtable = [be(&[1, 6, 0]), coverage].concat();
+        let gsub = gpos::tests::table(
+            &[(b"latn", Some(&[0]))],
+            &[(b"liga", &[0])],
+            &[(4, &[subtable])],
+        );
+        let mut tables = base_tables(3, ab_cmap(), 3);
+        tables.push((*b"GSUB", gsub));
+        let mut budget = FILE_BUDGET;
+        let face = quickly(|| read(&sfnt(&tables), &mut budget)).unwrap();
+        assert!(face.ligatures.is_none());
+        assert!(budget >= FILE_BUDGET / 2 - 0x1_0000);
+    }
+
+    #[test]
+    fn a_face_s_ligatures_are_read_from_its_gsub() {
+        let ligature = gsub::tests::ligature_subtable(&[(1, &[(&[2], 2)])]);
+        let gsub = gpos::tests::table(
+            &[(b"latn", Some(&[0]))],
+            &[(b"liga", &[0])],
+            &[(4, &[ligature])],
+        );
+        let mut tables = base_tables(3, ab_cmap(), 3);
+        tables.push((*b"GSUB", gsub));
+        let face = read(&sfnt(&tables), &mut FILE_BUDGET.clone()).unwrap();
+        let text = ['A' as u32, 'B' as u32];
+        let clusters = face.ligate(gsub::LIGA, &text).unwrap();
+        assert_eq!(
+            clusters,
+            [Cluster {
+                key: LIGATURE,
+                chars: 2
+            }]
+        );
+        assert_eq!(face.ligature_glyph(LIGATURE), Some(2));
+        assert!(face.ligate(gsub::DLIG, &text).is_none());
+    }
+
+    #[test]
+    fn the_bundled_calibri_ligates_from_a_small_table() {
+        let calibri = builtin()
+            .iter()
+            .find(|face| face.family == "Calibri" && !face.bold && !face.italic)
+            .unwrap();
+        assert!(calibri.ligates(gsub::LIGA) && calibri.ligates(gsub::DLIG));
+        assert!(!calibri.ligates(gsub::HLIG | gsub::CALT));
+        assert!(calibri.ligatures.as_ref().unwrap().bytes() < 1024);
     }
 
     #[test]

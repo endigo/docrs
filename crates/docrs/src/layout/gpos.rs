@@ -31,17 +31,17 @@ pub(super) fn kerning(
     ))
 }
 
-fn charge(budget: &mut usize, work: usize) -> Parsed<()> {
+pub(super) fn charge(budget: &mut usize, work: usize) -> Parsed<()> {
     *budget = budget.checked_sub(work).ok_or(FontError::TooLarge)?;
     Ok(())
 }
 
-fn offset(table: &[u8], base: usize, at: usize) -> Option<usize> {
+pub(super) fn offset(table: &[u8], base: usize, at: usize) -> Option<usize> {
     let to = base.checked_add(usize::from(be16(table, at)?))?;
     (to < table.len()).then_some(to)
 }
 
-fn language_system(table: &[u8]) -> Option<usize> {
+pub(super) fn language_system(table: &[u8]) -> Option<usize> {
     let scripts = offset(table, 0, 4)?;
     let count = usize::from(be16(table, scripts)?);
     [b"latn", b"DFLT"].into_iter().find_map(|tag| {

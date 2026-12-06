@@ -4,8 +4,9 @@ use super::colour::{Colour, Palette, Rgb, highlight};
 use super::look::{Border, ParaBorders, Underline, VertAlign, read_border, read_underline};
 use super::numbering::list_id;
 use super::{Align, FramePlace, Leader, LineRule, TabKind, TabStop};
+use crate::layout::gsub::{CALT, DLIG, HLIG, LIGA};
 use crate::units::{EMU_PER_PT, TWIPS_PER_PT};
-use crate::wml::{Compat, W, on_off, w_attr, w_child, w_children};
+use crate::wml::{Compat, W, W14, on_off, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
 const TWIP: f64 = 1.0 / TWIPS_PER_PT as f64;
@@ -167,6 +168,7 @@ pub(crate) struct RPr {
     pub(super) bdr: Option<Option<Border>>,
     pub(crate) rtl: Option<bool>,
     pub(super) hanging: Option<Hanging>,
+    pub(super) ligatures: Option<u8>,
 }
 
 impl RPr {
@@ -176,7 +178,8 @@ impl RPr {
         }
         take!(
             ascii, hansi, size, bold, italic, caps, small_caps, vanish, spacing, scale, vert, kern,
-            colour, underline, strike, dstrike, highlight, shd, position, bdr, rtl, hanging
+            colour, underline, strike, dstrike, highlight, shd, position, bdr, rtl, hanging,
+            ligatures
         );
     }
 
@@ -459,12 +462,43 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
     out
 }
 
+fn ligature_features(value: &str) -> Option<u8> {
+    const WORDS: [(&str, u8); 4] = [
+        ("standard", LIGA),
+        ("contextual", CALT),
+        ("historical", HLIG),
+        ("discretional", DLIG),
+    ];
+    match value {
+        "none" => return Some(0),
+        "all" => return Some(LIGA | CALT | HLIG | DLIG),
+        _ => {}
+    }
+    let mut rest = value;
+    let mut features = 0;
+    for (word, bit) in WORDS {
+        if rest
+            .get(..word.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(word))
+        {
+            features |= bit;
+            rest = &rest[word.len()..];
+        }
+    }
+    (features != 0 && rest.is_empty()).then_some(features)
+}
+
 pub(super) fn read_rpr(tree: &XmlTree, rpr: Option<NodeId>, palette: &Palette) -> RPr {
     let mut out = RPr::default();
     let Some(rpr) = rpr else {
         return out;
     };
     for child in tree.child_elements(rpr) {
+        if tree.ns_uri(child) == Some(W14) && tree.local_name(child) == Some("ligatures") {
+            out.ligatures = tree
+                .attr(child, Some(W14), "val")
+                .and_then(ligature_features);
+        }
         if tree.ns_uri(child) != Some(W) {
             continue;
         }

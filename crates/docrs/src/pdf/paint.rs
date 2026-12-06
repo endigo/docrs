@@ -12,10 +12,11 @@ use super::{PdfLimits, check_page};
 use crate::layout::anchor::{Framed, Placer, is_furniture};
 use crate::layout::flow::{Line, PageStart, ParaBox, Point, RowSlice, Sink};
 use crate::layout::fonts::{Face, FontFile};
+use crate::layout::gsub::LIGATURE;
 use crate::layout::mark_characters;
 use crate::layout::model::Table;
 use crate::layout::model::{
-    self, Appearance, LineSpacing, Model, NoteId, Para, Piece, Rgb, TabKind,
+    self, Appearance, Ligature, LineSpacing, Model, NoteId, Para, Piece, Rgb, TabKind,
 };
 use crate::layout::strokes::{Stroke, drawn_strokes};
 use crate::txn::Txn;
@@ -102,6 +103,7 @@ struct Mark {
     look: u32,
     x: f64,
     label: bool,
+    ligature: Ligature,
 }
 
 const MAX_CONTENT_RATIO: u64 = 16;
@@ -285,13 +287,29 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
     }
 
     fn glyph(&mut self, index: u32, ch: char, label: bool) -> Result<Glyphed> {
-        let model = self.model;
-        let look = &model.looks[index as usize];
         let key = (index, ch, label);
         if let Some(last) = self.last_glyph.filter(|last| last.key == key) {
             self.chain.paint_again(last.warning);
             return Ok(last.glyphed);
         }
+        let ((glyphed, _), warning) = self.painted(index, ch, label, None)?;
+        self.last_glyph = Some(LastGlyph {
+            key,
+            warning,
+            glyphed,
+        });
+        Ok(glyphed)
+    }
+
+    fn painted(
+        &mut self,
+        index: u32,
+        ch: char,
+        label: bool,
+        ligature: Option<(u32, &str)>,
+    ) -> Result<((Glyphed, bool), Option<usize>)> {
+        let model = self.model;
+        let look = &model.looks[index as usize];
         let drawn = match self.chain.paint(model, look, ch, label) {
             Some(drawn) => drawn,
             None => {
@@ -304,16 +322,16 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             }
         };
         let warning = drawn.warning();
-        let glyphed = self.drawn_glyph(look, ch, drawn)?;
-        self.last_glyph = Some(LastGlyph {
-            key,
-            warning,
-            glyphed,
-        });
-        Ok(glyphed)
+        Ok((self.drawn_glyph(look, ch, drawn, ligature)?, warning))
     }
 
-    fn drawn_glyph(&mut self, look: &Appearance, ch: char, drawn: Drawn) -> Result<Glyphed> {
+    fn drawn_glyph(
+        &mut self,
+        look: &Appearance,
+        ch: char,
+        drawn: Drawn,
+        ligature: Option<(u32, &str)>,
+    ) -> Result<(Glyphed, bool)> {
         let (face, shown) = match drawn.draw {
             Draw::Face(face, shown) => (face, shown),
             Draw::StandIn => {
@@ -331,7 +349,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             Draw::Shape(shape) => {
                 let (font, code, advance) = self.fonts.use_shape(shape, &drawn.text);
                 let bold = matches!(shape, Shape::Fallback { bold: true, .. });
-                return Ok((font, u16::from(code), advance, (bold, false)));
+                return Ok(((font, u16::from(code), advance, (bold, false)), false));
             }
             Draw::Named(code) => {
                 let run = &self.model.faces[look.face(ch) as usize];
@@ -344,19 +362,66 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     .fonts
                     .named(&run.family, run.bold, run.italic, &run.face, program);
                 let advance = self.fonts.named_width(at, code);
-                return Ok((PdfFont::Named(at), u16::from(code), advance, (false, false)));
+                return Ok((
+                    (PdfFont::Named(at), u16::from(code), advance, (false, false)),
+                    false,
+                ));
             }
         };
         let font = self.face(&face)?;
-        let glyph = face.glyph(shown).unwrap_or(0);
-        let cid = self.fonts.use_glyph(font, glyph, &drawn.text)?;
         let synthetic = (look.bold && !face.bold, look.italic && !face.italic);
+        let ligated = ligature.and_then(|(key, text)| Some((key, text, face.ligature_glyph(key)?)));
+        let (glyph, text, advance) = match ligated {
+            Some((key, text, glyph)) => (glyph, text, face.key_advance(key)),
+            None => (
+                face.glyph(shown).unwrap_or(0),
+                drawn.text.as_str(),
+                face.advance(shown),
+            ),
+        };
+        let cid = self.fonts.use_glyph(font, glyph, text)?;
         Ok((
-            PdfFont::Embedded(font),
-            cid,
-            face.advance(shown) * 1000.0,
-            synthetic,
+            (PdfFont::Embedded(font), cid, advance * 1000.0, synthetic),
+            ligated.is_some(),
         ))
+    }
+
+    fn glyphs(
+        &mut self,
+        marks: &[Option<Mark>],
+        at: usize,
+    ) -> Result<(Vec<(Glyphed, f64)>, usize)> {
+        let Some(mark) = marks[at] else {
+            return Ok((Vec::new(), 1));
+        };
+        let Ligature::Head(index) = mark.ligature else {
+            return Ok((
+                vec![(self.glyph(mark.look, mark.ch, mark.label)?, mark.x)],
+                1,
+            ));
+        };
+        let tails: Vec<char> = marks[at + 1..]
+            .iter()
+            .map_while(|tail| tail.filter(|t| t.ligature == Ligature::Tail).map(|t| t.ch))
+            .collect();
+        let text: String = std::iter::once(mark.ch)
+            .chain(tails.iter().copied())
+            .collect();
+        let key = LIGATURE + u32::from(index);
+        let ((head, ligated), _) =
+            self.painted(mark.look, mark.ch, mark.label, Some((key, &text)))?;
+        let mut out = vec![(head, mark.x)];
+        if !ligated {
+            let look = &self.model.looks[mark.look as usize];
+            let em = look.size * look.scale / 1000.0;
+            let mut x = mark.x + head.2 * em;
+            for ch in &tails {
+                let glyphed = self.glyph(mark.look, *ch, mark.label)?;
+                out.push((glyphed, x));
+                x += glyphed.2 * em;
+            }
+        }
+        Ok((out, 1 + tails.len()))
     }
 
     fn program(&mut self, file: &FontFile, family: &str) -> Result<Arc<[u8]>> {
@@ -384,34 +449,39 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let model = self.model;
         let mut runs: Vec<Run<'m>> = Vec::new();
         let mut open = false;
-        for mark in marks {
-            let Some(Mark { ch, look, x, label }) = *mark else {
+        let mut at = 0;
+        while at < marks.len() {
+            let (glyphs, taken) = self.glyphs(marks, at)?;
+            let mark = marks[at];
+            at += taken;
+            let Some(Mark { ch, look, .. }) = mark else {
                 open = false;
                 continue;
             };
-            let (font, code, advance, synthetic) = self.glyph(look, ch, label)?;
             let look = &model.looks[look as usize];
             let size = look.caps.apply(ch, look.size).1;
-            let glyph = Glyph { code, x, advance };
-            match runs.last_mut() {
-                Some(run)
-                    if open
-                        && run.font == font
-                        && std::ptr::eq(run.look, look)
-                        && run.size == size
-                        && run.synthetic == synthetic =>
-                {
-                    run.glyphs.push(glyph);
+            for ((font, code, advance, synthetic), x) in glyphs {
+                let glyph = Glyph { code, x, advance };
+                match runs.last_mut() {
+                    Some(run)
+                        if open
+                            && run.font == font
+                            && std::ptr::eq(run.look, look)
+                            && run.size == size
+                            && run.synthetic == synthetic =>
+                    {
+                        run.glyphs.push(glyph);
+                    }
+                    _ => runs.push(Run {
+                        font,
+                        look,
+                        size,
+                        synthetic,
+                        glyphs: vec![glyph],
+                    }),
                 }
-                _ => runs.push(Run {
-                    font,
-                    look,
-                    size,
-                    synthetic,
-                    glyphs: vec![glyph],
-                }),
+                open = true;
             }
-            open = true;
         }
         Ok(runs)
     }
@@ -809,11 +879,14 @@ fn marks(
     let (origins, label_origins) = line.origins(para);
     let mut leaders = line.leaders(para, model, left).into_iter().peekable();
     let char_mark = |piece: &Piece, x: f64, label: bool| match piece {
-        Piece::Char { ch, look, .. } => Some(Mark {
+        Piece::Char {
+            ch, look, ligature, ..
+        } => Some(Mark {
             ch: *ch,
             look: *look,
             x: left + x,
             label,
+            ligature: *ligature,
         }),
         _ => None,
     };
@@ -843,6 +916,7 @@ fn marks(
                         look: *look,
                         x,
                         label: false,
+                        ligature: Ligature::None,
                     })
                 }));
             }
@@ -858,6 +932,7 @@ fn marks(
                 look: leader.look,
                 x: *x,
                 label: false,
+                ligature: Ligature::None,
             })
         }));
         out.push(None);

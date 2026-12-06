@@ -3,14 +3,16 @@ use super::formatting::ParaFormat;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::ligate::{self, Ligating};
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
 use super::numbering::Suffix;
 use super::object::{self, Drawing};
 use super::props::{BODY_TEXT, FontRef, Frame, Hanging, RPr, indent, length, read_rpr};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
-    Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, LineRule, LineSpacing, Metric,
-    Object, ObjectKind, Para, Piece, Positional, RunFace, SOFT_HYPHEN, StoryId, TabStop, TextBox,
+    Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, Ligature, LineRule, LineSpacing,
+    Metric, Object, ObjectKind, Para, Piece, Positional, RunFace, SOFT_HYPHEN, StoryId, TabStop,
+    TextBox,
 };
 use crate::fields::fieldcode;
 use crate::layout::anchor::is_furniture;
@@ -161,6 +163,7 @@ pub(super) struct Pen {
     pub(super) measurer: Measurer,
     pub(super) link: Option<u32>,
     pub(super) look: u32,
+    pub(super) shape: Option<u32>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -183,11 +186,32 @@ impl Builder<'_> {
     }
 
     pub(super) fn look(&mut self, rpr: &RPr, measurer: &Measurer, link: Option<u32>) -> u32 {
+        let look = self.appearance(rpr, measurer, link);
+        self.intern(look)
+    }
+
+    fn new_pen(&mut self, rpr: &RPr, measurer: Measurer, link: Option<u32>) -> Pen {
+        let look = self.appearance(rpr, &measurer, link);
+        let shape = (measurer.ligatures != 0).then(|| self.shapes.shape(look, &measurer));
+        Pen {
+            look: self.intern(look),
+            measurer,
+            link,
+            shape,
+        }
+    }
+
+    fn intern(&mut self, look: Appearance) -> u32 {
+        let next = self.looks.len() as u32;
+        *self.looks.entry(look).or_insert(next)
+    }
+
+    fn appearance(&self, rpr: &RPr, measurer: &Measurer, link: Option<u32>) -> Appearance {
         let family = &self.faces[measurer.faces[0] as usize].family;
         let size = rpr.size.unwrap_or(DEFAULT_SIZE);
         let (_, shift) = script(size, rpr.vert, family, &measurer.ascii);
         let on = |toggle: Option<bool>| toggle.unwrap_or(false);
-        let look = Appearance {
+        Appearance {
             metric: measurer.metric,
             ascii: measurer.faces[0],
             hansi: measurer.faces[1],
@@ -210,9 +234,8 @@ impl Builder<'_> {
             spacing: measurer.spacing,
             scale: measurer.scale,
             link,
-        };
-        let next = self.looks.len() as u32;
-        *self.looks.entry(look).or_insert(next)
+            ligatures: measurer.ligatures,
+        }
     }
 
     fn link(&mut self, link: Link) -> Option<u32> {
@@ -341,12 +364,7 @@ impl Builder<'_> {
         link: Option<u32>,
     ) -> FieldPen {
         let measurer = self.measurer(rpr);
-        let look = self.look(rpr, &measurer, link);
-        let pen = Pen {
-            measurer,
-            link,
-            look,
-        };
+        let pen = self.new_pen(rpr, measurer, link);
         let mut shown: Vec<char> = ('0'..='9')
             .chain(['-'])
             .chain('a'..='z')
@@ -379,12 +397,7 @@ impl Builder<'_> {
                 Some(old) => old.measurer,
                 None => self.measurer(rpr),
             };
-            let look = self.look(rpr, &measurer, link);
-            *pen = Some(Pen {
-                measurer,
-                link,
-                look,
-            });
+            *pen = Some(self.new_pen(rpr, measurer, link));
         }
         pen.as_ref().expect("made above")
     }
@@ -536,6 +549,7 @@ impl Builder<'_> {
             self.run_face(ascii, style, &face),
             self.run_face(hansi, style, &face_hansi),
         ];
+        let ligatures = self.ligatures(rpr, [&face.face, &face_hansi.face]);
         Measurer {
             ascii: face.face,
             hansi: face_hansi.face,
@@ -553,13 +567,27 @@ impl Builder<'_> {
             kern: rpr
                 .kern
                 .is_some_and(|from| from > 0.0 && size >= from)
-                .then_some(if self.compat.mode_15() {
+                .then_some(if self.compat.mode_15() || ligatures != 0 {
                     Kerning::Mode15
                 } else {
                     Kerning::KernTable
                 }),
+            ligatures,
             metric,
             hansi_metric,
+        }
+    }
+
+    fn ligatures(&self, rpr: &RPr, faces: [&Arc<Face>; 2]) -> u8 {
+        let features = rpr.ligatures.unwrap_or(0);
+        let shaped = self.compat.open_type_features
+            && rpr.spacing.unwrap_or(0.0) == 0.0
+            && !rpr.caps.unwrap_or(false)
+            && !rpr.small_caps.unwrap_or(false);
+        if shaped && faces.iter().any(|face| face.ligates(features)) {
+            features
+        } else {
+            0
         }
     }
 
@@ -600,6 +628,26 @@ impl Builder<'_> {
             metric: measurer.metric_of(ch),
             look,
             hangs: rpr.hanging.unwrap_or(Hanging::Off).holds(ch, self.compat),
+            ligature: Ligature::None,
+        }
+    }
+
+    fn note_ligating(&mut self, piece: &Piece, pen: &Pen, at: usize, kerned: bool) {
+        if let (
+            Some(shape),
+            Piece::Char {
+                ch, width, look, ..
+            },
+        ) = (pen.shape, piece)
+            && *look == pen.look
+        {
+            self.ligating.push(Ligating {
+                piece: at as u32,
+                ch: *ch,
+                width: *width,
+                shape,
+                kerned,
+            });
         }
     }
 
@@ -758,17 +806,14 @@ impl Builder<'_> {
                 let mut label_rpr = mark_rpr.clone();
                 label_rpr.merge(&level_rpr);
                 let measurer = self.measurer(&label_rpr);
-                let pen = Pen {
-                    look: self.look(&label_rpr, &measurer, None),
-                    measurer,
-                    link: None,
-                };
+                let pen = self.new_pen(&label_rpr, measurer, None);
                 let hidden = level_rpr.vanish == Some(true);
-                let pieces: Vec<Piece> = text
+                let mut pieces: Vec<Piece> = text
                     .chars()
                     .filter(|ch| *ch != SOFT_HYPHEN && !hidden)
                     .map(|ch| self.char_piece(&label_rpr, &pen, ch))
                     .collect();
+                ligate::ligate_pen(&mut pieces, &pen.measurer, pen.look);
                 let measurer = pen.measurer;
                 let width = pieces
                     .iter()
@@ -802,7 +847,10 @@ impl Builder<'_> {
             .collect();
         let mut fields = Vec::new();
         self.display = None;
+        let outer = std::mem::take(&mut self.ligating);
         self.inline(tree, p, &para_rpr, &mut para, &mut fields);
+        let ligating = std::mem::replace(&mut self.ligating, outer);
+        ligate::ligate(&mut para.pieces, &ligating, &self.shapes);
         if let Some(display) = self.display.take()
             && display.end == para.pieces.len()
         {
@@ -1049,8 +1097,10 @@ impl Builder<'_> {
                                         *width += kern;
                                     }
                                 }
+                                let kerned = previous.is_some();
                                 previous = Some(ch);
                                 let piece = self.char_piece(&rpr, pen, ch);
+                                self.note_ligating(&piece, pen, para.pieces.len(), kerned);
                                 para.pieces.push(piece);
                             }
                         }
@@ -1287,12 +1337,13 @@ pub(crate) struct Measurer {
     spacing: f64,
     scale: f64,
     kern: Option<Kerning>,
+    ligatures: u8,
     pub metric: u32,
     hansi_metric: u32,
 }
 
 impl Measurer {
-    fn face(&self, ch: char) -> &Arc<Face> {
+    pub(super) fn face(&self, ch: char) -> &Arc<Face> {
         if is_ascii_slot(ch) {
             &self.ascii
         } else {
@@ -1330,6 +1381,29 @@ impl Measurer {
         }
         let face = face(left);
         face.kern_in(face.shown_as(left), face.shown_as(right), source) * self.size * self.scale
+    }
+
+    pub(super) fn kerning(&self) -> Option<Kerning> {
+        self.kern
+    }
+
+    pub(super) fn ligatures(&self) -> u8 {
+        self.ligatures
+    }
+
+    pub(super) fn kern_keys(&self, face: &Face, left: u32, right: u32) -> f64 {
+        self.kern.map_or(0.0, |source| {
+            face.kern_keys(left, right, source) * self.size * self.scale
+        })
+    }
+
+    pub(super) fn key_width(&self, face: &Face, key: u32) -> f64 {
+        let emboldened = if face.bold {
+            0.0
+        } else {
+            self.size * self.emboldening
+        };
+        face.key_advance(key) * self.size * self.scale + emboldened
     }
 }
 

@@ -20,8 +20,8 @@ use super::beside::{self, Lanes};
 use super::fields::{LayoutWarning, Values};
 use super::furniture::{Across, Frame, Furniture, PageAt, Pages};
 use super::model::{
-    Align, Block, Leader, LineSpacing, Metric, Model, NoteId, Para, Piece, Positional, Row,
-    Section, TabKind, TabStop, Table, VAlign,
+    Align, Block, Leader, Ligature, LineSpacing, Metric, Model, NoteId, Para, Piece, Positional,
+    Row, Section, TabKind, TabStop, Table, VAlign,
 };
 use crate::authoring::SectionStart;
 use crate::wml::Compat;
@@ -117,6 +117,7 @@ impl Line {
                     metric,
                     look,
                     hangs: false,
+                    ligature: Ligature::None,
                 });
                 Cow::Owned(drawn)
             }
@@ -3201,6 +3202,7 @@ mod tests {
         table_style_order: false,
         grouped_heads: false,
         fe_layout: false,
+        open_type_features: false,
     };
 
     const MODE_15: Compat = Compat {
@@ -3410,6 +3412,7 @@ mod tests {
                     metric: 0,
                     look: 0,
                     hangs: false,
+                    ligature: Ligature::None,
                 });
             }
             for _ in 0..4 {
@@ -3419,6 +3422,7 @@ mod tests {
                     metric: 0,
                     look: 0,
                     hangs: false,
+                    ligature: Ligature::None,
                 });
             }
         }
@@ -3497,6 +3501,7 @@ mod tests {
                     metric: 0,
                     look: 0,
                     hangs: false,
+                    ligature: Ligature::None,
                 },
             })
             .collect()
@@ -3524,6 +3529,7 @@ mod tests {
             metric,
             look: 0,
             hangs: false,
+            ligature: Ligature::None,
         };
         let mut p = Para {
             pieces: vec![char(0), char(1)],
@@ -3564,6 +3570,7 @@ mod tests {
             metric,
             look: 0,
             hangs: false,
+            ligature: Ligature::None,
         };
         let tab = Piece::Tab {
             metric: 1,
@@ -4271,6 +4278,7 @@ mod tests {
             metric,
             look: 0,
             hangs: false,
+            ligature: Ligature::None,
         };
         let line = |p: &Para| {
             let line = lines(p, &metrics, 100.0, 36.0).remove(0);
@@ -5023,6 +5031,7 @@ mod tests {
                     metric: 0,
                     look: 0,
                     hangs,
+                    ligature: Ligature::None,
                 }
             })
             .collect();

@@ -198,6 +198,7 @@ pub(crate) struct Compat {
     pub(crate) table_style_order: bool,
     pub(crate) grouped_heads: bool,
     pub(crate) fe_layout: bool,
+    pub(crate) open_type_features: bool,
 }
 
 impl Compat {
@@ -225,6 +226,8 @@ impl Compat {
             grouped_heads: setting("differentiateMultirowTableHeaders")
                 .map_or(is_mode_15(mode), crate::styles::on_off),
             fe_layout: on("useFELayout"),
+            open_type_features: is_mode_15(mode)
+                || setting("enableOpenTypeFeatures").is_some_and(crate::styles::on_off),
         }
     }
 }
