@@ -1,0 +1,45 @@
+c1-auto-m15	K01	gap	26.88
+c1-auto-m15	K02	gap	54.24
+c1-auto-m15	K03	gap	40.80
+c1-auto-m15	K04	gap	54.24
+c1-auto-m15	K05	gap	26.88
+c1-auto-m15	K06	gap	40.32
+c1-auto-m15	K07	gap	68.16
+c1-auto-m15	K08	gap	54.48
+c1-auto-m15	K09	gap	41.04
+c1-auto-m15	K10	gap	26.88
+c1-auto-m15	K11	gap	54.48
+c1-auto-m15	K12	gap	68.16
+c1-auto-m15	K13	gap	82.32
+c1-p34-m15	K01	gap	40.80
+c1-p34-m15	K02	gap	40.80
+c1-p34-m15	K03	gap	40.80
+c1-p34-m15	K04	gap	83.28
+c1-p34-m15	K05	gap	91.20
+c1-p34-m15	K06	gap	83.04
+c1-p34-m15	K07	gap	91.20
+c1-p34-m15	K09	gap	96.48
+c1-p34-m15	K10	gap	61.92
+c3-ind-m15	K01	x	77.28 227.28 77.28 227.28
+c3-ind-m15	K02	x	77.28 227.28 77.28 227.28
+c3-ind-m15	K03	x	87.36 237.36 87.36 237.36
+c3-ind-m15	K04	x	77.76 227.76 77.76 227.76
+c3-ind-m15	K05	x	82.32 232.32 82.32 232.32
+c3-ind-m15	K06	x	82.32 232.32 82.32 232.32
+c3-ind-m15	K07	x	82.32 232.32 82.32 232.32
+c3-ind-m15	K08	x	77.76 227.76 77.76 227.76
+c3-ind-m15	K09	x	72.48 222.48 77.76 227.76
+c3-ind-m15	K10	x	87.36 237.36 77.76 227.76
+c3-ind-m15	K11	x	77.76 227.76 77.76 227.76
+c3-ind-m15	K12	x	72.48 222.48 77.76 227.76
+c3-ind-m15	K13	x	72.48 222.48 72.48 222.48
+c3-ind-m15	K14	x	77.76 227.76 77.76 227.76
+c5-ctx-m15	K01	gap	93.12
+c5-ctx-m15	K02	gap	92.40
+c5-ctx-m15	K03	gap	98.16
+c5-ctx-m15	K04	gap	61.92
+c5-ctx-m15	K05	gap	58.80
+c5-ctx-m15	K06	gap	58.80
+c5-ctx-m15	K07	gap	45.60
+c5-ctx-m15	K09	gap	45.60
+c5-ctx-m15	K10	gap	37.68

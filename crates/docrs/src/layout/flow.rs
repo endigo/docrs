@@ -1208,10 +1208,30 @@ impl Para {
     pub(crate) fn after_spacing(&self) -> f64 {
         if self.after_auto { 14.0 } else { self.after }
     }
+
+    fn joins_table_edge(&self) -> bool {
+        self.contextual && self.default_style
+    }
+
+    fn space_above_table(&self, table: &Table) -> f64 {
+        let same = table
+            .first_para()
+            .is_some_and(|first| first.style == self.style);
+        if self.contextual && same {
+            0.0
+        } else {
+            self.after_spacing()
+        }
+    }
 }
 
 fn gap(previous: Option<&Para>, para: &Para, html_spacing: bool) -> f64 {
-    previous.map_or(para.before_spacing(), |previous| {
+    let below_table = if para.joins_table_edge() {
+        0.0
+    } else {
+        para.before_spacing()
+    };
+    previous.map_or(below_table, |previous| {
         let (after, before) = spacing(previous, para);
         let covered = covered(previous, para);
         if !html_spacing {
@@ -1343,7 +1363,7 @@ pub(super) struct CellLayout<'m> {
 enum Column<'m> {
     Story,
     Cell {
-        left: Option<&'m Para>,
+        left: Option<&'m str>,
         right: Option<&'m Para>,
         measuring: bool,
     },
@@ -1451,10 +1471,10 @@ fn cell_layout<'m>(
             }
             Block::Table(table) => {
                 if let Some(previous) = previous {
+                    let after = previous.space_above_table(table);
                     if let Some(line) = out.lines.last_mut() {
-                        line.after = previous.after_spacing();
+                        line.after = after;
                     }
-                    let after = previous.after_spacing();
                     push_box(&mut out.drawn, open.take(), (after, after), None);
                     y += after;
                 }
@@ -1596,11 +1616,12 @@ fn drops_after(column: Column<'_>, last: &Para) -> bool {
         return false;
     };
     let contextual = last.contextual && right.is_some_and(|right| right.style == last.style);
-    last.after_auto || contextual
+    let list = last.label.is_some();
+    (last.after_auto && !list) || contextual || last.joins_table_edge()
 }
 
-fn cell_top(left: Option<&Para>, para: &Para) -> f64 {
-    let contextual = para.contextual && left.is_some_and(|left| left.style == para.style);
+fn cell_top(left: Option<&str>, para: &Para) -> f64 {
+    let contextual = para.contextual && left == Some(&*para.style);
     if para.before_auto || contextual {
         0.0
     } else {
@@ -1697,7 +1718,7 @@ fn row_layout<'m>(
     let mut height = 0.0f64;
     let mut cells = Vec::new();
     let mut work = Work::steps(1);
-    let mut left = None;
+    let mut left = table.above.as_deref().filter(|_| index == 0);
     let mut merged = Vec::new();
     let mut others: Option<f64> = None;
     for (index_in_row, (cell, x)) in row.cells.iter().zip(lefts).enumerate() {
@@ -1722,7 +1743,7 @@ fn row_layout<'m>(
             }
         }
         left = match cell.blocks.last() {
-            Some(Block::Para(para)) => Some(para),
+            Some(Block::Para(para)) => Some(&*para.style),
             _ => None,
         };
         work += layout.work;
@@ -2822,7 +2843,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
 
     fn place_table(&mut self, table: &'m Table, rest: &'m [Block], in_chain: bool) -> Result<()> {
         let after = match self.previous {
-            Some(previous) if !self.at_top => previous.after_spacing(),
+            Some(previous) if !self.at_top => previous.space_above_table(table),
             _ => 0.0,
         };
         self.close_box(after, after, None)?;
@@ -3032,7 +3053,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                     previous = Some(para);
                 }
                 Some(Block::Table(table)) if !table.rows.is_empty() => {
-                    need += previous.map_or(0.0, |p| p.after_spacing());
+                    need += previous.map_or(0.0, |p| p.space_above_table(table));
                     let (height, starts) = self.leading_rows(table, y + need)?;
                     need += height;
                     match starts {
@@ -4014,6 +4035,41 @@ mod tests {
             }],
             ..Table::default()
         })
+    }
+
+    fn row_height(cell: Para) -> f64 {
+        let Block::Table(table) = one_row(cell) else {
+            unreachable!()
+        };
+        row_layout(&table, 0, typeset(LEGACY), &mut Merges::default(), 100).height
+    }
+
+    #[test]
+    fn a_cell_end_drops_the_after_of_a_contextual_paragraph_in_the_default_style() {
+        let normal = Para {
+            after: 14.0,
+            contextual: true,
+            default_style: true,
+            ..para(1, 10.0)
+        };
+        let other = Para {
+            default_style: false,
+            ..normal.clone()
+        };
+        assert_eq!(row_height(other) - row_height(normal), 14.0);
+    }
+
+    #[test]
+    fn a_list_item_keeps_its_auto_space_after_at_a_cell_end() {
+        let auto = Para {
+            after_auto: true,
+            ..para(1, 10.0)
+        };
+        let item = Para {
+            label: Some(Label::default()),
+            ..auto.clone()
+        };
+        assert_eq!(row_height(item) - row_height(auto), 14.0);
     }
 
     #[test]

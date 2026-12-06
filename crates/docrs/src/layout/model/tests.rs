@@ -1917,3 +1917,24 @@ fn overflow_punct_is_on_outside_tables_unless_the_paragraph_turns_it_off() {
     };
     assert!(!cell.overflow_punct);
 }
+
+#[test]
+fn a_nil_cell_margin_is_unset_and_a_nil_table_cell_margin_is_zero() {
+    let left = |style_tc_mar: &str, tbl_cell_mar: &str, tc_mar: &str| {
+        let styles = format!(
+            r#"<w:style w:type="table" w:styleId="T"><w:tblPr><w:tblCellMar><w:left w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblStylePr w:type="firstRow"><w:tcPr><w:tcMar>{style_tc_mar}</w:tcMar></w:tcPr></w:tblStylePr></w:style>"#
+        );
+        let body = format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="T"/><w:tblLook w:val="0020"/><w:tblCellMar>{tbl_cell_mar}</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcMar>{tc_mar}</w:tcMar></w:tcPr><w:p/></w:tc></w:tr></w:tbl><w:p/>"#
+        );
+        let model = model_with(&body, &styles, "", Vec::new());
+        tables(&model)[0].rows[0].cells[0].margins[2]
+    };
+    let nil = r#"<w:left w:w="0" w:type="nil"/>"#;
+    let zero = r#"<w:left w:w="0" w:type="dxa"/>"#;
+    assert_eq!(left(nil, "", ""), 5.4);
+    assert_eq!(left("", "", nil), 5.4);
+    assert_eq!(left(zero, "", ""), 0.0);
+    assert_eq!(left("", "", zero), 0.0);
+    assert_eq!(left("", nil, ""), 0.0);
+}

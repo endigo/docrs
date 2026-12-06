@@ -652,9 +652,10 @@ fn a_cell_paragraph_s_mark_takes_no_room_and_a_lone_one_keeps_its_spacing() {
     for (ppr, spacing) in [
         ("", 0.0),
         ("<w:contextualSpacing/>", 0.0),
+        ("<w:pStyle w:val=\"Context\"/>", 4.0),
         (
             "<w:spacing w:before=\"40\" w:after=\"40\"/><w:contextualSpacing/>",
-            4.0,
+            2.0,
         ),
     ] {
         let small = format!(
@@ -666,7 +667,7 @@ fn a_cell_paragraph_s_mark_takes_no_room_and_a_lone_one_keeps_its_spacing() {
         let body = format!(
             "<w:tbl><w:tblPr><w:tblW w:w=\"4000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid>{row}{row}</w:tbl>"
         );
-        let placed = estimate(&body, "").placed;
+        let placed = estimate(&body, SPACING_STYLES).placed;
         let pitch = placed[2].y - placed[0].y;
         assert!((pitch - arial - spacing).abs() < 0.01, "{ppr}: {pitch}");
     }
@@ -4032,4 +4033,66 @@ fn a_paragraph_at_the_page_bottom_stays_where_word_keeps_it() {
             .collect();
         assert_eq!(kept, word, "{name}");
     }
+}
+
+#[test]
+fn spacing_and_margins_at_table_edges_match_word() {
+    let dir = repo_root().join("tests/fixtures/pdf/cells");
+    let record = std::fs::read_to_string(dir.join("word.tsv")).unwrap();
+    let mut misses = Vec::new();
+    let mut lines_of = std::collections::HashMap::new();
+    for row in record.lines() {
+        let [name, case, measure, word] = row.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{row}");
+        };
+        let lines = lines_of
+            .entry(name)
+            .or_insert_with(|| body_lines(&dir.join(format!("{name}.docx"))));
+        let find = |label: &str| lines.iter().position(|l| l.3.starts_with(label));
+        let (k, z) = (
+            find(case).unwrap(),
+            find(&format!("Z{}", &case[1..])).unwrap(),
+        );
+        let ours: Vec<f64> = match measure {
+            "gap" => vec![lines[z].1 - lines[k].1],
+            _ => lines[k + 1..z].iter().map(|l| l.2).collect(),
+        };
+        let word: Vec<f64> = word.split(' ').map(|v| v.parse().unwrap()).collect();
+        let near =
+            ours.len() == word.len() && ours.iter().zip(&word).all(|(a, b)| (a - b).abs() <= 0.35);
+        if !near {
+            misses.push(format!(
+                "{name} {case} {measure}: {ours:?} against Word's {word:?}"
+            ));
+        }
+    }
+    assert!(misses.is_empty(), "{misses:#?}");
+}
+
+fn body_lines(path: &std::path::Path) -> Vec<(u32, f64, f64, String)> {
+    let doc = Document::open_path(path, &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut lines = Vec::new();
+    docrs::layout::line_records(
+        &txn,
+        &main,
+        Vec::new(),
+        |_, _| Ok(()),
+        |line| {
+            if line.story == "body" {
+                lines.push((line.page, line.y, line.x, line.text));
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    lines.sort_by_key(|l| {
+        (
+            l.0,
+            (l.1 * 10.0).round() as i64,
+            (l.2 * 100.0).round() as i64,
+        )
+    });
+    lines
 }
