@@ -192,7 +192,8 @@ impl Builder<'_> {
 
     fn new_pen(&mut self, rpr: &RPr, measurer: Measurer, link: Option<u32>) -> Pen {
         let look = self.appearance(rpr, &measurer, link);
-        let shape = (measurer.ligatures != 0).then(|| self.shapes.shape(look, &measurer));
+        let shape =
+            (measurer.ligatures != 0).then(|| self.shapes.shape(look, &measurer, rpr.lang.clone()));
         Pen {
             look: self.intern(look),
             measurer,
@@ -626,12 +627,13 @@ impl Builder<'_> {
             width: measurer.width(ch),
             metric: measurer.metric_of(ch),
             look,
-            hangs: rpr.hanging.unwrap_or(Hanging::Off).holds(ch, self.compat),
+            hangs: pen.measurer.ligatures == 0
+                && rpr.hanging.unwrap_or(Hanging::Off).holds(ch, self.compat),
             ligature: Ligature::None,
         }
     }
 
-    fn note_ligating(&mut self, piece: &Piece, pen: &Pen, at: usize, kerned: bool) {
+    fn note_ligating(&mut self, piece: &Piece, pen: &Pen, at: usize, kern: Option<Kerning>) {
         if let (
             Some(shape),
             Piece::Char {
@@ -645,7 +647,7 @@ impl Builder<'_> {
                 ch: *ch,
                 width: *width,
                 shape,
-                kerned,
+                kern,
             });
         }
     }
@@ -1096,10 +1098,10 @@ impl Builder<'_> {
                                         *width += kern;
                                     }
                                 }
-                                let kerned = previous.is_some();
+                                let kern = previous.and(pen.measurer.kerning());
                                 previous = Some(ch);
                                 let piece = self.char_piece(&rpr, pen, ch);
-                                self.note_ligating(&piece, pen, para.pieces.len(), kerned);
+                                self.note_ligating(&piece, pen, para.pieces.len(), kern);
                                 para.pieces.push(piece);
                             }
                         }
@@ -1390,8 +1392,14 @@ impl Measurer {
         self.ligatures
     }
 
-    pub(super) fn kern_keys(&self, face: &Face, left: u32, right: u32) -> f64 {
-        self.kern.map_or(0.0, |source| {
+    pub(super) fn kern_keys(
+        &self,
+        face: &Face,
+        left: u32,
+        right: u32,
+        source: Option<Kerning>,
+    ) -> f64 {
+        source.map_or(0.0, |source| {
             face.kern_keys(left, right, source) * self.size * self.scale
         })
     }

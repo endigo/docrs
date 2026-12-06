@@ -983,7 +983,8 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubt
     let mut pieces = Vec::with_capacity(length);
     let mut done = 0;
     let mut shifts: Vec<(usize, i64)> = Vec::new();
-    for span in &mut para.fields {
+    let mut shown = Vec::new();
+    for (index, span) in para.fields.iter_mut().enumerate() {
         let (start, end) = (span.pieces.start as usize, span.pieces.end as usize);
         if start < done || end < start || end > length {
             continue;
@@ -1001,7 +1002,7 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubt
                     Written::PastFormat => PAST_FORMAT_TEXT.to_string(),
                 };
                 pieces.extend(text.chars().map(|ch| span.pen.piece(ch)).inspect(count));
-                span.pen.ligate(&mut pieces[at as usize..]);
+                shown.push(index);
                 shifts.push((end, pieces.len() as i64 - end as i64));
             }
             None => pieces.extend(result),
@@ -1009,6 +1010,11 @@ pub(crate) fn show_para(para: &mut Para, context: &Context<'_>) -> (usize, Doubt
         span.pieces = at..pieces.len() as u32;
     }
     pieces.extend(stored);
+    for index in shown {
+        let span = &para.fields[index];
+        let range = span.pieces.start as usize..span.pieces.end as usize;
+        span.pen.ligate(&mut pieces, range);
+    }
     para.pieces = pieces;
     shift_marks(para, &shifts);
     (moved.get(), doubts)

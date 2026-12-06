@@ -38,7 +38,7 @@ only, no `docProps`); Word for Mac 16.115 saved each as PDF, and
 `pdf/hanging/word.tsv` records which rows Word kept on the first line. `pdf/bottom/` holds 3 generated
 documents for the page-bottom fit checks (WordprocessingML only, no
 `docProps`); Word for Mac 16.115 saved each as PDF, and `pdf/bottom/word.tsv`
-records which cases Word kept on their page. `pdf/cells/` holds 12 minimal documents generated for the table edge checks (WordprocessingML only, no `docProps`); Word for Mac 16.115 saved each as PDF, and `pdf/cells/word.tsv` records Word's positions. `pdf/ligatures/` holds 7 minimal documents generated for the ligature
+records which cases Word kept on their page. `pdf/cells/` holds 12 minimal documents generated for the table edge checks (WordprocessingML only, no `docProps`); Word for Mac 16.115 saved each as PDF, and `pdf/cells/word.tsv` records Word's positions. `pdf/ligatures/` holds 10 minimal documents generated for the ligature
 checks (WordprocessingML only, no `docProps`); Word for Mac 16.115 saved
 each as PDF, and `pdf/ligatures/word.tsv` records each row's first line
 in Word: its word count and width. `fonts/` holds openly licensed fonts the

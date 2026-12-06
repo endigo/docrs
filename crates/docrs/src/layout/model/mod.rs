@@ -705,8 +705,33 @@ pub struct FieldPen {
 }
 
 impl FieldPen {
-    pub(crate) fn ligate(&self, pieces: &mut [Piece]) {
-        ligate::ligate_pen(pieces, &self.measurer, self.look);
+    pub(crate) fn ligate(&self, pieces: &mut [Piece], shown: std::ops::Range<usize>) {
+        if self.measurer.ligatures() == 0 {
+            return;
+        }
+        let joins = |piece: &Piece| matches!(piece, Piece::Char { ch, look, .. } if *look == self.look && !ch.is_whitespace());
+        let from = pieces[..shown.start]
+            .iter()
+            .rposition(|piece| !joins(piece))
+            .map_or(0, |at| at + 1);
+        let to = pieces[shown.end..]
+            .iter()
+            .position(|piece| !joins(piece))
+            .map_or(pieces.len(), |at| shown.end + at);
+        for at in (from..shown.start).chain(shown.end..to) {
+            if let Piece::Char {
+                ch,
+                width,
+                ligature,
+                ..
+            } = &mut pieces[at]
+                && !matches!(ligature, Ligature::None)
+            {
+                *width = self.measurer.width(*ch);
+                *ligature = Ligature::None;
+            }
+        }
+        ligate::ligate_pen(&mut pieces[from..to], &self.measurer, self.look);
     }
 
     pub(crate) fn piece(&self, ch: char) -> Piece {

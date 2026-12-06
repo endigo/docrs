@@ -169,6 +169,7 @@ pub(crate) struct RPr {
     pub(crate) rtl: Option<bool>,
     pub(super) hanging: Option<Hanging>,
     pub(super) ligatures: Option<u8>,
+    pub(super) lang: Option<Rc<str>>,
 }
 
 impl RPr {
@@ -179,7 +180,7 @@ impl RPr {
         take!(
             ascii, hansi, size, bold, italic, caps, small_caps, vanish, spacing, scale, vert, kern,
             colour, underline, strike, dstrike, highlight, shd, position, bdr, rtl, hanging,
-            ligatures
+            ligatures, lang
         );
     }
 
@@ -552,6 +553,9 @@ pub(super) fn read_rpr(tree: &XmlTree, rpr: Option<NodeId>, palette: &Palette) -
             "lang" => {
                 if let Some(lang) = w_attr(tree, child, "eastAsia") {
                     out.hanging = Some(Hanging::of(lang));
+                }
+                if let Some(lang) = w_attr(tree, child, "val") {
+                    out.lang = Some(lang.to_ascii_lowercase().into());
                 }
             }
             "position" => {

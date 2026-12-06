@@ -1,9 +1,10 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::build::Measurer;
 use super::look::Appearance;
-use super::{Colour, Ligature, Piece};
+use super::{Colour, Ligature, Piece, Strike};
 use crate::layout::fonts::Kerning;
 use crate::layout::gsub::{Cluster, LIGATURE};
 
@@ -12,25 +13,32 @@ pub(super) struct Ligating {
     pub(super) ch: char,
     pub(super) width: f64,
     pub(super) shape: u32,
-    pub(super) kerned: bool,
+    pub(super) kern: Option<Kerning>,
 }
 
 #[derive(Default)]
 pub(super) struct Shapes {
-    index: HashMap<(Appearance, Option<Kerning>, u8), u32>,
+    index: HashMap<(Appearance, u8, Option<Rc<str>>), u32>,
     measurers: Vec<Measurer>,
 }
 
 impl Shapes {
-    pub(super) fn shape(&mut self, look: Appearance, measurer: &Measurer) -> u32 {
-        let key = (
-            Appearance {
-                colour: Colour::default(),
-                ..look
-            },
-            measurer.kerning(),
-            measurer.ligatures(),
-        );
+    pub(super) fn shape(
+        &mut self,
+        look: Appearance,
+        measurer: &Measurer,
+        lang: Option<Rc<str>>,
+    ) -> u32 {
+        let shaped = Appearance {
+            colour: Colour::default(),
+            underline: None,
+            strike: Strike::None,
+            highlight: None,
+            shade: None,
+            rise: 0.0,
+            ..look
+        };
+        let key = (shaped, measurer.ligatures(), lang);
         let next = self.measurers.len() as u32;
         *self.index.entry(key).or_insert_with(|| {
             self.measurers.push(measurer.clone());
@@ -63,7 +71,7 @@ pub(super) fn ligate_pen(pieces: &mut [Piece], measurer: &Measurer, look: u32) {
                 ch: *ch,
                 width: *width,
                 shape: 0,
-                kerned: false,
+                kern: None,
             }),
             _ => None,
         })
@@ -88,11 +96,10 @@ fn ligate_face(pieces: &mut [Piece], run: &[Ligating], measurer: &Measurer) {
     let mut at = 0;
     for (index, cluster) in clusters.iter().enumerate() {
         let first = &run[at];
-        let next = clusters.get(index + 1).filter(|_| {
-            run.get(at + cluster.chars)
-                .is_some_and(|after| after.kerned)
+        let kern = clusters.get(index + 1).zip(run.get(at + cluster.chars));
+        let kern = kern.map_or(0.0, |(next, after)| {
+            measurer.kern_keys(face, cluster.key, next.key, after.kern)
         });
-        let kern = next.map_or(0.0, |next| measurer.kern_keys(face, cluster.key, next.key));
         let width = match cluster.key {
             key if key >= LIGATURE => measurer.key_width(face, key),
             _ => first.width,

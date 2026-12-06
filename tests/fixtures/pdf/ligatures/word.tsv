@@ -460,3 +460,63 @@ p43-fit	r p43	21	497.97
 p43-fit	r p43 plain	20	480.07
 p43-fit	r over	21	497.97
 p43-fit	r over plain	21	500.92
+rb-run-boundary	ref standard	6	293.12
+rb-run-boundary	ref none	6	297.07
+rb-run-boundary	split same	6	293.12
+rb-run-boundary	split colour	6	293.22
+rb-run-boundary	split underline	6	293.22
+rb-run-boundary	whole underline	6	293.12
+rb-run-boundary	split strike	6	293.22
+rb-run-boundary	whole strike	6	293.12
+rb-run-boundary	split highlight	6	293.22
+rb-run-boundary	whole highlight	6	293.12
+rb-run-boundary	split shading	6	293.22
+rb-run-boundary	whole shading	6	293.12
+rb-run-boundary	split lang	6	296.44
+rb-run-boundary	whole lang	6	293.12
+rb-run-boundary	split noProof	6	293.22
+rb-run-boundary	whole noProof	6	293.12
+rb-run-boundary	split italic	6	293.22
+rb-run-boundary	whole italic	6	288.27
+rb-run-boundary	split kern	6	293.22
+rb-run-boundary	whole kern	6	293.12
+rb-run-boundary	split position	6	293.22
+rb-run-boundary	whole position	6	293.12
+rb-run-boundary	split char style	6	293.22
+rb-run-boundary	split size	6	300.78
+rf-line-end-fe	end standard under	6	327.32
+rf-line-end-fe	end standard mid	7	375.65
+rf-line-end-fe	end standard over	7	375.65
+rf-line-end-fe	end none under	6	327.32
+rf-line-end-fe	end none mid	6	327.32
+rf-line-end-fe	end none over	7	376.3
+rf-line-end-fe	space standard under	6	327.32
+rf-line-end-fe	space standard mid	7	375.65
+rf-line-end-fe	space standard over	7	375.65
+rf-line-end-fe	space none under	6	327.32
+rf-line-end-fe	space none mid	6	327.32
+rf-line-end-fe	space none over	7	376.3
+rf-line-end-fe	mark standard under	6	327.32
+rf-line-end-fe	mark standard mid	6	327.32
+rf-line-end-fe	mark standard over	6	327.32
+rf-line-end-fe	mark none under	6	327.32
+rf-line-end-fe	mark none mid	6	327.32
+rf-line-end-fe	mark none over	7	382.6
+rf-line-end-fe	mark space standard under	6	327.32
+rf-line-end-fe	mark space standard mid	6	327.32
+rf-line-end-fe	mark space standard over	6	327.32
+rf-line-end-fe	mark space none under	6	327.32
+rf-line-end-fe	mark space none mid	6	327.32
+rf-line-end-fe	mark space none over	7	382.6
+rg-hang-ligating	plain standard over	6	327.32
+rg-hang-ligating	plain zz standard over	6	327.32
+rg-hang-ligating	plain none over	7	393.15
+rg-hang-ligating	plain zz none over	7	393.15
+rg-hang-ligating	inner standard over	5	278.36
+rg-hang-ligating	inner zz standard over	5	278.36
+rg-hang-ligating	inner none over	6	345
+rg-hang-ligating	inner zz none over	6	345
+rg-hang-ligating	last standard over	6	327.32
+rg-hang-ligating	last zz standard over	6	327.32
+rg-hang-ligating	last none over	7	382.6
+rg-hang-ligating	last zz none over	7	382.6

@@ -34,6 +34,7 @@
 ### Node packages
 
 - `pdfrs-wasm`'s `docrs_bg.wasm` is about 13 KB smaller (its JavaScript bindings and font subsetter are built for size); conversions are as fast as before and give the same bytes.
+- The size budget for a package's `docrs_bg.wasm` is raised from 3.9 MB to 3.95 MB: ligature support (GSUB reading, ligation and the bundled ligature tables) takes about 38 KB, and `pdfrs-wasm` is now about 3.92 MB.
 
 ## 1.2.0 (2026-12-04)
 

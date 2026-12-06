@@ -2055,6 +2055,81 @@ fn a_soft_hyphen_or_optional_break_inside_a_ligature_breaks_it() {
     }
 }
 
+fn shown_page_beside(before: &str, stored: &str, after: &str) -> Model {
+    use crate::layout::fields::{Context, Number, NumberFormat, Values, show_para};
+
+    let rpr = format!(
+        r#"<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="40"/>{}</w:rPr>"#,
+        ligatures("standard")
+    );
+    let run = |inner: String| format!("<w:r>{rpr}{inner}</w:r>");
+    let text = |text: &str| run(format!(r#"<w:t xml:space="preserve">{text}</w:t>"#));
+    let mark = |kind: &str| run(format!(r#"<w:fldChar w:fldCharType="{kind}"/>"#));
+    let body = [
+        text(before),
+        mark("begin"),
+        run(r#"<w:instrText xml:space="preserve"> PAGE </w:instrText>"#.to_string()),
+        mark("separate"),
+        text(stored),
+        mark("end"),
+        text(after),
+    ]
+    .concat();
+    let mut model = model_with(
+        &format!("<w:p>{body}</w:p>"),
+        "",
+        &compat(MODE_15, false),
+        Vec::new(),
+    );
+    let Block::Para(para) = &mut model.blocks[0] else {
+        panic!()
+    };
+    let context = Context {
+        values: &Values::default(),
+        page: Some(Number {
+            shown: 1,
+            format: NumberFormat::Arabic,
+            section: 0,
+        }),
+    };
+    show_para(para, &context);
+    model
+}
+
+#[test]
+fn a_ligature_across_a_field_s_edge_forms_again_over_the_value_shown() {
+    let unshown = shown_page_beside("of", "", "");
+    let plain = widths(paras(&unshown.blocks)[0]);
+    let before = shown_page_beside("of", "first", "");
+    assert_eq!(ligated(&before), "...");
+    assert_eq!(widths(paras(&before.blocks)[0]), plain);
+    let after = shown_page_beside("", "f", "fice");
+    let ligated_after = ligated(&after);
+    assert_eq!(ligated_after, ".<-..");
+    let whole = ligature_model(
+        &[(&ligatures("standard"), "1fice")],
+        "",
+        &compat(MODE_15, false),
+    );
+    assert_eq!(ligated(&whole), ligated_after);
+}
+
+#[test]
+fn a_closing_mark_does_not_hang_in_a_run_that_ligates() {
+    let settings = compat("12", true).replace("<w:compat>", "<w:compat><w:useFELayout/>");
+    let hanging = |value: &str, text: &str| {
+        let run = format!(r#"<w:lang w:eastAsia="zh-CN"/>{}"#, ligatures(value));
+        let model = ligature_model(&[(&run, text)], "", &settings);
+        paras(&model.blocks)[0]
+            .pieces
+            .iter()
+            .filter(|piece| matches!(piece, Piece::Char { hangs: true, .. }))
+            .count()
+    };
+    assert_eq!(hanging("none", "stand, staff,"), 2);
+    assert_eq!(hanging("standard", "stand, staff,"), 0);
+}
+
 #[test]
 fn ligatures_need_mode_15_or_open_type_features() {
     let run = ligatures("standard");

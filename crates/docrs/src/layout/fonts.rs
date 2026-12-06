@@ -632,7 +632,7 @@ impl Face {
         };
         let ligatures = ttf
             .table(b"GSUB")
-            .and_then(|table| read_ligatures(table, &mapping, advance, budget));
+            .and_then(|table| read_ligatures(table, glyphs, &mapping, advance, budget));
         let kerning = kerning(ttf, &mapping, ligatures.as_deref(), budget)?;
         Ok(Face {
             family: family.to_string(),
@@ -677,6 +677,7 @@ impl Face {
 
 fn read_ligatures(
     table: &[u8],
+    glyphs: u32,
     mapping: &[(u32, u16)],
     advance: impl Fn(u16) -> u16,
     budget: &mut usize,
@@ -688,7 +689,7 @@ fn read_ligatures(
         .collect();
     let allowed = *budget / 2;
     let mut left = allowed;
-    let read = gsub::ligature_rules(table, &mut left)
+    let read = gsub::ligature_rules(table, glyphs, &mut left)
         .and_then(|rules| gsub::by_code_point(rules, &kerned, MAX_LIGATURES, advance, &mut left));
     *budget -= allowed - left;
     read.ok().flatten().map(Arc::new)
@@ -2799,6 +2800,64 @@ mod hostile {
         );
         assert_eq!(face.ligature_glyph(LIGATURE), Some(2));
         assert!(face.ligate(gsub::DLIG, &text).is_none());
+    }
+
+    fn abc_face(glyphs: u16, subtable: Vec<u8>) -> Face {
+        let gsub = gpos::tests::table(
+            &[(b"latn", Some(&[0]))],
+            &[(b"liga", &[0])],
+            &[(4, &[subtable])],
+        );
+        let cmap = format4(&[(0x41, 0x43, 1u16.wrapping_sub(0x41)), (0xFFFF, 0xFFFF, 1)]);
+        let mut tables = base_tables(glyphs, cmap, 4);
+        tables.push((*b"GSUB", gsub));
+        quickly(|| read(&sfnt(&tables), &mut FILE_BUDGET.clone())).unwrap()
+    }
+
+    #[test]
+    fn a_ligature_past_the_font_s_glyphs_is_skipped() {
+        let past = abc_face(5, gsub::tests::ligature_subtable(&[(1, &[(&[2], 65000)])]));
+        assert!(past.ligatures.is_none());
+        let component = abc_face(5, gsub::tests::ligature_subtable(&[(1, &[(&[9], 4)])]));
+        assert!(component.ligatures.is_none());
+        let kept = abc_face(5, gsub::tests::ligature_subtable(&[(1, &[(&[2], 4)])]));
+        assert!(kept.ligates(gsub::LIGA));
+    }
+
+    #[test]
+    fn a_gsub_of_aliased_rules_keeps_few_and_ligates_quickly() {
+        let copies = 32_000u16;
+        let body = 2 + 2 * copies;
+        let set = [
+            be(&[copies]),
+            be(&vec![body; usize::from(copies)]),
+            be(&[3, 2, 2]),
+        ]
+        .concat();
+        let head = be(&[1, 26, 10]);
+        let subtable = [head, be(&[36; 10]), be(&[2, 1, 1, 10, 0]), set].concat();
+        let face = abc_face(u16::MAX, subtable);
+        assert!(face.ligatures.as_ref().unwrap().bytes() < 0x1_0000);
+        let text: Vec<u32> = "AB".repeat(100_000).chars().map(u32::from).collect();
+        let clusters = quickly(|| face.ligate(gsub::LIGA, &text)).unwrap();
+        assert_eq!(clusters.len(), 100_000);
+    }
+
+    #[test]
+    fn a_chain_of_ligatures_over_a_doubled_key_stays_small() {
+        let chain = gsub::tests::ligature_subtable(&[(1, &[(&[2], 3)]), (3, &[(&[3; 18], 4)])]);
+        let face = abc_face(5, chain);
+        assert!(face.ligatures.as_ref().unwrap().bytes() < 0x1_0000);
+    }
+
+    #[test]
+    fn a_fixpoint_over_long_rules_pays_for_every_glyph_it_reads() {
+        let length = u16::MAX - 1;
+        let body = [be(&[2, length]), be(&vec![1; usize::from(length) - 1])].concat();
+        let set = [be(&[30]), be(&[62; 30]), body].concat();
+        let subtable = [be(&[1, 8, 1, 14]), be(&[1, 1, 1]), set].concat();
+        let face = abc_face(5, subtable);
+        assert!(face.ligatures.is_none());
     }
 
     #[test]

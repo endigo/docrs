@@ -15,6 +15,8 @@ const FEATURES: [(&[u8; 4], u8); 4] = [
 
 const LIGATURE_SUBSTITUTION: u16 = 4;
 const EXTENSION: u16 = 7;
+const MAX_GLYPH_RULES: usize = 1 << 16;
+const MAX_RULES: usize = 1024;
 
 pub(super) struct GlyphRule {
     pub(super) lookup: u16,
@@ -23,22 +25,37 @@ pub(super) struct GlyphRule {
     pub(super) ligature: u16,
 }
 
-pub(super) fn ligature_rules(table: &[u8], budget: &mut usize) -> Parsed<Vec<GlyphRule>> {
+pub(super) fn ligature_rules(
+    table: &[u8],
+    glyphs: u32,
+    budget: &mut usize,
+) -> Parsed<Vec<GlyphRule>> {
     let mut out = Vec::new();
     let lookups = feature_lookups(table, &FEATURES, budget)?.unwrap_or_default();
     for (index, lookup, features) in lookups {
         for subtable in subtables(table, lookup, LIGATURE_SUBSTITUTION, EXTENSION, budget)? {
-            read_subtable(table, subtable, index, features, &mut out, budget)?;
+            let rules = Rules {
+                lookup: index,
+                features,
+                glyphs,
+            };
+            read_subtable(table, subtable, rules, &mut out, budget)?;
         }
     }
     Ok(out)
 }
 
+#[derive(Clone, Copy)]
+struct Rules {
+    lookup: u16,
+    features: u8,
+    glyphs: u32,
+}
+
 fn read_subtable(
     table: &[u8],
     at: usize,
-    lookup: u16,
-    features: u8,
+    rules: Rules,
     out: &mut Vec<GlyphRule>,
     budget: &mut usize,
 ) -> Parsed<()> {
@@ -72,10 +89,18 @@ fn read_subtable(
             let Some(rest) = rest.filter(|rest| !rest.is_empty()) else {
                 continue;
             };
+            let glyphs = [vec![first], rest].concat();
+            let known = |glyph: &u16| u32::from(*glyph) < rules.glyphs;
+            if !known(&glyph) || !glyphs.iter().all(known) {
+                continue;
+            }
+            if out.len() == MAX_GLYPH_RULES {
+                return Ok(());
+            }
             out.push(GlyphRule {
-                lookup,
-                features,
-                glyphs: [vec![first], rest].concat(),
+                lookup: rules.lookup,
+                features: rules.features,
+                glyphs,
                 ligature: glyph,
             });
         }
@@ -136,6 +161,7 @@ struct Rule {
 #[derive(Debug)]
 pub(crate) struct Ligatures {
     rules: Box<[Rule]>,
+    by_first: Box<[u16]>,
     components: Box<[u32]>,
     advances: Box<[u16]>,
     glyphs: Box<[u16]>,
@@ -160,6 +186,7 @@ impl Ligatures {
         let packed: Vec<Rule> = rules
             .into_iter()
             .filter(|rule| rule.keys.len() >= 2 && usize::from(rule.ligature) < advances.len())
+            .take(MAX_RULES)
             .map(|rule| {
                 let rest = components.len() as u32;
                 components.extend_from_slice(&rule.keys[1..]);
@@ -173,9 +200,17 @@ impl Ligatures {
                 }
             })
             .collect();
+        let mut by_first: Vec<u16> = (0..packed.len() as u16).collect();
+        by_first.sort_by_key(|at| {
+            (
+                packed[usize::from(*at)].lookup,
+                packed[usize::from(*at)].first,
+            )
+        });
         let features = packed.iter().fold(0, |all, rule| all | rule.features);
         (features != 0).then(|| Ligatures {
             rules: packed.into(),
+            by_first: by_first.into(),
             components: components.into(),
             advances: advances.into(),
             glyphs: glyphs.into(),
@@ -225,6 +260,7 @@ impl Ligatures {
     pub(super) fn with_advances(&self, advance: impl Fn(u16) -> u16) -> Ligatures {
         Ligatures {
             rules: self.rules.clone(),
+            by_first: self.by_first.clone(),
             components: self.components.clone(),
             advances: self.glyphs.iter().map(|glyph| advance(*glyph)).collect(),
             glyphs: self.glyphs.clone(),
@@ -240,7 +276,7 @@ impl Ligatures {
     #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
         size_of::<Ligatures>()
-            + self.rules.len() * size_of::<Rule>()
+            + self.rules.len() * (size_of::<Rule>() + 2)
             + self.components.len() * 4
             + (self.advances.len() + self.glyphs.len()) * 2
             + self.kerns_like.len()
@@ -250,8 +286,12 @@ impl Ligatures {
         let mut clusters: Vec<Cluster> =
             text.iter().map(|&key| Cluster { key, chars: 1 }).collect();
         let mut formed = false;
-        for lookup in self.rules.chunk_by(|a, b| a.lookup == b.lookup) {
-            if lookup[0].features & features == 0 {
+        let rule = |at: &u16| &self.rules[usize::from(*at)];
+        for lookup in self
+            .by_first
+            .chunk_by(|a, b| rule(a).lookup == rule(b).lookup)
+        {
+            if rule(&lookup[0]).features & features == 0 {
                 continue;
             }
             let mut out = Vec::with_capacity(clusters.len());
@@ -278,11 +318,14 @@ impl Ligatures {
         formed.then_some(clusters)
     }
 
-    fn matching(&self, lookup: &[Rule], clusters: &[Cluster]) -> Option<Rule> {
+    fn matching(&self, lookup: &[u16], clusters: &[Cluster]) -> Option<Rule> {
         let first = clusters[0].key;
-        lookup
+        let rule = |at: &u16| &self.rules[usize::from(*at)];
+        let from = lookup.partition_point(|at| rule(at).first < first);
+        let to = lookup.partition_point(|at| rule(at).first <= first);
+        lookup[from..to]
             .iter()
-            .filter(|rule| rule.first == first)
+            .map(rule)
             .find(|rule| {
                 let rest = rule.rest as usize;
                 let wanted = &self.components[rest..rest + usize::from(rule.count)];
@@ -305,16 +348,22 @@ pub(super) fn by_code_point(
     budget: &mut usize,
 ) -> Parsed<Option<Ligatures>> {
     let mut glyphs: Vec<u16> = Vec::new();
+    let mut reached = GlyphSet::default();
+    let mut formed = GlyphSet::default();
+    for (_, glyph) in mapping {
+        reached.insert(*glyph);
+    }
+    let work = rules.iter().map(|rule| rule.glyphs.len()).sum::<usize>();
     let mut grown = true;
     while grown {
         grown = false;
-        charge(budget, rules.len())?;
+        charge(budget, work)?;
         for rule in &rules {
-            let reached = rule.glyphs.iter().all(|glyph| {
-                mapping.iter().any(|(_, mapped)| mapped == glyph) || glyphs.contains(glyph)
-            });
-            if glyphs.len() < most && reached && !glyphs.contains(&rule.ligature) {
+            let ready = rule.glyphs.iter().all(|glyph| reached.has(*glyph));
+            if glyphs.len() < most && ready && !formed.has(rule.ligature) {
                 glyphs.push(rule.ligature);
+                formed.insert(rule.ligature);
+                reached.insert(rule.ligature);
                 grown = true;
             }
         }
@@ -332,9 +381,13 @@ pub(super) fn by_code_point(
         };
         let ligature = ligature as u16;
         let mut sequences: Vec<Vec<u32>> = vec![Vec::new()];
-        for glyph in &rule.glyphs {
+        for (length, glyph) in rule.glyphs.iter().enumerate() {
             let keys = keys_of(*glyph);
-            charge(budget, sequences.len() * keys.len())?;
+            let written = sequences.len() * keys.len();
+            if out.len() + written > MAX_RULES {
+                return Ok(finish(out, glyphs, advance));
+            }
+            charge(budget, written * (length + 1))?;
             sequences = sequences
                 .iter()
                 .flat_map(|sequence| {
@@ -350,8 +403,34 @@ pub(super) fn by_code_point(
             ligature,
         }));
     }
+    Ok(finish(out, glyphs, advance))
+}
+
+fn finish(
+    rules: Vec<KeyRule>,
+    glyphs: Vec<u16>,
+    advance: impl Fn(u16) -> u16,
+) -> Option<Ligatures> {
     let advances = glyphs.iter().map(|glyph| advance(*glyph)).collect();
-    Ok(Ligatures::new(out, advances, glyphs, Vec::new()))
+    Ligatures::new(rules, advances, glyphs, Vec::new())
+}
+
+struct GlyphSet(Vec<u64>);
+
+impl Default for GlyphSet {
+    fn default() -> GlyphSet {
+        GlyphSet(vec![0; 1 << 10])
+    }
+}
+
+impl GlyphSet {
+    fn insert(&mut self, glyph: u16) {
+        self.0[usize::from(glyph >> 6)] |= 1 << (glyph & 63);
+    }
+
+    fn has(&self, glyph: u16) -> bool {
+        self.0[usize::from(glyph >> 6)] & (1 << (glyph & 63)) != 0
+    }
 }
 
 #[cfg(test)]
@@ -402,7 +481,7 @@ pub(super) mod tests {
 
     fn rules(table: &[u8]) -> Vec<(u16, u8, Vec<u16>, u16)> {
         let mut budget = 1 << 20;
-        ligature_rules(table, &mut budget)
+        ligature_rules(table, u32::MAX, &mut budget)
             .unwrap()
             .into_iter()
             .map(|rule| (rule.lookup, rule.features, rule.glyphs, rule.ligature))

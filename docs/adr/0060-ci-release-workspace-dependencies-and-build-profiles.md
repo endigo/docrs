@@ -25,7 +25,7 @@ Workspace-wide settings in Cargo.toml and repository attributes encode measured 
 - MSRV 1.88 (the SHA-2 crate 0.11 needs it); `tools/release/check.sh` checks with it.
 - Published crates take compatible updates; Cargo.lock pins the tested set, which `cargo install --locked` uses.
 - Exactly one font-reading crate version in Cargo.lock: layout measures variable fonts with it and the font-subsetting crate embeds with it, so advances agree only with one copy; the font-reading crate minor versions move only with the font-subsetting crate (tested by `one_skrifa_measures_and_embeds`).
-- `profile.wasm` (LTO, cdylib only); `profile.wasm-pdf` uses opt-level "s" to keep the PDF package under its 3.9 MB budget (4.09 MB at 3), at the cost of speed; its JavaScript bindings and the font-subsetting crate are built at "z", which saves about 13 KB at no measured speed cost.
+- `profile.wasm` (LTO, cdylib only); `profile.wasm-pdf` uses opt-level "s" to keep the PDF package under its 3.95 MB budget (raised from 3.9 MB for ligatures; 4.09 MB at 3 before them), at the cost of speed; its JavaScript bindings and the font-subsetting crate are built at "z", which saves about 13 KB at no measured speed cost.
 - Test builds use opt-level 1: parity and property suites parse thousands of packages.
 - The docrs package excludes `tests/` (they need the root fixture corpus); `test-support` must never be enabled in releases.
 - Text is checked out with LF everywhere and fixtures are binary (`-text`), since tests compare bytes and hashes.
