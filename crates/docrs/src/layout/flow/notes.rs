@@ -553,7 +553,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         area: &mut Area,
         para: &Para,
         line: &Line,
-        line_bottom: f64,
+        (line_bottom, below): (f64, f64),
     ) -> Result<bool> {
         if self.notes.in_endnotes && self.model.compat.mode_15() && !self.notes.area.is_empty() {
             self.doubt(StoryId::Endnotes, "an endnote above footnotes");
@@ -565,7 +565,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         } else {
             citing_bottom(para, line, top)
         };
-        self.admit(area, &refs, bottom)
+        self.admit(area, &refs, bottom + below)
     }
 
     pub(super) fn reserve_line(&mut self, para: &Para, line: &Line, top: f64) -> Result<()> {

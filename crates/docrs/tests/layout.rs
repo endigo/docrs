@@ -3997,3 +3997,37 @@ fn closing_marks_hang_at_the_margin_where_word_hangs_them() {
         }
     }
 }
+
+#[test]
+fn a_paragraph_at_the_page_bottom_stays_where_word_keeps_it() {
+    let dir = repo_root().join("tests/fixtures/pdf/bottom");
+    let record = std::fs::read_to_string(dir.join("word.tsv")).unwrap();
+    for row in record.lines() {
+        let (name, word) = row.split_once('\t').unwrap();
+        let doc =
+            Document::open_path(dir.join(format!("{name}.docx")), &Limits::default()).unwrap();
+        let txn = Txn::new(&doc);
+        let main = doc.package().main_part_name().to_string();
+        let mut lines = Vec::new();
+        docrs::layout::line_records(
+            &txn,
+            &main,
+            Vec::new(),
+            |_, _| Ok(()),
+            |line| {
+                lines.push((line.page, line.text.clone()));
+                Ok(())
+            },
+        )
+        .unwrap();
+        let index_of = |text: &str| lines.iter().position(|(_, t)| t == text).unwrap();
+        let kept: String = (1..=word.len())
+            .map(|case| {
+                let label = lines[index_of(&format!("B{case:03}"))].0;
+                let tested = lines[index_of(&format!("M{case:03}")) - 1].0;
+                if tested == label { '1' } else { '0' }
+            })
+            .collect();
+        assert_eq!(kept, word, "{name}");
+    }
+}

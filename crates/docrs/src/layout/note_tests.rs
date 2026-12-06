@@ -1065,7 +1065,7 @@ fn boxed_cited(text: &str, ids: &[u32]) -> String {
 #[test]
 fn a_paragraph_box_ends_above_the_footnote_area() {
     let doc = document(Parts {
-        body: &(filler(8) + &boxed_cited("Boxed", &[1])),
+        body: &(filler(7) + &boxed_cited("Boxed", &[1])),
         footnotes: &footnote(1, &["Note one."]),
         ..NONE
     });

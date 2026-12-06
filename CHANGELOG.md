@@ -4,6 +4,8 @@
 
 ### Layout
 
+- At the page bottom, a line with automatic spacing below single (`w:lineRule="auto"`, `w:line` under 240) fits by its scaled height, as in Word. It used to need the full single height, so it moved to the next page with room to spare. A `.docx`'s contents page numbers can change in such documents.
+- At the page bottom, a paragraph's last line fits together with the bottom border placed below it (the border's width and `w:space`), as in Word; this counts for widow control and `w:keepLines` too. The paragraph used to stay with its border past the bottom margin. A `.docx`'s contents page numbers can change in such documents.
 - In a document with East Asian layout (`w:useFELayout`) and an East Asian language, a closing punctuation mark at the end of a line hangs past the right margin and the line is spread to the margin, as in Word (`w:overflowPunct`; not in table cells; in compatibility mode 15 only in justified paragraphs, outside the shrink allowance). It used to carry its word to the next line. A `.docx`'s contents page numbers can change in such documents.
 
 ### Limits
