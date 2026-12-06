@@ -81,6 +81,13 @@ pub(crate) struct Line {
 }
 
 impl Line {
+    pub(super) fn page_fit(&self, para: &Para) -> f64 {
+        match para.line {
+            LineSpacing::Multiple(multiple) if multiple < 1.0 => self.fit.min(self.height),
+            _ => self.fit,
+        }
+    }
+
     fn top(&self, y: f64, row_top: f64) -> f64 {
         if self.beside { row_top } else { y + self.skip }
     }
@@ -626,10 +633,7 @@ impl Breaker<'_, '_> {
         let descent = if alone { heights.below } else { 0.0 };
         let tail = heights.text - heights.ascent - descent;
         let height = line_height(para, heights.text, tail, open.object);
-        let mut fit = line_height(para, heights.single, heights.below - descent, open.object);
-        if matches!(para.line, LineSpacing::Multiple(multiple) if multiple < 1.0) {
-            fit = fit.min(height);
-        }
+        let fit = line_height(para, heights.single, heights.below - descent, open.object);
         heights.below -= descent;
         let lead = match para.line {
             LineSpacing::AtLeast(_) => height - natural_height(heights.text, tail, open.object),
@@ -2660,7 +2664,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.y += gap;
         let (lead, tail) = joins.extents(para);
         let total: f64 = lead + lines.iter().map(|l| l.height).sum::<f64>()
-            - lines.last().map_or(0.0, |l| l.height - l.fit)
+            - lines.last().map_or(0.0, |l| l.height - l.page_fit(para))
             + tail;
         if para.keep_lines
             && !self.at_top
@@ -2734,10 +2738,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             }
             let left = self.column_left();
             let mut row_top = self.y;
-            for line in &lines[index..index + fit] {
+            let placed = &lines[index..index + fit];
+            for (at, line) in placed.iter().enumerate() {
                 self.y = line.top(self.y, row_top);
                 row_top = self.y;
-                self.reserve_line(para, line, self.y)?;
+                let closes = index + at + 1 == lines.len();
+                let below = if closes { tail } else { 0.0 };
+                self.reserve_line(para, line, (self.y, below))?;
                 self.line(Point { x: left, y: self.y }, para, line)?;
                 self.y += line.height;
             }
@@ -2788,7 +2795,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             y = line.top(y, row_top);
             row_top = y;
             let below = if index + 1 == lines.len() { tail } else { 0.0 };
-            if !self.admit_line(area, para, line, (y + line.fit, below))? {
+            if !self.admit_line(area, para, line, (y + line.page_fit(para), below))? {
                 break;
             }
             y += line.height;
@@ -3009,7 +3016,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                         admitted &= self.admitted(&mut area, para, taken, (top, tail))? == count;
                         need += space + taken.iter().map(|l| l.height).sum::<f64>() + tail;
                         if !under_notes {
-                            need -= taken.last().map_or(0.0, |l| l.height - l.fit);
+                            need -= taken.last().map_or(0.0, |l| l.height - l.page_fit(para));
                         } else if whole {
                             need += para.after_spacing();
                         }

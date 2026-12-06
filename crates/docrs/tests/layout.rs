@@ -4015,7 +4015,9 @@ fn a_paragraph_at_the_page_bottom_stays_where_word_keeps_it() {
             Vec::new(),
             |_, _| Ok(()),
             |line| {
-                lines.push((line.page, line.text.clone()));
+                if line.story == "body" {
+                    lines.push((line.page, line.text.clone()));
+                }
                 Ok(())
             },
         )

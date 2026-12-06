@@ -35,7 +35,7 @@ and those PDFs are on the `pr-proof` branch under `pr62/word/`. The test
 records Word's page-2 baseline for each. `pdf/hanging/` holds 9 minimal
 documents generated for the hanging punctuation checks (WordprocessingML
 only, no `docProps`); Word for Mac 16.115 saved each as PDF, and
-`pdf/hanging/word.tsv` records which rows Word kept on the first line. `pdf/bottom/` holds 2 generated
+`pdf/hanging/word.tsv` records which rows Word kept on the first line. `pdf/bottom/` holds 3 generated
 documents for the page-bottom fit checks (WordprocessingML only, no
 `docProps`); Word for Mac 16.115 saved each as PDF, and `pdf/bottom/word.tsv`
 records which cases Word kept on their page. `fonts/` holds openly licensed fonts the

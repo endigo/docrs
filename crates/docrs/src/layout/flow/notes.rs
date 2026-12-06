@@ -374,7 +374,7 @@ fn fits_above_bottom(need: f64, room: f64) -> bool {
 
 fn note_bottom(refs: &[NoteId], para: &Para, line: &Line, top: f64) -> f64 {
     if refs.iter().all(|n| n.kind != NoteKind::Footnote) {
-        return top + line.fit;
+        return top + line.page_fit(para);
     }
     citing_bottom(para, line, top)
 }
@@ -559,7 +559,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             self.doubt(StoryId::Endnotes, "an endnote above footnotes");
         }
         let refs = self.refs(para, line);
-        let top = line_bottom - line.fit;
+        let top = line_bottom - line.page_fit(para);
         let bottom = if !self.model.compat.mode_15() || area.is_empty() {
             note_bottom(&refs, para, line, top)
         } else {
@@ -568,11 +568,16 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.admit(area, &refs, bottom + below)
     }
 
-    pub(super) fn reserve_line(&mut self, para: &Para, line: &Line, top: f64) -> Result<()> {
+    pub(super) fn reserve_line(
+        &mut self,
+        para: &Para,
+        line: &Line,
+        (top, below): (f64, f64),
+    ) -> Result<()> {
         let refs = self.refs(para, line);
         let bottom = note_bottom(&refs, para, line, top);
         self.check_kept_spacing(para, line, top, bottom);
-        self.reserve(&refs, bottom)
+        self.reserve(&refs, bottom + below)
     }
 
     fn check_kept_spacing(&mut self, para: &Para, line: &Line, top: f64, bottom: f64) {
