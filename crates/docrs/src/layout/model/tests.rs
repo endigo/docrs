@@ -1938,3 +1938,26 @@ fn a_nil_cell_margin_is_unset_and_a_nil_table_cell_margin_is_zero() {
     assert_eq!(left("", "", zero), 0.0);
     assert_eq!(left("", nil, ""), 0.0);
 }
+
+#[test]
+fn only_the_paragraph_style_named_normal_meets_a_table_edge() {
+    let in_normal = |styles: &str| {
+        let body = r#"<w:p/><w:p><w:pPr><w:pStyle w:val="Second"/></w:pPr></w:p>"#;
+        let model = model_with(body, styles, "", Vec::new());
+        let paras = paras(&model.blocks);
+        [paras[0].in_normal, paras[1].in_normal]
+    };
+    let style = |id: &str, name: &str, default: bool| {
+        let default = if default { r#" w:default="1""# } else { "" };
+        format!(
+            r#"<w:style w:type="paragraph"{default} w:styleId="{id}"><w:name w:val="{name}"/></w:style>"#
+        )
+    };
+    let renamed = style("Standard", "Normal", true) + &style("Second", "Legacy Body", false);
+    assert_eq!(in_normal(&renamed), [true, false]);
+    let other = style("Base", "Base Text", true) + &style("Second", "Normal", false);
+    assert_eq!(in_normal(&other), [false, true]);
+    let two = style("DefA", "Def A", true) + &style("Second", "Def B", true);
+    assert_eq!(in_normal(&two), [false, false]);
+    assert_eq!(in_normal(&style("Second", "Plain", false)), [true, false]);
+}

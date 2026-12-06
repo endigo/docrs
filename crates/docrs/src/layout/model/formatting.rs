@@ -182,6 +182,13 @@ impl Formatting {
         }
     }
 
+    pub(crate) fn in_normal(&self, style: &str) -> bool {
+        match &self.styles.normal_para {
+            Some(normal) => **normal == *style,
+            None => self.styles.default_para.is_none() && style.is_empty(),
+        }
+    }
+
     pub(crate) fn char_unit(&mut self) -> f64 {
         let chain = self.styles.default_para_chain();
         chain

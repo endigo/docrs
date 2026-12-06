@@ -480,7 +480,7 @@ pub struct Para {
     pub page_break_before: bool,
     pub widow_control: bool,
     pub contextual: bool,
-    pub default_style: bool,
+    pub in_normal: bool,
     pub align: Align,
     pub overflow_punct: bool,
     pub style: Arc<str>,

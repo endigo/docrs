@@ -41,6 +41,7 @@ const STYLE_PROPS: &[&str] = &["pPr", "rPr", "tcPr", "tblPr", "tblStylePr", "trP
 pub(super) struct Styles {
     pub(super) defs: HashMap<String, StyleDef>,
     pub(super) default_para: Option<Arc<str>>,
+    pub(super) normal_para: Option<Arc<str>>,
     pub(super) default_table: Option<String>,
     pub(super) any_table: bool,
     pub(super) default_ppr: PPr,
@@ -105,6 +106,7 @@ impl Styles {
         let mut styles = Styles {
             defs: HashMap::new(),
             default_para: None,
+            normal_para: None,
             default_table: None,
             any_table: false,
             default_ppr: PPr::default(),
@@ -122,9 +124,9 @@ impl Styles {
             return styles;
         };
         let root = tree.root();
-        styles.default_para = crate::styles::word_default_paragraph_style(tree)
-            .and_then(|style| w_attr(tree, style, "styleId"))
-            .map(Arc::from);
+        let id = |style: NodeId| w_attr(tree, style, "styleId").map(Arc::from);
+        styles.default_para = crate::styles::word_default_paragraph_style(tree).and_then(id);
+        styles.normal_para = crate::styles::word_normal_paragraph_style(tree).and_then(id);
         let doc_defaults = w_child(tree, root, "docDefaults");
         let half = |name| doc_defaults.and_then(|d| w_child(tree, d, name));
         match half("rPrDefault") {

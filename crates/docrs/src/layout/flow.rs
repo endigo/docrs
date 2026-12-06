@@ -1210,7 +1210,7 @@ impl Para {
     }
 
     fn joins_table_edge(&self) -> bool {
-        self.contextual && self.default_style
+        self.contextual && self.in_normal
     }
 
     fn space_above_table(&self, table: &Table) -> f64 {
@@ -1364,6 +1364,7 @@ enum Column<'m> {
     Story,
     Cell {
         left: Option<&'m str>,
+        below_row: bool,
         right: Option<&'m Para>,
         measuring: bool,
     },
@@ -1411,7 +1412,9 @@ fn cell_layout<'m>(
                     space_after_break(Some(previous), para, typeset.compat.html_spacing)
                 });
                 let space = match column {
-                    Column::Cell { left, .. } if index == 0 => cell_top(left, para),
+                    Column::Cell {
+                        left, below_row, ..
+                    } if index == 0 => cell_top(left, below_row, para),
                     Column::Story if index == 0 => para.opening_spacing(),
                     _ => gap(previous, para, typeset.compat.html_spacing),
                 };
@@ -1620,8 +1623,9 @@ fn drops_after(column: Column<'_>, last: &Para) -> bool {
     (last.after_auto && !list) || contextual || last.joins_table_edge()
 }
 
-fn cell_top(left: Option<&str>, para: &Para) -> f64 {
-    let contextual = para.contextual && left == Some(&*para.style);
+fn cell_top(left: Option<&str>, below_row: bool, para: &Para) -> f64 {
+    let contextual =
+        para.contextual && left == Some(&*para.style) || below_row && para.joins_table_edge();
     if para.before_auto || contextual {
         0.0
     } else {
@@ -1729,6 +1733,7 @@ fn row_layout<'m>(
         let next = row.cells.get(index_in_row + 1);
         let column = Column::Cell {
             left,
+            below_row: index > 0 && index_in_row == 0,
             right: match next.and_then(|next| next.blocks.first()) {
                 Some(Block::Para(para)) => Some(para),
                 _ => None,
@@ -4045,18 +4050,53 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_end_drops_the_after_of_a_contextual_paragraph_in_the_default_style() {
+    fn a_cell_end_drops_the_after_of_a_contextual_paragraph_in_normal() {
         let normal = Para {
             after: 14.0,
             contextual: true,
-            default_style: true,
+            in_normal: true,
             ..para(1, 10.0)
         };
         let other = Para {
-            default_style: false,
+            in_normal: false,
             ..normal.clone()
         };
         assert_eq!(row_height(other) - row_height(normal), 14.0);
+    }
+
+    #[test]
+    fn a_row_end_drops_the_before_of_a_contextual_paragraph_in_normal_below_it() {
+        let cell = |para: Para| super::super::model::Cell {
+            width: 100.0,
+            blocks: vec![Block::Para(para)],
+            ..Default::default()
+        };
+        let rows = |para: Para| {
+            let row = Row {
+                cells: vec![cell(para)],
+                ..Row::default()
+            };
+            Table {
+                rows: vec![row; 2],
+                ..Table::default()
+            }
+        };
+        let height = |table: &Table, index| {
+            row_layout(table, index, typeset(LEGACY), &mut Merges::default(), 100).height
+        };
+        let normal = Para {
+            before: 8.0,
+            contextual: true,
+            in_normal: true,
+            ..para(1, 10.0)
+        };
+        let table = rows(normal.clone());
+        assert_eq!(height(&table, 0) - height(&table, 1), 8.0);
+        let table = rows(Para {
+            in_normal: false,
+            ..normal
+        });
+        assert_eq!(height(&table, 0), height(&table, 1));
     }
 
     #[test]

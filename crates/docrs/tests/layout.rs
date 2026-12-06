@@ -655,7 +655,7 @@ fn a_cell_paragraph_s_mark_takes_no_room_and_a_lone_one_keeps_its_spacing() {
         ("<w:pStyle w:val=\"Context\"/>", 4.0),
         (
             "<w:spacing w:before=\"40\" w:after=\"40\"/><w:contextualSpacing/>",
-            2.0,
+            0.0,
         ),
     ] {
         let small = format!(
@@ -4055,9 +4055,17 @@ fn spacing_and_margins_at_table_edges_match_word() {
         );
         let ours: Vec<f64> = match measure {
             "gap" => vec![lines[z].1 - lines[k].1],
+            "tops" => lines[k + 1..=z]
+                .iter()
+                .flat_map(|l| {
+                    let page = l.0 - lines[k].0;
+                    let top = if page == 0 { lines[k].1 } else { 0.0 };
+                    [f64::from(page), l.1 - top]
+                })
+                .collect(),
             _ => lines[k + 1..z].iter().map(|l| l.2).collect(),
         };
-        let word: Vec<f64> = word.split(' ').map(|v| v.parse().unwrap()).collect();
+        let word: Vec<f64> = word.split([' ', ':']).map(|v| v.parse().unwrap()).collect();
         let near =
             ours.len() == word.len() && ours.iter().zip(&word).all(|(a, b)| (a - b).abs() <= 0.35);
         if !near {

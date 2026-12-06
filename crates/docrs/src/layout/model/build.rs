@@ -729,7 +729,7 @@ impl Builder<'_> {
             page_break_before: ppr.page_break_before.unwrap_or(false),
             widow_control: ppr.widow_control.unwrap_or(true),
             contextual: ppr.contextual.unwrap_or(false),
-            default_style: self.fmt.styles.default_para.as_deref().unwrap_or("") == &*style,
+            in_normal: self.fmt.in_normal(&style),
             align: ppr.align.unwrap_or_default(),
             overflow_punct: self.depth == 0 && ppr.overflow_punct.unwrap_or(true),
             style,

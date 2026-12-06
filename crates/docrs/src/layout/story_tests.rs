@@ -3071,7 +3071,7 @@ fn a_comma_hangs_past_the_right_margin_under_east_asian_layout_as_in_word() {
     }
 }
 
-const EDGE_STYLES: &str = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:pPr><w:contextualSpacing/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="X"><w:basedOn w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Y"><w:basedOn w:val="Normal"/></w:style>"#;
+const EDGE_STYLES: &str = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:contextualSpacing/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="X"><w:basedOn w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Y"><w:basedOn w:val="Normal"/></w:style>"#;
 
 fn edge_para(style: &str, spacing: &str, text: &str) -> String {
     format!(
@@ -3099,7 +3099,7 @@ fn edge_height(content: String) -> f64 {
 const BEFORE_8: &str = r#"<w:spacing w:before="160"/>"#;
 
 #[test]
-fn a_table_end_drops_the_before_of_a_contextual_paragraph_in_the_default_style() {
+fn a_table_end_drops_the_before_of_a_contextual_paragraph_in_normal() {
     let after_table = |after: String| {
         let cell = edge_para("Y", "", "B");
         edge_height(edge_para("Normal", "", "A") + &edge_table(&cell) + &after)
