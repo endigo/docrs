@@ -505,6 +505,28 @@ fn a_footer_taller_than_the_bottom_margin_pushes_the_body_up() {
     );
 }
 
+#[test]
+fn a_footer_row_s_cell_margins_go_outside_its_at_least_height() {
+    let footer = |margin: u32| {
+        let table = format!(
+            r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="850"/></w:trPr><w:tc><w:tcPr><w:tcMar><w:bottom w:w="{margin}" w:type="dxa"/></w:tcMar></w:tcPr>{}</w:tc></w:tr></w:tbl>{}"#,
+            para(&run("Footer")),
+            para("")
+        );
+        let doc = Doc {
+            body: body(lines(LINES_PER_PAGE), sect(&["footer:default:f1"], "")),
+            stories: vec![("f1", table)],
+            even_and_odd: false,
+        };
+        let lines = doc.lines();
+        let top = lines.iter().find(|l| l.1 == "footer1").unwrap().2;
+        let body = lines.iter().filter(|l| l.0 == 1 && l.1 == "body").count();
+        (top, body)
+    };
+    assert_eq!(footer(0), (701.5, 52));
+    assert_eq!(footer(170), (693.0, 51));
+}
+
 fn oversized(kind: &str, height: &str) -> (Vec<f64>, (f64, f64), Vec<LayoutWarning>) {
     let page = PAGE.replace(r#"w:h="15840""#, &format!(r#"w:h="{height}""#));
     let sect_pr = format!(

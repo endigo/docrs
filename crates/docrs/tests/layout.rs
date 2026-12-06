@@ -4354,3 +4354,65 @@ fn a_paragraph_below_zero_size_header_rows_stays_where_word_keeps_it() {
         assert_eq!(kept, word, "{name}");
     }
 }
+
+fn row_height_lines(path: &std::path::Path) -> Vec<LineRecord> {
+    let doc = Document::open_path(path, &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut lines = Vec::new();
+    docrs::layout::line_records(
+        &txn,
+        &main,
+        Vec::new(),
+        |_, _| Ok(()),
+        |line| {
+            if line.story == "body" {
+                lines.push(line);
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    lines
+}
+
+fn row_height_probe(lines: &[LineRecord], name: &str, label: &str) -> f64 {
+    let top = |label: &str| {
+        lines
+            .iter()
+            .find(|line| line.text.trim().starts_with(label))
+            .unwrap()
+    };
+    match &name[..1] {
+        "b" => top(&format!("A{}", &label[1..])).y - top(label).y - 12.0,
+        "h" => top(label).y - top("H01").y,
+        _ => {
+            let page = top(label).page;
+            let tiny = lines
+                .iter()
+                .filter(|line| line.page == page && line.text.trim() == "x");
+            tiny.count() as f64
+        }
+    }
+}
+
+#[test]
+fn an_at_least_row_height_leaves_the_cell_margins_outside_it_as_in_word() {
+    let dir = repo_root().join("tests/fixtures/pdf/row-height");
+    let record = std::fs::read_to_string(dir.join("word.tsv")).unwrap();
+    let mut laid = std::collections::BTreeMap::new();
+    for row in record.lines() {
+        let [name, label, word] = row.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{row}")
+        };
+        let lines = laid
+            .entry(name)
+            .or_insert_with(|| row_height_lines(&dir.join(format!("{name}.docx"))));
+        let docrs = row_height_probe(lines, name, label);
+        let word: f64 = word.parse().unwrap();
+        assert!(
+            (docrs - word).abs() <= 0.3,
+            "{name} {label}: {docrs} against Word's {word}"
+        );
+    }
+}
