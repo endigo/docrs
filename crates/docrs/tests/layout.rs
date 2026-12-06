@@ -3942,3 +3942,58 @@ fn a_row_split_over_pages_takes_work_for_each_cell_on_each_page() {
     let (alone, beside) = (split(0), split(200));
     assert!(beside - alone > 200 * 8 * 2, "{alone} {beside}");
 }
+
+#[test]
+fn closing_marks_hang_at_the_margin_where_word_hangs_them() {
+    let dir = repo_root().join("tests/fixtures/pdf/hanging");
+    let record = std::fs::read_to_string(dir.join("word.tsv")).unwrap();
+    for row in record.lines() {
+        let mut columns = row.split('\t');
+        let (name, word) = (columns.next().unwrap(), columns.next().unwrap());
+        let doc =
+            Document::open_path(dir.join(format!("{name}.docx")), &Limits::default()).unwrap();
+        let txn = Txn::new(&doc);
+        let main = doc.package().main_part_name().to_string();
+        let mut paragraphs = vec![Vec::new()];
+        docrs::layout::line_records(
+            &txn,
+            &main,
+            Vec::new(),
+            |_, _| Ok(()),
+            |line| {
+                let paragraph = paragraphs.last_mut().unwrap();
+                paragraph.push((line.text.clone(), line.x + line.width + line.slack));
+                if line.last {
+                    paragraphs.push(Vec::new());
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        let rows: Vec<_> = paragraphs
+            .iter()
+            .filter(|lines| lines.iter().any(|(text, _)| text.contains("consideration")))
+            .map(|lines| &lines[0])
+            .collect();
+        let kept: String = rows
+            .iter()
+            .map(|(text, _)| {
+                if text.contains("consideration") {
+                    '1'
+                } else {
+                    '0'
+                }
+            })
+            .collect();
+        assert_eq!(kept, word, "{name}");
+        if let Some(ends) = columns.next() {
+            for ((_, end), word) in rows.iter().zip(ends.split(',')) {
+                let word: f64 = word.parse().unwrap();
+                assert!(
+                    (end - word).abs() <= 0.35,
+                    "{name}: {end} against Word's {word}"
+                );
+            }
+        }
+    }
+}

@@ -5,7 +5,7 @@ use super::look::{Border, ParaBorders, Underline, VertAlign, read_border, read_u
 use super::numbering::list_id;
 use super::{Align, FramePlace, Leader, LineRule, TabKind, TabStop};
 use crate::units::{EMU_PER_PT, TWIPS_PER_PT};
-use crate::wml::{W, on_off, w_attr, w_child, w_children};
+use crate::wml::{Compat, W, on_off, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
 const TWIP: f64 = 1.0 / TWIPS_PER_PT as f64;
@@ -53,6 +53,7 @@ pub(crate) struct PPr {
     pub(crate) rotated: Option<bool>,
     pub(crate) mirror: Option<bool>,
     pub(super) outline: Option<u8>,
+    pub(super) overflow_punct: Option<bool>,
 }
 
 pub(super) const BODY_TEXT: u8 = 9;
@@ -105,7 +106,8 @@ impl PPr {
             bidi,
             rotated,
             mirror,
-            outline
+            outline,
+            overflow_punct
         );
         merge_sides(&mut self.borders, &other.borders);
         if self.tabs.is_empty() && settled(&other.tabs) {
@@ -164,6 +166,7 @@ pub(crate) struct RPr {
     pub(super) position: Option<f64>,
     pub(super) bdr: Option<Option<Border>>,
     pub(crate) rtl: Option<bool>,
+    pub(super) hanging: Option<Hanging>,
 }
 
 impl RPr {
@@ -173,7 +176,7 @@ impl RPr {
         }
         take!(
             ascii, hansi, size, bold, italic, caps, small_caps, vanish, spacing, scale, vert, kern,
-            colour, underline, strike, dstrike, highlight, shd, position, bdr, rtl
+            colour, underline, strike, dstrike, highlight, shd, position, bdr, rtl, hanging
         );
     }
 
@@ -199,6 +202,42 @@ impl RPr {
             self.vanish,
             self.strike,
         ] = toggles;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Hanging {
+    Off,
+    Closing,
+    ClosingAndPercent,
+}
+
+impl Hanging {
+    fn of(lang: &str) -> Hanging {
+        let primary = lang.split(['-', '_']).next().unwrap_or_default();
+        if ["zh-CN", "ko-KR"]
+            .iter()
+            .any(|l| lang.eq_ignore_ascii_case(l))
+        {
+            Hanging::ClosingAndPercent
+        } else if ["zh", "ja", "ko"]
+            .iter()
+            .any(|l| primary.eq_ignore_ascii_case(l))
+        {
+            Hanging::Closing
+        } else {
+            Hanging::Off
+        }
+    }
+
+    pub(super) fn holds(self, ch: char, compat: Compat) -> bool {
+        compat.fe_layout
+            && match ch {
+                '%' => self == Hanging::ClosingAndPercent,
+                ',' | '.' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '\u{201D}' | '\u{2019}'
+                | '\u{3001}' | '\u{3002}' | '\u{FF0C}' => self != Hanging::Off,
+                _ => false,
+            }
     }
 }
 
@@ -406,6 +445,7 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
             }
             "bidi" => out.bidi = Some(on_off(tree, child)),
             "mirrorIndents" => out.mirror = Some(on_off(tree, child)),
+            "overflowPunct" => out.overflow_punct = Some(on_off(tree, child)),
             "textDirection" => out.rotated = Some(!horizontal(w_attr(tree, child, "val"))),
             "pBdr" => {
                 for (slot, names) in out.borders.iter_mut().zip(ParaBorders::SIDES) {
@@ -475,6 +515,11 @@ pub(super) fn read_rpr(tree: &XmlTree, rpr: Option<NodeId>, palette: &Palette) -
             "shd" => out.shd = Some(palette.shading(tree, child)),
             "bdr" => out.bdr = Some(read_border(tree, child, palette)),
             "rtl" => out.rtl = Some(on_off(tree, child)),
+            "lang" => {
+                if let Some(lang) = w_attr(tree, child, "eastAsia") {
+                    out.hanging = Some(Hanging::of(lang));
+                }
+            }
             "position" => {
                 out.position = w_attr(tree, child, "val")
                     .and_then(number)

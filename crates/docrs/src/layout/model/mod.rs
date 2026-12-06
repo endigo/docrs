@@ -365,6 +365,7 @@ pub enum Piece {
         width: f64,
         metric: u32,
         look: u32,
+        hangs: bool,
     },
     Tab {
         metric: u32,
@@ -480,6 +481,7 @@ pub struct Para {
     pub widow_control: bool,
     pub contextual: bool,
     pub align: Align,
+    pub overflow_punct: bool,
     pub style: Arc<str>,
     pub tabs: Arc<[TabStop]>,
     pub label: Option<Label>,
@@ -698,6 +700,7 @@ impl FieldPen {
             width: measurer.width(ch),
             metric: measurer.metric,
             look,
+            hangs: false,
         }
     }
 }
