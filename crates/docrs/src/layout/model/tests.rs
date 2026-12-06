@@ -330,6 +330,30 @@ fn small_capitals_and_their_spaces_are_four_fifths_rounded_to_a_half_point() {
     assert_eq!(Caps::All.apply('a', 11.0), ('A', 11.0));
 }
 
+#[test]
+fn a_synthesized_bold_widens_each_glyph_by_a_fiftieth_of_its_size_and_leaves_spaces() {
+    let run = |font: &str, bold: &str| {
+        format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}"/>{bold}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">x x&#160;x</w:t></w:r></w:p>"#
+        )
+    };
+    let body = [
+        run("Segoe UI Light", ""),
+        run("Segoe UI Light", "<w:b/>"),
+        run("Arial", "<w:b/>"),
+    ]
+    .concat();
+    let model = model(&body, "");
+    let [regular, synthesized, arial] = paras(&model.blocks)[..] else {
+        panic!()
+    };
+    let (regular, synthesized) = (widths(regular), widths(synthesized));
+    assert!((synthesized[0] - regular[0] - 0.18).abs() < 1e-9);
+    assert_eq!(synthesized[1], regular[1]);
+    assert_eq!(synthesized[3], regular[3]);
+    assert_eq!(widths(arial)[0], 9.0 * 1139.0 / 2048.0);
+}
+
 fn text(para: &Para) -> String {
     para.pieces
         .iter()
@@ -1102,6 +1126,20 @@ fn a_label_takes_the_height_of_the_face_drawing_it() {
     };
     assert_eq!(label_height("Zapfino"), label_height("Arial"));
     assert!((label_height("Arial") - 12.65).abs() < 0.01);
+}
+
+#[test]
+fn a_synthesized_bold_label_s_suffix_space_is_not_widened() {
+    let font = r#"<w:rFonts w:ascii="Segoe UI Light" w:hAnsi="Segoe UI Light"/><w:sz w:val="18"/>"#;
+    let numbering = format!(
+        r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:suff w:val="space"/><w:rPr>{font}<w:b/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#
+    );
+    let body = format!(
+        r#"<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:rPr>{font}</w:rPr><w:t xml:space="preserve">x x</w:t></w:r></w:p>"#
+    );
+    let model = limited_list(&Limits::default(), &body, &numbering).unwrap();
+    let para = paras(&model.blocks)[0];
+    assert_eq!(para.label.as_ref().unwrap().space, widths(para)[1]);
 }
 
 #[test]

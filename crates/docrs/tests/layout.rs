@@ -4170,3 +4170,83 @@ fn ligatures_measure_and_break_as_word_s() {
     }
     assert!(disagreements.is_empty(), "{disagreements:#?}");
 }
+
+fn texts_and_widths(path: &std::path::Path) -> Vec<(String, f64)> {
+    let doc = Document::open_path(path, &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut lines = Vec::new();
+    docrs::layout::line_records(
+        &txn,
+        &main,
+        Vec::new(),
+        |_, _| Ok(()),
+        |line| {
+            lines.push((line.text.clone(), line.width));
+            Ok(())
+        },
+    )
+    .unwrap();
+    lines
+}
+
+fn lines_per_case(lines: &[(String, f64)]) -> String {
+    let mut counts = String::new();
+    for (text, _) in lines {
+        if text.len() == 3 && text.starts_with('K') {
+            counts.push('0');
+        } else if let Some(count) = counts.pop() {
+            counts.push((count as u8 + 1) as char);
+        }
+    }
+    counts.pop();
+    counts
+}
+
+fn bold_minus_plain_per_unit(widths: &[f64]) -> Vec<f64> {
+    let unit: Vec<f64> = widths.chunks(2).map(|w| (w[1] - w[0]) / 10.0).collect();
+    unit.chunks(6)
+        .flat_map(|g| (0..3).map(move |at| g[at + 3] - g[at]))
+        .collect()
+}
+
+#[test]
+fn a_synthesized_bold_line_wraps_as_in_word() {
+    let dir = repo_root().join("tests/fixtures/pdf/bold");
+    let record = std::fs::read_to_string(dir.join("word.tsv")).unwrap();
+    for name in ["p40-fit-t1", "p40-fit"] {
+        let word = record
+            .lines()
+            .find_map(|row| row.strip_prefix(&format!("{name}\t")))
+            .unwrap();
+        let lines = texts_and_widths(&dir.join(format!("{name}.docx")));
+        assert_eq!(lines_per_case(&lines), word, "{name}");
+    }
+}
+
+#[test]
+fn a_synthesized_bold_glyph_is_as_wide_as_word_s() {
+    let dir = repo_root().join("tests/fixtures/pdf/bold");
+    let record = std::fs::read_to_string(dir.join("word.tsv")).unwrap();
+    let word: Vec<f64> = record
+        .lines()
+        .find_map(|row| row.strip_prefix("g40-size\t"))
+        .unwrap()
+        .split(',')
+        .map(|w| w.parse().unwrap())
+        .collect();
+    let ours: Vec<f64> = texts_and_widths(&dir.join("g40-size.docx"))
+        .iter()
+        .map(|(_, w)| *w)
+        .collect();
+    for (at, (ours, word)) in bold_minus_plain_per_unit(&ours)
+        .iter()
+        .zip(bold_minus_plain_per_unit(&word))
+        .enumerate()
+    {
+        assert!(
+            (ours - word).abs() <= 0.006,
+            "unit {at}: {ours} against Word's {word}"
+        );
+    }
+}
