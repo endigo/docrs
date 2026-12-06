@@ -3070,3 +3070,55 @@ fn a_comma_hangs_past_the_right_margin_under_east_asian_layout_as_in_word() {
         assert_eq!(words_on_first_line(jc, &settings), want, "{jc} {settings}");
     }
 }
+
+const EDGE_STYLES: &str = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:contextualSpacing/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="X"><w:basedOn w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Y"><w:basedOn w:val="Normal"/></w:style>"#;
+
+fn edge_para(style: &str, spacing: &str, text: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>{spacing}</w:pPr>{}</w:p>"#,
+        run(text)
+    )
+}
+
+fn edge_table(cell: &str) -> String {
+    format!(
+        r#"<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>{cell}</w:tc></w:tr></w:tbl>"#
+    )
+}
+
+fn edge_height(content: String) -> f64 {
+    let doc = Doc {
+        body: body(content, sect(&[], "")),
+        stories: Vec::new(),
+        even_and_odd: false,
+    };
+    let lines = styled_lines(&doc, EDGE_STYLES, "");
+    lines.last().unwrap().2 - lines[0].2
+}
+
+const BEFORE_8: &str = r#"<w:spacing w:before="160"/>"#;
+
+#[test]
+fn a_table_end_drops_the_before_of_a_contextual_paragraph_in_normal() {
+    let after_table = |after: String| {
+        let cell = edge_para("Y", "", "B");
+        edge_height(edge_para("Normal", "", "A") + &edge_table(&cell) + &after)
+    };
+    let normal = after_table(edge_para("Normal", BEFORE_8, "C"));
+    let other = after_table(edge_para("X", BEFORE_8, "C"));
+    let spaced = format!("{BEFORE_8}<w:contextualSpacing w:val=\"0\"/>");
+    let not_contextual = after_table(edge_para("Normal", &spaced, "C"));
+    assert_eq!((other - normal, not_contextual - normal), (8.0, 8.0));
+}
+
+#[test]
+fn a_paragraph_and_the_first_cell_below_it_drop_their_shared_contextual_spacing() {
+    let above = edge_para("X", r#"<w:spacing w:after="200"/>"#, "A");
+    let below = || edge_para("Normal", "", "C");
+    let table = |style: &str| edge_table(&edge_para(style, BEFORE_8, "B"));
+    let same = edge_height(above.clone() + &table("X") + &below());
+    let other = edge_height(above.clone() + &table("Y") + &below());
+    assert_eq!(other - same, 18.0);
+    let nested = |style: &str| edge_height(edge_table(&(above.clone() + &table(style) + &below())));
+    assert_eq!(nested("Y") - nested("X"), 18.0);
+}

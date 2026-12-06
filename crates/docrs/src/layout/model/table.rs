@@ -58,7 +58,7 @@ pub(super) fn read_cell_props(
         fill: w_child(tree, tc_pr, "shd").map(|shd| palette.shading(tree, shd)),
         valign: w_child(tree, tc_pr, "vAlign").and_then(|v| VAlign::read(w_attr(tree, v, "val"))),
         borders: read_edges(tree, w_child(tree, tc_pr, "tcBorders"), palette),
-        margins: margins(tree, w_child(tree, tc_pr, "tcMar")),
+        margins: tc_margins(tree, w_child(tree, tc_pr, "tcMar")),
     }
 }
 
@@ -285,7 +285,7 @@ impl TableReader {
         } = self.grid_cell(tree, tc, at, Place { column, span }, exception);
         let mut cell_margins = exception.margins;
         set(&mut cell_margins, self.style_margins(&regions));
-        set(&mut cell_margins, margins(tree, prop("tcMar")));
+        set(&mut cell_margins, tc_margins(tree, prop("tcMar")));
         let ctx = TableCtx::new(&self.format, parts_of(&regions));
         let mut blocks = Vec::new();
         builder.blocks(tree, tc, Some(&ctx), &mut blocks);
@@ -564,6 +564,7 @@ impl Builder<'_> {
             align,
             edges,
             floating: pr("tblpPr").map(|p| FramePlace::table(tree, p)),
+            above: None,
         }
     }
 }
@@ -596,22 +597,26 @@ fn border_heights(rows: &mut [Row], edges: &Edges, columns: usize) {
 }
 
 pub(super) fn margins(tree: &XmlTree, mar: Option<NodeId>) -> [Option<f64>; 4] {
-    let mut out = [None; 4];
-    if let Some(mar) = mar {
-        for (index, names) in [
-            ["top", "top"],
-            ["bottom", "bottom"],
-            ["left", "start"],
-            ["right", "end"],
-        ]
-        .iter()
-        .enumerate()
-        {
-            let side = w_child(tree, mar, names[0]).or_else(|| w_child(tree, mar, names[1]));
-            out[index] = side.and_then(|s| twips(tree, s, "w"));
-        }
-    }
-    out
+    margin_sides(tree, mar).map(|side| side.and_then(|s| twips(tree, s, "w")))
+}
+
+fn tc_margins(tree: &XmlTree, tc_mar: Option<NodeId>) -> [Option<f64>; 4] {
+    margin_sides(tree, tc_mar).map(|side| {
+        side.filter(|&s| w_attr(tree, s, "type") != Some("nil"))
+            .and_then(|s| twips(tree, s, "w"))
+    })
+}
+
+fn margin_sides(tree: &XmlTree, mar: Option<NodeId>) -> [Option<NodeId>; 4] {
+    let side = |names: [&str; 2]| {
+        mar.and_then(|mar| w_child(tree, mar, names[0]).or_else(|| w_child(tree, mar, names[1])))
+    };
+    [
+        side(["top", "top"]),
+        side(["bottom", "bottom"]),
+        side(["left", "start"]),
+        side(["right", "end"]),
+    ]
 }
 
 fn rows(tree: &XmlTree, tbl: NodeId) -> impl Iterator<Item = NodeId> + '_ {

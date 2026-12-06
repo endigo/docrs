@@ -480,6 +480,7 @@ pub struct Para {
     pub page_break_before: bool,
     pub widow_control: bool,
     pub contextual: bool,
+    pub in_normal: bool,
     pub align: Align,
     pub overflow_punct: bool,
     pub style: Arc<str>,
@@ -638,6 +639,7 @@ pub struct Table {
     pub auto_width: bool,
     pub edges: Edges,
     pub floating: Option<FramePlace>,
+    pub above: Option<Arc<str>>,
 }
 
 impl Table {
@@ -652,6 +654,13 @@ impl Table {
 
     pub fn width(&self) -> f64 {
         self.grid.last().copied().unwrap_or(0.0)
+    }
+
+    pub(crate) fn first_para(&self) -> Option<&Para> {
+        match self.rows.first()?.cells.first()?.blocks.first()? {
+            Block::Para(para) => Some(para),
+            Block::Table(_) => None,
+        }
     }
 
     pub fn left(&self, room: f64) -> f64 {

@@ -1917,3 +1917,47 @@ fn overflow_punct_is_on_outside_tables_unless_the_paragraph_turns_it_off() {
     };
     assert!(!cell.overflow_punct);
 }
+
+#[test]
+fn a_nil_cell_margin_is_unset_and_a_nil_table_cell_margin_is_zero() {
+    let left = |style_tc_mar: &str, tbl_cell_mar: &str, tc_mar: &str| {
+        let styles = format!(
+            r#"<w:style w:type="table" w:styleId="T"><w:tblPr><w:tblCellMar><w:left w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblStylePr w:type="firstRow"><w:tcPr><w:tcMar>{style_tc_mar}</w:tcMar></w:tcPr></w:tblStylePr></w:style>"#
+        );
+        let body = format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="T"/><w:tblLook w:val="0020"/><w:tblCellMar>{tbl_cell_mar}</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcMar>{tc_mar}</w:tcMar></w:tcPr><w:p/></w:tc></w:tr></w:tbl><w:p/>"#
+        );
+        let model = model_with(&body, &styles, "", Vec::new());
+        tables(&model)[0].rows[0].cells[0].margins[2]
+    };
+    let nil = r#"<w:left w:w="0" w:type="nil"/>"#;
+    let zero = r#"<w:left w:w="0" w:type="dxa"/>"#;
+    assert_eq!(left(nil, "", ""), 5.4);
+    assert_eq!(left("", "", nil), 5.4);
+    assert_eq!(left(zero, "", ""), 0.0);
+    assert_eq!(left("", "", zero), 0.0);
+    assert_eq!(left("", nil, ""), 0.0);
+}
+
+#[test]
+fn only_the_paragraph_style_named_normal_meets_a_table_edge() {
+    let in_normal = |styles: &str| {
+        let body = r#"<w:p/><w:p><w:pPr><w:pStyle w:val="Second"/></w:pPr></w:p>"#;
+        let model = model_with(body, styles, "", Vec::new());
+        let paras = paras(&model.blocks);
+        [paras[0].in_normal, paras[1].in_normal]
+    };
+    let style = |id: &str, name: &str, default: bool| {
+        let default = if default { r#" w:default="1""# } else { "" };
+        format!(
+            r#"<w:style w:type="paragraph"{default} w:styleId="{id}"><w:name w:val="{name}"/></w:style>"#
+        )
+    };
+    let renamed = style("Standard", "Normal", true) + &style("Second", "Legacy Body", false);
+    assert_eq!(in_normal(&renamed), [true, false]);
+    let other = style("Base", "Base Text", true) + &style("Second", "Normal", false);
+    assert_eq!(in_normal(&other), [false, true]);
+    let two = style("DefA", "Def A", true) + &style("Second", "Def B", true);
+    assert_eq!(in_normal(&two), [false, false]);
+    assert_eq!(in_normal(&style("Second", "Plain", false)), [true, false]);
+}

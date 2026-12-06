@@ -488,12 +488,16 @@ pub(crate) fn word_default_paragraph_style(tree: &XmlTree) -> Option<NodeId> {
         .filter(paragraph)
         .filter(|style| w_attr(tree, *style, "default").is_some_and(on_off))
         .last()
-        .or_else(|| {
-            style_elements(tree).filter(paragraph).find(|style| {
-                w_child(tree, *style, "name")
-                    .and_then(|name| w_attr(tree, name, "val"))
-                    .is_some_and(|name| name.eq_ignore_ascii_case("normal"))
-            })
+        .or_else(|| word_normal_paragraph_style(tree))
+}
+
+pub(crate) fn word_normal_paragraph_style(tree: &XmlTree) -> Option<NodeId> {
+    style_elements(tree)
+        .filter(|style| w_attr(tree, *style, "type").unwrap_or("paragraph") == "paragraph")
+        .find(|style| {
+            w_child(tree, *style, "name")
+                .and_then(|name| w_attr(tree, name, "val"))
+                .is_some_and(|name| name.eq_ignore_ascii_case("normal"))
         })
 }
 

@@ -404,8 +404,11 @@ impl Builder<'_> {
                 "p" => out.push(Block::Para(self.paragraph(tree, child, table))),
                 "tbl" if self.depth < MAX_TABLE_DEPTH => {
                     self.depth += 1;
-                    let table = self.table(tree, child);
+                    let mut table = self.table(tree, child);
                     self.depth -= 1;
+                    if let Some(Block::Para(para)) = out.last() {
+                        table.above = Some(para.style.clone());
+                    }
                     if !table.rows.is_empty() {
                         out.push(Block::Table(table));
                     }
@@ -726,6 +729,7 @@ impl Builder<'_> {
             page_break_before: ppr.page_break_before.unwrap_or(false),
             widow_control: ppr.widow_control.unwrap_or(true),
             contextual: ppr.contextual.unwrap_or(false),
+            in_normal: self.fmt.in_normal(&style),
             align: ppr.align.unwrap_or_default(),
             overflow_punct: self.depth == 0 && ppr.overflow_punct.unwrap_or(true),
             style,
