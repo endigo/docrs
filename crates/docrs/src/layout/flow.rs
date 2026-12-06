@@ -4948,27 +4948,44 @@ mod tests {
         );
     }
 
-    fn row_heights(rows: Vec<Row>) -> Vec<f64> {
-        #[derive(Default)]
-        struct Heights(Vec<f64>);
-        impl Sink for Heights {
-            fn row(&mut self, _: Point, _: &Table, _: usize, slice: &RowSlice) -> Result<()> {
-                self.0.push(slice.height);
-                Ok(())
-            }
+    #[derive(Default)]
+    struct Drawing {
+        page: u32,
+        rows: Vec<(u32, f64)>,
+        lines: Vec<(u32, f64)>,
+    }
+
+    impl Sink for Drawing {
+        fn page(&mut self, page: &PageStart) -> Result<()> {
+            self.page = page.number;
+            Ok(())
         }
-        let table = Table {
+        fn row(&mut self, _: Point, _: &Table, _: usize, slice: &RowSlice) -> Result<()> {
+            self.rows.push((self.page, slice.height));
+            Ok(())
+        }
+        fn line(&mut self, at: Point, _: &Para, _: &Line) -> Result<()> {
+            self.lines.push((self.page, at.y));
+            Ok(())
+        }
+    }
+
+    fn drawn_after(lines_before: usize, rows: Vec<Row>, page_height: f64) -> Drawing {
+        let mut blocks: Vec<Block> = (0..lines_before)
+            .map(|_| Block::Para(para(1, 10.0)))
+            .collect();
+        blocks.push(Block::Table(Table {
             rows,
             ..Table::default()
-        };
-        let mut sink = Heights::default();
-        paginate(
-            &model(vec![Block::Table(table)], 500.0),
-            &Values::default(),
-            &mut sink,
-        )
-        .unwrap();
-        sink.0
+        }));
+        let mut sink = Drawing::default();
+        paginate(&model(blocks, page_height), &Values::default(), &mut sink).unwrap();
+        sink
+    }
+
+    fn row_heights(rows: Vec<Row>) -> Vec<f64> {
+        let drawing = drawn_after(0, rows, 500.0);
+        drawing.rows.into_iter().map(|(_, height)| height).collect()
     }
 
     fn margined(
@@ -5032,6 +5049,44 @@ mod tests {
             close(heights[0], 38.5) && close(heights[1], 50.0),
             "{heights:?}"
         );
+    }
+
+    #[test]
+    fn a_bottom_aligned_merge_sits_on_its_last_row_s_bottom_margin() {
+        let row = |vmerge, lines, bottom| {
+            let mut merged = margined(lines, [0.0, bottom], vmerge, 0);
+            merged.valign = VAlign::Bottom;
+            Row {
+                cells: vec![merged, margined(1, [0.0, bottom], 0, 1)],
+                height: Some((30.0, false)),
+                ..Row::default()
+            }
+        };
+        let drawing = drawn_after(0, vec![row(1, 1, 0.0), row(2, 0, 8.5)], 500.0);
+        let lowest = drawing.lines.iter().map(|(_, y)| *y).fold(0.0, f64::max);
+        assert!(close(lowest, 10.0 + 68.5 - 8.5 - 10.0), "{lowest}");
+    }
+
+    fn splittable(height: f64, lines: usize) -> Row {
+        Row {
+            cells: vec![margined(lines, [0.0, 10.0], 0, 0)],
+            height: Some((height, false)),
+            ..Row::default()
+        }
+    }
+
+    #[test]
+    fn a_row_whose_height_fits_but_not_with_its_margins_moves_whole() {
+        let drawing = drawn_after(4, vec![splittable(50.0, 5)], 115.0);
+        assert_eq!(drawing.rows, [(2, 60.0)]);
+    }
+
+    #[test]
+    fn a_split_row_s_last_part_holds_its_height_inside_its_margins() {
+        let drawing = drawn_after(4, vec![splittable(40.0, 6)], 115.0);
+        assert_eq!(drawing.rows.len(), 2, "{:?}", drawing.rows);
+        assert_eq!(drawing.rows[0].0, 1);
+        assert_eq!(drawing.rows[1], (2, 50.0));
     }
 
     #[test]

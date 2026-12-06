@@ -225,6 +225,12 @@ fn cut_running_merges(rests: &[Rest<'_, '_>], cuts: &mut [Option<usize>], first:
     unmeasured
 }
 
+fn cell_margins(row: &Row) -> f64 {
+    row.cells
+        .first()
+        .map_or(0.0, |cell| cell.margins[0] + cell.margins[1])
+}
+
 fn bottom_margin(rests: &[Rest<'_, '_>]) -> f64 {
     rests.first().map_or(0.0, |rest| rest.below)
 }
@@ -245,7 +251,7 @@ fn every_cell_lets_split(rests: &[Rest<'_, '_>], cuts: &[Option<usize>]) -> bool
 
 impl<'m, S: Sink> Flow<'m, '_, S> {
     fn set_height_overflows(&self, row: &Row, y: f64) -> bool {
-        matches!(row.height, Some((set, false)) if y + set + row.border_close > self.bottom + UNPROBED_BOTTOM_EPSILON)
+        matches!(row.height, Some((set, false)) if y + set + cell_margins(row) + row.border_close > self.bottom + UNPROBED_BOTTOM_EPSILON)
     }
 
     pub(super) fn splits_at(
@@ -321,7 +327,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 let room = self.bottom - self.y - closing(table, row_index);
                 let set = match row.height {
                     Some((set, false)) if !first => {
-                        let set = set + row.border_top + row.border_bottom;
+                        let set = set + cell_margins(row) + row.border_top + row.border_bottom;
                         if set > room + EPSILON {
                             self.doubt_table(table, "a set row height past the bottom margin");
                         }
