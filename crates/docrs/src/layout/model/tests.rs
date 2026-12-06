@@ -2041,6 +2041,21 @@ fn a_ligature_s_first_letter_takes_its_advance_and_the_rest_none() {
 }
 
 #[test]
+fn a_soft_hyphen_or_optional_break_inside_a_ligature_breaks_it() {
+    let run = ligatures("standard");
+    let whole = ligature_model(&[(&run, "office")], "", &compat(MODE_15, false));
+    assert_eq!(ligated(&whole), ".<--..");
+    for text in [
+        "of&#xAD;fice",
+        "of&#x200C;fice",
+        "of</w:t><w:softHyphen/><w:t>fice",
+    ] {
+        let model = ligature_model(&[(&run, text)], "", &compat(MODE_15, false));
+        assert_eq!(ligated(&model), "...<-..", "{text}");
+    }
+}
+
+#[test]
 fn ligatures_need_mode_15_or_open_type_features() {
     let run = ligatures("standard");
     for (mode, open_type, shown) in [
