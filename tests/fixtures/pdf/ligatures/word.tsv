@@ -448,3 +448,15 @@ b2-m12-eotf	split bold	1	25.41
 b2-m12-eotf	split value	1	25.19
 b2-m12-eotf	whole office	1	24.83
 b2-m12-eotf	control none	11	288.75
+p43-fit	r under	20	477.18
+p43-fit	r under plain	20	480.07
+p43-fit	r q1	21	497.97
+p43-fit	r q1 plain	20	480.07
+p43-fit	r mid	21	497.97
+p43-fit	r mid plain	20	480.07
+p43-fit	r q3	21	497.97
+p43-fit	r q3 plain	20	480.07
+p43-fit	r p43	21	497.97
+p43-fit	r p43 plain	20	480.07
+p43-fit	r over	21	497.97
+p43-fit	r over plain	21	500.92

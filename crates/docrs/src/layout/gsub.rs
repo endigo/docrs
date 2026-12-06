@@ -333,15 +333,27 @@ fn ligature_index(key: u32) -> Option<usize> {
 pub(super) fn by_code_point(
     rules: Vec<GlyphRule>,
     mapping: &[(u32, u16)],
+    most: usize,
     advance: impl Fn(u16) -> u16,
     budget: &mut usize,
 ) -> Parsed<Option<Ligatures>> {
+    let mapped: std::collections::HashSet<u16> = mapping.iter().map(|(_, glyph)| *glyph).collect();
     let mut ligatures: BTreeMap<u16, u16> = BTreeMap::new();
     let mut glyphs = Vec::new();
-    for rule in &rules {
-        if !ligatures.contains_key(&rule.ligature) && glyphs.len() < usize::from(u16::MAX) {
-            ligatures.insert(rule.ligature, glyphs.len() as u16);
-            glyphs.push(rule.ligature);
+    let mut grown = true;
+    while grown {
+        grown = false;
+        charge(budget, rules.len())?;
+        for rule in &rules {
+            let reached = rule
+                .glyphs
+                .iter()
+                .all(|glyph| mapped.contains(glyph) || ligatures.contains_key(glyph));
+            if glyphs.len() < most && reached && !ligatures.contains_key(&rule.ligature) {
+                ligatures.insert(rule.ligature, glyphs.len() as u16);
+                glyphs.push(rule.ligature);
+                grown = true;
+            }
         }
     }
     let wanted: std::collections::HashSet<u16> = rules
@@ -514,7 +526,7 @@ pub(super) mod tests {
             },
         ];
         let mut budget = 1 << 20;
-        let ligatures = by_code_point(glyph_rules, &mapping, |glyph| glyph * 100, &mut budget)
+        let ligatures = by_code_point(glyph_rules, &mapping, 8, |glyph| glyph * 100, &mut budget)
             .unwrap()
             .unwrap();
         let (ff, ffi) = (LIGATURE, LIGATURE + 1);
@@ -533,5 +545,32 @@ pub(super) mod tests {
         assert_eq!(shaped(&ligatures, LIGA, "f\u{AD}fi"), None);
         assert_eq!(ligatures.advance(ffi), Some(1100));
         assert_eq!(ligatures.glyph(ffi), Some(11));
+    }
+
+    #[test]
+    fn only_ligatures_the_mapped_letters_reach_are_kept_up_to_the_cap() {
+        let rule = |glyphs: Vec<u16>, ligature| GlyphRule {
+            lookup: 0,
+            features: LIGA,
+            glyphs,
+            ligature,
+        };
+        let mapping = [('f' as u32, 1), ('i' as u32, 2)];
+        let rules = || {
+            vec![
+                rule(vec![1, 9], 10),
+                rule(vec![1, 2], 11),
+                rule(vec![1, 1], 12),
+            ]
+        };
+        let kept = |most| {
+            let mut budget = 1 << 20;
+            by_code_point(rules(), &mapping, most, |_| 500, &mut budget)
+                .unwrap()
+                .map(|ligatures| ligatures.glyphs().to_vec())
+        };
+        assert_eq!(kept(8), Some(vec![11, 12]));
+        assert_eq!(kept(1), Some(vec![11]));
+        assert_eq!(kept(0), None);
     }
 }

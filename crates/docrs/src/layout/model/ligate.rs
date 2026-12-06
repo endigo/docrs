@@ -17,7 +17,7 @@ pub(super) struct Ligating {
 
 #[derive(Default)]
 pub(super) struct Shapes {
-    index: HashMap<(Appearance, Option<Kerning>), u32>,
+    index: HashMap<(Appearance, Option<Kerning>, u8), u32>,
     measurers: Vec<Measurer>,
 }
 
@@ -29,6 +29,7 @@ impl Shapes {
                 ..look
             },
             measurer.kerning(),
+            measurer.ligatures(),
         );
         let next = self.measurers.len() as u32;
         *self.index.entry(key).or_insert_with(|| {

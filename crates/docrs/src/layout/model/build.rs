@@ -234,7 +234,6 @@ impl Builder<'_> {
             spacing: measurer.spacing,
             scale: measurer.scale,
             link,
-            ligatures: measurer.ligatures,
         }
     }
 

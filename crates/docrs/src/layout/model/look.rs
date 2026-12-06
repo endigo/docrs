@@ -24,7 +24,6 @@ pub struct Appearance {
     pub spacing: f64,
     pub scale: f64,
     pub link: Option<u32>,
-    pub(crate) ligatures: u8,
 }
 
 impl Eq for Appearance {}
@@ -64,7 +63,6 @@ impl Hash for Appearance {
             self.shade,
             self.caps,
             self.link,
-            self.ligatures,
         )
             .hash(state);
     }

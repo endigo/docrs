@@ -243,6 +243,8 @@ const MAX_MAPPINGS: usize = 0x11_0000;
 
 pub(crate) const FILE_BUDGET: usize = 4 * MAX_MAPPINGS;
 
+const MAX_LIGATURES: usize = 255 - KERN_CODEPOINTS.len();
+
 const KERN_CODEPOINTS: [u32; 103] = {
     let mut out = [0u32; 103];
     let mut index = 0;
@@ -676,10 +678,15 @@ fn read_ligatures(
     advance: impl Fn(u16) -> u16,
     budget: &mut usize,
 ) -> Option<Arc<Ligatures>> {
+    let kerned: Vec<(u32, u16)> = mapping
+        .iter()
+        .filter(|(c, _)| KERN_CODEPOINTS.contains(c))
+        .copied()
+        .collect();
     let allowed = *budget / 2;
     let mut left = allowed;
     let read = gsub::ligature_rules(table, &mut left)
-        .and_then(|rules| gsub::by_code_point(rules, mapping, advance, &mut left));
+        .and_then(|rules| gsub::by_code_point(rules, &kerned, MAX_LIGATURES, advance, &mut left));
     *budget -= allowed - left;
     read.ok().flatten().map(Arc::new)
 }
