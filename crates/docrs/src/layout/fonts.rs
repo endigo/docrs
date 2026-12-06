@@ -422,10 +422,13 @@ impl Face {
 
     pub(crate) fn kern_keys(&self, left: u32, right: u32, source: Kerning) -> f64 {
         let pairs = &self.kerning[source as usize];
-        match pairs.binary_search_by_key(&(left, right), |(key, _)| *key) {
-            Ok(index) => f64::from(pairs[index].1) / self.units_per_em,
-            Err(_) => 0.0,
-        }
+        let find = |key| pairs.binary_search_by_key(&key, |(key, _)| *key).ok();
+        let index = find((left, right)).or_else(|| {
+            let ligatures = self.ligatures.as_deref()?;
+            let letters = (ligatures.kerns_as(left, 0)?, ligatures.kerns_as(right, 1)?);
+            (letters != (left, right)).then(|| find(letters)).flatten()
+        });
+        index.map_or(0.0, |index| f64::from(pairs[index].1) / self.units_per_em)
     }
 
     #[cfg_attr(
@@ -1249,7 +1252,6 @@ fn kern_pairs_at(
     codepoints: &[u32],
     at: &mut usize,
     count: usize,
-    sides: &[[Option<u32>; 2]],
 ) -> Option<Arc<[KernPair]>> {
     let mut pairs = Vec::with_capacity(count);
     for _ in 0..count {
@@ -1260,71 +1262,12 @@ fn kern_pairs_at(
         *at += 4;
     }
     pairs.sort_unstable_by_key(|(key, _)| *key);
-    let stored = pairs.len();
-    let kerning_as = |side: usize, letter: u32| {
-        let ligatures = sides.iter().enumerate();
-        let alike = ligatures.filter(move |(_, ends)| ends[side] == Some(letter));
-        std::iter::once(letter).chain(alike.map(|(index, _)| LIGATURE + index as u32))
-    };
-    for k in 0..stored {
-        let ((left, right), value) = pairs[k];
-        if left >= LIGATURE || right >= LIGATURE {
-            continue;
-        }
-        for a in kerning_as(0, left) {
-            for b in kerning_as(1, right) {
-                if pairs[..stored]
-                    .binary_search_by_key(&(a, b), |pair| pair.0)
-                    .is_err()
-                {
-                    pairs.push(((a, b), value));
-                }
-            }
-        }
-    }
-    pairs.retain(|(_, value)| *value != 0);
-    pairs.sort_unstable_by_key(|(key, _)| *key);
     Some(pairs.into())
-}
-
-fn ligature_sides(rules: &[gsub::KeyRule], flags: &[u8]) -> Vec<[Option<u32>; 2]> {
-    let end = |index: usize, last: bool| {
-        let rule = rules
-            .iter()
-            .find(|rule| usize::from(rule.ligature) == index)?;
-        if last {
-            rule.keys.last()
-        } else {
-            rule.keys.first()
-        }
-        .copied()
-    };
-    let letter = |index: usize, last: bool| {
-        let mut key = end(index, last)?;
-        for _ in 0..flags.len() {
-            if key < LIGATURE {
-                return Some(key);
-            }
-            key = end((key - LIGATURE) as usize, last)?;
-        }
-        None
-    };
-    flags
-        .iter()
-        .enumerate()
-        .map(|(index, flags)| {
-            [
-                (flags & 1 != 0).then(|| letter(index, true)).flatten(),
-                (flags & 2 != 0).then(|| letter(index, false)).flatten(),
-            ]
-        })
-        .collect()
 }
 
 struct BundledLigatures {
     ligatures: Option<Arc<Ligatures>>,
     keys: Vec<u32>,
-    sides: Vec<[Option<u32>; 2]>,
 }
 
 fn bundled_ligatures(
@@ -1363,13 +1306,8 @@ fn bundled_ligatures(
             ligature: u16::from(byte()?),
         });
     }
-    let sides = ligature_sides(&rules, &flags);
-    let ligatures = Ligatures::new(rules, advances, Vec::new()).map(Arc::new);
-    Some(BundledLigatures {
-        ligatures,
-        keys,
-        sides,
-    })
+    let ligatures = Ligatures::new(rules, advances, Vec::new(), flags).map(Arc::new);
+    Some(BundledLigatures { ligatures, keys })
 }
 
 fn read_table(packed: &[u8]) -> Option<Table> {
@@ -1427,20 +1365,17 @@ fn read_table(packed: &[u8]) -> Option<Table> {
             widths.push(le16(at)?);
             at += 2;
         }
-        let BundledLigatures {
-            ligatures,
-            keys,
-            sides,
-        } = bundled_ligatures(&data, &kern_codepoints, &mut at)?;
+        let BundledLigatures { ligatures, keys } =
+            bundled_ligatures(&data, &kern_codepoints, &mut at)?;
         let count = usize::from(le16(at)?);
         at += 2;
-        let mode_15 = kern_pairs_at(&data, &keys, &mut at, count, &sides)?;
+        let mode_15 = kern_pairs_at(&data, &keys, &mut at, count)?;
         let count = le16(at)?;
         at += 2;
         let table = if count == SAME_PAIRS {
             mode_15.clone()
         } else {
-            kern_pairs_at(&data, &keys, &mut at, usize::from(count), &[])?
+            kern_pairs_at(&data, &keys, &mut at, usize::from(count))?
         };
         let face = Arc::new(Face {
             east_asian: EastAsian::of_builtin(&family),

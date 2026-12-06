@@ -139,6 +139,7 @@ pub(crate) struct Ligatures {
     components: Box<[u32]>,
     advances: Box<[u16]>,
     glyphs: Box<[u16]>,
+    kerns_like: Box<[u8]>,
     features: u8,
 }
 
@@ -153,6 +154,7 @@ impl Ligatures {
         rules: Vec<KeyRule>,
         advances: Vec<u16>,
         glyphs: Vec<u16>,
+        kerns_like: Vec<u8>,
     ) -> Option<Ligatures> {
         let mut components = Vec::new();
         let packed: Vec<Rule> = rules
@@ -177,6 +179,7 @@ impl Ligatures {
             components: components.into(),
             advances: advances.into(),
             glyphs: glyphs.into(),
+            kerns_like: kerns_like.into(),
             features,
         })
     }
@@ -193,12 +196,39 @@ impl Ligatures {
         self.glyphs.get(ligature_index(key)?).copied()
     }
 
+    pub(super) fn kerns_as(&self, key: u32, side: usize) -> Option<u32> {
+        let index = ligature_index(key);
+        if index.is_some_and(|index| {
+            self.kerns_like
+                .get(index)
+                .is_none_or(|flags| flags & (1 << side) == 0)
+        }) {
+            return None;
+        }
+        let mut key = key;
+        for _ in 0..=self.rules.len() {
+            let Some(index) = ligature_index(key) else {
+                return Some(key);
+            };
+            let rule = self
+                .rules
+                .iter()
+                .find(|rule| usize::from(rule.ligature) == index)?;
+            key = match side {
+                0 => self.components[(rule.rest + u32::from(rule.count) - 1) as usize],
+                _ => rule.first,
+            };
+        }
+        None
+    }
+
     pub(super) fn with_advances(&self, advance: impl Fn(u16) -> u16) -> Ligatures {
         Ligatures {
             rules: self.rules.clone(),
             components: self.components.clone(),
             advances: self.glyphs.iter().map(|glyph| advance(*glyph)).collect(),
             glyphs: self.glyphs.clone(),
+            kerns_like: self.kerns_like.clone(),
             features: self.features,
         }
     }
@@ -213,6 +243,7 @@ impl Ligatures {
             + self.rules.len() * size_of::<Rule>()
             + self.components.len() * 4
             + (self.advances.len() + self.glyphs.len()) * 2
+            + self.kerns_like.len()
     }
 
     pub(crate) fn ligate(&self, features: u8, text: &[u32]) -> Option<Vec<Cluster>> {
@@ -320,7 +351,7 @@ pub(super) fn by_code_point(
         }));
     }
     let advances = glyphs.iter().map(|glyph| advance(*glyph)).collect();
-    Ok(Ligatures::new(out, advances, glyphs))
+    Ok(Ligatures::new(out, advances, glyphs, Vec::new()))
 }
 
 #[cfg(test)]
