@@ -81,6 +81,13 @@ pub(crate) struct Line {
 }
 
 impl Line {
+    pub(super) fn page_fit(&self, para: &Para) -> f64 {
+        match para.line {
+            LineSpacing::Multiple(multiple) if multiple < 1.0 => self.fit.min(self.height),
+            _ => self.fit,
+        }
+    }
+
     fn top(&self, y: f64, row_top: f64) -> f64 {
         if self.beside { row_top } else { y + self.skip }
     }
@@ -2657,7 +2664,8 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         self.y += gap;
         let (lead, tail) = joins.extents(para);
         let total: f64 = lead + lines.iter().map(|l| l.height).sum::<f64>()
-            - lines.last().map_or(0.0, |l| l.height - l.fit);
+            - lines.last().map_or(0.0, |l| l.height - l.page_fit(para))
+            + tail;
         if para.keep_lines
             && !self.at_top
             && total <= self.body_height()
@@ -2665,7 +2673,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             && (self.ends_past_bottom(self.y + total)
                 || self.model.compat.mode_15() && {
                     let mut area = self.notes.area.clone();
-                    self.admitted(&mut area, para, &lines, self.y + lead)? < lines.len()
+                    self.admitted(&mut area, para, &lines, (self.y + lead, tail))? < lines.len()
                 })
         {
             self.cause = PageCause::KeepLines;
@@ -2688,7 +2696,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                 narrowed = touched;
             }
             let mut area = self.notes.area.clone();
-            let mut fit = self.admitted(&mut area, para, &lines[index..], self.y + lead)?;
+            let mut fit = self.admitted(&mut area, para, &lines[index..], (self.y + lead, tail))?;
             let remaining = lines.len() - index;
             let hard = lines[index..index + fit].iter().any(|l| l.page_break);
             if fit < remaining && !hard && para.widow_control && remaining >= 2 {
@@ -2730,10 +2738,13 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
             }
             let left = self.column_left();
             let mut row_top = self.y;
-            for line in &lines[index..index + fit] {
+            let placed = &lines[index..index + fit];
+            for (at, line) in placed.iter().enumerate() {
                 self.y = line.top(self.y, row_top);
                 row_top = self.y;
-                self.reserve_line(para, line, self.y)?;
+                let closes = index + at + 1 == lines.len();
+                let below = if closes { tail } else { 0.0 };
+                self.reserve_line(para, line, (self.y, below))?;
                 self.line(Point { x: left, y: self.y }, para, line)?;
                 self.y += line.height;
             }
@@ -2776,14 +2787,15 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         area: &mut Area,
         para: &Para,
         lines: &[Line],
-        mut y: f64,
+        (mut y, tail): (f64, f64),
     ) -> Result<usize> {
         let mut count = 0;
         let mut row_top = y;
-        for line in lines {
+        for (index, line) in lines.iter().enumerate() {
             y = line.top(y, row_top);
             row_top = y;
-            if !self.admit_line(area, para, line, y + line.fit)? {
+            let below = if index + 1 == lines.len() { tail } else { 0.0 };
+            if !self.admit_line(area, para, line, (y + line.page_fit(para), below))? {
                 break;
             }
             y += line.height;
@@ -3000,22 +3012,23 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
                             self.model.compat.mode_15() && !self.notes.area.is_empty();
                         let whole = count == lines.len();
                         let taken = &lines[..count];
-                        admitted &= self.admitted(&mut area, para, taken, top)? == count;
-                        need += space + taken.iter().map(|l| l.height).sum::<f64>();
+                        let tail = if whole { tail } else { 0.0 };
+                        admitted &= self.admitted(&mut area, para, taken, (top, tail))? == count;
+                        need += space + taken.iter().map(|l| l.height).sum::<f64>() + tail;
                         if !under_notes {
-                            need -= taken.last().map_or(0.0, |l| l.height - l.fit);
+                            need -= taken.last().map_or(0.0, |l| l.height - l.page_fit(para));
                         } else if whole {
                             need += para.after_spacing();
                         }
                         break;
                     }
                     let taken = &lines[..to_break.unwrap_or(lines.len())];
-                    admitted &= self.admitted(&mut area, para, taken, top)? == taken.len();
-                    need += space + taken.iter().map(|l| l.height).sum::<f64>();
+                    let tail = if to_break.is_none() { tail } else { 0.0 };
+                    admitted &= self.admitted(&mut area, para, taken, (top, tail))? == taken.len();
+                    need += space + taken.iter().map(|l| l.height).sum::<f64>() + tail;
                     if to_break.is_some() {
                         break;
                     }
-                    need += tail;
                     previous = Some(para);
                 }
                 Some(Block::Table(table)) if !table.rows.is_empty() => {
@@ -3191,7 +3204,10 @@ mod tests {
     }
     use crate::authoring::SectionStart;
     use crate::layout::fields::NumberFormat;
-    use crate::layout::model::{Label, NoteKind, NoteSettings, Notes, Page, Section, Slots};
+    use crate::layout::model::{
+        Border, BorderStyle, Label, NoteKind, NoteSettings, Notes, Page, ParaBorders, Section,
+        Slots,
+    };
 
     fn spaced(style: &str, before: f64, after: f64, contextual: bool) -> Para {
         Para {
@@ -4010,6 +4026,73 @@ mod tests {
             let (placed, _) = run(&model(blocks, 120.0));
             assert_eq!(placed[7].page, page, "{over}");
         }
+    }
+
+    fn page_of_last(last: Para, room: f64) -> u32 {
+        let mut blocks = vec![Block::Para(exact(12.0, 1)); 8];
+        blocks.push(Block::Para(last));
+        let (placed, _) = run(&model(blocks, 20.0 + 96.0 + room));
+        placed[8].page
+    }
+
+    #[test]
+    fn a_line_below_single_spacing_fits_by_its_scaled_height() {
+        for line in [235.0, 200.0] {
+            let scaled = 10.0 * line / 240.0;
+            let spaced = Para {
+                line: LineSpacing::Multiple(line / 240.0),
+                before: 0.1,
+                ..para(1, 20.0)
+            };
+            assert_eq!(
+                page_of_last(spaced.clone(), 0.1 + scaled + 0.01),
+                1,
+                "{line}"
+            );
+            assert_eq!(page_of_last(spaced, 0.1 + scaled - 0.04), 2, "{line}");
+        }
+    }
+
+    fn bottom_bordered(para: Para) -> Para {
+        let border = Border {
+            style: BorderStyle::Single,
+            width: 0.75,
+            space: 1.0,
+            colour: Default::default(),
+        };
+        Para {
+            borders: Some(Box::new(ParaBorders {
+                top: None,
+                left: None,
+                bottom: Some(border),
+                right: None,
+                between: None,
+            })),
+            ..para
+        }
+    }
+
+    #[test]
+    fn a_closing_line_fits_with_its_bottom_border() {
+        let empty = bottom_bordered(para(0, 0.0));
+        assert_eq!(page_of_last(empty.clone(), 10.0 + 1.74), 2);
+        assert_eq!(page_of_last(empty, 10.0 + 1.76), 1);
+    }
+
+    #[test]
+    fn a_widowed_paragraph_whose_border_does_not_fit_moves_whole() {
+        let two_lines = Para {
+            widow_control: true,
+            ..bottom_bordered(para(2, 80.0))
+        };
+        assert_eq!(page_of_last(two_lines.clone(), 20.0 + 1.0), 2);
+        assert_eq!(page_of_last(two_lines.clone(), 20.0 + 1.76), 1);
+        let kept = Para {
+            keep_lines: true,
+            ..two_lines
+        };
+        assert_eq!(page_of_last(kept.clone(), 20.0 + 1.0), 2);
+        assert_eq!(page_of_last(kept, 20.0 + 1.76), 1);
     }
 
     #[test]

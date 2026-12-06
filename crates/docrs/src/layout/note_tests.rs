@@ -1065,7 +1065,7 @@ fn boxed_cited(text: &str, ids: &[u32]) -> String {
 #[test]
 fn a_paragraph_box_ends_above_the_footnote_area() {
     let doc = document(Parts {
-        body: &(filler(8) + &boxed_cited("Boxed", &[1])),
+        body: &(filler(7) + &boxed_cited("Boxed", &[1])),
         footnotes: &footnote(1, &["Note one."]),
         ..NONE
     });
@@ -1084,6 +1084,38 @@ fn a_paragraph_box_ends_above_the_footnote_area() {
     for bottom in [boxed.bottom, boxed.sides.1, fill.bottom] {
         assert!(bottom <= separator.y + 0.01, "{boxed:?} {separator:?}");
     }
+}
+
+#[test]
+fn a_bottom_border_stays_above_a_note_that_splits() {
+    let note: Vec<String> = (1..=6).map(|n| format!("Note line {n}.")).collect();
+    let note: Vec<&str> = note.iter().map(String::as_str).collect();
+    let mut kept = 0;
+    for count in 0..=8 {
+        let doc = document(Parts {
+            body: &(filler(count) + &boxed_cited("Boxed", &[1])),
+            footnotes: &footnote(1, &note),
+            ..NONE
+        });
+        let records = records(&doc);
+        let line = find(&records, "Boxed1");
+        let notes = of_story(&records, "footnotes");
+        let separator = notes[0];
+        if line.page != 1
+            || separator.page != 1
+            || notes.len() < 2
+            || notes[notes.len() - 1].page == 1
+        {
+            continue;
+        }
+        kept += 1;
+        let border = line.y + line.height + 15.0;
+        assert!(
+            border <= separator.y + 0.01,
+            "{count}: {border} {separator:?}"
+        );
+    }
+    assert!(kept > 0);
 }
 
 #[test]
