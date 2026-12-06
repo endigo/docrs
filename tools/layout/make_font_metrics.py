@@ -55,14 +55,20 @@ cascade, 16 sans, 32 serif: PANOSE's serif style), u8 code point set,
 u16 units per em, i16 ascender, i16 descender (positive), i16 line gap,
 u16 average width, one u16 advance per
 code point of its set (0xFFFF when missing, 0xFFFE when unknown), then
-the ligatures (a u8 count and one u16 advance per ligature glyph, a u16
-rule count and per rule a u8 lookup ordinal, u8 feature bits, u8 key count,
-the u8 key indices and the u8 ligature index; a key index past the kerning
-code points names a ligature glyph), then a
-u16 kerning pair count and per pair the u8 indices of the left and right
-code points among the kerning code points and the i16 adjustment, sorted
-(mode 15's pairs), then the 'kern' table's pairs the same way, or a count
-of 0xFFFF alone when they are mode 15's.
+the ligatures (a u8 count and per ligature glyph a u16 advance and u8
+flags, a u16 rule count and per rule a u8 lookup ordinal, u8 feature bits,
+u8 key count, the u8 key indices and the u8 ligature index; a key index
+past the kerning code points names a ligature glyph), then a u16 kerning
+pair count and per pair the u8 indices of the left and right keys and the
+i16 adjustment, sorted (mode 15's pairs), then the 'kern' table's pairs
+the same way, or a count of 0xFFFF alone when they are mode 15's. The
+'kern' table's pairs hold no ligature: a run that ligates kerns as mode 15.
+
+A ligature with flag 1 kerns on its left side as its last letter does,
+with flag 2 on its right side as its first letter does (the letters of the
+first rule that forms it, followed through ligatures). The stored pairs are
+the letters' pairs and those of a ligature's pairs that differ from what
+the flags give, an adjustment of 0 included; a reader derives the rest.
 """
 
 import glob
@@ -412,12 +418,16 @@ def write(records):
         out += struct.pack("<BB", record["flags"], record["set"])
         out += struct.pack("<HhhhH", *record["metrics"])
         out += b"".join(struct.pack("<H", a) for a in record["advances"])
-        out += pack_ligatures(*record["ligatures"])
-        out += pack_pairs(record["pairs"])
-        if record["table_pairs"] == record["pairs"]:
+        advances, rules = record["ligatures"]
+        flags = ligature_flags(len(advances), rules, record["pairs"])
+        ends = ligature_ends(len(advances), rules)
+        out += pack_ligatures(advances, rules, flags)
+        out += pack_pairs(stored_pairs(record["pairs"], ends, flags))
+        table_pairs = letter_pairs(record["table_pairs"])
+        if table_pairs == letter_pairs(record["pairs"]):
             out += struct.pack("<H", SAME_PAIRS)
         else:
-            out += pack_pairs(record["table_pairs"])
+            out += pack_pairs(table_pairs)
     packed = zlib.compress(bytes(out), 9)
     with open(OUT, "wb") as handle:
         handle.write(packed)
@@ -426,8 +436,89 @@ def write(records):
     print(f"{os.path.normpath(OUT)}: {len(records)} faces, {len(families)} families, {kerned} kerning pairs, {len(out)} bytes, {len(packed)} compressed")
 
 
-def pack_ligatures(advances, rules):
-    out = struct.pack("<B", len(advances)) + b"".join(struct.pack("<H", a) for a in advances)
+def ligature_ends(count, rules):
+    """Each ligature's last and first letter, as kerning code point indices."""
+    kerned = len(KERN_CODEPOINTS)
+    first, last = {}, {}
+    for _, _, keys, ligature in rules:
+        first.setdefault(kerned + ligature, keys[0])
+        last.setdefault(kerned + ligature, keys[-1])
+
+    def letter(key, side):
+        for _ in range(count + 1):
+            if key < kerned:
+                return key
+            key = side.get(key, kerned + 255)
+        return None
+
+    return [(letter(kerned + k, last), letter(kerned + k, first)) for k in range(count)]
+
+
+def derived_pairs(pairs, ends, flags):
+    """The letters' pairs with each flagged ligature kerning as its letters."""
+    kerned = len(KERN_CODEPOINTS)
+    out = {}
+    for left, right, value in pairs:
+        if left >= kerned or right >= kerned:
+            continue
+        lefts = [left] + [kerned + k for k, end in enumerate(ends) if flags[k] & 1 and end[0] == left]
+        rights = [right] + [kerned + k for k, end in enumerate(ends) if flags[k] & 2 and end[1] == right]
+        for a in lefts:
+            for b in rights:
+                out[(a, b)] = value
+    return out
+
+
+def ligature_flags(count, rules, pairs):
+    """Per ligature and side, whether kerning as its letters gets more of
+    its pairs with the letters right than no kerning does."""
+    kerned = len(KERN_CODEPOINTS)
+    ends = ligature_ends(count, rules)
+    plain = {(a, b): v for a, b, v in pairs if a < kerned and b < kerned}
+    actual = {(a, b): v for a, b, v in pairs}
+    flags = []
+    for k, (last, first) in enumerate(ends):
+        ligature = kerned + k
+        bits = 0
+        for bit, end in ((1, last), (2, first)):
+            if end is None:
+                continue
+            like = none = 0
+            for other in range(kerned):
+                pair, letters = ((ligature, other), (end, other)) if bit == 1 else ((other, ligature), (other, end))
+                like += actual.get(pair, 0) == plain.get(letters, 0)
+                none += actual.get(pair, 0) == 0
+            bits |= bit if like > none else 0
+        flags.append(bits)
+    return flags
+
+
+def stored_pairs(pairs, ends, flags):
+    """The pairs a reader cannot derive."""
+    kerned = len(KERN_CODEPOINTS)
+    derived = derived_pairs(pairs, ends, flags)
+    actual = {(a, b): v for a, b, v in pairs}
+    stored = [p for p in pairs if p[0] < kerned and p[1] < kerned]
+    for key in sorted(set(actual) | set(derived)):
+        if (key[0] >= kerned or key[1] >= kerned) and actual.get(key, 0) != derived.get(key, 0):
+            stored.append((*key, actual.get(key, 0)))
+    return sorted(stored)
+
+
+def full_pairs(stored, ends, flags):
+    """The pairs `stored_pairs` left out, derived again."""
+    pairs = derived_pairs(stored, ends, flags)
+    pairs.update({(a, b): v for a, b, v in stored})
+    return sorted((a, b, v) for (a, b), v in pairs.items() if v)
+
+
+def letter_pairs(pairs):
+    kerned = len(KERN_CODEPOINTS)
+    return sorted(p for p in pairs if p[0] < kerned and p[1] < kerned)
+
+
+def pack_ligatures(advances, rules, flags):
+    out = struct.pack("<B", len(advances)) + b"".join(struct.pack("<HB", a, f) for a, f in zip(advances, flags))
     out += struct.pack("<H", len(rules))
     for lookup, features, keys, ligature in rules:
         out += struct.pack("<BBB", lookup, features, len(keys)) + bytes(keys) + struct.pack("<B", ligature)
@@ -436,8 +527,9 @@ def pack_ligatures(advances, rules):
 
 def read_ligatures(data, at):
     count = data[at]
-    advances = list(struct.unpack_from(f"<{count}H", data, at + 1))
-    at += 1 + 2 * count
+    packed = [struct.unpack_from("<HB", data, at + 1 + 3 * k) for k in range(count)]
+    advances, flags = [a for a, _ in packed], [f for _, f in packed]
+    at += 1 + 3 * count
     (count,) = struct.unpack_from("<H", data, at)
     at += 2
     rules = []
@@ -446,7 +538,7 @@ def read_ligatures(data, at):
         keys = list(data[at + 3 : at + 3 + length])
         rules.append((lookup, features, keys, data[at + 3 + length]))
         at += 4 + length
-    return (advances, rules), at
+    return (advances, rules), flags, at
 
 
 def pack_pairs(pairs):
@@ -483,10 +575,12 @@ def read():
         codepoints = sets[codepoint_set]
         advances = dict(zip(codepoints, struct.unpack_from(f"<{len(codepoints)}H", data, at)))
         at += 2 * len(codepoints)
-        ligature_record = ([], [])
+        ligature_record, ligature_flags_read = ([], []), []
         if version >= 6:
-            ligature_record, at = read_ligatures(data, at)
+            ligature_record, ligature_flags_read, at = read_ligatures(data, at)
+        ends = ligature_ends(len(ligature_flags_read), ligature_record[1])
         pairs, at = read_pairs(data, at)
+        pairs = full_pairs(pairs, ends, ligature_flags_read)
         table_pairs = pairs
         if version >= 5:
             if struct.unpack_from("<H", data, at)[0] == SAME_PAIRS:

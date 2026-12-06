@@ -1,7 +1,5 @@
-use std::collections::BTreeMap;
-
-use super::fonts::{Parsed, be16, be32};
-use super::gpos::{charge, language_system, offset};
+use super::fonts::{Parsed, be16};
+use super::gpos::{charge, feature_lookups, offset, subtables};
 
 pub(crate) const LIGA: u8 = 1;
 pub(crate) const CALT: u8 = 2;
@@ -27,71 +25,11 @@ pub(super) struct GlyphRule {
 
 pub(super) fn ligature_rules(table: &[u8], budget: &mut usize) -> Parsed<Vec<GlyphRule>> {
     let mut out = Vec::new();
-    for (index, (lookup, features)) in ligature_lookups(table, budget)? {
-        for subtable in subtables(table, lookup, budget)? {
+    let lookups = feature_lookups(table, &FEATURES, budget)?.unwrap_or_default();
+    for (index, lookup, features) in lookups {
+        for subtable in subtables(table, lookup, LIGATURE_SUBSTITUTION, EXTENSION, budget)? {
             read_subtable(table, subtable, index, features, &mut out, budget)?;
         }
-    }
-    Ok(out)
-}
-
-fn ligature_lookups(table: &[u8], budget: &mut usize) -> Parsed<BTreeMap<u16, (usize, u8)>> {
-    let mut out = BTreeMap::new();
-    let (Some(language), Some(features), Some(list)) = (
-        language_system(table),
-        offset(table, 0, 6),
-        offset(table, 0, 8),
-    ) else {
-        return Ok(out);
-    };
-    let lookup_count = be16(table, list).unwrap_or(0);
-    for k in 0..usize::from(be16(table, language + 4).unwrap_or(0)) {
-        charge(budget, 1)?;
-        let Some(index) = be16(table, language + 6 + 2 * k) else {
-            break;
-        };
-        let record = features + 2 + 6 * usize::from(index);
-        let Some(bit) = FEATURES
-            .iter()
-            .find(|(tag, _)| table.get(record..record + 4) == Some(tag.as_slice()))
-            .map(|(_, bit)| *bit)
-        else {
-            continue;
-        };
-        let Some(feature) = offset(table, features, record + 4) else {
-            continue;
-        };
-        for j in 0..usize::from(be16(table, feature + 2).unwrap_or(0)) {
-            charge(budget, 1)?;
-            let Some(index) = be16(table, feature + 4 + 2 * j).filter(|i| *i < lookup_count) else {
-                break;
-            };
-            if let Some(lookup) = offset(table, list, list + 2 + 2 * usize::from(index)) {
-                out.entry(index).or_insert((lookup, 0)).1 |= bit;
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn subtables(table: &[u8], lookup: usize, budget: &mut usize) -> Parsed<Vec<usize>> {
-    let kind = be16(table, lookup);
-    let mut out = Vec::new();
-    for k in 0..usize::from(be16(table, lookup + 4).unwrap_or(0)) {
-        charge(budget, 1)?;
-        let Some(at) = offset(table, lookup, lookup + 6 + 2 * k) else {
-            continue;
-        };
-        let subtable = match kind {
-            Some(LIGATURE_SUBSTITUTION) => Some(at),
-            Some(EXTENSION) if be16(table, at + 2) == Some(LIGATURE_SUBSTITUTION) => {
-                be32(table, at + 4)
-                    .and_then(|to| at.checked_add(usize::try_from(to).ok()?))
-                    .filter(|to| *to < table.len())
-            }
-            _ => None,
-        };
-        out.extend(subtable);
     }
     Ok(out)
 }
@@ -217,7 +155,7 @@ impl Ligatures {
         glyphs: Vec<u16>,
     ) -> Option<Ligatures> {
         let mut components = Vec::new();
-        let mut packed: Vec<Rule> = rules
+        let packed: Vec<Rule> = rules
             .into_iter()
             .filter(|rule| rule.keys.len() >= 2 && usize::from(rule.ligature) < advances.len())
             .map(|rule| {
@@ -233,7 +171,6 @@ impl Ligatures {
                 }
             })
             .collect();
-        packed.sort_by_key(|rule| (rule.lookup, rule.first));
         let features = packed.iter().fold(0, |all, rule| all | rule.features);
         (features != 0).then(|| Ligatures {
             rules: packed.into(),
@@ -312,10 +249,9 @@ impl Ligatures {
 
     fn matching(&self, lookup: &[Rule], clusters: &[Cluster]) -> Option<Rule> {
         let first = clusters[0].key;
-        let start = lookup.partition_point(|rule| rule.first < first);
-        lookup[start..]
+        lookup
             .iter()
-            .take_while(|rule| rule.first == first)
+            .filter(|rule| rule.first == first)
             .find(|rule| {
                 let rest = rule.rest as usize;
                 let wanted = &self.components[rest..rest + usize::from(rule.count)];
@@ -337,49 +273,33 @@ pub(super) fn by_code_point(
     advance: impl Fn(u16) -> u16,
     budget: &mut usize,
 ) -> Parsed<Option<Ligatures>> {
-    let mapped: std::collections::HashSet<u16> = mapping.iter().map(|(_, glyph)| *glyph).collect();
-    let mut ligatures: BTreeMap<u16, u16> = BTreeMap::new();
-    let mut glyphs = Vec::new();
+    let mut glyphs: Vec<u16> = Vec::new();
     let mut grown = true;
     while grown {
         grown = false;
         charge(budget, rules.len())?;
         for rule in &rules {
-            let reached = rule
-                .glyphs
-                .iter()
-                .all(|glyph| mapped.contains(glyph) || ligatures.contains_key(glyph));
-            if glyphs.len() < most && reached && !ligatures.contains_key(&rule.ligature) {
-                ligatures.insert(rule.ligature, glyphs.len() as u16);
+            let reached = rule.glyphs.iter().all(|glyph| {
+                mapping.iter().any(|(_, mapped)| mapped == glyph) || glyphs.contains(glyph)
+            });
+            if glyphs.len() < most && reached && !glyphs.contains(&rule.ligature) {
                 glyphs.push(rule.ligature);
                 grown = true;
             }
         }
     }
-    let wanted: std::collections::HashSet<u16> = rules
-        .iter()
-        .flat_map(|rule| rule.glyphs.iter().copied())
-        .collect();
-    let mut code_points: std::collections::HashMap<u16, Vec<u32>> = Default::default();
-    for (c, glyph) in mapping {
-        if wanted.contains(glyph) {
-            code_points.entry(*glyph).or_default().push(*c);
-        }
-    }
+    let index_of = |glyph: u16| glyphs.iter().position(|g| *g == glyph);
     let keys_of = |glyph: u16| -> Vec<u32> {
-        let mut keys = code_points.get(&glyph).cloned().unwrap_or_default();
-        keys.extend(
-            ligatures
-                .get(&glyph)
-                .map(|index| LIGATURE + u32::from(*index)),
-        );
-        keys
+        let letters = mapping.iter().filter(|(_, mapped)| *mapped == glyph);
+        let ligature = index_of(glyph).map(|index| LIGATURE + index as u32);
+        letters.map(|(c, _)| *c).chain(ligature).collect()
     };
     let mut out = Vec::new();
     for rule in rules {
-        let Some(&ligature) = ligatures.get(&rule.ligature) else {
+        let Some(ligature) = index_of(rule.ligature) else {
             continue;
         };
+        let ligature = ligature as u16;
         let mut sequences: Vec<Vec<u32>> = vec![Vec::new()];
         for glyph in &rule.glyphs {
             let keys = keys_of(*glyph);
