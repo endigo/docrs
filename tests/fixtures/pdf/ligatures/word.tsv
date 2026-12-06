@@ -520,3 +520,65 @@ rg-hang-ligating	last standard over	6	327.32
 rg-hang-ligating	last zz standard over	6	327.32
 rg-hang-ligating	last none over	7	382.6
 rg-hang-ligating	last zz none over	7	382.6
+rh-gate-m12-eotf	cal standard	6	327.32
+rh-gate-m12-eotf	cal none	7	-
+rh-gate-m12-eotf	arial standard	6	362.88
+rh-gate-m12-eotf	arial none	7	-
+rh-gate-m12-eotf	aptos stdctx	6	345.67
+rh-gate-m12-eotf	aptos none	7	-
+rh-gate-m12-eotf	tnr standard	6	317.81
+rh-gate-m12-eotf	tnr none	7	-
+rh-gate-m12-eotf	cal stdctx	6	327.32
+rh-gate-m12-eotf	cal contextual	6	327.32
+rh-gate-m12-eotf	cal historical	6	327.32
+rh-gate-m12-eotf	cal all	6	327.32
+rh-gate-m12-eotf	cal standard spaced	7	-
+rh-gate-m12-eotf	cal none spaced	7	-
+rh-gate-m12-eotf	cal standard kern	6	325.14
+rh-gate-m12-eotf	cal none kern	6	325.14
+rh-gate-m12-eotf	cal standard caps	6	370.39
+rh-gate-m12-eotf	cal none caps	7	-
+rj-m15-ligating	j cal standard e+3.0	16	-
+rj-m15-ligating	j cal standard e+4.0	16	-
+rj-m15-ligating	j cal standard e+5.0	16	-
+rj-m15-ligating	j cal standard e+5.5	16	-
+rj-m15-ligating	j cal standard e+6.0	16	-
+rj-m15-ligating	j cal standard e+6.5	16	-
+rj-m15-ligating	j cal standard e+7.0	16	-
+rj-m15-ligating	j cal standard e+7.5	16	-
+rj-m15-ligating	j cal standard e+8.0	16	-
+rj-m15-ligating	j cal standard e+9.0	16	-
+rj-m15-ligating	j cal standard e+10.0	16	-
+rj-m15-ligating	j cal none e+3.0	16	-
+rj-m15-ligating	j cal none e+4.0	16	-
+rj-m15-ligating	j cal none e+5.0	16	-
+rj-m15-ligating	j cal none e+5.5	16	-
+rj-m15-ligating	j cal none e+6.0	16	-
+rj-m15-ligating	j cal none e+6.5	16	-
+rj-m15-ligating	j cal none e+7.0	16	-
+rj-m15-ligating	j cal none e+7.5	16	-
+rj-m15-ligating	j cal none e+8.0	16	-
+rj-m15-ligating	j cal none e+9.0	16	-
+rj-m15-ligating	j cal none e+10.0	16	-
+rj-m15-ligating	j aptos standardContextual e+3.0	16	-
+rj-m15-ligating	j aptos standardContextual e+4.0	16	-
+rj-m15-ligating	j aptos standardContextual e+5.0	16	-
+rj-m15-ligating	j aptos standardContextual e+5.5	16	-
+rj-m15-ligating	j aptos standardContextual e+6.0	16	-
+rj-m15-ligating	j aptos standardContextual e+6.5	16	-
+rj-m15-ligating	j aptos standardContextual e+7.0	16	-
+rj-m15-ligating	j aptos standardContextual e+7.5	16	-
+rj-m15-ligating	j aptos standardContextual e+8.0	16	-
+rj-m15-ligating	j aptos standardContextual e+9.0	16	-
+rj-m15-ligating	j aptos standardContextual e+10.0	16	-
+rj-m15-ligating	j aptos none e+3.0	16	-
+rj-m15-ligating	j aptos none e+4.0	16	-
+rj-m15-ligating	j aptos none e+5.0	16	-
+rj-m15-ligating	j aptos none e+5.5	16	-
+rj-m15-ligating	j aptos none e+6.0	16	-
+rj-m15-ligating	j aptos none e+6.5	16	-
+rj-m15-ligating	j aptos none e+7.0	16	-
+rj-m15-ligating	j aptos none e+7.5	16	-
+rj-m15-ligating	j aptos none e+8.0	16	-
+rj-m15-ligating	j aptos none e+9.0	16	-
+rj-m15-ligating	j aptos none e+10.0	16	-

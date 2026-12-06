@@ -387,6 +387,8 @@ impl Builder<'_> {
             measurer: pen.measurer,
             look: pen.look,
             glyphs,
+            shape: pen.shape,
+            edges: Default::default(),
         }
     }
 
@@ -591,6 +593,13 @@ impl Builder<'_> {
         }
     }
 
+    fn shaping_stops_hanging(&self, rpr: &RPr, measurer: &Measurer) -> bool {
+        !self.compat.mode_15()
+            && self.compat.open_type_features
+            && rpr.spacing.unwrap_or(0.0) == 0.0
+            && (rpr.ligatures.unwrap_or(0) != 0 || measurer.kern.is_some())
+    }
+
     fn run_face(&mut self, font: FontName, style: Style, face: &Resolved) -> u32 {
         let key = (font, style, Arc::as_ptr(&face.face) as usize);
         if let Some(index) = self.face_index.get(&key) {
@@ -627,7 +636,7 @@ impl Builder<'_> {
             width: measurer.width(ch),
             metric: measurer.metric_of(ch),
             look,
-            hangs: pen.measurer.ligatures == 0
+            hangs: !self.shaping_stops_hanging(rpr, &pen.measurer)
                 && rpr.hanging.unwrap_or(Hanging::Off).holds(ch, self.compat),
             ligature: Ligature::None,
         }
@@ -852,6 +861,10 @@ impl Builder<'_> {
         self.inline(tree, p, &para_rpr, &mut para, &mut fields);
         let ligating = std::mem::replace(&mut self.ligating, outer);
         ligate::ligate(&mut para.pieces, &ligating, &self.shapes);
+        let spans: Vec<_> = para.fields.iter().map(|span| span.pieces.clone()).collect();
+        for span in &mut para.fields {
+            span.pen.edges = ligate::edges(&ligating, span.pen.shape, span.pieces.clone(), &spans);
+        }
         if let Some(display) = self.display.take()
             && display.end == para.pieces.len()
         {

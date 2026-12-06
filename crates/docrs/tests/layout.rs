@@ -4152,17 +4152,17 @@ fn ligatures_measure_and_break_as_word_s() {
         let labels: Vec<&str> = file.iter().map(|row| row[1]).collect();
         let lines = first_lines_after_labels(&dir.join(format!("{}.docx", file[0][0])), &labels);
         for (row, (text, width)) in file.iter().zip(lines) {
-            let (words, word_width): (usize, f64) =
-                (row[2].parse().unwrap(), row[3].parse().unwrap());
+            let (words, word_width): (usize, Option<f64>) =
+                (row[2].parse().unwrap(), row[3].parse().ok());
             let trailing_spacing = row[1]
                 .split(' ')
                 .find_map(|part| part.strip_prefix("sp")?.parse::<f64>().ok())
                 .map_or(0.0, |twips| twips / 20.0);
             if text.split_whitespace().count() != words
-                || (width - trailing_spacing - word_width).abs() > 0.35
+                || word_width.is_some_and(|word| (width - trailing_spacing - word).abs() > 0.35)
             {
                 disagreements.push(format!(
-                    "{} {}: {text:?} {width:.2} against {words} words {word_width}",
+                    "{} {}: {text:?} {width:.2} against {words} words {word_width:?}",
                     row[0], row[1]
                 ));
             }

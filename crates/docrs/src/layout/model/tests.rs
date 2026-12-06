@@ -2056,10 +2056,14 @@ fn a_soft_hyphen_or_optional_break_inside_a_ligature_breaks_it() {
 }
 
 fn shown_page_beside(before: &str, stored: &str, after: &str) -> Model {
+    shown_page_beside_with(before, stored, after, "")
+}
+
+fn shown_page_beside_with(before: &str, stored: &str, after: &str, extra: &str) -> Model {
     use crate::layout::fields::{Context, Number, NumberFormat, Values, show_para};
 
     let rpr = format!(
-        r#"<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="40"/>{}</w:rPr>"#,
+        r#"<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="40"/>{extra}{}</w:rPr>"#,
         ligatures("standard")
     );
     let run = |inner: String| format!("<w:r>{rpr}{inner}</w:r>");
@@ -2115,19 +2119,61 @@ fn a_ligature_across_a_field_s_edge_forms_again_over_the_value_shown() {
 }
 
 #[test]
-fn a_closing_mark_does_not_hang_in_a_run_that_ligates() {
-    let settings = compat("12", true).replace("<w:compat>", "<w:compat><w:useFELayout/>");
-    let hanging = |value: &str, text: &str| {
-        let run = format!(r#"<w:lang w:eastAsia="zh-CN"/>{}"#, ligatures(value));
-        let model = ligature_model(&[(&run, text)], "", &settings);
+fn below_mode_15_ligatures_or_kerning_stop_a_closing_mark_hanging() {
+    let hanging = |mode: &str, open_type: bool, rpr: &str| {
+        let settings = compat(mode, open_type).replace("<w:compat>", "<w:compat><w:useFELayout/>");
+        let run = format!(r#"<w:lang w:eastAsia="zh-CN"/>{rpr}"#);
+        let model = ligature_model(&[(&run, "stand, staff,")], "", &settings);
         paras(&model.blocks)[0]
             .pieces
             .iter()
             .filter(|piece| matches!(piece, Piece::Char { hangs: true, .. }))
             .count()
     };
-    assert_eq!(hanging("none", "stand, staff,"), 2);
-    assert_eq!(hanging("standard", "stand, staff,"), 0);
+    let standard = ligatures("standard");
+    let arial = format!(r#"<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/>{standard}"#);
+    let spaced = format!(r#"<w:spacing w:val="10"/>{standard}"#);
+    let kerned = format!(r#"<w:kern w:val="1"/>{}"#, ligatures("none"));
+    for (mode, open_type, rpr, hangs) in [
+        ("12", true, ligatures("none"), 2),
+        ("12", true, standard.clone(), 0),
+        ("12", true, ligatures("historical"), 0),
+        ("12", true, arial, 0),
+        ("12", true, spaced, 2),
+        ("12", true, kerned, 0),
+        ("12", false, standard.clone(), 2),
+        ("14", true, standard.clone(), 0),
+        (MODE_15, false, standard.clone(), 2),
+        (MODE_15, true, ligatures("standardContextual"), 2),
+    ] {
+        assert_eq!(
+            hanging(mode, open_type, &rpr),
+            hangs,
+            "mode {mode} {open_type} {rpr}"
+        );
+    }
+}
+
+#[test]
+fn a_field_shown_beside_a_ligature_keeps_its_kerning() {
+    let kerned = |before: &str| {
+        let model = shown_page_beside_with(before, "", "", "<w:kern w:val=\"1\"/>");
+        widths(paras(&model.blocks)[0])
+    };
+    let whole = ligature_model(
+        &[(
+            &format!(
+                "<w:sz w:val=\"40\"/><w:kern w:val=\"1\"/>{}",
+                ligatures("standard")
+            ),
+            "Aff.1",
+        )],
+        "",
+        &compat(MODE_15, false),
+    );
+    let whole = widths(paras(&whole.blocks)[0]);
+    let shown = kerned("Aff.");
+    assert_eq!(shown[..3], whole[..3]);
 }
 
 #[test]
