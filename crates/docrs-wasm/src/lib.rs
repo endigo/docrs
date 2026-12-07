@@ -634,19 +634,18 @@ export interface MarkdownReport {
     entries: number;
     /** Estimated page count. */
     pages: number;
-    /** Fonts with no metrics, laid out with a substitute or their font table `w:altName` (also `font_metrics_missing` warnings). */
+    /** Fonts with no metrics, laid out with a substitute (also `font_metrics_missing` warnings). */
     missing_fonts: string[];
     /** For each of `missing_fonts`, in its order: the name and the families any of which, supplied, measures it, in the order Word for Mac tries them (the name itself, its font table `w:altName`, then the family Word reads the name as or Word's substitute for a list). */
-    missing_font_candidates: {
-      name: string;
-      candidates: string[];
-      /** The font table `w:altName` it was measured in, where that stood in for it. */
-      stand_in?: string;
-    }[];
+    missing_font_candidates: { name: string; candidates: string[] }[];
     /** Fonts measured from the template's embedded copies. */
     embedded_fonts: string[];
+    /** Fonts no font has, measured in their font table `w:altName` (`stand_in`), as Word draws them without the font; `candidates` as in `missing_font_candidates` (also `font_alt_name_used` notes). */
+    alt_name_fonts: { name: string; stand_in: string; candidates: string[] }[];
   } | null;
   warnings: MarkdownWarning[];
+  /** Changes `strict` does not refuse: `font_alt_name_used`. */
+  notes: MarkdownWarning[];
   /** With `fields`: how many replacements were made (a field used twice counts twice), the names of fields left in the document (given even with `redact`), and any a replacement refused; null without. */
   fields: {
     filled: number;

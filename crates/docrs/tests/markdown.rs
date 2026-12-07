@@ -1364,51 +1364,53 @@ fn with_alt_name(mut doc: Document, name: &str, alt: &str) -> Document {
     doc
 }
 
-fn font_warnings(name: &str, doc: Document, family: &str) -> (Export, Vec<String>) {
+fn strict_with_contents(name: &str, doc: Document, family: &str) -> Export {
     let options = MarkdownOptions {
         toc: Some(true),
+        strict: true,
         ..MarkdownOptions::default()
     };
     let span = format!("<p><span style=\"font-family: '{family}'\">text</span></p>");
     let html = format!("<h1>A</h1>{span}<h1>B</h1>{span}");
-    let out = export_html_with(name, doc, &html, &options);
-    let warnings = out
-        .report
-        .warnings
-        .iter()
-        .filter(|w| w.code == "font_metrics_missing")
-        .map(|w| w.message.clone())
-        .collect();
-    (out, warnings)
+    export_html_with(name, doc, &html, &options)
 }
 
 #[test]
-fn a_font_measured_in_its_alt_name_is_named_with_it_in_one_warning() {
+fn a_font_measured_in_its_alt_name_is_noted_once_and_strict_converts() {
     let doc = with_alt_name(reference(), "Nosuch Grotesk", "Arial");
-    let (out, warnings) = font_warnings("17i-toc-alt-name", doc, "Nosuch Grotesk");
+    let out = strict_with_contents("17i-toc-alt-name", doc, "Nosuch Grotesk");
+    assert!(out.report.warnings.is_empty(), "{:?}", out.report.warnings);
+    let notes: Vec<_> = out
+        .report
+        .notes
+        .iter()
+        .map(|n| (n.code, n.message.as_str()))
+        .collect();
     assert_eq!(
-        warnings,
-        [
-            "no metrics for the font \"Nosuch Grotesk\"; contents page numbers are estimated with its font table altName \"Arial\""
-        ]
+        notes,
+        [(
+            "font_alt_name_used",
+            "no font has \"Nosuch Grotesk\"; contents page numbers are estimated with its font table altName \"Arial\""
+        )]
     );
     let toc = out.report.toc.as_ref().expect("a contents report");
-    assert_eq!(toc.missing_fonts, ["Nosuch Grotesk"]);
-    let stand_ins: Vec<_> = toc
-        .missing_font_candidates
+    assert!(toc.missing_fonts.is_empty(), "{toc:?}");
+    let fonts: Vec<_> = toc
+        .alt_name_fonts
         .iter()
-        .map(|font| (font.name.as_str(), font.stand_in.as_deref()))
+        .map(|f| (f.name.as_str(), f.stand_in.as_str(), f.candidates.clone()))
         .collect();
-    assert_eq!(stand_ins, [("Nosuch Grotesk", Some("Arial"))]);
+    let candidates = vec!["Nosuch Grotesk".to_string(), "Arial".to_string()];
+    assert_eq!(fonts, [("Nosuch Grotesk", "Arial", candidates)]);
 }
 
 #[test]
-fn a_font_with_metrics_does_not_warn_for_its_alt_name() {
+fn a_font_with_metrics_is_not_noted_for_its_alt_name() {
     let doc = with_alt_name(reference(), "Arial", "Calibri");
-    let (out, warnings) = font_warnings("17i-toc-alt-name-known", doc, "Arial");
-    assert_eq!(warnings, Vec::<String>::new());
+    let out = strict_with_contents("17i-toc-alt-name-known", doc, "Arial");
     let toc = out.report.toc.as_ref().expect("a contents report");
-    assert!(toc.missing_fonts.is_empty(), "{toc:?}");
+    assert!(out.report.notes.is_empty(), "{:?}", out.report.notes);
+    assert!(toc.alt_name_fonts.is_empty(), "{toc:?}");
 }
 
 #[test]

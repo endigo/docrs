@@ -601,6 +601,7 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 "missing_fonts": layout.missing_fonts,
                 "missing_font_candidates": layout.missing_font_candidates,
                 "embedded_fonts": layout.embedded_fonts,
+                "alt_name_fonts": layout.alt_name_fonts,
             });
             fonts.report_skipped(&mut head);
             let paragraphs = layout.placed.iter().map(|p| json!({
@@ -1042,6 +1043,9 @@ fn convert(
                 }
                 None => text.push_str(&format!("\n  warning: {}", warning.message)),
             }
+        }
+        for note in &report.notes {
+            text.push_str(&format!("\n  note: {}", note.message));
         }
         text
     });

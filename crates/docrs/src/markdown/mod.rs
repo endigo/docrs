@@ -204,6 +204,8 @@ pub struct MarkdownReport {
     pub toc: Option<TocReport>,
     /// Losses and substitutions.
     pub warnings: Vec<MarkdownWarning>,
+    /// Changes `strict` does not refuse ([`NOTE_CODES`]).
+    pub notes: Vec<MarkdownWarning>,
 }
 
 /// How the contents' page numbers were computed.
@@ -221,6 +223,9 @@ pub struct TocReport {
     pub missing_font_candidates: Vec<crate::layout::FontCandidates>,
     /// Fonts measured from the template's embedded copies.
     pub embedded_fonts: Vec<String>,
+    /// Fonts no font has, measured in their font table `w:altName` (each
+    /// also a `font_alt_name_used` note).
+    pub alt_name_fonts: Vec<crate::layout::AltNameFont>,
 }
 
 impl TocReport {
@@ -230,10 +235,17 @@ impl TocReport {
         self.missing_fonts = layout.missing_fonts;
         self.missing_font_candidates = layout.missing_font_candidates;
         self.embedded_fonts = layout.embedded_fonts;
+        self.alt_name_fonts = layout.alt_name_fonts;
     }
 }
 
 const TOC_PAGE_NUMBERS_SKIPPED: &str = "the document is too long or complex to estimate its pages, or its page numbers do not settle; Word is asked to update the contents page numbers when it opens the document";
+
+/// Every note code, described as [`WARNING_CODES`].
+pub const NOTE_CODES: &[(&str, &str)] = &[(
+    "font_alt_name_used",
+    "a font no font has is measured in its font table altName, as Word draws it without that font; contents page numbers may differ where Word has the font",
+)];
 
 /// Every warning code, with a fixed description that quotes nothing from
 /// the input ([`MarkdownReport::redact`]).
@@ -334,13 +346,14 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
 ];
 
 impl MarkdownReport {
-    /// Replace every warning message with its code's fixed description, so
+    /// Replace every warning and note message with its code's fixed description, so
     /// the report holds nothing from the input (no text, URLs, names). The
     /// code and line stay.
     pub fn redact(&mut self) {
-        for warning in &mut self.warnings {
+        for warning in self.warnings.iter_mut().chain(&mut self.notes) {
             warning.message = WARNING_CODES
                 .iter()
+                .chain(NOTE_CODES)
                 .find(|(code, _)| *code == warning.code)
                 .map_or("the conversion lost something", |(_, text)| text)
                 .to_string();

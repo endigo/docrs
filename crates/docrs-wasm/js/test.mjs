@@ -211,7 +211,7 @@ test("inspectReference reports the section, lifted branding and problems", () =>
 test("the contents report shows computed page numbers unless tocNumbers is false", () => {
   const markdown = "# One\n\nText.\n\n\\newpage\n\n# Two\n\n\\newpage\n\n\\newpage\n\n# Three\n";
   const { report } = lib.fromMarkdown(markdown, { toc: true });
-  assert.deepEqual(report.toc, { entries: 3, pages: 5, missing_fonts: [], missing_font_candidates: [], embedded_fonts: [] });
+  assert.deepEqual(report.toc, { entries: 3, pages: 5, missing_fonts: [], missing_font_candidates: [], embedded_fonts: [], alt_name_fonts: [] });
   assert.equal(lib.fromMarkdown(markdown, { toc: true, tocNumbers: false }).report.toc, null);
 });
 

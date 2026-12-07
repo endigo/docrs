@@ -3118,19 +3118,24 @@ impl<'p> Renderer<'_, '_, 'p> {
             }
             result => result?.1,
         };
-        for font in &layout.missing_font_candidates {
-            let substitute = font.stand_in.as_ref().map_or_else(
-                || "a substitute".to_string(),
-                |alt| format!("its font table altName {alt:?}"),
-            );
+        for font in &layout.missing_fonts {
             self.warn(
                 "font_metrics_missing",
                 format!(
-                    "no metrics for the font {:?}; contents page numbers are estimated with {substitute}",
-                    font.name
+                    "no metrics for the font {font:?}; contents page numbers are estimated with a substitute"
                 ),
                 None,
             );
+        }
+        for font in &layout.alt_name_fonts {
+            self.report.notes.push(MarkdownWarning {
+                code: "font_alt_name_used",
+                message: format!(
+                    "no font has {:?}; contents page numbers are estimated with its font table altName {:?}",
+                    font.name, font.stand_in
+                ),
+                line: None,
+            });
         }
         let mut toc = super::TocReport {
             entries: self.toc.numbers.len(),

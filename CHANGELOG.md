@@ -9,7 +9,7 @@
 
 ### Fonts
 
-- A font no font has, measured in its font table `w:altName` (Word's choice without that font), is reported as one without metrics: a conversion's `font_metrics_missing` warning names it and the altName, once per family, and the layout's `missing_fonts` lists it, with the altName as `stand_in` in `missing_font_candidates`. A PDF drawn in the altName has a `pdf_font_alt_name_used` note, which `strict` does not refuse. It was silent, so contents page numbers estimated in another font went unnoticed. Layout and output are unchanged.
+- A font no font has, measured in its font table `w:altName` (as Word draws it without that font), is reported. The layout and the contents report list it in a new `alt_name_fonts` field (`name`, `stand_in`, `candidates`); a conversion's report gains `notes`, changes `strict` does not refuse, with a `font_alt_name_used` note per family naming both fonts; a PDF drawn in the altName gets a `pdf_font_alt_name_used` note. `missing_fonts` and `font_metrics_missing` are unchanged, and so are layout and output. It was silent, so contents page numbers estimated in another font went unnoticed.
 
 ## 1.2.1 (2026-12-07)
 

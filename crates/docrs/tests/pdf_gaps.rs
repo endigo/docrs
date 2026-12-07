@@ -1469,6 +1469,31 @@ fn a_font_list_draws_in_its_alt_name_and_refuses_naming_what_to_supply() {
 }
 
 #[test]
+fn an_alt_name_drawn_in_a_fallback_is_not_noted_as_drawn() {
+    let body = paragraph(&in_font(r#"w:ascii="Brand" w:hAnsi="Brand""#, "Brand"))
+        + &section(6000, 8000, "");
+    let parts = Parts {
+        font_table: Some(font_entry("Brand", Some("Calibri"), "swiss")),
+        ..Parts::default()
+    };
+    let document = document(&body, &parts);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts_with(|builder| {
+        builder
+            .fallback(FontKind::Sans, "Inter")
+            .fallback(FontKind::Serif, "Inter");
+    });
+    let (_, report) = render(&document, &options).unwrap();
+    assert!(report.notes.is_empty(), "{:?}", report.notes);
+    let drawn: Vec<_> = report
+        .fonts
+        .iter()
+        .map(|f| (f.requested_family.as_str(), f.source))
+        .collect();
+    assert!(drawn.contains(&("Calibri", "fallback")), "{drawn:?}");
+}
+
+#[test]
 fn a_supplied_font_of_the_documents_own_name_comes_before_its_alt_name() {
     let body = paragraph(&in_font(r#"w:ascii="Inter" w:hAnsi="Inter""#, "Brand"))
         + &section(6000, 8000, "");

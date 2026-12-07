@@ -589,11 +589,9 @@ fn add_layout_warnings(
 
 fn alt_name_notes(layout: &crate::layout::Layout) -> Vec<PdfWarning> {
     let mut tally = Tally::default();
-    for font in &layout.missing_font_candidates {
-        if let Some(alt) = &font.stand_in {
-            let sample = format!("{} in {alt}", font.name);
-            tally.note(ALT_NAME_USED, "font", None, Some(sample));
-        }
+    for font in &layout.alt_name_fonts {
+        let sample = format!("{} in {}", font.name, font.stand_in);
+        tally.note(ALT_NAME_USED, "font", None, Some(sample));
     }
     tally.finish()
 }
