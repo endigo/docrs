@@ -2083,16 +2083,9 @@ impl FontBook {
         let synthesized = slot(&face) != wanted;
         let key = family.trim().to_lowercase();
         let restricted = self.restricted(&key, wanted);
-        let named = matches!(found, Found::Direct | Found::Alias { .. });
-        let upright_from_italic = named && !style.italic && face.italic;
-        if upright_from_italic {
-            self.note_upright_from_italic(family, style, &face);
-        }
         let style_missing = synthesized
-            && named
-            && (upright_from_italic
-                || restricted
-                || builtin_slots(&key).is_some_and(|slots| slots[wanted].is_some()));
+            && matches!(found, Found::Direct | Found::Alias { .. })
+            && (restricted || builtin_slots(&key).is_some_and(|slots| slots[wanted].is_some()));
         Resolved {
             face,
             source,
@@ -2109,8 +2102,8 @@ impl FontBook {
             .expect("bundled substitute fonts")
     }
 
-    fn note_upright_from_italic(&mut self, family: &str, style: Style, face: &Face) {
-        let wanted = style_name(style.weight >= 600, false);
+    pub(crate) fn note_upright_from_italic(&mut self, family: &str, bold: bool, face: &Face) {
+        let wanted = style_name(bold, false);
         let drawn = style_name(face.bold, face.italic);
         let item = format!("{family} {wanted} (drawn in {} {drawn})", face.family);
         if !self.upright_from_italic.contains(&item) {
@@ -3541,10 +3534,6 @@ mod font_set {
         for (book, drawn) in [(&mut supplied, "Bold Italic"), (&mut embedded, "Italic")] {
             let face = book.face("Brand", true, false, FontKind::Sans);
             assert_eq!(style_name(face.bold, face.italic), drawn);
-            assert_eq!(
-                book.upright_from_italic,
-                [format!("Brand Bold (drawn in Brand {drawn})")]
-            );
         }
     }
 

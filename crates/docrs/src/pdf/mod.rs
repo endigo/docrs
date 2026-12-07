@@ -185,6 +185,8 @@ pub const IMAGE_DOWNSAMPLED: &str = "pdf_image_downsampled";
 
 const ALT_NAME_USED: &str = "pdf_font_alt_name_used";
 
+const UPRIGHT_FROM_ITALIC: &str = "pdf_font_upright_from_italic";
+
 /// Every note code, described as [`WARNING_CODES`]. A note is a change
 /// that does not alter what the page shows enough to refuse, `strict`
 /// included.
@@ -196,6 +198,10 @@ pub const NOTE_CODES: &[(&str, &str)] = &[
     (
         ALT_NAME_USED,
         "a font neither the document nor the supplied fonts have is drawn and measured in its font table altName, as Word draws it without that font; with the font, Word breaks lines differently",
+    ),
+    (
+        UPRIGHT_FROM_ITALIC,
+        "a family with italic faces alone draws its upright text in an italic face, as Word draws it; supply the upright font files to draw it upright",
     ),
 ];
 
@@ -650,6 +656,7 @@ fn paint(
     report.add_navigation(navigation);
     report.warnings.extend(warnings);
     report.warnings.extend(chain.painted_only());
+    report.notes.extend(chain.notes());
     report.fonts = chain.report().1;
     Ok((bytes, pages))
 }

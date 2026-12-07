@@ -231,10 +231,16 @@ impl TocReport {
 const TOC_PAGE_NUMBERS_SKIPPED: &str = "the document is too long or complex to estimate its pages, or its page numbers do not settle; Word is asked to update the contents page numbers when it opens the document";
 
 /// Every note code, described as [`WARNING_CODES`].
-pub const NOTE_CODES: &[(&str, &str)] = &[(
-    "font_alt_name_used",
-    "a font no font has is measured in its font table altName, as Word draws it without that font; contents page numbers may differ where Word has the font",
-)];
+pub const NOTE_CODES: &[(&str, &str)] = &[
+    (
+        "font_alt_name_used",
+        "a font no font has is measured in its font table altName, as Word draws it without that font; contents page numbers may differ where Word has the font",
+    ),
+    (
+        "font_upright_from_italic",
+        "a family with italic faces alone measures its upright text in an italic face, as Word draws it; supply the upright font files to set it upright",
+    ),
+];
 
 /// Every warning code, with a fixed description that quotes nothing from
 /// the input ([`MarkdownReport::redact`]).
@@ -250,10 +256,6 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
     (
         "font_metrics_missing",
         "a font has no metrics; contents page numbers are estimated with a substitute",
-    ),
-    (
-        "font_upright_from_italic",
-        "a font has only italic faces, so its upright text is measured with an italic one, as Word draws it; supply the upright font files",
     ),
     (
         "html_element_skipped",

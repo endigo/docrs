@@ -4594,3 +4594,18 @@ fn a_family_installed_in_italics_alone_sets_every_style_as_word_does() {
         );
     }
 }
+
+#[test]
+fn an_empty_paragraph_mark_in_a_family_of_italics_alone_is_not_listed() {
+    let mark = "<w:pPr><w:rPr><w:rFonts w:ascii=\"Zentarq Serif\" w:hAnsi=\"Zentarq Serif\"/></w:rPr></w:pPr>";
+    let body = format!("<w:p>{mark}</w:p><w:p><w:r><w:t>Text in Arial</w:t></w:r></w:p>");
+    let doc = open(&styled_package(&body, ""));
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let layout = docrs::layout::layout_with(&txn, &main, &italics_only()).unwrap();
+    assert!(
+        layout.upright_from_italic.is_empty(),
+        "{:?}",
+        layout.upright_from_italic
+    );
+}

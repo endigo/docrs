@@ -1,8 +1,7 @@
 # PDF warning codes (experimental)
 
 A PDF report (`PdfReport`, `docrs pdf --json`, `pdfReport` in Node) lists
-what the PDF leaves out or changes: one warning per code and subject (per
-requested face for `pdf_font_substituted` with subject `style`), with a
+what the PDF leaves out or changes: one warning per code and subject, with a
 message, a count and the first ten locations. Two codes always refuse the
 export: `pdf_not_yet_drawn` and `pdf_footnote_layout_unsupported`. Every
 other code lets the PDF be written, unless `strict` is set, which refuses
@@ -48,17 +47,20 @@ The table is `docrs::pdf::WARNING_CODES`.
 A picture reported as `pdf_image_unsupported` is drawn as a grey box with a
 cross.
 
-`pdf_font_substituted` with subject `style` is one warning per family and
-style the document asks for, naming the face that drew it, as `Brand Regular
-(drawn in Brand Italic)`. It is raised when a style the bundled table has is
-drawn from another face, and whenever upright text is drawn from an italic
-face: a family supplied in italic faces alone draws its upright text in
-them, and its bold in the bold italic, as Word for Mac does with only those
-faces installed. Supply the upright font files to draw it upright. The
-report's `fonts` gives each face drawn (`selected_family`, `selected_bold`,
-`selected_italic`), and a conversion's contents page numbers raise
-`font_upright_from_italic` for the same faces, which
-`Layout::upright_from_italic` lists too.
+A family supplied in italic faces alone draws its upright text in them, and
+its bold in the bold italic, as Word for Mac does with only those faces
+installed. When the bundled table has that family's upright style, or a
+licence forbids embedding it, this is the `pdf_font_substituted` warning with
+subject `style`, as before. Otherwise, for a family the bundled table does
+not know or for faces the document embeds, each family and style drawn so is
+a `pdf_font_upright_from_italic` note naming the face drawn, as `Brand
+Regular (drawn in Brand Italic)`, which `strict` does not refuse. Supply the
+upright font files to draw it upright. The report's `fonts` gives each face
+drawn (`selected_family`, `selected_bold`, `selected_italic`; for `symbols`,
+`selected_bold` is `false` when `synthesized` is). A conversion's contents
+page numbers give a `font_upright_from_italic` note for each such face that
+measures text, a paragraph mark with no text aside, and
+`Layout::upright_from_italic` lists the same faces.
 
 ## Notes
 
@@ -71,6 +73,7 @@ They are tallied as warnings are.
 | -- | -- |
 | `pdf_image_downsampled` | a picture over the per-image pixel budget is drawn with fewer pixels, the most at its shape the budget allows, at the size and place Word draws it |
 | `pdf_font_alt_name_used` | a font neither the document nor the supplied fonts have is drawn and measured in its font table altName, as Word draws it without that font; with the font, Word breaks lines differently |
+| `pdf_font_upright_from_italic` | a family with italic faces alone draws its upright text in an italic face, as Word draws it; supply the upright font files to draw it upright |
 
 A picture of more pixels than `max_image_pixels`, up to four times as many,
 is reduced to the most pixels at its shape the budget allows, each pixel

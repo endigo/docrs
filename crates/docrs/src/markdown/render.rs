@@ -3138,11 +3138,13 @@ impl<'p> Renderer<'_, '_, 'p> {
             });
         }
         for face in &layout.upright_from_italic {
-            self.warn(
-                "font_upright_from_italic",
-                format!("{face}; supply the upright font files"),
-                None,
-            );
+            self.report.notes.push(MarkdownWarning {
+                code: "font_upright_from_italic",
+                message: format!(
+                    "{face}: contents page numbers are estimated with the italic face, as Word draws it"
+                ),
+                line: None,
+            });
         }
         let mut toc = super::TocReport {
             entries: self.toc.numbers.len(),

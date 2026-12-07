@@ -588,8 +588,7 @@ fn a_style_whose_licence_forbids_embedding_is_drawn_from_another_and_says_so() {
     let (_, report, _) = pdf(&document, &options(&fonts));
     assert_eq!(codes(&report), [("pdf_font_substituted", 4)]);
     let message = &report.warnings[0].message;
-    let named =
-        "Liberation Serif Bold (its licence forbids embedding; drawn in Liberation Serif Regular)";
+    let named = "Liberation Serif Bold (its licence forbids embedding; drawn from Regular)";
     assert!(message.contains(named), "{message}");
 }
 
@@ -713,7 +712,7 @@ fn a_style_the_family_has_but_nobody_supplied_is_substituted() {
     assert!(
         report.warnings[0]
             .message
-            .contains("Arial Bold (drawn in Liberation Sans Regular)")
+            .contains("Arial Bold (drawn from Regular)")
     );
     let bold = report.fonts.iter().find(|f| f.bold).unwrap();
     assert!(bold.synthesized && bold.source == "alias");
@@ -1426,47 +1425,75 @@ fn a_family_supplied_in_italics_draws_upright_text_as_word_and_names_each_face()
                 (false, true, false, true, false),
             ]
         );
-        let styles: Vec<(&str, &str, usize)> = report
-            .warnings
+        let mut strict = options(&italics);
+        strict.strict = true;
+        if family == "Times New Roman" {
+            assert_eq!(codes(&report), [("pdf_font_substituted", 28)]);
+            assert!(
+                report.warnings[0].message.ends_with(
+                    "Times New Roman Regular (drawn from Italic); Times New Roman Bold (drawn from Bold Italic)"
+                ),
+                "{}",
+                report.warnings[0].message
+            );
+            assert!(report.notes.is_empty());
+            let error = render(&document, &strict).unwrap_err();
+            assert_eq!(error.reason(), "pdf_not_faithful");
+            continue;
+        }
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        let notes: Vec<(&str, &str, usize)> = report
+            .notes
             .iter()
-            .map(|w| (w.code, w.subject, w.count))
+            .map(|n| (n.code, n.subject, n.count))
             .collect();
         assert_eq!(
-            styles,
+            notes,
             [
-                ("pdf_font_substituted", "style", 19),
-                ("pdf_font_substituted", "style", 9),
+                ("pdf_font_upright_from_italic", "style", 19),
+                ("pdf_font_upright_from_italic", "style", 9),
             ]
         );
-        for (warning, item) in report.warnings.iter().zip([
-            format!("{family} Regular (drawn in {family} Italic)"),
-            format!("{family} Bold (drawn in {family} Bold Italic)"),
+        for (note, item) in report.notes.iter().zip([
+            "Zentarq Serif Regular (drawn in Zentarq Serif Italic)",
+            "Zentarq Serif Bold (drawn in Zentarq Serif Bold Italic)",
         ]) {
-            assert!(warning.message.ends_with(&item), "{}", warning.message);
+            assert!(note.message.ends_with(item), "{}", note.message);
         }
+        let (_, strict_report) = render(&document, &strict).unwrap();
+        assert_eq!(strict_report.notes, report.notes);
     }
 }
 
 #[test]
-fn a_conversion_names_upright_text_measured_with_an_italic_face() {
-    let italics = set(vec![styled(font(SERIF), "Zentarq Serif", "Italic")], |_| {});
+fn a_strict_conversion_with_a_contents_notes_upright_text_measured_with_an_italic_face() {
+    let italics = set(
+        vec![styled(font(SERIF), "Zentarq Serif", "Italic"), font(INTER)],
+        |_| {},
+    );
     let path = fixtures().join("pdf/references/inter.docx");
-    let mut document = Document::open_path(&path, &Limits::default()).unwrap();
     let options = MarkdownOptions {
         toc: Some(true),
+        strict: true,
         ..MarkdownOptions::default()
     };
-    let source = "<h1>A</h1><p><span style=\"font-family: 'Zentarq Serif'\">text</span></p>";
-    let report =
-        insert_source_with(&mut document, source, InputFormat::Html, &options, &italics).unwrap();
-    let named: Vec<&str> = report
-        .warnings
-        .iter()
-        .filter(|w| w.code == "font_upright_from_italic")
-        .map(|w| w.message.as_str())
-        .collect();
+    let noted = |source: &str| -> Vec<String> {
+        let mut document = Document::open_path(&path, &Limits::default()).unwrap();
+        let report =
+            insert_source_with(&mut document, source, InputFormat::Html, &options, &italics)
+                .unwrap();
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        report
+            .notes
+            .iter()
+            .filter(|n| n.code == "font_upright_from_italic")
+            .map(|n| n.message.clone())
+            .collect()
+    };
     assert_eq!(
-        named,
-        ["Zentarq Serif Regular (drawn in Zentarq Serif Italic); supply the upright font files"]
+        noted("<h1>A</h1><p><span style=\"font-family: 'Zentarq Serif'\">text</span></p>"),
+        [
+            "Zentarq Serif Regular (drawn in Zentarq Serif Italic): contents page numbers are estimated with the italic face, as Word draws it"
+        ]
     );
 }

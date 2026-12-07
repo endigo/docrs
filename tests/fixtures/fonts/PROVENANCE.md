@@ -30,7 +30,7 @@ The PDF fixtures in `tests/fixtures/pdf` lay out and later draw with it. Install
 
 - `zentarq/ZentarqSerif-Italic.ttf` and `zentarq/ZentarqSerif-BoldItalic.ttf`: Liberation Serif 2.1.5 Italic and Bold Italic, subset to `a`-`z`, `A`-`F`, `H`, `I`, `R`, `0`-`3` and the space, with every name renamed to Zentarq Serif (the licence's Reserved Font Name asks a modified copy to be renamed) and the copyright notice kept. `crates/docrs/tests/layout.rs` supplies them as a family with italic faces alone, against `tests/fixtures/pdf/italic-only`.
 - `zentarq/LICENSE`: Liberation's licence, the SIL Open Font License 1.1.
-- Source: the Liberation 2.1.5 release above; the faces were subset and renamed with fontTools 4.60.2.
+- Source: the Liberation 2.1.5 release above; the faces were subset and renamed with a font tool.
 
 | File | SHA-256 |
 | -- | -- |

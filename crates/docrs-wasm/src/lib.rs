@@ -644,7 +644,7 @@ export interface MarkdownReport {
     alt_name_fonts: { name: string; stand_in: string; candidates: string[] }[];
   } | null;
   warnings: MarkdownWarning[];
-  /** Changes `strict` does not refuse: `font_alt_name_used`. */
+  /** Changes `strict` does not refuse: `font_alt_name_used`, `font_upright_from_italic`. */
   notes: MarkdownWarning[];
   /** With `fields`: how many replacements were made (a field used twice counts twice), the names of fields left in the document (given even with `redact`), and any a replacement refused; null without. */
   fields: {

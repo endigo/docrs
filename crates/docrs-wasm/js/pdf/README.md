@@ -178,7 +178,8 @@ A picture over the per-picture cap, up to four times as many pixels, is
 reduced to fit it, and `report.notes` holds `pdf_image_downsampled` naming
 its part and both sizes; `strict` does not refuse a note. A font drawn in
 its font table `w:altName`, as Word draws it without the font, gives a
-`pdf_font_alt_name_used` note naming both families. A picture past
+`pdf_font_alt_name_used` note naming both families, and upright text drawn
+from an italic face a `pdf_font_upright_from_italic` note. A picture past
 four times the cap, or an interlaced PNG or GIF, a progressive JPEG or a
 picture wider than 65,535 pixels over it, refuses with `max_image_pixels`;
 the message names its part, why it is not reduced and the size to shrink it
@@ -191,8 +192,9 @@ family, bold, italic, resolved, candidates }` (as `usedFonts` gives them). Suppl
 A bold or italic the family lacks entirely is synthesized, as Word does. A
 family supplied in italic faces alone draws its upright text in them, bold in
 the bold italic, as Word does with only those faces installed; each such
-style is a `pdf_font_substituted` warning naming the face drawn, and
-`selected_bold` and `selected_italic` give the drawn face's style. Supply the
+style is a `pdf_font_upright_from_italic` note naming the face drawn (a
+`pdf_font_substituted` warning, as before, where the bundled table has the
+style), and `selected_bold` and `selected_italic` give the drawn face's style. Supply the
 upright files to draw it upright. A
 character its font lacks is drawn by another face of the family or its alias
 if one has it; a common symbol (check marks, crosses, arrows, geometric

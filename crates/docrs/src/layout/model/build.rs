@@ -633,6 +633,7 @@ impl Builder<'_> {
             Some((measurer, look)) => (measurer, look),
             None => (pen.measurer.clone(), pen.look),
         };
+        self.note_text_face(measurer.faces[usize::from(!is_ascii_slot(ch))]);
         Piece::Char {
             ch,
             width: measurer.width(ch),
@@ -641,6 +642,16 @@ impl Builder<'_> {
             hangs: !self.shaping_stops_hanging(rpr, &pen.measurer)
                 && rpr.hanging.unwrap_or(Hanging::Off).holds(ch, self.compat),
             ligature: Ligature::None,
+        }
+    }
+
+    fn note_text_face(&mut self, index: u32) {
+        if self.faces_with_text.insert(index) {
+            let run = &self.faces[index as usize];
+            if run.upright_from_italic() {
+                self.fonts
+                    .note_upright_from_italic(&run.family, run.bold, &run.face);
+            }
         }
     }
 
