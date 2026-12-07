@@ -1,43 +1,38 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 (2026-12-07)
+
+Layout changes below follow measurements of Word for Mac 16.115, and each applies both when drawing a PDF and when computing a `.docx`'s contents page numbers.
+
+### Breaking
+
+- **A conversion reads at most `max_source_bytes` of source (breaking for struct literals of `Limits`).** The new `Limits::max_source_bytes` caps the Markdown, HTML or editor JSON one conversion reads; past it, the conversion is refused before parsing with `resource_limit` `max_source_bytes`, and the command line reads at most one byte past it. It is 4 MiB by default, 2 MiB with `serverless()` (`docrs-wasm` capped it at 384 KiB) and unlimited with `trusted()`. Code that builds `Limits` with a struct literal needs the new field (`..Limits::default()` keeps the defaults).
+- **Package defaults are lower.** The default `max_total_part_bytes` drops from 2 GiB to 512 MiB, and `max_archive_bytes` from 1 GiB to 512 MiB.
 
 ### Layout
 
-- A border with `w:sz="0"` or no `w:sz` (a table cell's, a table's or a paragraph's, on any side) is drawn at the thinnest width as before but takes no room, as in Word, and loses a conflict to any border with a size. A vertical one stays centred on its grid line. It added 0.25 pt, so each table whose header row has such a border pushed what follows it 0.25 pt lower, and a paragraph at the page bottom could move to the next page. A `.docx`'s contents page numbers can change in such documents.
-- A bold run in a face without a bold program widens each glyph by 0.02 of its size and leaves the space and the no-break space as they are, a list label's suffix space too, as in Word. It added 0.018 to every character, spaces included, so lines with few spaces fitted where Word wraps them and lines with many spaces wrapped early. A `.docx`'s contents page numbers can change in such documents.
-- At the page bottom, a line with automatic spacing below single (`w:lineRule="auto"`, `w:line` under 240) fits by its scaled height, as in Word. It used to need the full single height, so it moved to the next page with room to spare. A `.docx`'s contents page numbers can change in such documents.
-- At the page bottom, a paragraph's last line fits together with the bottom border placed below it (the border's width and `w:space`), as in Word; this counts for widow control and `w:keepLines` too. The paragraph used to stay with its border past the bottom margin. A `.docx`'s contents page numbers can change in such documents.
-- Ligatures (`w14:ligatures`) are measured and drawn as in Word, in compatibility mode 15 and with OpenType features enabled (`enableOpenTypeFeatures`); a PDF's text keeps every letter of a ligature. A `.docx`'s contents page numbers can change in documents whose runs ligate.
-- In a document with East Asian layout (`w:useFELayout`) and an East Asian language, a closing punctuation mark at the end of a line hangs past the right margin and the line is spread to the margin, as in Word (`w:overflowPunct`; not in table cells; in compatibility mode 15 only in justified paragraphs, outside the shrink allowance; below mode 15 with OpenType features enabled, not in a run with ligatures or kerning and no letter spacing). It used to carry its word to the next line. A `.docx`'s contents page numbers can change in such documents.
-- Contextual spacing reaches across table edges as in Word: a cell's end, a row's end and a table's end count as a paragraph in the paragraph style named Normal (whether or not it is the default; an unstyled paragraph when no style is the default or named Normal), so a contextual paragraph in that style drops its space after at the end of a cell, its space before at the top of the first cell of a row after the first, and its space before right after a table, and a paragraph and the first cell's first paragraph below it drop the spacing between them when they share a contextual style (nested tables too). A list item keeps its automatic space after (`w:afterAutospacing`) at the end of a cell. A `.docx`'s contents page numbers can change in documents with such tables.
-- A cell margin of type `nil` (`w:tcMar`, direct or from a table style's conditional formatting) is unset, so the table's cell margin applies, as in Word; it was 0. A `nil` table cell margin (`w:tblCellMar`) stays 0.
-- A table row with an "at least" height (`w:trHeight` without `w:hRule="exact"`) holds that height for the cell content and adds the cells' top and bottom margins outside it, as in Word; it used to count the margins inside it. Such rows grow by their cell margins in the body, headers and footers, and a footer or header that holds one takes that much more room from the body. A split row's last part holds the height with its margins outside it too, and a row whose height fits the page only without its margins moves to the next page whole. A `.docx`'s contents page numbers can change in such documents.
+- Under East Asian layout (`w:useFELayout`) with an East Asian language, a closing punctuation mark at a line's end hangs past the right margin and the line is spread to the margin (`w:overflowPunct`; not in table cells; in compatibility mode 15 only in justified paragraphs). It used to carry its word to the next line.
+- Ligatures (`w14:ligatures`) are measured and drawn as in Word, in compatibility mode 15 with OpenType features enabled (`enableOpenTypeFeatures`). A PDF's text keeps every letter of a ligature.
+- At the page bottom, a line with automatic spacing below single (`w:lineRule="auto"`, `w:line` under 240) fits by its scaled height, and a paragraph's last line fits together with its bottom border (its width and `w:space`), for widow control and `w:keepLines` too.
+- Contextual spacing reaches across table edges: a cell's, a row's and a table's end count as a paragraph in the style named Normal, so a contextual paragraph in that style drops its spacing there. A list item keeps its automatic space after (`w:afterAutospacing`) at a cell's end. A `nil` cell margin (`w:tcMar`) takes the table's cell margin, where it was 0; a `nil` table cell margin (`w:tblCellMar`) stays 0.
+- A table row with an "at least" height (`w:trHeight` without `w:hRule="exact"`) holds that height for its content and adds the cell margins outside it, in the body, headers and footers.
+- A bold run in a face without a bold program widens each glyph by 0.02 of its size and leaves the space and the no-break space as they are; it widened every character, spaces included.
+- A border with `w:sz="0"` or no `w:sz` is drawn at the thinnest width but takes no room, and loses a conflict to any border with a size; it took 0.25 pt.
 
-### Limits
+### Limits and memory
 
-- **A conversion reads at most `max_source_bytes` of source (breaking for struct literals of `Limits`).** The new `Limits::max_source_bytes` caps the Markdown, HTML or editor JSON one conversion reads, refused before parsing with `resource_limit` `max_source_bytes`; the command line reads at most one byte past it. It is 4 MiB by default, 2 MiB with `serverless()` (it was 384 KiB in `docrs-wasm`) and unlimited with `trusted()`. Code that builds `Limits` with a struct literal needs the new field (`..Limits::default()` keeps the defaults).
-- The default `max_archive_bytes` drops from 1 GiB to 512 MiB and `max_total_part_bytes` from 2 GiB to 512 MiB.
-- A conversion whose output would exceed the reference document's budgets is refused with `resource_limit` (`max_entries`, `max_part_bytes`, `max_total_part_bytes`, `max_xml_nodes`, `max_xml_units` or `max_text_node_bytes`), while it is built where it can be; it used to commit and fail when reopened. The reason is the one a reopen gives when the output passes one budget; past several it can name another.
-- Saving refuses an archive over `max_archive_bytes` (`resource_limit` `max_archive_bytes`, as a reopen under the same limits refuses it); it was written.
-
-### Memory
-
-- A chain of nested quotes (Markdown `>>>`, nested HTML `blockquote`s, editor JSON blockquotes) is parsed as one block with its level count, and every parsed block is smaller (56 bytes, was 80), so deep quotes take a fraction of the memory while parsed. Output, refusals and their messages are unchanged. Short Markdown lists inside 14 quotes peak at about 1.35 GB at 4 MiB (were 1.6 GB) and deep Markdown quotes at about 1.2 GB (were 1.4 GB).
-- A conversion flattens and writes a paragraph's runs as it goes instead of holding them all first, so a paragraph of many links, pictures or styled runs no longer keeps a second copy of its content. Output, refusals and their messages are unchanged. Packed Markdown links peak at about 0.9 GB at 4 MiB (were 1.3 GB), and at about 1.2 GB at 8 MiB with `max_source_bytes` raised (were 2.1 GB).
-- A conversion's peak memory is lower: link, picture and styled runs take less memory while parsing, tables and long paragraphs are refused before they are built past the budgets. Converting into a `.docx` natively, the worst measured source shapes peak at about 350 MB under `serverless()` (at 2 MiB) and about 1.35 GB under the default profile (at 4 MiB); through `docrs-wasm`, at about 320 MB and 950 MB.
-- Opening a package holds each part once. An uncompressed (stored) part is read in place from the archive, which is kept once, and a compressed part is kept as it is inflated, without a second copy. Peak memory at open was about twice the package's part bytes, and four to five times for stored parts opened from a file; it is now about once. Limits and errors are unchanged.
-- `Document::open_path` refuses a file over `max_archive_bytes` before reading it, with the same error as before.
+- A conversion whose output would exceed the reference document's budgets is refused with `resource_limit` (`max_entries`, `max_part_bytes`, `max_total_part_bytes`, `max_xml_nodes`, `max_xml_units` or `max_text_node_bytes`), as a reopen would refuse it; it used to be written and fail when reopened. Saving refuses an archive over `max_archive_bytes` the same way.
+- Opening a package holds each part once, so its peak memory is about the package's part bytes, where it was two to five times that. `Document::open_path` refuses a file over `max_archive_bytes` before reading it.
+- A conversion takes less memory, with the same output. With the worst measured sources, converting into a `.docx` peaks at about 350 MB natively and 320 MB through `docrs-wasm` under `serverless()` (2 MiB of source), and at about 1.35 GB natively and 950 MB through `docrs-wasm` under the default profile (4 MiB).
 
 ### Fixes
 
 - A conversion with many separate numbered lists takes time in proportion to them.
-- A ZIP member whose data or data descriptor runs past the end of the archive, behind a central-directory record placed beyond it, is refused as `zip_overlapping_data` or `zip_data_descriptor`; opening it panicked.
+- A ZIP member whose data or data descriptor runs past the end of the archive is refused as `zip_overlapping_data` or `zip_data_descriptor`; opening it panicked.
 
 ### Node packages
 
-- `pdfrs-wasm`'s `docrs_bg.wasm` is about 13 KB smaller (its JavaScript bindings and font subsetter are built for size); conversions are as fast as before and give the same bytes.
-- The size budget for a package's `docrs_bg.wasm` is raised from 3.9 MB to 3.95 MB: ligature support (GSUB reading, ligation and the bundled ligature tables) takes about 38 KB, and `pdfrs-wasm` is now about 3.92 MB.
+- `pdfrs-wasm`'s `docrs_bg.wasm` is about 3.92 MB, within a size budget raised from 3,900,000 to 3,950,000 bytes: ligature support adds about 38 KB, and building its bindings and font subsetter for size saves about 13 KB.
 
 ## 1.2.0 (2026-12-04)
 
