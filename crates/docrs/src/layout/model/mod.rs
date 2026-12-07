@@ -4,6 +4,7 @@ mod colour;
 mod edges;
 mod equation;
 mod formatting;
+mod ligate;
 mod look;
 #[cfg(feature = "pdf")]
 mod marks;
@@ -366,6 +367,7 @@ pub enum Piece {
         metric: u32,
         look: u32,
         hangs: bool,
+        ligature: Ligature,
     },
     Tab {
         metric: u32,
@@ -407,6 +409,14 @@ pub enum Piece {
         )]
         object: u32,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Ligature {
+    #[default]
+    None,
+    Head(u16),
+    Tail,
 }
 
 pub(crate) const SOFT_HYPHEN: char = '\u{AD}';
@@ -692,9 +702,17 @@ pub struct FieldPen {
     pub measurer: Measurer,
     pub look: u32,
     pub glyphs: Vec<(char, Measurer, u32)>,
+    shape: Option<u32>,
+    edges: [Vec<ligate::Ligating>; 2],
 }
 
 impl FieldPen {
+    pub(crate) fn ligate(&self, pieces: &mut [Piece], shown: std::ops::Range<usize>) {
+        if self.measurer.ligatures() != 0 {
+            ligate::ligate_edges(pieces, shown, &self.edges, &self.measurer, self.look);
+        }
+    }
+
     pub(crate) fn piece(&self, ch: char) -> Piece {
         if ch == SOFT_HYPHEN {
             return self.piece('-').into_soft_hyphen();
@@ -710,6 +728,7 @@ impl FieldPen {
             metric: measurer.metric,
             look,
             hangs: false,
+            ligature: Ligature::None,
         }
     }
 }
@@ -971,6 +990,8 @@ pub(super) struct Builder<'a> {
     face_index: HashMap<(build::FontName, Style, usize), u32>,
     glyph_pens: HashMap<(u32, usize), (build::Measurer, u32)>,
     lacking_pens: HashMap<(u32, char), Option<(build::Measurer, u32)>>,
+    shapes: ligate::Shapes,
+    ligating: Vec<ligate::Ligating>,
     tabs: HashSet<Arc<[TabStop]>>,
     links: Vec<Link>,
     link_index: HashMap<Link, u32>,
@@ -1067,6 +1088,8 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         face_index: HashMap::new(),
         glyph_pens: HashMap::new(),
         lacking_pens: HashMap::new(),
+        shapes: ligate::Shapes::default(),
+        ligating: Vec::new(),
         tabs: HashSet::new(),
         links: Vec::new(),
         link_index: HashMap::new(),

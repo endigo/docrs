@@ -167,6 +167,19 @@ class Face:
             left, right, value = struct.unpack(">HHh", table[at + 6 * i : at + 6 * i + 6])
             out.setdefault((left, right), value)
 
+    def glyph_advance(self, glyph):
+        return self.advances[min(glyph, self.num_hmetrics - 1)]
+
+    def ligature_rules(self):
+        """The GSUB ligature substitutions (lookup type 4, or type 7
+        extensions of it) of the 'liga', 'calt', 'hlig' and 'dlig' features
+        for the default language system of the Latin script, else of the
+        default script: (lookup index, feature bits, glyphs, ligature glyph)
+        in lookup order (as layout/gsub.rs)."""
+        if "GSUB" not in self.tables:
+            return []
+        return gsub_ligatures(self.table("GSUB"))
+
     def advance(self, codepoint):
         glyph = self.cmap.get(codepoint)
         if glyph is None:
@@ -291,3 +304,67 @@ def _pair_subtable(data, at, glyphs, found):
                 return
             value = struct.unpack(">h", data[values + advance : values + advance + 2])[0] if advance is not None else 0
             found[(left, right)] = value
+
+
+LIGATURE_FEATURES = {b"liga": 1, b"calt": 2, b"hlig": 4, b"dlig": 8}
+
+
+def _language_system(data):
+    scripts = _u16(data, 4)
+    records = {data[scripts + 2 + 6 * k : scripts + 6 + 6 * k]: scripts + _u16(data, scripts + 6 + 6 * k) for k in range(_u16(data, scripts))}
+    return next((records[tag] + _u16(data, records[tag]) for tag in (b"latn", b"DFLT") if tag in records and _u16(data, records[tag])), None)
+
+
+def _covered(data, at):
+    fmt, count = _u16(data, at), _u16(data, at + 2)
+    if fmt == 1:
+        return [(k, _u16(data, at + 4 + 2 * k)) for k in range(count)]
+    if fmt == 2:
+        out = []
+        for k in range(count):
+            start, end, index = (_u16(data, at + 4 + 6 * k + 2 * j) for j in range(3))
+            out.extend((index + glyph - start, glyph) for glyph in range(start, end + 1))
+        return out
+    return []
+
+
+def gsub_ligatures(data):
+    language = _language_system(data)
+    if language is None:
+        return []
+    features, lookups = _u16(data, 6), _u16(data, 8)
+    wanted = {}
+    for k in range(_u16(data, language + 4)):
+        record = features + 2 + 6 * _u16(data, language + 6 + 2 * k)
+        bit = LIGATURE_FEATURES.get(bytes(data[record : record + 4]))
+        if bit is None:
+            continue
+        feature = features + _u16(data, record + 4)
+        for j in range(_u16(data, feature + 2)):
+            index = _u16(data, feature + 4 + 2 * j)
+            if index < _u16(data, lookups):
+                wanted[index] = wanted.get(index, 0) | bit
+    rules = []
+    for index in sorted(wanted):
+        lookup = lookups + _u16(data, lookups + 2 + 2 * index)
+        kind = _u16(data, lookup)
+        for k in range(_u16(data, lookup + 4)):
+            at = lookup + _u16(data, lookup + 6 + 2 * k)
+            if kind == 7 and _u16(data, at + 2) == 4:
+                at += struct.unpack(">I", data[at + 4 : at + 8])[0]
+            elif kind != 4:
+                continue
+            if _u16(data, at) != 1:
+                continue
+            sets = _u16(data, at + 4)
+            for covered, first in _covered(data, at + _u16(data, at + 2)):
+                if covered >= sets:
+                    continue
+                ligature_set = at + _u16(data, at + 6 + 2 * covered)
+                for j in range(_u16(data, ligature_set)):
+                    ligature = ligature_set + _u16(data, ligature_set + 2 + 2 * j)
+                    glyph, count = _u16(data, ligature), _u16(data, ligature + 2)
+                    if count >= 2:
+                        rest = [_u16(data, ligature + 2 + 2 * m) for m in range(1, count)]
+                        rules.append((index, wanted[index], [first] + rest, glyph))
+    return rules

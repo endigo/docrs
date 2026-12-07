@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use super::fonts::{FontError, Parsed, be16, be32};
 
@@ -10,13 +10,16 @@ pub(super) fn kerning(
     glyphs: &[u16],
     budget: &mut usize,
 ) -> Parsed<Option<HashMap<(u16, u16), i16>>> {
-    let Some(lookups) = kern_lookups(table, budget)? else {
+    let Some(lookups) = feature_lookups(table, &[(b"kern", 1)], budget)? else {
         return Ok(None);
     };
+    let mut offsets: Vec<usize> = lookups.iter().map(|(_, lookup, _)| *lookup).collect();
+    offsets.sort_unstable();
+    offsets.dedup();
     let mut sums: HashMap<(u16, u16), i32> = HashMap::new();
-    for lookup in lookups {
+    for lookup in offsets {
         let mut found = HashMap::new();
-        for subtable in subtables(table, lookup, budget)? {
+        for subtable in subtables(table, lookup, PAIR_ADJUSTMENT, EXTENSION, budget)? {
             pairs(table, subtable, glyphs, &mut found, budget)?;
         }
         for (pair, value) in found {
@@ -31,17 +34,17 @@ pub(super) fn kerning(
     ))
 }
 
-fn charge(budget: &mut usize, work: usize) -> Parsed<()> {
+pub(super) fn charge(budget: &mut usize, work: usize) -> Parsed<()> {
     *budget = budget.checked_sub(work).ok_or(FontError::TooLarge)?;
     Ok(())
 }
 
-fn offset(table: &[u8], base: usize, at: usize) -> Option<usize> {
+pub(super) fn offset(table: &[u8], base: usize, at: usize) -> Option<usize> {
     let to = base.checked_add(usize::from(be16(table, at)?))?;
     (to < table.len()).then_some(to)
 }
 
-fn language_system(table: &[u8]) -> Option<usize> {
+pub(super) fn language_system(table: &[u8]) -> Option<usize> {
     let scripts = offset(table, 0, 4)?;
     let count = usize::from(be16(table, scripts)?);
     [b"latn", b"DFLT"].into_iter().find_map(|tag| {
@@ -55,7 +58,11 @@ fn language_system(table: &[u8]) -> Option<usize> {
     })
 }
 
-fn kern_lookups(table: &[u8], budget: &mut usize) -> Parsed<Option<BTreeSet<usize>>> {
+pub(super) fn feature_lookups(
+    table: &[u8],
+    wanted: &[(&[u8; 4], u8)],
+    budget: &mut usize,
+) -> Parsed<Option<Vec<(u16, usize, u8)>>> {
     let (Some(language), Some(features), Some(list)) = (
         language_system(table),
         offset(table, 0, 6),
@@ -63,51 +70,68 @@ fn kern_lookups(table: &[u8], budget: &mut usize) -> Parsed<Option<BTreeSet<usiz
     ) else {
         return Ok(None);
     };
-    let lookup_count = usize::from(be16(table, list).unwrap_or(0));
-    let mut out = None;
+    let mut bits = vec![0u8; usize::from(be16(table, list).unwrap_or(0))];
+    let mut found = false;
     for k in 0..usize::from(be16(table, language + 4).unwrap_or(0)) {
         charge(budget, 1)?;
         let Some(index) = be16(table, language + 6 + 2 * k) else {
             break;
         };
         let record = features + 2 + 6 * usize::from(index);
-        if table.get(record..record + 4) != Some(b"kern".as_slice()) {
+        let Some(bit) = wanted
+            .iter()
+            .find(|(tag, _)| table.get(record..record + 4) == Some(tag.as_slice()))
+            .map(|(_, bit)| *bit)
+        else {
             continue;
-        }
-        let lookups: &mut BTreeSet<usize> = out.get_or_insert_with(BTreeSet::new);
+        };
+        found = true;
         let Some(feature) = offset(table, features, record + 4) else {
             continue;
         };
         for j in 0..usize::from(be16(table, feature + 2).unwrap_or(0)) {
             charge(budget, 1)?;
-            let Some(index) = be16(table, feature + 4 + 2 * j).map(usize::from) else {
+            let Some(index) = be16(table, feature + 4 + 2 * j) else {
                 break;
             };
-            if let Some(lookup) = (index < lookup_count)
-                .then(|| offset(table, list, list + 2 + 2 * index))
-                .flatten()
-            {
-                lookups.insert(lookup);
+            if let Some(lookup) = bits.get_mut(usize::from(index)) {
+                *lookup |= bit;
             }
         }
     }
-    Ok(out)
+    let used = bits.iter().enumerate().filter(|(_, bits)| **bits != 0);
+    let lookups = used.filter_map(|(index, bits)| {
+        Some((
+            index as u16,
+            offset(table, list, list + 2 + 2 * index)?,
+            *bits,
+        ))
+    });
+    Ok(found.then(|| lookups.collect()))
 }
 
-fn subtables(table: &[u8], lookup: usize, budget: &mut usize) -> Parsed<Vec<usize>> {
-    let kind = be16(table, lookup);
+pub(super) fn subtables(
+    table: &[u8],
+    lookup: usize,
+    kind: u16,
+    extension: u16,
+    budget: &mut usize,
+) -> Parsed<Vec<usize>> {
+    let lookup_kind = be16(table, lookup);
     let mut out = Vec::new();
     for k in 0..usize::from(be16(table, lookup + 4).unwrap_or(0)) {
         charge(budget, 1)?;
         let Some(at) = offset(table, lookup, lookup + 6 + 2 * k) else {
             continue;
         };
-        let subtable = match kind {
-            Some(PAIR_ADJUSTMENT) => Some(at),
-            Some(EXTENSION) if be16(table, at + 2) == Some(PAIR_ADJUSTMENT) => be32(table, at + 4)
+        let subtable = if lookup_kind == Some(kind) {
+            Some(at)
+        } else if lookup_kind == Some(extension) && be16(table, at + 2) == Some(kind) {
+            be32(table, at + 4)
                 .and_then(|to| at.checked_add(usize::try_from(to).ok()?))
-                .filter(|to| *to < table.len()),
-            _ => None,
+                .filter(|to| *to < table.len())
+        } else {
+            None
         };
         out.extend(subtable);
     }

@@ -6,7 +6,8 @@
 
 - At the page bottom, a line with automatic spacing below single (`w:lineRule="auto"`, `w:line` under 240) fits by its scaled height, as in Word. It used to need the full single height, so it moved to the next page with room to spare. A `.docx`'s contents page numbers can change in such documents.
 - At the page bottom, a paragraph's last line fits together with the bottom border placed below it (the border's width and `w:space`), as in Word; this counts for widow control and `w:keepLines` too. The paragraph used to stay with its border past the bottom margin. A `.docx`'s contents page numbers can change in such documents.
-- In a document with East Asian layout (`w:useFELayout`) and an East Asian language, a closing punctuation mark at the end of a line hangs past the right margin and the line is spread to the margin, as in Word (`w:overflowPunct`; not in table cells; in compatibility mode 15 only in justified paragraphs, outside the shrink allowance). It used to carry its word to the next line. A `.docx`'s contents page numbers can change in such documents.
+- Ligatures (`w14:ligatures`) are measured and drawn as in Word, in compatibility mode 15 and with OpenType features enabled (`enableOpenTypeFeatures`); a PDF's text keeps every letter of a ligature. A `.docx`'s contents page numbers can change in documents whose runs ligate.
+- In a document with East Asian layout (`w:useFELayout`) and an East Asian language, a closing punctuation mark at the end of a line hangs past the right margin and the line is spread to the margin, as in Word (`w:overflowPunct`; not in table cells; in compatibility mode 15 only in justified paragraphs, outside the shrink allowance; below mode 15 with OpenType features enabled, not in a run with ligatures or kerning and no letter spacing). It used to carry its word to the next line. A `.docx`'s contents page numbers can change in such documents.
 - Contextual spacing reaches across table edges as in Word: a cell's end, a row's end and a table's end count as a paragraph in the paragraph style named Normal (whether or not it is the default; an unstyled paragraph when no style is the default or named Normal), so a contextual paragraph in that style drops its space after at the end of a cell, its space before at the top of the first cell of a row after the first, and its space before right after a table, and a paragraph and the first cell's first paragraph below it drop the spacing between them when they share a contextual style (nested tables too). A list item keeps its automatic space after (`w:afterAutospacing`) at the end of a cell. A `.docx`'s contents page numbers can change in documents with such tables.
 - A cell margin of type `nil` (`w:tcMar`, direct or from a table style's conditional formatting) is unset, so the table's cell margin applies, as in Word; it was 0. A `nil` table cell margin (`w:tblCellMar`) stays 0.
 
@@ -33,6 +34,7 @@
 ### Node packages
 
 - `pdfrs-wasm`'s `docrs_bg.wasm` is about 13 KB smaller (its JavaScript bindings and font subsetter are built for size); conversions are as fast as before and give the same bytes.
+- The size budget for a package's `docrs_bg.wasm` is raised from 3.9 MB to 3.95 MB: ligature support (GSUB reading, ligation and the bundled ligature tables) takes about 38 KB, and `pdfrs-wasm` is now about 3.92 MB.
 
 ## 1.2.0 (2026-12-04)
 

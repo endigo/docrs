@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use super::build::{DEFAULT_SIZE, Measurer, Pen};
 use super::math::{CAMBRIA_MATH, MathScripts, Role, levels, linear_text, linearize};
 use super::props::{FontRef, RPr};
-use super::{Align, Builder, Equation, Para, Piece};
+use super::{Align, Builder, Equation, Ligature, Para, Piece};
 use crate::layout::fonts::FontKind;
 use crate::wml::{M, W};
 use crate::xml::{NodeId, XmlTree};
@@ -68,6 +68,7 @@ impl Builder<'_> {
                         measurer: pen.measurer.clone(),
                         link: self.link,
                         look: pen.look,
+                        shape: None,
                     };
                     let rpr = pen.rpr.clone();
                     match self.glyph_pen(&rpr, &text, ch) {
@@ -82,6 +83,7 @@ impl Builder<'_> {
                 metric: pen.metric,
                 look,
                 hangs: false,
+                ligature: Ligature::None,
             });
         }
         para.equations.push(Equation {

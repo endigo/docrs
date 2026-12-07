@@ -4,7 +4,7 @@ use super::props::read_ppr;
 use super::*;
 use crate::Document;
 use crate::Limits;
-use crate::layout::fonts::Face;
+use crate::layout::fonts::{Face, Kerning};
 use crate::wml::M;
 use crate::xml::parse_str;
 
@@ -1960,4 +1960,340 @@ fn only_the_paragraph_style_named_normal_meets_a_table_edge() {
     let two = style("DefA", "Def A", true) + &style("Second", "Def B", true);
     assert_eq!(in_normal(&two), [false, false]);
     assert_eq!(in_normal(&style("Second", "Plain", false)), [true, false]);
+}
+
+fn ligatures(value: &str) -> String {
+    format!(
+        r#"<w14:ligatures xmlns:w14="{}" w14:val="{value}"/>"#,
+        crate::wml::W14
+    )
+}
+
+fn compat(mode: &str, open_type: bool) -> String {
+    let setting = |name: &str, value: &str| {
+        format!(
+            r#"<w:compatSetting w:name="{name}" w:uri="http://schemas.microsoft.com/office/word" w:val="{value}"/>"#
+        )
+    };
+    let features = if open_type {
+        setting("enableOpenTypeFeatures", "1")
+    } else {
+        String::new()
+    };
+    format!(
+        r#"<w:settings xmlns:w="{W}"><w:compat>{}{features}</w:compat></w:settings>"#,
+        setting("compatibilityMode", mode)
+    )
+}
+
+fn ligature_model(runs: &[(&str, &str)], styles: &str, settings: &str) -> Model {
+    let runs: String = runs
+        .iter()
+        .map(|(rpr, text)| {
+            format!(
+                r#"<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/>{rpr}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#
+            )
+        })
+        .collect();
+    model_with(&format!("<w:p>{runs}</w:p>"), styles, settings, Vec::new())
+}
+
+fn ligated(model: &Model) -> String {
+    paras(&model.blocks)[0]
+        .pieces
+        .iter()
+        .map(|piece| match piece {
+            Piece::Char {
+                ligature: Ligature::Head(_),
+                ..
+            } => '<',
+            Piece::Char {
+                ligature: Ligature::Tail,
+                ..
+            } => '-',
+            _ => '.',
+        })
+        .collect()
+}
+
+const MODE_15: &str = "15";
+
+#[test]
+fn a_ligature_s_first_letter_takes_its_advance_and_the_rest_none() {
+    let defaults = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr>{}</w:rPr></w:rPrDefault></w:docDefaults>"#,
+        ligatures("standardContextual")
+    );
+    let model = ligature_model(&[("", "office")], &defaults, &compat(MODE_15, false));
+    assert_eq!(ligated(&model), ".<--..");
+    let face = &model.faces[model.looks[0].ascii as usize].face;
+    let widths = widths(paras(&model.blocks)[0]);
+    let Piece::Char {
+        ligature: Ligature::Head(index),
+        ..
+    } = paras(&model.blocks)[0].pieces[1]
+    else {
+        panic!()
+    };
+    let advance = face.key_advance(crate::layout::gsub::LIGATURE + u32::from(index)) * 11.0;
+    assert_eq!(widths[1..4], [advance, 0.0, 0.0]);
+    assert!(advance < 3.0 * face.advance('f') * 11.0 - 0.5);
+}
+
+#[test]
+fn a_soft_hyphen_or_optional_break_inside_a_ligature_breaks_it() {
+    let run = ligatures("standard");
+    let whole = ligature_model(&[(&run, "office")], "", &compat(MODE_15, false));
+    assert_eq!(ligated(&whole), ".<--..");
+    for text in [
+        "of&#xAD;fice",
+        "of&#x200C;fice",
+        "of</w:t><w:softHyphen/><w:t>fice",
+    ] {
+        let model = ligature_model(&[(&run, text)], "", &compat(MODE_15, false));
+        assert_eq!(ligated(&model), "...<-..", "{text}");
+    }
+}
+
+fn shown_page_beside(before: &str, stored: &str, after: &str) -> Model {
+    shown_page_beside_with(before, stored, after, "")
+}
+
+fn shown_page_beside_with(before: &str, stored: &str, after: &str, extra: &str) -> Model {
+    use crate::layout::fields::{Context, Number, NumberFormat, Values, show_para};
+
+    let rpr = format!(
+        r#"<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="40"/>{extra}{}</w:rPr>"#,
+        ligatures("standard")
+    );
+    let run = |inner: String| format!("<w:r>{rpr}{inner}</w:r>");
+    let text = |text: &str| run(format!(r#"<w:t xml:space="preserve">{text}</w:t>"#));
+    let mark = |kind: &str| run(format!(r#"<w:fldChar w:fldCharType="{kind}"/>"#));
+    let body = [
+        text(before),
+        mark("begin"),
+        run(r#"<w:instrText xml:space="preserve"> PAGE </w:instrText>"#.to_string()),
+        mark("separate"),
+        text(stored),
+        mark("end"),
+        text(after),
+    ]
+    .concat();
+    let mut model = model_with(
+        &format!("<w:p>{body}</w:p>"),
+        "",
+        &compat(MODE_15, false),
+        Vec::new(),
+    );
+    let Block::Para(para) = &mut model.blocks[0] else {
+        panic!()
+    };
+    let context = Context {
+        values: &Values::default(),
+        page: Some(Number {
+            shown: 1,
+            format: NumberFormat::Arabic,
+            section: 0,
+        }),
+    };
+    show_para(para, &context);
+    model
+}
+
+#[test]
+fn a_ligature_across_a_field_s_edge_forms_again_over_the_value_shown() {
+    let unshown = shown_page_beside("of", "", "");
+    let plain = widths(paras(&unshown.blocks)[0]);
+    let before = shown_page_beside("of", "first", "");
+    assert_eq!(ligated(&before), "...");
+    assert_eq!(widths(paras(&before.blocks)[0]), plain);
+    let after = shown_page_beside("", "f", "fice");
+    let ligated_after = ligated(&after);
+    assert_eq!(ligated_after, ".<-..");
+    let whole = ligature_model(
+        &[(&ligatures("standard"), "1fice")],
+        "",
+        &compat(MODE_15, false),
+    );
+    assert_eq!(ligated(&whole), ligated_after);
+}
+
+#[test]
+fn below_mode_15_ligatures_or_kerning_stop_a_closing_mark_hanging() {
+    let hanging = |mode: &str, open_type: bool, rpr: &str| {
+        let settings = compat(mode, open_type).replace("<w:compat>", "<w:compat><w:useFELayout/>");
+        let run = format!(r#"<w:lang w:eastAsia="zh-CN"/>{rpr}"#);
+        let model = ligature_model(&[(&run, "stand, staff,")], "", &settings);
+        paras(&model.blocks)[0]
+            .pieces
+            .iter()
+            .filter(|piece| matches!(piece, Piece::Char { hangs: true, .. }))
+            .count()
+    };
+    let standard = ligatures("standard");
+    let arial = format!(r#"<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/>{standard}"#);
+    let spaced = format!(r#"<w:spacing w:val="10"/>{standard}"#);
+    let kerned = format!(r#"<w:kern w:val="1"/>{}"#, ligatures("none"));
+    for (mode, open_type, rpr, hangs) in [
+        ("12", true, ligatures("none"), 2),
+        ("12", true, standard.clone(), 0),
+        ("12", true, ligatures("historical"), 0),
+        ("12", true, arial, 0),
+        ("12", true, spaced, 2),
+        ("12", true, kerned, 0),
+        ("12", false, standard.clone(), 2),
+        ("14", true, standard.clone(), 0),
+        (MODE_15, false, standard.clone(), 2),
+        (MODE_15, true, ligatures("standardContextual"), 2),
+    ] {
+        assert_eq!(
+            hanging(mode, open_type, &rpr),
+            hangs,
+            "mode {mode} {open_type} {rpr}"
+        );
+    }
+}
+
+#[test]
+fn a_field_shown_beside_a_ligature_keeps_its_kerning() {
+    let kerned = |before: &str| {
+        let model = shown_page_beside_with(before, "", "", "<w:kern w:val=\"1\"/>");
+        widths(paras(&model.blocks)[0])
+    };
+    let whole = ligature_model(
+        &[(
+            &format!(
+                "<w:sz w:val=\"40\"/><w:kern w:val=\"1\"/>{}",
+                ligatures("standard")
+            ),
+            "Aff.1",
+        )],
+        "",
+        &compat(MODE_15, false),
+    );
+    let whole = widths(paras(&whole.blocks)[0]);
+    let shown = kerned("Aff.");
+    assert_eq!(shown[..3], whole[..3]);
+}
+
+#[test]
+fn ligatures_need_mode_15_or_open_type_features() {
+    let run = ligatures("standard");
+    for (mode, open_type, shown) in [
+        ("15", false, ".<--.."),
+        ("14", false, "......"),
+        ("14", true, ".<--.."),
+        ("12", false, "......"),
+        ("12", true, ".<--.."),
+    ] {
+        let model = ligature_model(&[(&run, "office")], "", &compat(mode, open_type));
+        assert_eq!(
+            ligated(&model),
+            shown,
+            "mode {mode}, OpenType features {open_type}"
+        );
+    }
+}
+
+#[test]
+fn a_style_s_none_turns_the_defaults_ligatures_off() {
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr>{}</w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="character" w:styleId="Plain"><w:rPr>{}</w:rPr></w:style>"#,
+        ligatures("standardContextual"),
+        ligatures("none")
+    );
+    let model = ligature_model(
+        &[(r#"<w:rStyle w:val="Plain"/>"#, "office")],
+        &styles,
+        &compat(MODE_15, false),
+    );
+    assert_eq!(ligated(&model), "......");
+}
+
+#[test]
+fn any_letter_spacing_turns_ligatures_off() {
+    let settings = compat(MODE_15, false);
+    for (spacing, shown) in [
+        ("20", "......"),
+        ("-10", "......"),
+        ("2", "......"),
+        ("0", ".<--.."),
+    ] {
+        let rpr = format!(r#"<w:spacing w:val="{spacing}"/>{}"#, ligatures("all"));
+        let model = ligature_model(&[(&rpr, "office")], "", &settings);
+        assert_eq!(ligated(&model), shown, "spacing {spacing}");
+    }
+}
+
+#[test]
+fn kerning_takes_the_ligature_glyph_s_own_pairs() {
+    let settings = compat(MODE_15, false);
+    let sum = |rpr: &str| -> f64 {
+        widths(paras(&ligature_model(&[(rpr, "Effect")], "", &settings).blocks)[0])
+            .iter()
+            .sum()
+    };
+    let liga = ligatures("standard");
+    let model = ligature_model(&[(&liga, "Effect")], "", &settings);
+    let face = &model.faces[model.looks[0].ascii as usize].face;
+    let Piece::Char {
+        ligature: Ligature::Head(index),
+        ..
+    } = paras(&model.blocks)[0].pieces[1]
+    else {
+        panic!()
+    };
+    let ff = crate::layout::gsub::LIGATURE + u32::from(index);
+    let kern = |left: u32, right: u32| face.kern_keys(left, right, Kerning::Mode15);
+    assert_ne!(kern('E' as u32, ff), 0.0);
+    let keys = ['E' as u32, ff, 'e' as u32, 'c' as u32, 't' as u32];
+    let pairs: f64 = keys.windows(2).map(|pair| kern(pair[0], pair[1])).sum();
+    let kerned = sum(&format!(r#"<w:kern w:val="2"/>{liga}"#));
+    assert!((kerned - sum(&liga) - pairs * 11.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_ligature_forms_across_runs_that_differ_only_in_colour() {
+    let settings = compat(MODE_15, false);
+    let liga = ligatures("standard");
+    let red = format!(r#"<w:color w:val="FF0000"/>{liga}"#);
+    let bold = format!("<w:b/>{liga}");
+    let none = ligatures("none");
+    for (middle, shown) in [(&red, ".<--.."), (&bold, "......"), (&none, "......")] {
+        let model = ligature_model(
+            &[(&liga, "of"), (middle, "f"), (&liga, "ice")],
+            "",
+            &settings,
+        );
+        assert_eq!(ligated(&model), shown, "{middle}");
+    }
+}
+
+#[test]
+fn discretional_ligatures_join_times_new_roman_s_th_and_fi() {
+    let settings = compat(MODE_15, false);
+    let times = |value: &str| {
+        let body = format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>{}</w:rPr><w:t>The fine</w:t></w:r></w:p>"#,
+            ligatures(value)
+        );
+        ligated(&model_with(&body, "", &settings, Vec::new()))
+    };
+    assert_eq!(times("standard"), "........");
+    assert_eq!(times("discretional"), "<-..<-..");
+    assert_eq!(times("all"), "<-..<-..");
+}
+
+#[test]
+fn faces_without_the_features_are_unchanged() {
+    let settings = compat(MODE_15, false);
+    for font in ["Cambria", "Georgia", "Arial"] {
+        let widths = |rpr: &str| {
+            let body = format!(
+                r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}"/><w:kern w:val="2"/>{rpr}</w:rPr><w:t>office affluent The fjord first</w:t></w:r></w:p>"#
+            );
+            widths(paras(&model_with(&body, "", &settings, Vec::new()).blocks)[0])
+        };
+        assert_eq!(widths(&ligatures("all")), widths(""), "{font}");
+    }
 }
