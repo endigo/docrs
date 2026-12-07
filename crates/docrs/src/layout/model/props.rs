@@ -10,6 +10,7 @@ use crate::wml::{Compat, W, W14, on_off, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
 const TWIP: f64 = 1.0 / TWIPS_PER_PT as f64;
+const WORD_UNITS_PER_PT: f64 = 4096.0;
 
 const MAX_LENGTH: f64 = 22.0 * 72.0;
 const FONT_SIZES: (f64, f64) = (1.0, 1638.0);
@@ -309,6 +310,10 @@ pub(super) fn twips(tree: &XmlTree, node: NodeId, name: &str) -> Option<f64> {
         .map(|v| length(v * TWIP))
 }
 
+pub(super) fn in_word_units(points: f64) -> f64 {
+    (points * WORD_UNITS_PER_PT).round() / WORD_UNITS_PER_PT
+}
+
 pub(super) fn emu(tree: &XmlTree, node: NodeId, name: &str) -> Option<f64> {
     tree.attr(node, None, name)
         .and_then(number)
@@ -356,8 +361,8 @@ pub(super) fn read_ppr(tree: &XmlTree, ppr: Option<NodeId>, palette: &Palette) -
         }
         match local {
             "spacing" => {
-                out.before = twips(tree, child, "before");
-                out.after = twips(tree, child, "after");
+                out.before = twips(tree, child, "before").map(in_word_units);
+                out.after = twips(tree, child, "after").map(in_word_units);
                 out.before_lines = lines(tree, child, "beforeLines");
                 out.after_lines = lines(tree, child, "afterLines");
                 out.before_auto = w_attr(tree, child, "beforeAutospacing")

@@ -5,6 +5,7 @@
 ### Layout
 
 - A table row with an exact height (`w:hRule="exact"`) adds the cells' bottom margin below that height, as in Word; the text and the top margin stay inside it, and bottom or centred text sits on the height, not on the margin. It used to keep the margin inside the height. Such rows grow by their bottom margin in the body, headers and footers, and an exact row no longer splits across pages, in a nested table too: one that does not fit with its margin moves to the next page whole. A `.docx`'s contents page numbers can change in such documents.
+- Paragraph spacing (`w:before`, `w:after`) and exact and "at least" line heights (`w:lineRule` `exact` or `atLeast`) are held in 1/4096 pt, as in Word, wherever they come from (direct formatting, styles or document defaults). A line is placed and fits at the page bottom by those values; three 1.8 pt gaps on a page filled to its bottom now move its last paragraph to the next page, as in Word. A `.docx`'s contents page numbers can change in such documents.
 
 ## 1.2.1 (2026-12-07)
 
