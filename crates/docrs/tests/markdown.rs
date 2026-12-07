@@ -1402,6 +1402,12 @@ fn a_font_measured_in_its_alt_name_is_noted_once_and_strict_converts() {
         .collect();
     let candidates = vec!["Nosuch Grotesk".to_string(), "Arial".to_string()];
     assert_eq!(fonts, [("Nosuch Grotesk", "Arial", candidates)]);
+
+    let mut redacted = out.report.clone();
+    redacted.redact();
+    let fixed = docrs::markdown::NOTE_CODES[0].1;
+    assert_eq!(redacted.notes[0].message, fixed);
+    assert_eq!(redacted.toc, out.report.toc);
 }
 
 #[test]

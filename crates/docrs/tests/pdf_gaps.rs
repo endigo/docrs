@@ -1466,6 +1466,14 @@ fn a_font_list_draws_in_its_alt_name_and_refuses_naming_what_to_supply() {
         message.ends_with(&format!("(\"{name} in Inter\")")),
         "{message}"
     );
+
+    let mut redacted = report.clone();
+    redacted.redact();
+    let message = &redacted.notes[0].message;
+    assert!(
+        !message.contains("Brand") && !message.contains("Inter"),
+        "{message}"
+    );
 }
 
 #[test]

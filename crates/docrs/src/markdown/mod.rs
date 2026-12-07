@@ -348,9 +348,10 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
 ];
 
 impl MarkdownReport {
-    /// Replace every warning and note message with its code's fixed description, so
-    /// the report holds nothing from the input (no text, URLs, names). The
-    /// code and line stay.
+    /// Replace every warning and note message with its code's fixed
+    /// description, so no message quotes the input (no text, URLs, names).
+    /// The code and line stay, and so do the font names of [`TocReport`],
+    /// which name the fonts to supply.
     pub fn redact(&mut self) {
         for warning in self.warnings.iter_mut().chain(&mut self.notes) {
             warning.message = WARNING_CODES

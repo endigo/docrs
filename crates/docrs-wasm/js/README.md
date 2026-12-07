@@ -40,7 +40,7 @@ const { docx, report } = fromHtml(editorHtml, {
   reference: templateBytes,
   images: { [signedUrl]: imageBytes }, // keyed by the img src as written
   limits: "serverless", // budgets for a 512 MB function
-  redact: true,         // warnings and errors quote nothing from the input
+  redact: true,         // warnings, notes and errors quote nothing from the input
 });
 ```
 

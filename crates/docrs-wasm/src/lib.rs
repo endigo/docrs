@@ -528,7 +528,7 @@ export interface FromMarkdownOptions {
   now?: number;
   /** Resource budgets: `"default"` (4 MiB of source, 512 MiB of reference), or `"serverless"` for a 512 MB function (2 MiB of source, 8 MiB of reference). */
   limits?: "default" | "serverless";
-  /** Warnings and error messages carry no text taken from the input (codes, lines and budgets only). */
+  /** Warning, note and error messages carry no text taken from the input (codes, lines and budgets only); the font names of `toc` stay, naming the fonts to supply. */
   redact?: boolean;
   /** `{{Name}}` (or `{{{Name}}}`) merge fields to fill once converted, by name (spaces inside the braces allowed), in the body, headers, footers and text boxes. Fields not named here are left; `""` blanks one. A value is text within one paragraph: a line break, tab or other control character, `{{` or `}}` is refused. */
   fields?: Record<string, string>;
