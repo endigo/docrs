@@ -4,9 +4,10 @@ use flate2::read::ZlibDecoder;
 
 use super::reduce::Canvas;
 use super::{
-    ANIMATED, Budget, Image, PROFILE_IGNORED, Samples, Space, Unreduced, be16, be32, byte, bytes,
-    extend, malformed, paeth, too_large, unsupported, zeroed,
+    ANIMATED, Budget, Image, PROFILE_IGNORED, Samples, Space, Unreduced, be32, byte, bytes, extend,
+    malformed, paeth, too_large, unsupported, zeroed,
 };
+use crate::layout::fonts::be16;
 use crate::{Error, Result};
 
 const GREY: u8 = 0;
@@ -375,7 +376,7 @@ impl Colors<'_> {
             let matches = self.transparency.is_some_and(|t| {
                 key.iter()
                     .enumerate()
-                    .all(|(i, &v)| be16(t, 2 * i).ok().map(|k| k & depth_mask) == Some(v))
+                    .all(|(i, &v)| be16(t, 2 * i).map(|k| k & depth_mask) == Some(v))
             });
             if matches { 0 } else { u8::MAX }
         };
