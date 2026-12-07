@@ -170,6 +170,7 @@ pub struct MarkdownCounts {
 
 /// What a conversion did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[non_exhaustive]
 pub struct MarkdownReport {
     /// Element counts.
     pub counts: MarkdownCounts,
@@ -210,6 +211,7 @@ pub struct MarkdownReport {
 
 /// How the contents' page numbers were computed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[non_exhaustive]
 pub struct TocReport {
     /// Entries numbered.
     pub entries: usize,

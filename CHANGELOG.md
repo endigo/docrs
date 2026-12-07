@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking
+
+- **`MarkdownReport` and `TocReport` are `#[non_exhaustive]`** (breaking for struct literals). Code outside the crate can no longer build them with a struct literal or match them without `..`; reading their fields is unaffected. They gained fields in this release (`notes`, `alt_name_fonts`), and further fields will not break callers.
+
 ### Layout
 
 - A table row with an exact height (`w:hRule="exact"`) adds the cells' bottom margin below that height, as in Word; the text and the top margin stay inside it, and bottom or centred text sits on the height, not on the margin. It used to keep the margin inside the height. Such rows grow by their bottom margin in the body, headers and footers, and an exact row no longer splits across pages, in a nested table too: one that does not fit with its margin moves to the next page whole. A `.docx`'s contents page numbers can change in such documents.
