@@ -231,7 +231,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "comment-lint"
-version = "1.2.0"
+version = "1.2.1"
 
 [[package]]
 name = "const-oid"
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "docrs"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "crc32fast",
  "docrs",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "docrs-cli"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "clap",
  "crc32fast",
@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "docrs-compat"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "clap",
  "crc32fast",
@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "docrs-wasm"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "docrs",
  "js-sys",
