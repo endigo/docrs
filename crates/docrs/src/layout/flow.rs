@@ -1512,7 +1512,7 @@ fn cell_layout<'m>(
                         row_end: true,
                     });
                     let lineless = layout.cells.iter().all(|p| p.layout.lines.is_empty());
-                    if row.cant_split || row.header || lineless {
+                    if kept_whole(row) || lineless {
                         out.lines.push(CellLine {
                             offset: y,
                             height: layout.height,
@@ -1665,8 +1665,12 @@ impl RowLayout<'_> {
     }
 }
 
+fn kept_whole(row: &Row) -> bool {
+    row.cant_split || row.header || matches!(row.height, Some((_, true)))
+}
+
 fn splittable(row: &Row, layout: &RowLayout<'_>) -> bool {
-    !row.cant_split && !row.header && layout.height > 0.0
+    !kept_whole(row) && layout.height > 0.0
 }
 
 fn reaches_kept_rows(blocks: &[Block]) -> bool {
@@ -1709,6 +1713,10 @@ fn closing(table: &Table, row: usize) -> f64 {
     } else {
         0.0
     }
+}
+
+fn row_bottom_margin(row: &Row) -> f64 {
+    row.cells.first().map_or(0.0, |cell| cell.margins[1])
 }
 
 fn row_layout<'m>(
@@ -1779,8 +1787,9 @@ fn row_layout<'m>(
     }
     height = height.max(merges.needed(table, index)).max(least);
     let exact = matches!(row.height, Some((_, true)));
+    let below = row_bottom_margin(row);
     if let Some((value, true)) = row.height {
-        height = value;
+        height = value + below;
     }
     let outer = height + row.border_top + row.border_bottom;
     let shared = merges.share(table, index, outer, &mut cells);
@@ -1806,7 +1815,7 @@ fn row_layout<'m>(
                     .drawn
                     .iter()
                     .filter_map(Drawn::baseline)
-                    .any(|baseline| part.top + part.shift + baseline > outer + EPSILON);
+                    .any(|baseline| part.top + part.shift + baseline > outer - below + EPSILON);
     }
     RowLayout {
         height: outer,
@@ -2432,7 +2441,7 @@ impl<'m, S: Sink> Flow<'m, '_, S> {
         slice: RowSlice,
     ) -> Result<()> {
         let left = self.table_left(table);
-        let paper = if table.rows[row].header || table.rows[row].cant_split {
+        let paper = if kept_whole(&table.rows[row]) {
             self.model.sections[self.section()].page.height
         } else {
             f64::INFINITY
@@ -5025,8 +5034,43 @@ mod tests {
     }
 
     #[test]
-    fn an_exact_height_keeps_the_cell_margins_inside_it() {
-        assert!(close(one_cell_row(Some((42.5, true)), 2, [0.0, 8.5]), 42.5));
+    fn an_exact_height_keeps_the_top_margin_inside_it_and_the_bottom_margin_below_it() {
+        let exact = Some((42.5, true));
+        assert!(close(one_cell_row(exact, 2, [0.0, 8.5]), 51.0));
+        assert!(close(one_cell_row(exact, 2, [8.5, 0.0]), 42.5));
+        assert!(close(one_cell_row(exact, 5, [8.5, 8.5]), 51.0));
+    }
+
+    #[test]
+    fn an_exact_row_that_does_not_fit_moves_whole() {
+        let row = Row {
+            cells: vec![margined(5, [0.0, 10.0], 0, 0)],
+            height: Some((50.0, true)),
+            ..Row::default()
+        };
+        let drawing = drawn_after(4, vec![row], 115.0);
+        assert_eq!(drawing.rows, [(2, 60.0)]);
+    }
+
+    #[test]
+    fn a_nested_exact_row_that_does_not_fit_moves_whole() {
+        let exact = || Row {
+            cells: vec![margined(2, [0.0, 0.0], 0, 0)],
+            height: Some((30.0, true)),
+            ..Row::default()
+        };
+        let mut outer = margined(0, [0.0, 0.0], 0, 0);
+        outer.blocks = vec![Block::Table(Table {
+            rows: vec![exact(), exact()],
+            ..Table::default()
+        })];
+        let row = Row {
+            cells: vec![outer],
+            ..Row::default()
+        };
+        let drawing = drawn_after(4, vec![row], 115.0);
+        let next_page = drawing.lines.iter().filter(|(page, _)| *page == 2);
+        assert_eq!(next_page.count(), 2, "{:?}", drawing.lines);
     }
 
     #[test]
