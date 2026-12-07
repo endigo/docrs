@@ -21,7 +21,6 @@ pub struct BookmarkInfo {
     pub name: String,
     /// `w:id` (`-1` when missing).
     pub bookmark_id: i64,
-    /// Story name.
     pub story: String,
     /// Visible (current-view) text between the markers.
     pub text: String,
@@ -42,7 +41,6 @@ impl BookmarkInfo {
         self.text.is_empty()
     }
 
-    /// Upstream `to_dict()`.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::to_value(BookmarkJson {
             name: &self.name,

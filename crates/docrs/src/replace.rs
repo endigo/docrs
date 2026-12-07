@@ -35,16 +35,12 @@ pub struct ReplaceOptions {
 /// Evidence for one replacement (upstream `ReplaceResult`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReplaceReport {
-    /// Story name.
     pub story: String,
     /// Text removed (whole span for untracked edits; changed region when
     /// narrowed across a break or boundary).
     pub deleted_text: String,
-    /// Text written.
     pub inserted_text: String,
-    /// Tracked change authored.
     pub tracked: bool,
-    /// New revision ids.
     pub revision_ids: Vec<i64>,
     /// Existing insertion ids preserved.
     pub preserved_revision_ids: Vec<i64>,
@@ -75,28 +71,23 @@ impl ReplaceReport {
 /// One match `replace_all` refused (the rest proceeded).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RefusedMatch {
-    /// Story name.
     pub story: String,
     /// Location evidence of the refused span.
     pub anchor: Anchor,
-    /// Refusal code.
     pub code: &'static str,
     /// Upstream exception class name.
     pub error: &'static str,
     /// Stable sub-code.
     pub reason: &'static str,
-    /// Human context.
     pub message: String,
 }
 
 /// Outcome of [`Document::replace_all`] (upstream `ReplaceAllResult`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReplaceAllReport {
-    /// Successful replacements.
     pub replaced_count: usize,
     /// Per-match evidence, in application order.
     pub results: Vec<ReplaceReport>,
-    /// Per-match refusals.
     pub refused: Vec<RefusedMatch>,
 }
 
@@ -136,7 +127,6 @@ pub mod fault {
         FAIL_AT.with(|cell| cell.set(Some(point)));
     }
 
-    /// Disarm.
     pub fn clear() {
         FAIL_AT.with(|cell| cell.set(None));
     }
@@ -1840,11 +1830,9 @@ fn validate_staged(staged: &XmlTree, part: &str) -> Result<()> {
 /// Options for [`Document::replace_all`].
 #[derive(Debug, Clone)]
 pub struct ReplaceAllOptions {
-    /// Match policy.
     pub policy: MatchPolicy,
     /// View (only `Current` targets are editable).
     pub view: View,
-    /// Restrict to one story.
     pub story: Option<String>,
     /// Per-match replacement options.
     pub replace: ReplaceOptions,

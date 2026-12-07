@@ -11,9 +11,7 @@ use crate::{Document, Result};
 /// One story's unified diff (empty when unchanged).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StoryTextDiff {
-    /// Story name.
     pub story: String,
-    /// Unified diff lines.
     pub diff_lines: Vec<String>,
 }
 
@@ -38,7 +36,6 @@ impl TextDiff {
             .count()
     }
 
-    /// No story changed.
     pub fn is_empty(&self) -> bool {
         self.stories.iter().all(|story| story.diff_lines.is_empty())
     }

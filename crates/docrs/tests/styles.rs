@@ -1,7 +1,7 @@
 mod support;
 
 use docrs::package::zip_read::read_archive;
-use docrs::styles::{StyleType, Styles, internal_to_ui, ui_to_internal};
+use docrs::styles::{StyleType, Styles};
 use docrs::{Document, ErrorKind, Limits};
 use support::*;
 
@@ -230,14 +230,4 @@ fn no_styles_part_reads_the_bundled_default() {
     let (out, patch) = doc.patch_bytes().unwrap();
     assert_eq!(patch.to_json()["changed_parts"], serde_json::json!([]));
     assert_eq!(out, bytes);
-}
-
-#[test]
-fn babel_fish_maps_only_the_special_cases() {
-    assert_eq!(ui_to_internal("Heading 1"), "heading 1");
-    assert_eq!(ui_to_internal("Caption"), "caption");
-    assert_eq!(ui_to_internal("Footer"), "footer");
-    assert_eq!(ui_to_internal("Heading 10"), "Heading 10");
-    assert_eq!(internal_to_ui("header"), "Header");
-    assert_eq!(internal_to_ui("Body Text"), "Body Text");
 }

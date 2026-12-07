@@ -37,7 +37,6 @@ pub struct Comment {
     pub timestamp: Option<RevisionDate>,
     /// Paragraph texts joined with `\n` (upstream `Comment.text`).
     pub text: String,
-    /// Direct paragraph texts.
     pub paragraphs: Vec<String>,
     #[serde(skip)]
     pub(crate) document: DocumentId,
@@ -79,12 +78,10 @@ pub struct Comments {
 }
 
 impl Comments {
-    /// Number of comments.
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
-    /// No comments.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -515,7 +512,6 @@ pub fn add_comment_table(
     comment_at(document, &comment.part, comment.element)
 }
 
-/// Upstream `Comment.author = value`.
 pub fn set_comment_author(
     document: &mut Document,
     comment: &Comment,

@@ -108,7 +108,6 @@ pub(crate) struct ReadArchive {
 }
 
 impl ZipContents {
-    /// Member bytes by exact name.
     pub fn get(&self, name: &str) -> Option<&[u8]> {
         self.members
             .iter()

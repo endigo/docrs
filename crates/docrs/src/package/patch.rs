@@ -10,7 +10,6 @@ use super::{Package, is_xml_part_name, zip_read, zip_write};
 use crate::xml::{self, NodeData};
 use crate::{Limits, Result};
 
-/// Outcome of a patch save.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PatchReport {
     /// Modified parts whose result was semantically identical and therefore

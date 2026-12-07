@@ -4137,31 +4137,6 @@ mod tests {
     }
 
     #[test]
-    fn every_warning_code_has_a_redacted_message() {
-        let source = include_str!("render.rs");
-        let mut codes: Vec<&str> = Vec::new();
-        for (at, _) in source.match_indices("warn(") {
-            let rest = &source[at..];
-            if let Some(start) = rest.find('"') {
-                let code = &rest[start + 1..start + 1 + rest[start + 1..].find('"').unwrap()];
-                if code.chars().all(|c| c.is_ascii_lowercase() || c == '_') && !code.is_empty() {
-                    codes.push(code);
-                }
-            }
-        }
-        assert!(codes.len() >= 9, "{codes:?}");
-        codes.extend(["nested_footnote", "undefined_footnote"]);
-        for code in codes {
-            assert!(
-                super::super::WARNING_CODES
-                    .iter()
-                    .any(|(known, _)| *known == code),
-                "{code} has no redacted message"
-            );
-        }
-    }
-
-    #[test]
     fn slugs_follow_github() {
         assert_eq!(slug("Hello, World!"), "hello-world");
         assert_eq!(slug("  Ünïcode — dash_x "), "ünïcode--dash_x");

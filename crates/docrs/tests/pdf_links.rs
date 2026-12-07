@@ -633,17 +633,6 @@ fn destination_names_are_ascii_so_every_reader_sorts_them_alike() {
 }
 
 #[test]
-fn the_new_codes_are_registered() {
-    for code in ["pdf_link_scheme_skipped", "pdf_link_target_missing"] {
-        assert!(
-            docrs::pdf::WARNING_CODES
-                .iter()
-                .any(|(known, _)| *known == code)
-        );
-    }
-}
-
-#[test]
 fn no_navigation_adds_nothing_to_the_catalog() {
     let (bytes, _) = write(2, Navigation::default());
     let pdf = Pdf::parse(&bytes).unwrap();

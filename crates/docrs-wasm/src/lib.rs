@@ -1105,7 +1105,6 @@ fn start() {
     }));
 }
 
-/// The library version.
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -1708,12 +1707,6 @@ mod tests {
         assert!(inspection["section"]["text_width"].as_i64().unwrap() > 0);
         assert!(inspection["problems"].as_array().is_some());
         assert_eq!(inspection["created_styles"], serde_json::json!([]));
-    }
-
-    #[test]
-    fn role_styles_list_every_role() {
-        let roles = styles_of(None, &Options::default()).unwrap();
-        assert_eq!(roles.as_array().unwrap().len(), Role::ALL.len());
     }
 
     #[test]

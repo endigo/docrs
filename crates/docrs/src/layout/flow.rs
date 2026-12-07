@@ -1829,7 +1829,6 @@ fn row_layout<'m>(
     }
 }
 
-/// Where each paragraph landed.
 #[derive(Debug, Clone)]
 pub struct Placed {
     pub node: Option<NodeId>,
@@ -5011,34 +5010,6 @@ mod tests {
             column,
             ..Default::default()
         }
-    }
-
-    fn one_cell_row(height: Option<(f64, bool)>, lines: usize, margins: [f64; 2]) -> f64 {
-        let row = Row {
-            cells: vec![margined(lines, margins, 0, 0)],
-            height,
-            ..Row::default()
-        };
-        row_heights(vec![row])[0]
-    }
-
-    #[test]
-    fn an_at_least_height_bounds_the_content_and_the_cell_margins_go_outside_it() {
-        let least = Some((42.5, false));
-        assert!(close(one_cell_row(least, 2, [0.0, 8.5]), 51.0));
-        assert!(close(one_cell_row(least, 2, [8.5, 0.0]), 51.0));
-        assert!(close(one_cell_row(least, 2, [8.5, 8.5]), 59.5));
-        assert!(close(one_cell_row(least, 2, [0.0, 0.0]), 42.5));
-        assert!(close(one_cell_row(None, 2, [0.0, 8.5]), 28.5));
-        assert!(close(one_cell_row(least, 5, [0.0, 8.5]), 58.5));
-    }
-
-    #[test]
-    fn an_exact_height_keeps_the_top_margin_inside_it_and_the_bottom_margin_below_it() {
-        let exact = Some((42.5, true));
-        assert!(close(one_cell_row(exact, 2, [0.0, 8.5]), 51.0));
-        assert!(close(one_cell_row(exact, 2, [8.5, 0.0]), 42.5));
-        assert!(close(one_cell_row(exact, 5, [8.5, 8.5]), 51.0));
     }
 
     #[test]

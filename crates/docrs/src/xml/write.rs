@@ -2,7 +2,6 @@
 
 use super::tree::{NodeData, NodeId, XmlTree};
 
-/// Serialize the whole document.
 pub fn serialize(tree: &XmlTree) -> Vec<u8> {
     let mut out = String::new();
     if let Some(decl) = tree.decl() {

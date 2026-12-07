@@ -26,7 +26,6 @@ pub struct Limits {
     /// header, footer, note or text box counting two, and a nested table's
     /// once more for each table it is copied up into.
     pub max_xml_units: u64,
-    /// Attributes on one element.
     pub max_xml_attributes: u32,
     /// Namespace declarations on one element.
     pub max_namespace_declarations: u32,

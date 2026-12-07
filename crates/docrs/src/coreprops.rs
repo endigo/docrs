@@ -162,9 +162,7 @@ pub enum CoreValue {
 /// One property assignment for [`Document::set_core_properties`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorePropertyChange {
-    /// The property.
     pub property: CoreProperty,
-    /// Its new value.
     pub value: CoreValue,
 }
 

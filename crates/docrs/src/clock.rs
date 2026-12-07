@@ -34,7 +34,6 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 }
 
 impl Timestamp {
-    /// From seconds since the Unix epoch.
     pub fn from_unix(secs: i64) -> Self {
         Timestamp { secs }
     }
@@ -53,7 +52,6 @@ impl Timestamp {
         Timestamp { secs }
     }
 
-    /// From UTC calendar fields.
     pub fn from_utc(
         year: i64,
         month: u32,

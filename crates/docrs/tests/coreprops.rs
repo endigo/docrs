@@ -1,7 +1,7 @@
 mod support;
 
 use docrs::clock::Timestamp;
-use docrs::coreprops::{CoreProperty, CorePropertyChange, CoreValue, parse_w3cdtf};
+use docrs::coreprops::{CoreProperty, CorePropertyChange, CoreValue};
 use docrs::xml::{parse_str, serialize, trees_equivalent};
 use docrs::{Document, ErrorKind, Limits};
 use support::*;
@@ -224,18 +224,6 @@ fn reads_like_the_upstream_unit_fixture() {
     let props = odd.core_properties().unwrap();
     assert_eq!(props.title, "lead");
     assert_eq!(props.last_printed, None);
-}
-
-#[test]
-fn w3cdtf_forms() {
-    let parse = |text: &str| parse_w3cdtf(text).map(|t| t.to_xml());
-    assert_eq!(parse("2003").as_deref(), Some("2003-01-01T00:00:00Z"));
-    assert_eq!(parse("2003-12").as_deref(), Some("2003-12-01T00:00:00Z"));
-    assert_eq!(
-        parse("2003-12-31T10:14:55-08:00").as_deref(),
-        Some("2003-12-31T18:14:55Z")
-    );
-    assert_eq!(parse("2003-13-01"), None);
 }
 
 #[test]

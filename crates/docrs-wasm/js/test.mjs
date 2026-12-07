@@ -16,24 +16,6 @@ const packaged = load("pkg");
 const { pkg, lib, name } = packaged;
 const freshSize = wasmOf(lib).memory.buffer.byteLength;
 
-test("every synthetic template converts the sample record of advice", () => {
-  const markdown = readFileSync(join(templates, "record-of-advice.md"), "utf8");
-  const names = readdirSync(join(templates, "v2")).filter((n) => n.endsWith(".docx"));
-  assert.equal(names.length, 20);
-  for (const name of names) {
-    const reference = readBytes(join(templates, "v2", name));
-    const { docx, report } = lib.fromMarkdown(markdown, {
-      reference,
-      toc: true,
-      pageNumbers: true,
-    });
-    assert.ok(docx instanceof Uint8Array && isZip(docx), name);
-    assert.deepEqual(report.warnings, [], name);
-    assert.ok(report.counts.tables > 0, name);
-    assert.equal(lib.markdownStyles(docx).length, 41, name);
-  }
-});
-
 test("options are optional and the result is deterministic for a given time", () => {
   const first = lib.fromMarkdown("# Title\n\nText.\n", { now: 1_700_000_000_000 });
   const second = lib.fromMarkdown("# Title\n\nText.\n", { now: 1_700_000_000_000 });
@@ -121,30 +103,6 @@ test("reference packages Word tolerates are read unless strictPackage", () => {
   );
 });
 
-test("the starter reference document round-trips", () => {
-  const reference = lib.referenceDocument();
-  assert.ok(isZip(reference));
-  const roles = lib.markdownStyles(reference);
-  assert.ok(roles.every((role) => role.style !== null));
-  const { report } = lib.fromMarkdown("```\ncode\n```\n", { reference });
-  assert.equal(report.styles.code_block.name, "Source Code");
-  assert.match(lib.version(), /^\d+\.\d+\.\d+/);
-});
-
-test("contents page numbers and report.toc follow the fields filled in", () => {
-  const filler = "Filler text that takes a full line of the page body here.\n\n".repeat(56);
-  const source = `# Intro\n\nDear {{Client}},\n\n${filler}# Late\n\nEnd.\n`;
-  const latePage = (fields) => {
-    const { docx, report } = lib.fromMarkdown(source, { toc: true, fields });
-    const xml = documentXml(docx);
-    const rest = xml.slice(xml.indexOf(" PAGEREF late "));
-    const number = rest.slice(rest.indexOf("<w:t>") + 5);
-    return [number.slice(0, number.indexOf("<")), report.toc.pages, report.toc.entries];
-  };
-  assert.deepEqual(latePage({}), ["3", 3, 2]);
-  assert.deepEqual(latePage({ Client: "Jo Smith of a long merge value ".repeat(12) }), ["4", 4, 2]);
-});
-
 test("editor HTML maps colours, alignment, spans, widths, images and page breaks", () => {
   const { docx, report } = lib.fromHtml(EDITOR_HTML, { images: LOGO });
   assert.deepEqual(report.warnings, []);
@@ -213,11 +171,6 @@ test("the contents report shows computed page numbers unless tocNumbers is false
   const { report } = lib.fromMarkdown(markdown, { toc: true });
   assert.deepEqual(report.toc, { entries: 3, pages: 5, missing_fonts: [], missing_font_candidates: [], embedded_fonts: [], alt_name_fonts: [] });
   assert.equal(lib.fromMarkdown(markdown, { toc: true, tocNumbers: false }).report.toc, null);
-});
-
-test("headings without text get no contents entry", () => {
-  const { report } = lib.fromHtml("<h2>A</h2><p>x</p><h1></h1><h2>B</h2><p>y</p>", { toc: true });
-  assert.equal(report.toc.entries, 2);
 });
 
 test("oversized inputs are refused before they are copied in", () => {

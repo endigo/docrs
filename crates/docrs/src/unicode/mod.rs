@@ -80,12 +80,10 @@ impl ScalarIndex {
         ScalarIndex { offsets }
     }
 
-    /// Number of scalars.
     pub fn len(&self) -> usize {
         self.offsets.len() - 1
     }
 
-    /// True for the empty string.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

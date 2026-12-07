@@ -56,7 +56,6 @@ impl Table {
         &self.part
     }
 
-    /// Owning document.
     pub fn document_id(&self) -> DocumentId {
         self.document
     }

@@ -32,7 +32,6 @@ pub mod fault {
         FAIL_AT.with(|cell| cell.set(Some(point)));
     }
 
-    /// Disarm.
     pub fn clear() {
         FAIL_AT.with(|cell| cell.set(None));
     }

@@ -49,7 +49,6 @@ pub struct Document {
 }
 
 impl Document {
-    /// Open package bytes with explicit limits.
     pub fn open_bytes(bytes: &[u8], limits: &Limits) -> Result<Document> {
         Self::open_bytes_with(bytes, limits, Tolerance::default()).map(|(document, _)| document)
     }
@@ -90,7 +89,6 @@ impl Document {
         Ok((document, set_aside))
     }
 
-    /// Open a file with explicit limits.
     pub fn open_path(path: impl AsRef<Path>, limits: &Limits) -> Result<Document> {
         Self::open_path_with(path, limits, Tolerance::default()).map(|(document, _)| document)
     }
@@ -110,7 +108,6 @@ impl Document {
         Ok((document, set_aside))
     }
 
-    /// Open a file with default limits.
     pub fn open(path: impl AsRef<Path>) -> Result<Document> {
         Self::open_path(path, &Limits::default())
     }
@@ -125,12 +122,10 @@ impl Document {
         Self::open_bytes(DEFAULT_DOCX, limits)
     }
 
-    /// Session-local identity.
     pub fn id(&self) -> DocumentId {
         self.id
     }
 
-    /// The package.
     pub fn package(&self) -> &Package {
         &self.package
     }
@@ -228,7 +223,6 @@ impl Document {
         crate::story::iter_blocks(self, view)
     }
 
-    /// Inspection snapshot.
     pub fn outline(&self, view: crate::View) -> Result<crate::Outline> {
         crate::story::outline(self, view)
     }

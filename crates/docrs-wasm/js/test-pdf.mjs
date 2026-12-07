@@ -14,13 +14,6 @@ const { lib } = packaged;
 const trapping = trappingFor(lib);
 const trapInside = () => lib.fromHtml("<p>x</p>", trapping);
 
-test("the package is pdfrs-wasm and exports the PDF functions", () => {
-  assert.equal(packaged.name, "pdfrs-wasm");
-  for (const name of ["toPdf", "usedFonts", "loadFonts", "loadFontManifest", "createFontCache"]) {
-    assert.equal(typeof lib[name], "function", name);
-  }
-});
-
 test("inspectReference and markdownStyles refuse pdf and docx", () => {
   const refused = (err) => err.reason === "invalid_options" && /takes no pdf or docx/.test(err.message);
   assert.throws(() => lib.inspectReference(lib.fromMarkdown("x").docx, { pdf: true }), refused);

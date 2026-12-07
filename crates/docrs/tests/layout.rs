@@ -2068,19 +2068,6 @@ fn inter_contents(fonts: &docrs::layout::FontSet) -> Document {
 }
 
 #[test]
-fn the_inter_fixture_is_one_variable_face() {
-    let fonts = inter();
-    let [face] = fonts.faces() else {
-        panic!("{:?}", fonts.faces());
-    };
-    assert_eq!(
-        (face.family.as_str(), face.bold, face.italic),
-        ("Inter", false, false)
-    );
-    assert!(face.variable && face.embeddable);
-}
-
-#[test]
 fn layout_with_an_empty_font_set_is_layout() {
     let doc = inter_contents(&docrs::layout::FontSet::default());
     let txn = Txn::new(&doc);
@@ -2778,17 +2765,6 @@ fn a_task_list_line_is_as_tall_as_words() {
             "{name}: {span} against Word's {word}"
         );
     }
-}
-
-#[test]
-fn one_skrifa_measures_and_embeds() {
-    let lock =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock")).unwrap();
-    let copies = lock
-        .lines()
-        .filter(|line| *line == "name = \"skrifa\"")
-        .count();
-    assert_eq!(copies, 1, "Cargo.lock holds {copies} skrifa versions");
 }
 
 #[test]

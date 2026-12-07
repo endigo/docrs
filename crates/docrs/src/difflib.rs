@@ -6,7 +6,6 @@ use std::hash::Hash;
 /// `(i, j, size)`: `a[i..i+size] == b[j..j+size]`.
 pub type Match = (usize, usize, usize);
 
-/// Opcode tags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tag {
     /// `a[i1..i2] == b[j1..j2]`.
@@ -56,7 +55,6 @@ impl<'a, T: Eq + Hash> SequenceMatcher<'a, T> {
         SequenceMatcher { a, b, b2j }
     }
 
-    /// Upstream `find_longest_match`.
     pub fn find_longest_match(&self, alo: usize, ahi: usize, blo: usize, bhi: usize) -> Match {
         let (a, b) = (self.a, self.b);
         let (mut besti, mut bestj, mut bestsize) = (alo, blo, 0usize);
@@ -141,7 +139,6 @@ impl<'a, T: Eq + Hash> SequenceMatcher<'a, T> {
         out
     }
 
-    /// Upstream `get_opcodes`.
     pub fn opcodes(&self) -> Vec<Opcode> {
         let (mut i, mut j) = (0, 0);
         let mut out = Vec::new();
@@ -167,7 +164,6 @@ impl<'a, T: Eq + Hash> SequenceMatcher<'a, T> {
         out
     }
 
-    /// Upstream `get_grouped_opcodes(n)`.
     pub fn grouped_opcodes(&self, n: usize) -> Vec<Vec<Opcode>> {
         let mut codes = self.opcodes();
         if codes.is_empty() {

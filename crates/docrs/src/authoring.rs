@@ -145,7 +145,6 @@ pub enum SectionStart {
 }
 
 impl SectionStart {
-    /// XML token.
     pub fn as_str(self) -> &'static str {
         match self {
             SectionStart::Continuous => "continuous",
@@ -177,7 +176,6 @@ impl SectionStart {
 /// The section added by [`Document::add_section`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Section {
-    /// Its start type.
     pub start_type: SectionStart,
 }
 
@@ -186,13 +184,9 @@ pub struct Section {
 pub enum BreakType {
     /// Line break (`<w:br/>`).
     Line,
-    /// Page break.
     Page,
-    /// Column break.
     Column,
-    /// Line break clearing left.
     LineClearLeft,
-    /// Line break clearing right.
     LineClearRight,
     /// Line break clearing both sides.
     LineClearAll,
@@ -473,7 +467,6 @@ impl StyleType {
     }
 }
 
-/// Upstream `BabelFish.ui2internal`.
 pub fn ui_to_internal(name: &str) -> &str {
     crate::styles::ui_to_internal(name)
 }
@@ -1785,7 +1778,6 @@ impl Paragraph {
         &self.h.part
     }
 
-    /// Upstream `Paragraph.text`.
     pub fn text(&self, doc: &Document) -> Result<String> {
         Ok(paragraph_text(self.live(doc)?, self.h.element))
     }
@@ -1833,7 +1825,6 @@ impl Paragraph {
         commit!(doc, txn, Run { h: handle })
     }
 
-    /// Upstream `Paragraph.insert_paragraph_before(text, style)`.
     pub fn insert_paragraph_before(
         &self,
         doc: &mut Document,
@@ -2399,7 +2390,6 @@ impl Run {
         style_of(doc, id.as_deref(), crate::styles::StyleType::Character)
     }
 
-    /// Upstream `Run.text`.
     pub fn text(&self, doc: &Document) -> Result<String> {
         Ok(run_text(self.live(doc)?, self.h.element))
     }
@@ -2426,7 +2416,6 @@ impl Run {
         self.edit(doc, |tree, r| add_t(tree, r, text).map(|_| ()))
     }
 
-    /// Upstream `Run.add_tab()`.
     pub fn add_tab(&self, doc: &mut Document) -> Result<()> {
         self.edit(doc, |tree, r| {
             let tab = w_el(tree, r, "tab")?;
@@ -2434,7 +2423,6 @@ impl Run {
         })
     }
 
-    /// Upstream `Run.add_break(break_type)`.
     pub fn add_break(&self, doc: &mut Document, kind: BreakType) -> Result<()> {
         self.edit(doc, |tree, r| add_break_xml(tree, r, kind))
     }
@@ -2474,22 +2462,18 @@ impl Run {
         })
     }
 
-    /// Upstream `Run.bold = value`.
     pub fn set_bold(&self, doc: &mut Document, value: Option<bool>) -> Result<()> {
         self.set_font(doc, &[FontChange::Flag("bold".into(), value)])
     }
 
-    /// Upstream `Run.italic = value`.
     pub fn set_italic(&self, doc: &mut Document, value: Option<bool>) -> Result<()> {
         self.set_font(doc, &[FontChange::Flag("italic".into(), value)])
     }
 
-    /// Upstream `Run.underline = value`.
     pub fn set_underline(&self, doc: &mut Document, value: Option<Underline>) -> Result<()> {
         self.set_font(doc, &[FontChange::Underline(value)])
     }
 
-    /// Upstream `Run.add_picture(image, width, height)`.
     pub fn add_picture(
         &self,
         doc: &mut Document,
@@ -2701,7 +2685,6 @@ impl BlockContainer {
         self.h.check(doc, self.kind.local(), self.kind.what())
     }
 
-    /// The container kind.
     pub fn kind(&self) -> ContainerKind {
         self.kind
     }
@@ -2861,7 +2844,6 @@ impl Document {
         ))
     }
 
-    /// Upstream `Document.iter_inner_content()`.
     pub fn inner_content(&self) -> Result<Vec<BlockItem>> {
         self.body()?.inner_content(self)
     }
@@ -3440,7 +3422,6 @@ impl Table {
         }
     }
 
-    /// Upstream `Table.alignment = value`.
     pub fn set_alignment(&self, doc: &mut Document, value: Option<&str>) -> Result<()> {
         if let Some(token) = value {
             check_token(
@@ -3471,7 +3452,6 @@ impl Table {
         })
     }
 
-    /// Upstream `Table.autofit = value`.
     pub fn set_autofit(&self, doc: &mut Document, value: bool) -> Result<()> {
         self.edit(doc, |tree, tbl| {
             let pr = tbl_pr(tree, tbl)?;
@@ -3499,7 +3479,6 @@ impl Table {
         }
     }
 
-    /// Upstream `Table.table_direction = value`.
     pub fn set_table_direction(
         &self,
         doc: &mut Document,
@@ -3517,7 +3496,6 @@ impl Table {
         })
     }
 
-    /// Upstream `Table.rows`.
     pub fn rows(&self, doc: &Document) -> Result<Vec<Row>> {
         let tree = self.live(doc)?;
         Ok(w_children(tree, self.h.element, "tr")
@@ -3528,7 +3506,6 @@ impl Table {
             .collect())
     }
 
-    /// Upstream `Table.columns`.
     pub fn columns(&self, doc: &Document) -> Result<Vec<Column>> {
         let tree = self.live(doc)?;
         let grid = tbl_grid(tree, self.h.element)?;
@@ -3558,7 +3535,6 @@ impl Table {
         self.cell_handles(doc, cells[start..end].to_vec())
     }
 
-    /// Upstream `Table.column_cells(column_idx)`.
     pub fn column_cells(&self, doc: &Document, col: usize) -> Result<Vec<Cell>> {
         let (cells, cols) = grid(self.live(doc)?, self.h.element)?;
         if cols == 0 {
@@ -3739,7 +3715,6 @@ impl Column {
             .ok_or_else(|| Error::internal("column_index", "column not in its grid"))
     }
 
-    /// Upstream `_Column.cells`.
     pub fn cells(&self, doc: &Document) -> Result<Vec<Cell>> {
         let index = self.index(doc)?;
         let tree = self.live(doc)?;
@@ -3769,17 +3744,14 @@ impl Cell {
         Ok(BlockContainer::new(self.h.clone(), ContainerKind::Cell))
     }
 
-    /// Upstream `_Cell.paragraphs`.
     pub fn paragraphs(&self, doc: &Document) -> Result<Vec<Paragraph>> {
         self.container(doc)?.paragraphs(doc)
     }
 
-    /// Upstream `_Cell.tables`.
     pub fn tables(&self, doc: &Document) -> Result<Vec<Table>> {
         self.container(doc)?.tables(doc)
     }
 
-    /// Upstream `_Cell.add_paragraph(text, style)`.
     pub fn add_paragraph(
         &self,
         doc: &mut Document,
@@ -3811,7 +3783,6 @@ impl Cell {
         commit!(doc, txn, Table { h: handle })
     }
 
-    /// Upstream `_Cell.grid_span`.
     pub fn grid_span(&self, doc: &Document) -> Result<i64> {
         let tree = self.live(doc)?;
         let gs = w_child(tree, self.h.element, "tcPr").and_then(|pr| w_child(tree, pr, "gridSpan"));
@@ -3928,7 +3899,6 @@ pub enum InlineShapeType {
 }
 
 impl InlineShapeType {
-    /// Upstream member name.
     pub fn name(self) -> &'static str {
         match self {
             InlineShapeType::Picture => "PICTURE",
@@ -4008,7 +3978,6 @@ impl InlineShapeRef {
         positive_coordinate(tree, extent, "cy")
     }
 
-    /// Upstream `InlineShape.type`.
     pub fn shape_type(&self, doc: &Document) -> Result<InlineShapeType> {
         let tree = self.live(doc)?;
         let graphic = required_child(tree, self.h.element, A, "graphic")?;
@@ -4093,7 +4062,6 @@ impl InlineShapeRef {
         self.set_extent(doc, cx, "cx")
     }
 
-    /// Upstream `InlineShape.height = cy`.
     pub fn set_height(&self, doc: &mut Document, cy: i64) -> Result<()> {
         self.set_extent(doc, cy, "cy")
     }
@@ -4759,7 +4727,6 @@ impl HyperlinkRef {
         })
     }
 
-    /// Upstream `Hyperlink.text`.
     pub fn text(&self, doc: &Document) -> Result<String> {
         let tree = self.live(doc)?;
         Ok(w_children(tree, self.h.element, "r")
@@ -4767,7 +4734,6 @@ impl HyperlinkRef {
             .collect())
     }
 
-    /// Upstream `Hyperlink.runs`.
     pub fn runs(&self, doc: &Document) -> Result<Vec<Run>> {
         let tree = self.live(doc)?;
         Ok(w_children(tree, self.h.element, "r")
@@ -4777,7 +4743,6 @@ impl HyperlinkRef {
             .collect())
     }
 
-    /// Upstream `Hyperlink.contains_page_break`.
     pub fn contains_page_break(&self, doc: &Document) -> Result<bool> {
         let tree = self.live(doc)?;
         Ok(w_children(tree, self.h.element, "r").any(|r| {
@@ -4807,7 +4772,6 @@ impl Paragraph {
             .collect())
     }
 
-    /// Upstream `Paragraph.hyperlinks`.
     pub fn hyperlinks(&self, doc: &Document) -> Result<Vec<HyperlinkRef>> {
         let tree = self.live(doc)?;
         Ok(w_children(tree, self.h.element, "hyperlink")
@@ -4817,7 +4781,6 @@ impl Paragraph {
             .collect())
     }
 
-    /// Upstream `Paragraph.rendered_page_breaks`.
     pub fn rendered_page_breaks(&self, doc: &Document) -> Result<Vec<RenderedPageBreak>> {
         let tree = self.live(doc)?;
         Ok(lrpbs_of(tree, self.h.element)
@@ -4828,7 +4791,6 @@ impl Paragraph {
             .collect())
     }
 
-    /// Upstream `Paragraph.contains_page_break`.
     pub fn contains_page_break(&self, doc: &Document) -> Result<bool> {
         Ok(!lrpbs_of(self.live(doc)?, self.h.element).is_empty())
     }
@@ -4862,7 +4824,6 @@ impl Run {
         Ok(out)
     }
 
-    /// Upstream `Run.contains_page_break`.
     pub fn contains_page_break(&self, doc: &Document) -> Result<bool> {
         let tree = self.live(doc)?;
         Ok(w_children(tree, self.h.element, "lastRenderedPageBreak")

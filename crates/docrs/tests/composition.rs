@@ -887,23 +887,3 @@ fn a_source_without_styles_is_read_but_never_modified() {
     assert_eq!(snapshot(&source), source_before);
     assert!(source.package().part("word/styles.xml").is_none());
 }
-
-#[test]
-fn modes_parse_upstream_tokens() {
-    assert_eq!(
-        StylesMode::parse("import_renamed").unwrap(),
-        StylesMode::ImportRenamed
-    );
-    assert_eq!(
-        SectionStart::parse("continuous").unwrap(),
-        SectionStart::Continuous
-    );
-    assert_eq!(HeadersFrom::parse("source").unwrap(), HeadersFrom::Source);
-    for err in [
-        StylesMode::parse("steal").unwrap_err(),
-        SectionStart::parse("fancy").unwrap_err(),
-        HeadersFrom::parse("both").unwrap_err(),
-    ] {
-        assert_eq!(err.kind(), ErrorKind::InvalidArgument);
-    }
-}

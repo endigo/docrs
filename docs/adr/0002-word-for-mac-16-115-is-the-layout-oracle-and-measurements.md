@@ -29,7 +29,6 @@ Layout and PDF tests assert positions, page breaks, line heights, borders and fi
 - A new or changed measured expectation names its probe in the fixture index, and may also name it in the test name or the assertion message, not in a comment.
 - Word's 0.24 pt (1/300 inch) grid is the tolerance unit; known residuals (e.g. 0.07 pt on first lines, side bearing in text x) are stated as tolerances.
 - Spec quirks the tests pin (MS-OI29500 toggle reset, `numStart` read as unsignedShort, list start clamped at 0, absent `docDefaults` halves taking Word defaults, Word 2007 as the default compatibility mode, page size clamped to 22 inches) are part of the layout ADRs of `crates/docrs/src/layout` and only cited here.
-- Fixture regeneration uses `DOCRS_UPDATE_SNAPSHOTS=1`.
 
 ### Fixture index
 
@@ -82,6 +81,6 @@ Expected values stay traceable without comments; a failing assertion prints its 
 - `crates/docrs/src/pdf/boxes.rs`: `lines_are_drawn_in_whole_device_units_as_word_draws_them`, `broken_lines_have_words_dashes`
 - `crates/docrs/src/pdf/decorate.rs`: `tests::underline_shapes_follow_word_in_two_faces`, `underline_shapes_follow_word_in_two_faces`
 - `crates/docrs/tests/layout.rs`, `pdf_borders.rs`, `pdf_notes.rs`, `pdf_pictures.rs`, `pdf_tables.rs`, `pdf_text.rs`, `pdf_links.rs`, `pdf_gaps.rs`, `pdf_preflight.rs`, `pdf_chain.rs`, `appearance.rs`, `markdown.rs`
-- `crates/docrs-cli/tests/layout_snapshots.rs`: `BaselineCheck`, `baseline_residuals`
+- `crates/docrs-cli/tests/layout_word_baselines.rs`: `BaselineCheck`, `baseline_residuals`
 - `crates/docrs-cli/tests/cli.rs`
 - `crates/docrs-wasm/js/test-pdf.mjs`

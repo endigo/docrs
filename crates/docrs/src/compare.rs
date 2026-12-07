@@ -34,13 +34,11 @@ pub const MAX_SEQUENCE_CELLS: usize = 1_000_000;
 /// Token sequence-matching budget (cells).
 pub const MAX_TEXT_SEQUENCE_CELLS: usize = 1_000_000;
 
-/// Comparison granularity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Granularity {
     /// Token-level edits inside matched paragraphs (default).
     Word,
-    /// Whole-block replacements.
     Block,
 }
 
@@ -53,14 +51,12 @@ pub enum Materialize {
     Reject,
 }
 
-/// Compare options.
 #[derive(Debug, Clone)]
 pub struct CompareOptions {
     /// Revision author (required).
     pub author: String,
     /// Revision date (`None`: now).
     pub date: Option<Timestamp>,
-    /// Granularity.
     pub granularity: Granularity,
     /// Resolve pending input revisions first.
     pub materialize: Option<Materialize>,
@@ -76,11 +72,8 @@ pub const MAX_AUTHOR_CHARS: usize = 255;
 /// A difference compare reports instead of redlining.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CompareFinding {
-    /// Finding kind.
     pub kind: String,
-    /// Story or part.
     pub story: String,
-    /// Detail.
     pub detail: String,
 }
 
@@ -88,11 +81,8 @@ pub struct CompareFinding {
 pub struct CompareResult {
     /// The redlined document (the original with tracked changes).
     pub document: Document,
-    /// Reported findings.
     pub findings: Vec<CompareFinding>,
-    /// Revisions in the redline.
     pub revision_count: usize,
-    /// Stories compared.
     pub stories: Vec<String>,
 }
 

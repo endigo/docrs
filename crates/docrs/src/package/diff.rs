@@ -9,10 +9,8 @@ use super::patch::parts_semantically_equal;
 use super::{is_xml_part_name, zip_read};
 use crate::{Limits, Result};
 
-/// One byte-changed part.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PartDiff {
-    /// Member name.
     pub part: String,
     /// `"xml"` or `"binary"`.
     pub kind: &'static str,
@@ -24,7 +22,6 @@ pub struct PartDiff {
     pub semantic_change: bool,
 }
 
-/// Comparison of two packages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PackageDiff {
     /// Members only in the second package (sorted).

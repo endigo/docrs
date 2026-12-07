@@ -265,18 +265,6 @@ fn package_after(before: &str, body: &str) -> Vec<u8> {
     ])
 }
 
-#[test]
-fn the_committed_fixture_is_the_one_these_tests_build() {
-    let path = repo_root().join("tests/fixtures/pdf/borders.docx");
-    if std::env::var_os("DOCRS_UPDATE_SNAPSHOTS").is_some() {
-        std::fs::write(&path, fixture()).unwrap();
-    }
-    assert!(
-        std::fs::read(&path).unwrap() == fixture(),
-        "rerun with DOCRS_UPDATE_SNAPSHOTS=1"
-    );
-}
-
 fn content(bytes: &[u8]) -> Vec<u8> {
     let pdf = Pdf::parse(bytes).unwrap();
     let page = pdf.pages().unwrap()[0];

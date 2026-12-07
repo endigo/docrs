@@ -435,7 +435,6 @@ pub mod fieldcode {
         pub start: usize,
         /// Scalar end offset (exclusive).
         pub end: usize,
-        /// Written in double quotes.
         pub quoted: bool,
     }
 
