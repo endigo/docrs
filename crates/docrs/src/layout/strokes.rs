@@ -66,7 +66,7 @@ pub(crate) fn drawn_side(table: &Table, row: usize, x: f64) -> (f64, f64) {
         .enumerate()
         .filter(|(_, at)| (*at - x).abs() <= EPSILON)
         .filter_map(|(line, _)| table.edges.vertical(row, line))
-        .map(|border| border.thickness() / 2.0)
+        .map(|border| border.drawn_thickness() / 2.0)
         .fold(0.0, f64::max);
     let at = x + table.shift;
     (at - half, at + half)

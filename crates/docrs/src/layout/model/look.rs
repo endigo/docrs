@@ -216,10 +216,19 @@ pub struct Border {
     pub width: f64,
     pub space: f64,
     pub colour: Colour,
+    pub(crate) hairline: bool,
 }
 
 impl Border {
     pub(crate) fn thickness(&self) -> f64 {
+        if self.hairline {
+            0.0
+        } else {
+            self.drawn_thickness()
+        }
+    }
+
+    pub(crate) fn drawn_thickness(&self) -> f64 {
         let lines = match self.style {
             BorderStyle::Double => 3.0,
             BorderStyle::Triple => 5.0,
@@ -448,6 +457,7 @@ pub(super) fn read_edge(tree: &XmlTree, side: NodeId, palette: &Palette) -> Edge
 pub(super) fn read_border(tree: &XmlTree, side: NodeId, palette: &Palette) -> Option<Border> {
     let style = BorderStyle::read(w_attr(tree, side, "val")?)?;
     let sz = w_attr(tree, side, "sz").and_then(number);
+    let hairline = style != BorderStyle::Art && sz.is_none_or(|eighths| eighths == 0.0);
     let width = match style {
         BorderStyle::Art => sz.map_or(1.0, |pt| pt.clamp(1.0, 31.0)),
         _ => sz.map_or(0.25, |eighths| eighths.clamp(2.0, 96.0) / 8.0),
@@ -465,5 +475,6 @@ pub(super) fn read_border(tree: &XmlTree, side: NodeId, palette: &Palette) -> Op
                 ["color", "themeColor", "themeTint", "themeShade"],
             )
             .unwrap_or_default(),
+        hairline,
     })
 }

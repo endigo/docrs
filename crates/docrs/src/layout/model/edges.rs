@@ -150,6 +150,9 @@ pub(crate) fn rank(a: &Border, b: &Border) -> Ordering {
 }
 
 fn weight(border: &Border) -> u32 {
+    if border.hairline {
+        return 0;
+    }
     border
         .style
         .number()
@@ -175,6 +178,7 @@ mod tests {
             width: eighths / 8.0,
             space: 0.0,
             colour: Rgb::hex(colour).map_or(Colour::Auto, Colour::Rgb),
+            hairline: false,
         })
     }
 
@@ -248,6 +252,23 @@ mod tests {
             Some(Colour::Auto),
             "automatic is black"
         );
+    }
+
+    #[test]
+    fn a_hairline_loses_to_a_sized_border_and_beats_none() {
+        let hairline = Edge::Line(Border {
+            hairline: true,
+            ..match line(BorderStyle::Single, 2.0, "000000") {
+                Edge::Line(border) => border,
+                _ => unreachable!(),
+            }
+        });
+        let thin = line(BorderStyle::Single, 2.0, "FF0000");
+        assert_eq!(
+            winner(hairline, thin).map(|w| w.2),
+            Some(Colour::Rgb(Rgb::hex("FF0000").unwrap()))
+        );
+        assert!(winner(hairline, Edge::None).is_some());
     }
 
     #[test]
