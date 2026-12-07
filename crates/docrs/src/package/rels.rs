@@ -186,10 +186,6 @@ pub fn rels_member_for(part_name: &str) -> String {
     }
 }
 
-fn malformed(reason: &'static str, message: impl Into<String>) -> Error {
-    Error::malformed(reason, message)
-}
-
 /// Validate and parse a relationships part.
 pub fn parse_relationships(data: &[u8], base: &str) -> Result<Vec<Relationship>> {
     let what = format!("relationships for {base:?}");
@@ -217,11 +213,11 @@ pub(crate) fn parse_relationships_counted(
             xml::XmlError::Malformed {
                 reason: "dtd_prohibited",
                 ..
-            } => malformed(
+            } => Error::malformed(
                 "relationships_dtd",
                 format!("relationships for {base:?} contain a prohibited DTD"),
             ),
-            xml::XmlError::Malformed { .. } => malformed(
+            xml::XmlError::Malformed { .. } => Error::malformed(
                 "relationships_malformed",
                 format!("relationships for {base:?} are malformed"),
             ),
@@ -234,7 +230,7 @@ pub(crate) fn parse_relationships_counted(
 pub fn relationships_from_tree(tree: &xml::XmlTree, base: &str) -> Result<Vec<Relationship>> {
     let root = tree.root();
     if !tree.is(root, RELS_NS, "Relationships") {
-        return Err(malformed(
+        return Err(Error::malformed(
             "relationships_root",
             format!("relationships for {base:?} have an unexpected root element"),
         ));
@@ -246,14 +242,14 @@ pub fn relationships_from_tree(tree: &xml::XmlTree, base: &str) -> Result<Vec<Re
             continue;
         };
         if !tree.is(*child, RELS_NS, "Relationship") {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "relationships_unexpected_element",
                 format!("relationships for {base:?} contain an unexpected element"),
             ));
         }
         let id = tree.attr(*child, None, "Id");
         let Some(id) = id.filter(|id| is_ncname(id)) else {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "relationship_invalid_id",
                 format!(
                     "relationship Id {:?} is not a valid XML ID",
@@ -280,12 +276,12 @@ pub fn relationships_from_tree(tree: &xml::XmlTree, base: &str) -> Result<Vec<Re
                     first.target
                 )
             };
-            return Err(malformed("relationship_duplicate_id", message));
+            return Err(Error::malformed("relationship_duplicate_id", message));
         }
         let rel_type = tree.attr(*child, None, "Type").unwrap_or("");
         let target = target.unwrap_or("");
         if rel_type.is_empty() || target.is_empty() {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "relationship_missing_field",
                 format!("relationship {id:?} is missing Type or Target"),
             ));
@@ -294,7 +290,7 @@ pub fn relationships_from_tree(tree: &xml::XmlTree, base: &str) -> Result<Vec<Re
             "Internal" => false,
             "External" => true,
             _ => {
-                return Err(malformed(
+                return Err(Error::malformed(
                     "relationship_invalid_target_mode",
                     format!("relationship {id:?} has invalid TargetMode"),
                 ));

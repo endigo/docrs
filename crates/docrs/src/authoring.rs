@@ -10,10 +10,11 @@ use crate::package::rels::rt;
 use crate::protection::{OperationClass, refuse_if_protected};
 use crate::txn::{RelTarget, Txn};
 use crate::unicode::py_decimal_value;
-use crate::wml::{W, w_attr, w_child, w_children};
+use crate::wml::{W, is_w_any, w_attr, w_child, w_children};
 use crate::xml::{NodeData, NodeId, XmlTree};
 use crate::{Document, DocumentId, Error, RefusalKind, Result};
 
+pub use crate::styles::ui_to_internal;
 pub use crate::wml::{A, PIC, R, WP};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -465,10 +466,6 @@ impl StyleType {
             StyleType::Numbering => "LIST (4)",
         }
     }
-}
-
-pub fn ui_to_internal(name: &str) -> &str {
-    crate::styles::ui_to_internal(name)
 }
 
 pub(crate) fn on_off(value: &str) -> Result<bool> {
@@ -4483,13 +4480,6 @@ fn lrpbs_of(tree: &XmlTree, p: NodeId) -> Vec<NodeId> {
 
 const RUN_INNER: &[&str] = &["br", "cr", "drawing", "noBreakHyphen", "ptab", "t", "tab"];
 
-fn is_run_inner(tree: &XmlTree, node: NodeId) -> bool {
-    tree.ns_uri(node) == Some(W)
-        && tree
-            .local_name(node)
-            .is_some_and(|l| RUN_INNER.contains(&l))
-}
-
 fn fragment(tree: &XmlTree, items: &[FragmentItem]) -> ParagraphFragment {
     let mut text = String::new();
     let mut runs = Vec::new();
@@ -4571,7 +4561,7 @@ impl RenderedPageBreak {
                 && tree
                     .child_elements(r)
                     .take_while(|n| *n != lrpb)
-                    .all(|n| !is_run_inner(tree, n));
+                    .all(|n| !is_w_any(tree, n, RUN_INNER));
             if precedes_all {
                 return Ok(None);
             }
@@ -4609,7 +4599,7 @@ impl RenderedPageBreak {
                     tree.child_elements(last)
                         .skip_while(|n| *n != candidate)
                         .skip(1)
-                        .all(|n| !is_run_inner(tree, n))
+                        .all(|n| !is_w_any(tree, n, RUN_INNER))
                 })
             });
             if follows_all {

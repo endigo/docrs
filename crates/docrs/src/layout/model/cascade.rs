@@ -120,7 +120,7 @@ impl TableLook {
             w_attr(tree, look, "val").and_then(|v| u32::from_str_radix(v, 16).ok())
         });
         let flag = |name: &str, bit: u32| match look.filter(|_| attributes) {
-            Some(look) => w_attr(tree, look, name).is_none_or(|v| matches!(v, "1" | "true" | "on")),
+            Some(look) => w_attr(tree, look, name).is_none_or(crate::styles::on_off),
             None => mask.is_some_and(|mask| mask & bit != 0),
         };
         TableLook {

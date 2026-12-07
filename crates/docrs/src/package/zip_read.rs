@@ -132,10 +132,6 @@ struct Entry {
 
 const MAX_PART_NAME: usize = 1_024;
 
-fn malformed(reason: &'static str, message: impl Into<String>) -> Error {
-    Error::malformed(reason, message)
-}
-
 fn u16_at(data: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([data[at], data[at + 1]])
 }
@@ -208,7 +204,7 @@ fn read_archive_keeping(
 
     let leading = &archive[..archive.len().min(4)];
     if leading != SIG_LOCAL && leading != SIG_END {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_prefixed_bytes",
             "the package does not begin with a ZIP local file header, so bytes precede the archive; \
              Word cannot open a .docx with anything in front of the package. Extract the archive \
@@ -284,7 +280,7 @@ fn read_archive_keeping(
 fn preflight(archive: &[u8], limits: &Limits) -> Result<(u64, u64, u64)> {
     let candidates = end_record_offsets(archive);
     if candidates.is_empty() {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_missing_end_record",
             "the file does not end with an archive footer, so nothing marks where the package stops: \
              usually bytes were appended after the archive, or the file was truncated in transfer. \
@@ -293,7 +289,7 @@ fn preflight(archive: &[u8], limits: &Limits) -> Result<(u64, u64, u64)> {
         ));
     }
     if candidates.len() != 1 {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_ambiguous_end_record",
             "ZIP package has ambiguous end-of-central-directory records",
         ));
@@ -307,7 +303,7 @@ fn preflight(archive: &[u8], limits: &Limits) -> Result<(u64, u64, u64)> {
     let mut central_size = u32_at(end, 12) as u64;
     let mut central_offset = u32_at(end, 16) as u64;
     if disk_number != 0 || central_disk != 0 {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_multi_disk",
             "multi-disk ZIP packages are not supported",
         ));
@@ -328,26 +324,26 @@ fn preflight(archive: &[u8], limits: &Limits) -> Result<(u64, u64, u64)> {
     }
 
     if disk_entries != total_entries {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_multi_disk",
             "ZIP central-directory counts disagree across disks",
         ));
     }
     if central_offset.checked_add(central_size) != Some(central_end) {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_central_directory_region",
             "ZIP central-directory offset and size do not identify one unambiguous region",
         ));
     }
     if total_entries == 0 && central_size != 0 {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_central_directory_region",
             "empty ZIP package has a non-empty central directory",
         ));
     }
     if total_entries > 0 && central_size < total_entries.saturating_mul(CENTRAL_HEADER_SIZE as u64)
     {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_central_directory_region",
             "ZIP central directory is too small for its member count",
         ));
@@ -358,7 +354,7 @@ fn preflight(archive: &[u8], limits: &Limits) -> Result<(u64, u64, u64)> {
     let mut count = 0u64;
     while cursor < central_end {
         if cursor + CENTRAL_HEADER_SIZE as u64 > central_end {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_central_directory_record",
                 "ZIP central directory ends inside a member record",
             ));
@@ -366,7 +362,7 @@ fn preflight(archive: &[u8], limits: &Limits) -> Result<(u64, u64, u64)> {
         let at = cursor as usize;
         let header = &archive[at..at + CENTRAL_HEADER_SIZE];
         if &header[..4] != SIG_CENTRAL {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_central_directory_record",
                 "ZIP central directory contains an unsupported record",
             ));
@@ -375,14 +371,14 @@ fn preflight(archive: &[u8], limits: &Limits) -> Result<(u64, u64, u64)> {
         let extra_length = u16_at(header, 30) as u64;
         let comment_length = u16_at(header, 32) as u64;
         if u16_at(header, 34) != 0 {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_multi_disk",
                 "multi-disk ZIP member records are not supported",
             ));
         }
         let record_size = CENTRAL_HEADER_SIZE as u64 + name_length + extra_length + comment_length;
         if cursor + record_size > central_end {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_central_directory_record",
                 "ZIP central-directory member record exceeds its region",
             ));
@@ -390,14 +386,14 @@ fn preflight(archive: &[u8], limits: &Limits) -> Result<(u64, u64, u64)> {
         cursor += record_size;
         count += 1;
         if count > total_entries {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_central_directory_count",
                 "ZIP central-directory member count exceeds its end record",
             ));
         }
     }
     if cursor != central_end || count != total_entries {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_central_directory_count",
             "ZIP central-directory member count disagrees with its end record",
         ));
@@ -410,7 +406,7 @@ fn read_zip64_end(
     end_offset: usize,
     end: &[u8],
 ) -> Result<(u64, u64, u64, u64, u64)> {
-    let missing = || malformed("zip64_locator", "ZIP64 package is missing its locator");
+    let missing = || Error::malformed("zip64_locator", "ZIP64 package is missing its locator");
     let locator_offset = end_offset
         .checked_sub(ZIP64_LOCATOR_SIZE)
         .ok_or_else(missing)?;
@@ -422,13 +418,13 @@ fn read_zip64_end(
     let record_offset = u64_at(locator, 8);
     let disk_count = u32_at(locator, 16);
     if record_disk != 0 || disk_count != 1 {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_multi_disk",
             "multi-disk ZIP64 packages are not supported",
         ));
     }
     if record_offset.checked_add(ZIP64_END_RECORD_SIZE as u64) != Some(locator_offset as u64) {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip64_end_record",
             "ZIP64 end record has an ambiguous offset or size",
         ));
@@ -436,7 +432,7 @@ fn read_zip64_end(
     let at = record_offset as usize;
     let record = &archive[at..at + ZIP64_END_RECORD_SIZE];
     if &record[..4] != SIG_ZIP64_END || u64_at(record, 4) != 44 {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip64_end_record",
             "ZIP64 end record has an unsupported or ambiguous shape",
         ));
@@ -448,14 +444,14 @@ fn read_zip64_end(
     let central_size = u64_at(record, 40);
     let central_offset = u64_at(record, 48);
     if disk_number != 0 || central_disk != 0 || disk_entries != total_entries {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_multi_disk",
             "multi-disk ZIP64 packages are not supported",
         ));
     }
     let legacy = |legacy: u64, actual: u64, sentinel: u64, label: &str| -> Result<()> {
         if legacy != sentinel && legacy != actual {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip64_legacy_mismatch",
                 format!("ZIP64 {label} disagrees with the legacy end record"),
             ));
@@ -518,7 +514,7 @@ fn parse_central_directory(
         cursor = name_start + name_length + extra_length + comment_length;
 
         if extract_version > MAX_EXTRACT_VERSION {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_unsupported_version",
                 format!(
                     "ZIP member requires extract version {:.1}",
@@ -527,7 +523,7 @@ fn parse_central_directory(
             ));
         }
         let orig_name = decode_name(raw_name, flags).ok_or_else(|| {
-            malformed(
+            Error::malformed(
                 "zip_invalid_name_encoding",
                 "ZIP member has an invalid encoded name",
             )
@@ -555,7 +551,7 @@ fn decode_extra(entry: &mut Entry, mut extra: &[u8]) -> Result<()> {
         let kind = u16_at(extra, 0);
         let length = u16_at(extra, 2) as usize;
         if length + 4 > extra.len() {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_corrupt_extra_field",
                 format!("Corrupt extra field {kind:04x} (size={length})"),
             ));
@@ -563,7 +559,7 @@ fn decode_extra(entry: &mut Entry, mut extra: &[u8]) -> Result<()> {
         let mut data = &extra[4..4 + length];
         if kind == 0x0001 {
             let corrupt = |field: &str| {
-                malformed(
+                Error::malformed(
                     "zip_corrupt_extra_field",
                     format!("Corrupt zip64 extra field. {field} not found."),
                 )
@@ -590,7 +586,7 @@ fn decode_extra(entry: &mut Entry, mut extra: &[u8]) -> Result<()> {
             }
         } else if kind == 0x7075 {
             if data.len() < 5 {
-                return Err(malformed(
+                return Err(Error::malformed(
                     "zip_corrupt_extra_field",
                     "Corrupt unicode path extra field (0x7075)",
                 ));
@@ -599,7 +595,7 @@ fn decode_extra(entry: &mut Entry, mut extra: &[u8]) -> Result<()> {
             let name_crc = u32_at(data, 1);
             if version == 1 && name_crc == entry.raw_name_crc {
                 let unicode = std::str::from_utf8(&data[5..]).map_err(|_| {
-                    malformed(
+                    Error::malformed(
                         "zip_corrupt_extra_field",
                         "Corrupt unicode path extra field (0x7075): invalid utf-8 bytes",
                     )
@@ -648,7 +644,7 @@ fn cp437(byte: u8) -> char {
 
 fn validate_directory_entry(entry: &Entry) -> Result<()> {
     if entry.name != entry.orig_name {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_noncanonical_name",
             format!(
                 "ZIP directory entry {:?} contains a noncanonical NUL suffix",
@@ -657,7 +653,7 @@ fn validate_directory_entry(entry: &Entry) -> Result<()> {
         ));
     }
     if entry.flags & (FLAG_ENCRYPTED | FLAG_STRONG_ENCRYPTION | FLAG_PATCHED_DATA) != 0 {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_directory_flags",
             format!(
                 "ZIP directory entry {:?} uses unsupported encoding flags",
@@ -666,7 +662,7 @@ fn validate_directory_entry(entry: &Entry) -> Result<()> {
         ));
     }
     if entry.expanded != 0 || entry.compressed != 0 {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_directory_data",
             format!("ZIP directory entry {:?} carries data", entry.orig_name),
         ));
@@ -689,7 +685,7 @@ fn validate_metadata(
         for (index, _) in name.match_indices('/') {
             let prefix = &name[..index];
             if names.contains(prefix) {
-                return Err(malformed(
+                return Err(Error::malformed(
                     "zip_directory_prefix_collision",
                     format!(
                         "ZIP member {prefix:?} is also a directory prefix of member {name:?}: one name \
@@ -703,7 +699,7 @@ fn validate_metadata(
     let mut seen_offsets: HashSet<u64> = HashSet::new();
     for entry in directories {
         if !seen_offsets.insert(entry.header_offset) {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_shared_offset",
                 format!(
                     "ZIP directory entry {:?} has an invalid or shared local-header offset",
@@ -718,7 +714,7 @@ fn validate_metadata(
     for entry in members {
         let name = entry.orig_name.as_str();
         if entry.name != entry.orig_name {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_noncanonical_name",
                 format!("ZIP member name {name:?} contains a noncanonical NUL suffix"),
             ));
@@ -727,37 +723,37 @@ fn validate_metadata(
             super::names::validate_member_name(name)?;
         }
         if !seen_names.insert(name) {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_duplicate_member",
                 format!("ZIP contains duplicate member name {name:?}"),
             ));
         }
         if !seen_folded.insert(casefold(name)) {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_case_ambiguous_member",
                 format!("ZIP contains case-ambiguous member name {name:?}"),
             ));
         }
         if !seen_offsets.insert(entry.header_offset) {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_shared_offset",
                 format!("ZIP member {name:?} has an invalid or shared local-header offset"),
             ));
         }
         if entry.flags & (FLAG_ENCRYPTED | FLAG_STRONG_ENCRYPTION) != 0 {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_encrypted_member",
                 format!("ZIP member {name:?} is encrypted"),
             ));
         }
         if entry.flags & FLAG_PATCHED_DATA != 0 {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_patched_data",
                 format!("ZIP member {name:?} uses unsupported patched-data encoding"),
             ));
         }
         if entry.method != METHOD_STORED && entry.method != METHOD_DEFLATED {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_unsupported_compression",
                 format!(
                     "ZIP member {name:?} uses unsupported compression method {}",
@@ -766,7 +762,7 @@ fn validate_metadata(
             ));
         }
         if entry.name.ends_with('/') || entry.external_attr & 0x10 != 0 {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_directory_member",
                 format!("ZIP member {name:?} is a directory entry"),
             ));
@@ -774,13 +770,13 @@ fn validate_metadata(
         let unix_mode = (entry.external_attr >> 16) & 0xFFFF;
         let file_type = unix_mode & 0o170000;
         if file_type != 0 && file_type != 0o100000 {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_unsupported_entry_type",
                 format!("ZIP member {name:?} uses unsupported filesystem entry type"),
             ));
         }
         if entry.method == METHOD_STORED && entry.expanded != entry.compressed {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_inconsistent_sizes",
                 format!("stored ZIP member {name:?} has inconsistent size metadata"),
             ));
@@ -808,7 +804,7 @@ fn read_members(
         return Ok(Vec::new());
     }
     if start_dir > archive.len() as u64 {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_central_directory_region",
             "ZIP central directory lies beyond the package",
         ));
@@ -874,21 +870,21 @@ fn read_members(
 fn validate_local_header(archive: &[u8], entry: &Entry, boundary: u64) -> Result<u64> {
     let name = &entry.name;
     if entry.header_offset.saturating_add(LOCAL_HEADER_SIZE as u64) > boundary {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_overlapping_header",
             format!("ZIP member {name:?} has an overlapping header"),
         ));
     }
     let at = entry.header_offset as usize;
     if at + LOCAL_HEADER_SIZE > archive.len() {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_truncated_header",
             format!("ZIP member {name:?} has a truncated header"),
         ));
     }
     let header = &archive[at..at + LOCAL_HEADER_SIZE];
     if &header[..4] != SIG_LOCAL {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_invalid_local_header",
             format!("ZIP member {name:?} has an invalid header"),
         ));
@@ -901,27 +897,27 @@ fn validate_local_header(archive: &[u8], entry: &Entry, boundary: u64) -> Result
     let name_length = u16_at(header, 26) as usize;
     let extra_length = u16_at(header, 28) as usize;
     if flags != entry.flags || method != entry.method {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_local_header_mismatch",
             format!("ZIP member {name:?} has inconsistent local-header metadata"),
         ));
     }
     let name_start = at + LOCAL_HEADER_SIZE;
     if name_start + name_length > archive.len() {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_truncated_header",
             format!("ZIP member {name:?} has a truncated name"),
         ));
     }
     let local_name = decode_name(&archive[name_start..name_start + name_length], flags)
         .ok_or_else(|| {
-            malformed(
+            Error::malformed(
                 "zip_invalid_name_encoding",
                 format!("ZIP member {name:?} has an invalid encoded name"),
             )
         })?;
     if local_name != entry.orig_name {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_local_header_mismatch",
             format!("ZIP member {name:?} has conflicting local and central names"),
         ));
@@ -940,7 +936,7 @@ fn validate_local_header(archive: &[u8], entry: &Entry, boundary: u64) -> Result
         )
     };
     if !(valid_crc && valid_compressed && valid_expanded) {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_local_header_mismatch",
             format!("ZIP member {name:?} has inconsistent local size or CRC metadata"),
         ));
@@ -949,7 +945,7 @@ fn validate_local_header(archive: &[u8], entry: &Entry, boundary: u64) -> Result
         entry.header_offset + LOCAL_HEADER_SIZE as u64 + name_length as u64 + extra_length as u64;
     let data_end = data_start.saturating_add(entry.compressed);
     if data_start > boundary || data_end > boundary || data_end > archive.len() as u64 {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_overlapping_data",
             format!("ZIP member {name:?} overlaps another ZIP record"),
         ));
@@ -968,7 +964,7 @@ fn validate_data_descriptor(
     let descriptor_size = boundary - data_end;
     if entry.flags & FLAG_DATA_DESCRIPTOR == 0 {
         if descriptor_size != 0 {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_trailing_data",
                 format!("ZIP member {name:?} has undeclared trailing data"),
             ));
@@ -976,7 +972,7 @@ fn validate_data_descriptor(
         return Ok(());
     }
     if !matches!(descriptor_size, 12 | 16 | 20 | 24) || boundary > archive.len() as u64 {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_data_descriptor",
             format!("ZIP member {name:?} has an invalid data descriptor"),
         ));
@@ -985,7 +981,7 @@ fn validate_data_descriptor(
     let mut descriptor = &archive[at..at + descriptor_size as usize];
     if matches!(descriptor_size, 16 | 24) {
         if &descriptor[..4] != b"PK\x07\x08" {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_data_descriptor",
                 format!("ZIP member {name:?} has an invalid data descriptor"),
             ));
@@ -1006,7 +1002,7 @@ fn validate_data_descriptor(
         )
     };
     if (crc, compressed, expanded) != (entry.crc, entry.compressed, entry.expanded) {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_data_descriptor",
             format!("ZIP member {name:?} has inconsistent data-descriptor metadata"),
         ));
@@ -1035,7 +1031,7 @@ fn inflate_member(
         }
         size += chunk.len() as u64;
         if size > entry.expanded {
-            return Err(malformed(
+            return Err(Error::malformed(
                 "zip_inflates_past_declared_size",
                 format!("ZIP member {name:?} inflates past its declared size"),
             ));
@@ -1060,7 +1056,7 @@ fn inflate_member(
             let status = decompressor
                 .decompress(&raw[position..], &mut buffer, FlushDecompress::None)
                 .map_err(|_| {
-                    malformed(
+                    Error::malformed(
                         "zip_invalid_deflate",
                         format!("ZIP member {name:?} has invalid deflate data"),
                     )
@@ -1072,7 +1068,7 @@ fn inflate_member(
             out.extend_from_slice(&buffer[..produced]);
             if status == Status::StreamEnd {
                 if position < raw.len() {
-                    return Err(malformed(
+                    return Err(Error::malformed(
                         "zip_trailing_compressed_data",
                         format!("ZIP member {name:?} has trailing compressed data"),
                     ));
@@ -1080,7 +1076,7 @@ fn inflate_member(
                 break;
             }
             if consumed == 0 && produced == 0 {
-                return Err(malformed(
+                return Err(Error::malformed(
                     "zip_truncated_deflate",
                     format!("ZIP member {name:?} compressed data ends before deflate EOF"),
                 ));
@@ -1088,7 +1084,7 @@ fn inflate_member(
         }
     }
     if size != entry.expanded {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_size_mismatch",
             format!(
                 "ZIP member {name:?} actual expanded size {size} bytes does not match declared size {} bytes",
@@ -1097,7 +1093,7 @@ fn inflate_member(
         ));
     }
     if hasher.finalize() != entry.crc {
-        return Err(malformed(
+        return Err(Error::malformed(
             "zip_crc_mismatch",
             format!("ZIP member {name:?} fails its CRC check"),
         ));

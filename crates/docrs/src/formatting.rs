@@ -216,10 +216,7 @@ impl StyleSource<'_> {
         let mut last = None;
         for style in crate::styles::style_elements(self.tree) {
             if w_attr(self.tree, style, "type") == Some("paragraph")
-                && matches!(
-                    w_attr(self.tree, style, "default"),
-                    Some("1" | "true" | "on")
-                )
+                && w_attr(self.tree, style, "default").is_some_and(crate::styles::on_off)
             {
                 last = Some(w_attr(self.tree, style, "styleId").map(str::to_string));
             }

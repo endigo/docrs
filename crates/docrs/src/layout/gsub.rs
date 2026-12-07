@@ -436,11 +436,7 @@ impl GlyphSet {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::layout::gpos::tests::table;
-
-    fn be(values: &[u16]) -> Vec<u8> {
-        values.iter().flat_map(|v| v.to_be_bytes()).collect()
-    }
+    use crate::layout::gpos::tests::{be, table};
 
     type Set<'a> = &'a [(&'a [u16], u16)];
 

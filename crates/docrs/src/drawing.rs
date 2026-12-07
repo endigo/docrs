@@ -5,7 +5,7 @@ use crate::image::Image;
 use crate::package::rels::{base_uri, rt};
 use crate::protection::{OperationClass, refuse_if_protected};
 use crate::txn::{RelTarget, Txn};
-use crate::wml::W;
+use crate::wml::{W, w_children};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Document, Error, RefusalKind, Result};
 
@@ -86,7 +86,7 @@ impl Run {
     /// `Run.iter_inner_content` drawings).
     pub fn drawings(&self, doc: &Document) -> Result<Vec<Drawing>> {
         let tree = self.h.check(doc, "r", "run")?;
-        Ok(children_named(tree, self.h.element, W, "drawing")
+        Ok(w_children(tree, self.h.element, "drawing")
             .map(|node| Drawing {
                 h: Handle::capture(doc, &self.h.part, tree, node),
             })

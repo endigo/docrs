@@ -147,8 +147,8 @@ impl Document {
         self.protection_acknowledged
     }
 
-    pub(crate) fn set_protection_acknowledged(&mut self, value: bool) {
-        self.protection_acknowledged = value;
+    pub(crate) fn clear_protection_acknowledgement(&mut self) {
+        self.protection_acknowledged = false;
     }
 
     pub(crate) fn converted_toc(&self) -> &[crate::xml::NodeId] {

@@ -825,11 +825,7 @@ impl PdfReport {
 
     /// JSON form (`schema_version: 1`).
     pub fn to_json(&self) -> serde_json::Value {
-        let mut value = serde_json::to_value(self).unwrap_or(serde_json::Value::Null);
-        if let Some(object) = value.as_object_mut() {
-            object.insert("schema_version".into(), 1.into());
-        }
-        value
+        crate::error::schema_json(self)
     }
 
     /// Refuse a construct not drawn yet (`pdf_not_yet_drawn`) and notes

@@ -4,8 +4,8 @@ use flate2::read::ZlibDecoder;
 
 use super::reduce::Canvas;
 use super::{
-    ANIMATED, Budget, Image, PROFILE_IGNORED, Samples, Space, Unreduced, be32, byte, bytes, extend,
-    malformed, paeth, too_large, unsupported, zeroed,
+    ANIMATED, Budget, Image, PROFILE_IGNORED, Samples, Space, Unreduced, be16, be32, byte, bytes,
+    extend, malformed, paeth, too_large, unsupported, zeroed,
 };
 use crate::{Error, Result};
 
@@ -375,7 +375,7 @@ impl Colors<'_> {
             let matches = self.transparency.is_some_and(|t| {
                 key.iter()
                     .enumerate()
-                    .all(|(i, &v)| be16_at(t, i).map(|k| k & depth_mask) == Some(v))
+                    .all(|(i, &v)| be16(t, 2 * i).ok().map(|k| k & depth_mask) == Some(v))
             });
             if matches { 0 } else { u8::MAX }
         };
@@ -429,11 +429,6 @@ fn sample_at(line: &[u8], index: usize, depth: u8) -> u16 {
             u16::from(byte(bit / 8) >> shift) & ((1 << depth) - 1)
         }
     }
-}
-
-fn be16_at(data: &[u8], index: usize) -> Option<u16> {
-    let pair = data.get(index * 2..index * 2 + 2)?;
-    Some(u16::from_be_bytes([*pair.first()?, *pair.get(1)?]))
 }
 
 fn to_byte(value: u16, depth: u8) -> u8 {

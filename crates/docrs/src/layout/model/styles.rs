@@ -153,7 +153,7 @@ impl Styles {
                 continue;
             };
             let kind = w_attr(tree, style, "type").unwrap_or("paragraph");
-            let default = matches!(w_attr(tree, style, "default"), Some("1" | "true" | "on"));
+            let default = w_attr(tree, style, "default").is_some_and(crate::styles::on_off);
             styles.any_table |= kind == "table";
             if default && kind == "table" && styles.default_table.is_none() {
                 styles.default_table = Some(id.to_string());

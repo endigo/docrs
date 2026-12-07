@@ -14,6 +14,7 @@ use crate::package::{ct, rels::rt};
 use crate::protection::{OperationClass, refuse_if_protected};
 use crate::revision::{RevisionDate, w_local};
 use crate::search::{Span, slice_chars};
+use crate::sections::main_part;
 use crate::styles::py_int;
 use crate::tracked::set_preserved_text;
 use crate::txn::{RelTarget, Txn};
@@ -371,10 +372,6 @@ pub(crate) fn stage_add_comment(
     }
     ensure_comment_identity(txn, &part, comment)?;
     Ok((part, comment, id))
-}
-
-fn main_part(document: &Document) -> String {
-    document.package().main_part_name().to_string()
 }
 
 fn main_story(document: &Document) -> Option<String> {

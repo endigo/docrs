@@ -410,6 +410,15 @@ impl Error {
     }
 }
 
+#[cfg(any(feature = "markdown", feature = "pdf"))]
+pub(crate) fn schema_json(report: &impl Serialize) -> serde_json::Value {
+    let mut value = serde_json::to_value(report).unwrap_or(serde_json::Value::Null);
+    if let Some(object) = value.as_object_mut() {
+        object.insert("schema_version".into(), 1.into());
+    }
+    value
+}
+
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Error")

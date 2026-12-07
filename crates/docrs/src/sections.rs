@@ -180,7 +180,7 @@ pub struct HeaderFooter {
     kind: HeaderFooterType,
 }
 
-fn main_part(doc: &Document) -> String {
+pub(crate) fn main_part(doc: &Document) -> String {
     doc.package().main_part_name().to_string()
 }
 
