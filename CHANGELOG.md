@@ -8,11 +8,12 @@ Layout changes below follow measurements of Word for Mac 16.115, and each applie
 
 - **A conversion reads at most `max_source_bytes` of source (breaking for struct literals of `Limits`).** The new `Limits::max_source_bytes` caps the Markdown, HTML or editor JSON one conversion reads; past it, the conversion is refused before parsing with `resource_limit` `max_source_bytes`, and the command line reads at most one byte past it. It is 4 MiB by default, 2 MiB with `serverless()` (`docrs-wasm` capped it at 384 KiB) and unlimited with `trusted()`. Code that builds `Limits` with a struct literal needs the new field (`..Limits::default()` keeps the defaults).
 - **Package defaults are lower.** The default `max_total_part_bytes` drops from 2 GiB to 512 MiB, and `max_archive_bytes` from 1 GiB to 512 MiB.
+- **Output and saving are held to the budgets.** A conversion whose output exceeds the reference document's budgets is refused, and saving refuses an archive over `max_archive_bytes`; 1.2.0 accepted both (see Limits and memory).
 
 ### Layout
 
-- Under East Asian layout (`w:useFELayout`) with an East Asian language, a closing punctuation mark at a line's end hangs past the right margin and the line is spread to the margin (`w:overflowPunct`; not in table cells; in compatibility mode 15 only in justified paragraphs). It used to carry its word to the next line.
-- Ligatures (`w14:ligatures`) are measured and drawn as in Word, in compatibility mode 15 with OpenType features enabled (`enableOpenTypeFeatures`). A PDF's text keeps every letter of a ligature.
+- Under East Asian layout (`w:useFELayout`) with an East Asian language, a closing punctuation mark at a line's end hangs past the right margin and the line is spread to the margin (`w:overflowPunct`; not in table cells; in compatibility mode 15 only in justified paragraphs; below mode 15 with OpenType features enabled, not in a run with ligatures or kerning). It used to carry its word to the next line.
+- Ligatures (`w14:ligatures`) are measured and drawn as in Word, in compatibility mode 15, and below it with OpenType features enabled (`enableOpenTypeFeatures`). A PDF's text keeps every letter of a ligature.
 - At the page bottom, a line with automatic spacing below single (`w:lineRule="auto"`, `w:line` under 240) fits by its scaled height, and a paragraph's last line fits together with its bottom border (its width and `w:space`), for widow control and `w:keepLines` too.
 - Contextual spacing reaches across table edges: a cell's, a row's and a table's end count as a paragraph in the style named Normal, so a contextual paragraph in that style drops its spacing there. A list item keeps its automatic space after (`w:afterAutospacing`) at a cell's end. A `nil` cell margin (`w:tcMar`) takes the table's cell margin, where it was 0; a `nil` table cell margin (`w:tblCellMar`) stays 0.
 - A table row with an "at least" height (`w:trHeight` without `w:hRule="exact"`) holds that height for its content and adds the cell margins outside it, in the body, headers and footers.
@@ -21,18 +22,18 @@ Layout changes below follow measurements of Word for Mac 16.115, and each applie
 
 ### Limits and memory
 
-- A conversion whose output would exceed the reference document's budgets is refused with `resource_limit` (`max_entries`, `max_part_bytes`, `max_total_part_bytes`, `max_xml_nodes`, `max_xml_units` or `max_text_node_bytes`), as a reopen would refuse it; it used to be written and fail when reopened. Saving refuses an archive over `max_archive_bytes` the same way.
+- A conversion whose output would exceed the reference document's budgets is refused with `resource_limit` and a budget the output passes (`max_entries`, `max_part_bytes`, `max_total_part_bytes`, `max_xml_nodes`, `max_xml_units` or `max_text_node_bytes`); it used to be written and fail when reopened. Saving refuses an archive over `max_archive_bytes`, as a reopen under the same limits does; it was written.
 - Opening a package holds each part once, so its peak memory is about the package's part bytes, where it was two to five times that. `Document::open_path` refuses a file over `max_archive_bytes` before reading it.
 - A conversion takes less memory, with the same output. With the worst measured sources, converting into a `.docx` peaks at about 350 MB natively and 320 MB through `docrs-wasm` under `serverless()` (2 MiB of source), and at about 1.35 GB natively and 950 MB through `docrs-wasm` under the default profile (4 MiB).
 
 ### Fixes
 
 - A conversion with many separate numbered lists takes time in proportion to them.
-- A ZIP member whose data or data descriptor runs past the end of the archive is refused as `zip_overlapping_data` or `zip_data_descriptor`; opening it panicked.
+- A ZIP member whose data or data descriptor runs past the end of the archive, behind a central-directory record placed beyond it, is refused as `zip_overlapping_data` or `zip_data_descriptor`; opening it panicked.
 
 ### Node packages
 
-- `pdfrs-wasm`'s `docrs_bg.wasm` is about 3.92 MB, within a size budget raised from 3,900,000 to 3,950,000 bytes: ligature support adds about 38 KB, and building its bindings and font subsetter for size saves about 13 KB.
+- `pdfrs-wasm`'s `docrs_bg.wasm` is about 3.93 MB, within a size budget raised from 3,900,000 to 3,950,000 bytes: ligature support adds about 38 KB, and building its bindings and font subsetter for size saves about 13 KB.
 
 ## 1.2.0 (2026-12-04)
 
