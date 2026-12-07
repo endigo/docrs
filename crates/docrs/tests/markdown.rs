@@ -1348,7 +1348,7 @@ fn a_font_without_metrics_is_named_in_a_warning() {
 fn with_alt_name(mut doc: Document, name: &str, alt: &str) -> Document {
     const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     let staged = {
-        let mut txn = Txn::new(&mut doc);
+        let mut txn = Txn::new(&doc);
         let table = txn.resolve("word/fontTable.xml").unwrap();
         let tree = txn.tree_mut(&table).unwrap();
         let root = tree.root();
