@@ -1,3 +1,4 @@
+use super::{p, r};
 use crate::hostile::build::{DECLS, RawMember, build_zip};
 
 const W_DECL: &str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
@@ -57,14 +58,6 @@ fn package(body: &str, extras: &[Extra<'_>]) -> Vec<u8> {
         ));
     }
     build_zip(&members)
-}
-
-fn p(inner: &str) -> String {
-    format!("<w:p>{inner}</w:p>")
-}
-
-fn r(text: &str) -> String {
-    format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
 }
 
 fn para(text: &str) -> String {

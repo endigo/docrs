@@ -1,3 +1,4 @@
+use super::p;
 use docrs::Limits;
 use docrs::package::zip_read::read_archive;
 
@@ -59,10 +60,6 @@ fn rp(props: &str, text: &str) -> String {
         "<w:r><w:rPr>{props}</w:rPr><w:t{space}>{}</w:t></w:r>",
         esc(text)
     )
-}
-
-fn p(inner: &str) -> String {
-    format!("<w:p>{inner}</w:p>")
 }
 
 fn pt(text: &str) -> String {

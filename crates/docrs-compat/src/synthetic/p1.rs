@@ -1,3 +1,4 @@
+use super::{p, r};
 use crate::hostile::build::{DECLS, RawMember, build_zip};
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -62,14 +63,6 @@ fn package(body: &str, doc_rels: &[(&str, &str, &str)], extras: Vec<Extra<'_>>) 
         members.push(RawMember::new(extra.name, extra.data.as_bytes()));
     }
     build_zip(&members)
-}
-
-fn p(inner: &str) -> String {
-    format!("<w:p>{inner}</w:p>")
-}
-
-fn r(text: &str) -> String {
-    format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
 }
 
 fn sdt(pr: &str, content: &str) -> String {

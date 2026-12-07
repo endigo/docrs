@@ -1,3 +1,4 @@
+use super::{bmp, p, r};
 use crate::hostile::build::{CT_XML, ROOT_RELS, RawMember, build_zip};
 use crate::hostile::fixtures_dir;
 use docrs::Limits;
@@ -139,14 +140,6 @@ fn derive(fixture: &str, edits: &[(&str, &str, &str)], extra: Vec<(String, Vec<u
     build_zip(&members)
 }
 
-fn p(inner: &str) -> String {
-    format!("<w:p>{inner}</w:p>")
-}
-
-fn r(text: &str) -> String {
-    format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
-}
-
 fn dr(text: &str) -> String {
     format!("<w:r><w:delText xml:space=\"preserve\">{text}</w:delText></w:r>")
 }
@@ -242,27 +235,6 @@ const COMMENT_RELS: &[(&str, &str, &str, bool)] = &[
     ("rId3", RT_IDS, "commentsIds.xml", false),
     ("rId4", RT_EXTENSIBLE, "commentsExtensible.xml", false),
 ];
-
-fn bmp(red: u8, green: u8, blue: u8) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(b"BM");
-    out.extend_from_slice(&58u32.to_le_bytes());
-    out.extend_from_slice(&[0, 0, 0, 0]);
-    out.extend_from_slice(&54u32.to_le_bytes());
-    out.extend_from_slice(&40u32.to_le_bytes());
-    out.extend_from_slice(&1i32.to_le_bytes());
-    out.extend_from_slice(&1i32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&24u16.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&4u32.to_le_bytes());
-    out.extend_from_slice(&2835i32.to_le_bytes());
-    out.extend_from_slice(&2835i32.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&[blue, green, red, 0]);
-    out
-}
 
 fn picture_run(r_id: &str) -> String {
     format!(
