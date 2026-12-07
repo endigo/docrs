@@ -528,7 +528,7 @@ export interface FromMarkdownOptions {
   now?: number;
   /** Resource budgets: `"default"` (4 MiB of source, 512 MiB of reference), or `"serverless"` for a 512 MB function (2 MiB of source, 8 MiB of reference). */
   limits?: "default" | "serverless";
-  /** Warnings and error messages carry no text taken from the input (codes, lines and budgets only). */
+  /** Warning, note and error messages carry no text taken from the input (codes, lines and budgets only); the font names of `toc` stay, naming the fonts to supply. */
   redact?: boolean;
   /** `{{Name}}` (or `{{{Name}}}`) merge fields to fill once converted, by name (spaces inside the braces allowed), in the body, headers, footers and text boxes. Fields not named here are left; `""` blanks one. A value is text within one paragraph: a line break, tab or other control character, `{{` or `}}` is refused. */
   fields?: Record<string, string>;
@@ -640,8 +640,12 @@ export interface MarkdownReport {
     missing_font_candidates: { name: string; candidates: string[] }[];
     /** Fonts measured from the template's embedded copies. */
     embedded_fonts: string[];
+    /** Fonts no font has, measured in their font table `w:altName` (`stand_in`), as Word draws them without the font; `candidates` as in `missing_font_candidates` (also `font_alt_name_used` notes). */
+    alt_name_fonts: { name: string; stand_in: string; candidates: string[] }[];
   } | null;
   warnings: MarkdownWarning[];
+  /** Changes `strict` does not refuse: `font_alt_name_used`. */
+  notes: MarkdownWarning[];
   /** With `fields`: how many replacements were made (a field used twice counts twice), the names of fields left in the document (given even with `redact`), and any a replacement refused; null without. */
   fields: {
     filled: number;

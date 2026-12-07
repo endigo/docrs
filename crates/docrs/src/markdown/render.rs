@@ -3127,6 +3127,16 @@ impl<'p> Renderer<'_, '_, 'p> {
                 None,
             );
         }
+        for font in &layout.alt_name_fonts {
+            self.report.notes.push(MarkdownWarning {
+                code: "font_alt_name_used",
+                message: format!(
+                    "no font has {:?}; contents page numbers are estimated with its font table altName {:?}",
+                    font.name, font.stand_in
+                ),
+                line: None,
+            });
+        }
         let mut toc = super::TocReport {
             entries: self.toc.numbers.len(),
             ..super::TocReport::default()

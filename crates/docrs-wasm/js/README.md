@@ -23,7 +23,11 @@ const { docx, report } = fromMarkdown(markdown, {
 With `toc`, `report.toc.missing_fonts` lists the fonts its page numbers
 were measured with a substitute for, and `report.toc.missing_font_candidates`
 gives each `{ name, candidates }`: the families any of which, supplied,
-measures it, in the order Word for Mac tries them. `pdfrs-wasm`'s
+measures it, in the order Word for Mac tries them. A font no font has that
+was measured in its font table `w:altName`, as Word draws it without the
+font, is in `report.toc.alt_name_fonts` as `{ name, stand_in, candidates }`
+instead, and `report.notes` holds a `font_alt_name_used` note naming both;
+`strict` does not refuse a note. `pdfrs-wasm`'s
 `usedFonts` gives a PDF's faces the same way, with `family` the name the
 document gives (as in 1.1) and `resolved` the family it is drawn under.
 
@@ -36,7 +40,7 @@ const { docx, report } = fromHtml(editorHtml, {
   reference: templateBytes,
   images: { [signedUrl]: imageBytes }, // keyed by the img src as written
   limits: "serverless", // budgets for a 512 MB function
-  redact: true,         // warnings and errors quote nothing from the input
+  redact: true,         // warnings, notes and errors quote nothing from the input
 });
 ```
 

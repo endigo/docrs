@@ -412,7 +412,7 @@ export interface PdfWarning {
 export interface PdfReport {
   schema_version: 1;
   warnings: PdfWarning[];
-  /** Changes no check refuses, `strict` included: `pdf_image_downsampled`. */
+  /** Changes no check refuses, `strict` included: `pdf_image_downsampled`, `pdf_font_alt_name_used`. */
   notes: PdfWarning[];
   pages: number;
   /** Each family and style the document asks for, and what drew it. */

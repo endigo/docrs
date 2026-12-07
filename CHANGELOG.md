@@ -2,10 +2,18 @@
 
 ## Unreleased
 
+### Breaking
+
+- **`MarkdownReport` and `TocReport` are `#[non_exhaustive]`** (breaking for struct literals). Code outside the crate can no longer build them with a struct literal or match them without `..`; reading their fields is unaffected. They gained fields in this release (`notes`, `alt_name_fonts`), and further fields will not break callers.
+
 ### Layout
 
 - A table row with an exact height (`w:hRule="exact"`) adds the cells' bottom margin below that height, as in Word; the text and the top margin stay inside it, and bottom or centred text sits on the height, not on the margin. It used to keep the margin inside the height. Such rows grow by their bottom margin in the body, headers and footers, and an exact row no longer splits across pages, in a nested table too: one that does not fit with its margin moves to the next page whole. A `.docx`'s contents page numbers can change in such documents.
 - Paragraph spacing (`w:before`, `w:after`) and exact and "at least" line heights (`w:lineRule` `exact` or `atLeast`) are held in 1/4096 pt, as in Word, wherever they come from (direct formatting, styles or document defaults). A line is placed and fits at the page bottom by those values; three 1.8 pt gaps on a page filled to its bottom now move its last paragraph to the next page, as in Word. A `.docx`'s contents page numbers can change in such documents.
+
+### Fonts
+
+- A font no font has, measured in its font table `w:altName` (as Word draws it without that font), is reported. The layout and the contents report list it in a new `alt_name_fonts` field (`name`, `stand_in`, `candidates`); a conversion's report gains `notes`, changes `strict` does not refuse, with a `font_alt_name_used` note per family naming both fonts; a PDF drawn in the altName gets a `pdf_font_alt_name_used` note. `missing_fonts` and `font_metrics_missing` are unchanged, and so are layout and output. It was silent, so contents page numbers estimated in another font went unnoticed.
 
 ## 1.2.1 (2026-12-07)
 

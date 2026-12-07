@@ -1444,6 +1444,7 @@ fn a_font_list_draws_in_its_alt_name_and_refuses_naming_what_to_supply() {
 
     let mut options = PdfOptions::default();
     options.fonts = fonts();
+    options.strict = true;
     let (_, report) = render(&document, &options).unwrap();
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     let drawn: Vec<_> = report
@@ -1452,6 +1453,52 @@ fn a_font_list_draws_in_its_alt_name_and_refuses_naming_what_to_supply() {
         .map(|f| (f.requested_family.as_str(), f.source))
         .collect();
     assert!(drawn.contains(&("Inter", "supplied")), "{drawn:?}");
+    let notes: Vec<_> = report
+        .notes
+        .iter()
+        .map(|n| (n.code, n.count, n.message.as_str()))
+        .collect();
+    let [(code, 1, message)] = notes[..] else {
+        panic!("{notes:?}");
+    };
+    assert_eq!(code, "pdf_font_alt_name_used");
+    assert!(
+        message.ends_with(&format!("(\"{name} in Inter\")")),
+        "{message}"
+    );
+
+    let mut redacted = report.clone();
+    redacted.redact();
+    let message = &redacted.notes[0].message;
+    assert!(
+        !message.contains("Brand") && !message.contains("Inter"),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_alt_name_drawn_in_a_fallback_is_not_noted_as_drawn() {
+    let body = paragraph(&in_font(r#"w:ascii="Brand" w:hAnsi="Brand""#, "Brand"))
+        + &section(6000, 8000, "");
+    let parts = Parts {
+        font_table: Some(font_entry("Brand", Some("Calibri"), "swiss")),
+        ..Parts::default()
+    };
+    let document = document(&body, &parts);
+    let mut options = PdfOptions::default();
+    options.fonts = fonts_with(|builder| {
+        builder
+            .fallback(FontKind::Sans, "Inter")
+            .fallback(FontKind::Serif, "Inter");
+    });
+    let (_, report) = render(&document, &options).unwrap();
+    assert!(report.notes.is_empty(), "{:?}", report.notes);
+    let drawn: Vec<_> = report
+        .fonts
+        .iter()
+        .map(|f| (f.requested_family.as_str(), f.source))
+        .collect();
+    assert!(drawn.contains(&("Calibri", "fallback")), "{drawn:?}");
 }
 
 #[test]
@@ -1484,6 +1531,7 @@ fn a_supplied_font_of_the_documents_own_name_comes_before_its_alt_name() {
         .map(|f| (f.requested_family.as_str(), f.source))
         .collect();
     assert_eq!(drawn, [("Inter", "supplied")]);
+    assert!(report.notes.is_empty(), "{:?}", report.notes);
 }
 
 #[test]

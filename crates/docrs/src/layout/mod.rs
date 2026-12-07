@@ -42,7 +42,7 @@ pub use model::{
     UnderlineStyle,
 };
 
-use fonts::{FontError, Parsed};
+use fonts::{FaceSource, FontError, Parsed};
 
 use crate::fields::fieldcode;
 use crate::package::rels::rt;
@@ -84,6 +84,8 @@ pub struct Layout {
     pub missing_font_candidates: Vec<FontCandidates>,
     /// Families measured from fonts embedded in the document.
     pub embedded_fonts: Vec<String>,
+    /// Fonts no font has, measured in their font table `w:altName`.
+    pub alt_name_fonts: Vec<AltNameFont>,
     bookmarks: HashMap<String, u32>,
     numbers: Vec<fields::Number>,
 }
@@ -98,6 +100,17 @@ pub struct Layout {
 #[non_exhaustive]
 pub struct FontCandidates {
     pub name: String,
+    pub candidates: Vec<String>,
+}
+
+/// A font no font has, measured in its font table `w:altName`
+/// (`stand_in`), as Word draws it without that font, with the families any
+/// of which, supplied, measures it ([`FontCandidates`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[non_exhaustive]
+pub struct AltNameFont {
+    pub name: String,
+    pub stand_in: String,
     pub candidates: Vec<String>,
 }
 
@@ -221,6 +234,7 @@ pub fn layout_with(txn: &Txn<'_>, main: &str, fonts: &FontSet) -> Result<Layout>
         missing_fonts,
         missing_font_candidates,
         embedded_fonts: embedded_names,
+        alt_name_fonts: alt_name_fonts(&model),
         numbers: pages.numbers,
     })
 }
@@ -338,6 +352,7 @@ pub(crate) fn settle(
                 missing_fonts,
                 missing_font_candidates,
                 embedded_fonts: embedded_names,
+                alt_name_fonts: alt_name_fonts(&model),
                 numbers: pages.numbers,
             };
             let settled = Settled {
@@ -516,6 +531,26 @@ fn missing_fonts(substituted: &[String], unread: Vec<String>) -> Vec<String> {
             .into_iter()
             .filter(|family| seen.insert(family.to_lowercase())),
     );
+    out
+}
+
+fn alt_name_fonts(model: &model::Model) -> Vec<AltNameFont> {
+    let table = &model.font_table;
+    let mut out: Vec<AltNameFont> = Vec::new();
+    for face in &model.faces {
+        let read_as = fonts::word_reads_as(&face.name, table.kind(&face.name));
+        let stands_in = !face.name.eq_ignore_ascii_case(&face.family)
+            && table.alt_name(&face.name) == Some(&*face.family)
+            && !read_as.is_some_and(|family| family.eq_ignore_ascii_case(&face.family))
+            && !matches!(face.source, FaceSource::Fallback | FaceSource::Substitute);
+        if stands_in && !out.iter().any(|f| f.name.eq_ignore_ascii_case(&face.name)) {
+            out.push(AltNameFont {
+                name: face.name.to_string(),
+                stand_in: face.family.to_string(),
+                candidates: table.candidates(&face.name),
+            });
+        }
+    }
     out
 }
 

@@ -281,6 +281,7 @@ fn missing_fonts_name_the_families_word_tries_for_them() {
         "w:ascii=\"Brand;Calibri\"",
         "w:ascii=\"Brand\"",
         "w:asciiTheme=\"majorHAnsi\"",
+        "w:ascii=\"Arial;Helvetica\"",
     ]
     .iter()
     .map(|font| format!("<w:p><w:r><w:rPr><w:rFonts {font}/></w:rPr><w:t>Text</w:t></w:r></w:p>"))
@@ -289,7 +290,7 @@ fn missing_fonts_name_the_families_word_tries_for_them() {
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\"><w:body>{runs}</w:body></w:document>"
     );
     let font_table = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:fonts xmlns:w=\"{W}\"><w:font w:name=\"Brand-SemiBold;Calibri\"><w:altName w:val=\"Cambria\"/><w:family w:val=\"roman\"/></w:font><w:font w:name=\"Brand;Calibri\"><w:altName w:val=\"Brand Text\"/><w:family w:val=\"swiss\"/></w:font><w:font w:name=\"Brand\"><w:altName w:val=\"Brand Text\"/></w:font><w:font w:name=\"Brand Theme\"><w:altName w:val=\"Brand Text\"/></w:font></w:fonts>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:fonts xmlns:w=\"{W}\"><w:font w:name=\"Brand-SemiBold;Calibri\"><w:altName w:val=\"Cambria\"/><w:family w:val=\"roman\"/></w:font><w:font w:name=\"Brand;Calibri\"><w:altName w:val=\"Brand Text\"/><w:family w:val=\"swiss\"/></w:font><w:font w:name=\"Brand\"><w:altName w:val=\"Brand Text\"/></w:font><w:font w:name=\"Brand Theme\"><w:altName w:val=\"Brand Text\"/></w:font><w:font w:name=\"Arial;Helvetica\"><w:altName w:val=\"Arial\"/></w:font></w:fonts>"
     );
     let theme = "<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:themeElements><a:fontScheme name=\"t\"><a:majorFont><a:latin typeface=\"Brand Theme\"/></a:majorFont><a:minorFont><a:latin typeface=\"Arial\"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>";
     let ct = CT_XML.replace(
@@ -330,6 +331,22 @@ fn missing_fonts_name_the_families_word_tries_for_them() {
             ("Brand", vec!["Brand", "Brand Text"]),
             ("Brand Theme", vec!["Brand Theme", "Brand Text"]),
         ]
+    );
+    let alt_names: Vec<(&str, &str, Vec<&str>)> = estimate
+        .alt_name_fonts
+        .iter()
+        .map(|font| {
+            let families = font.candidates.iter().map(String::as_str).collect();
+            (font.name.as_str(), font.stand_in.as_str(), families)
+        })
+        .collect();
+    assert_eq!(
+        alt_names,
+        [(
+            "Brand-SemiBold;Calibri",
+            "Cambria",
+            vec!["Brand-SemiBold;Calibri", "Cambria"]
+        )]
     );
 }
 
