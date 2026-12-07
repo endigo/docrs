@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::process::Command;
 
 use docrs::Document;
 use docrs::layout::{FontSet, LayoutTarget, LineRecord, RunRecord};
@@ -275,31 +274,4 @@ pub fn assert_same_positions(name: &str, drawn: &[Vec<Glyph>], expected: &[Vec<G
             );
         }
     }
-}
-
-pub fn qpdf_check(name: &str, bytes: &[u8]) {
-    let found = Command::new("qpdf")
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success());
-    if !found {
-        let required = std::env::var_os("CI").is_some() && !cfg!(windows);
-        assert!(!required, "qpdf must be installed in CI");
-        eprintln!("SKIPPED: qpdf is not installed; `brew install qpdf` to run this check");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(name);
-    std::fs::write(&path, bytes).unwrap();
-    let out = Command::new("qpdf")
-        .arg("--check")
-        .arg(&path)
-        .output()
-        .unwrap();
-    let report = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{name}: {report}");
-    assert!(
-        report.contains("No syntax or stream encoding errors found"),
-        "{name}: {report}"
-    );
 }

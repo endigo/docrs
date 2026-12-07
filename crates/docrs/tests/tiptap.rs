@@ -6,7 +6,7 @@ use docrs::markdown::{
     MAX_NESTING_DEPTH, MarkdownOptions, MarkdownReport, insert_html, insert_markdown, insert_tiptap,
 };
 use docrs::{Document, ErrorKind, Limits};
-use support::{png_150dpi, repo_root};
+use support::{markdown_reference, part_xml, png_150dpi, repo_root, styled_paragraphs};
 
 fn fixture(name: &str) -> String {
     std::fs::read_to_string(
@@ -17,14 +17,6 @@ fn fixture(name: &str) -> String {
     .unwrap_or_else(|err| panic!("{name}: {err}"))
 }
 
-fn reference() -> Document {
-    Document::open_path(
-        repo_root().join("examples/markdown/reference.docx"),
-        &Limits::default(),
-    )
-    .expect("examples/markdown/reference.docx opens")
-}
-
 struct Export {
     doc: Document,
     report: MarkdownReport,
@@ -32,7 +24,7 @@ struct Export {
 
 impl Export {
     fn part(&self, name: &str) -> String {
-        String::from_utf8(docrs::xml::serialize(self.doc.package().xml(name).unwrap())).unwrap()
+        part_xml(&self.doc, name)
     }
 
     fn body(&self) -> String {
@@ -40,19 +32,7 @@ impl Export {
     }
 
     fn paragraphs(&self) -> Vec<(String, String)> {
-        self.doc
-            .paragraphs()
-            .unwrap()
-            .iter()
-            .map(|p| {
-                let style = p
-                    .style(&self.doc)
-                    .unwrap()
-                    .and_then(|s| s.name)
-                    .unwrap_or_else(|| "Normal".into());
-                (style, p.text(&self.doc).unwrap())
-            })
-            .collect()
+        styled_paragraphs(&self.doc)
     }
 
     fn codes(&self) -> Vec<&str> {
@@ -73,7 +53,7 @@ fn export_with(
     name: &str,
     insert: impl FnOnce(&mut Document) -> docrs::Result<MarkdownReport>,
 ) -> Export {
-    let mut doc = reference();
+    let mut doc = markdown_reference();
     let report = insert(&mut doc).unwrap_or_else(|err| panic!("{name}: conversion failed: {err}"));
     let (bytes, _) = doc.patch_bytes().unwrap();
     if let Some(dir) = std::env::var_os("DOCRS_MARKDOWN_EXPORT") {
@@ -401,7 +381,7 @@ fn unknown_nodes_marks_and_attributes_are_reported_and_the_text_kept() {
     assert_eq!(out.report.counts.images, 1);
     assert!(out.body().contains("cy=\"190500\""), "20px high");
 
-    let mut document = reference();
+    let mut document = markdown_reference();
     let before = document.patch_bytes().unwrap().0;
     let err = insert_tiptap(
         &mut document,
@@ -623,7 +603,7 @@ fn a_table_of_contents_is_words_content_control() {
 
 #[test]
 fn what_is_not_a_document_is_refused_with_nothing_changed() {
-    let mut document = reference();
+    let mut document = markdown_reference();
     let before = document.patch_bytes().unwrap().0;
     for (source, needle) in [
         ("", "not JSON"),
@@ -677,7 +657,7 @@ fn nesting_past_the_cap_is_refused_before_parsing() {
     let deepest = (MAX_NESTING_DEPTH - 5) / 2;
     let out = tiptap("36-tiptap-deep", &quotes(deepest));
     assert_eq!(out.paragraphs()[0].1, "x");
-    let mut document = reference();
+    let mut document = markdown_reference();
     let before = document.patch_bytes().unwrap().0;
     for n in [deepest + 1, 50_000] {
         let err = insert_tiptap(&mut document, &quotes(n), &MarkdownOptions::default())

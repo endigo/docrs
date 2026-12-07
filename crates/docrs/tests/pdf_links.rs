@@ -6,7 +6,6 @@ mod support;
 #[path = "support/glyphs.rs"]
 mod text;
 
-use std::path::PathBuf;
 use std::process::Command;
 
 use docrs::clock::Timestamp;
@@ -18,7 +17,7 @@ use docrs::pdf::{
 };
 use docrs::{Document, ErrorKind, Limits, Tolerance};
 use reader::{Dict, Pdf, Value, decode_text};
-use support::{RawMember, build_zip};
+use support::{RawMember, build_zip, fixtures_root, font};
 use text::{Glyph, glyphs};
 
 const A4: (f64, f64) = (595.2756, 841.8898);
@@ -709,14 +708,6 @@ fn qpdf_accepts_links_and_the_outline() {
     qpdf_check("links.pdf", &write(3, sample()).0);
 }
 
-fn fixtures() -> PathBuf {
-    support::repo_root().join("tests/fixtures")
-}
-
-fn font(path: &str) -> Vec<u8> {
-    std::fs::read(fixtures().join("fonts").join(path)).unwrap()
-}
-
 const LIBERATION: &str = "liberation/LiberationSerif-Regular.ttf";
 
 const LINK_MARGIN: f64 = 2.16;
@@ -755,7 +746,7 @@ fn markdown(source: &str, reference: &std::path::Path) -> Document {
 }
 
 fn inter(source: &str) -> Document {
-    markdown(source, &fixtures().join("pdf/references/inter.docx"))
+    markdown(source, &fixtures_root().join("pdf/references/inter.docx"))
 }
 
 fn raw(body: &str) -> Document {
@@ -1185,7 +1176,7 @@ fn links_and_the_outline_can_be_left_out() {
 
 fn arial_rects(name: &str) -> (Vec<[f64; 4]>, PdfReport) {
     let document = Document::open_path_with(
-        fixtures().join("pdf").join(name),
+        fixtures_root().join("pdf").join(name),
         &Limits::default(),
         Tolerance::word(),
     )

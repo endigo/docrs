@@ -9,15 +9,7 @@ use docrs::markdown::{
 };
 use docrs::txn::Txn;
 use docrs::{Document, ErrorKind, Limits, RefusalKind};
-use support::{part_xml, png_150dpi, repo_root};
-
-fn reference() -> Document {
-    Document::open_path(
-        repo_root().join("examples/markdown/reference.docx"),
-        &Limits::default(),
-    )
-    .expect("examples/markdown/reference.docx opens")
-}
+use support::{markdown_reference, part_xml, png_150dpi, repo_root, styled_paragraphs};
 
 struct Export {
     doc: Document,
@@ -35,19 +27,7 @@ impl Export {
     }
 
     fn paragraphs(&self) -> Vec<(String, String)> {
-        self.doc
-            .paragraphs()
-            .unwrap()
-            .iter()
-            .map(|p| {
-                let style = p
-                    .style(&self.doc)
-                    .unwrap()
-                    .and_then(|s| s.name)
-                    .unwrap_or_else(|| "Normal".into());
-                (style, p.text(&self.doc).unwrap())
-            })
-            .collect()
+        styled_paragraphs(&self.doc)
     }
 
     fn warning_codes(&self) -> Vec<&str> {
@@ -82,7 +62,7 @@ fn export(name: &str, markdown: &str) -> Export {
     export_with(
         name,
         markdown,
-        Some(reference()),
+        Some(markdown_reference()),
         &MarkdownOptions::default(),
     )
 }
@@ -153,7 +133,7 @@ fn heading_offset_shifts_levels() {
     let out = export_with(
         "01b-heading-offset",
         "# A\n\n###### F\n",
-        Some(reference()),
+        Some(markdown_reference()),
         &options,
     );
     let styles: Vec<String> = out.paragraphs().into_iter().map(|(s, _)| s).collect();
@@ -383,7 +363,7 @@ fn bullet_lists_nest_through_levels() {
     let own = export_with(
         "08b-converter-bullets",
         "- a\n- b\n  - c\n",
-        Some(reference()),
+        Some(markdown_reference()),
         &options,
     );
     assert!(own.paragraphs().iter().all(|(style, _)| style == "Compact"));
@@ -742,7 +722,7 @@ fn images_embed_scale_caption_and_fall_back() {
         resource_dir: Some(dir.path().to_path_buf()),
         ..MarkdownOptions::default()
     };
-    let out = export_with("15-images", &markdown, Some(reference()), &options);
+    let out = export_with("15-images", &markdown, Some(markdown_reference()), &options);
     assert_eq!(out.report.counts.images, 3);
     assert_eq!(
         out.warning_codes(),
@@ -1152,7 +1132,12 @@ fn content_after_the_toc_option_starts_a_new_page() {
         toc: Some(true),
         ..MarkdownOptions::default()
     };
-    let paragraph = export_with("17c-toc-break", "# A\n\nx\n", Some(reference()), &options);
+    let paragraph = export_with(
+        "17c-toc-break",
+        "# A\n\nx\n",
+        Some(markdown_reference()),
+        &options,
+    );
     let body = paragraph.body();
     let first = body
         .find("<w:pageBreakBefore/>")
@@ -1162,7 +1147,7 @@ fn content_after_the_toc_option_starts_a_new_page() {
     let own = export_with(
         "17d-toc-own-break",
         "\\newpage\n\n# A\n",
-        Some(reference()),
+        Some(markdown_reference()),
         &options,
     );
     assert!(!own.body().contains("pageBreakBefore"));
@@ -1170,7 +1155,7 @@ fn content_after_the_toc_option_starts_a_new_page() {
     let table = export_with(
         "17e-toc-table",
         "| a |\n|---|\n| b |\n",
-        Some(reference()),
+        Some(markdown_reference()),
         &options,
     );
     let body = table.body();
@@ -1188,7 +1173,7 @@ fn toc_page_numbers_ask_word_to_update() {
     let out = export_with(
         "17b-toc-page-numbers",
         "# A\n\n# B\n",
-        Some(reference()),
+        Some(markdown_reference()),
         &options,
     );
     let body = out.body();
@@ -1209,7 +1194,7 @@ fn toc_entries_show_computed_page_numbers() {
     let out = export_with(
         "17g-toc-numbers",
         "# A\n\nx\n\n\\newpage\n\n# B\n\n\\newpage\n\n\\newpage\n\n# C\n",
-        Some(reference()),
+        Some(markdown_reference()),
         &options,
     );
     let body = out.body();
@@ -1234,7 +1219,7 @@ fn toc_entries_show_computed_page_numbers() {
     let plain = export_with(
         "17h-toc-no-numbers",
         "# A\n",
-        Some(reference()),
+        Some(markdown_reference()),
         &MarkdownOptions {
             toc_numbers: false,
             ..options.clone()
@@ -1277,7 +1262,7 @@ fn a_contents_marker_keeps_the_update_request() {
     let out = export_with(
         "17l-toc-marker-update",
         "[TOC]\n\n# A\n",
-        Some(reference()),
+        Some(markdown_reference()),
         &options,
     );
     assert!(
@@ -1377,7 +1362,7 @@ fn strict_with_contents(name: &str, doc: Document, family: &str) -> Export {
 
 #[test]
 fn a_font_measured_in_its_alt_name_is_noted_once_and_strict_converts() {
-    let doc = with_alt_name(reference(), "Nosuch Grotesk", "Arial");
+    let doc = with_alt_name(markdown_reference(), "Nosuch Grotesk", "Arial");
     let out = strict_with_contents("17i-toc-alt-name", doc, "Nosuch Grotesk");
     assert!(out.report.warnings.is_empty(), "{:?}", out.report.warnings);
     let notes: Vec<_> = out
@@ -1412,7 +1397,7 @@ fn a_font_measured_in_its_alt_name_is_noted_once_and_strict_converts() {
 
 #[test]
 fn a_font_with_metrics_is_not_noted_for_its_alt_name() {
-    let doc = with_alt_name(reference(), "Arial", "Calibri");
+    let doc = with_alt_name(markdown_reference(), "Arial", "Calibri");
     let out = strict_with_contents("17i-toc-alt-name-known", doc, "Arial");
     let toc = out.report.toc.as_ref().expect("a contents report");
     assert!(out.report.notes.is_empty(), "{:?}", out.report.notes);
@@ -1435,7 +1420,7 @@ fn page_number_footer_only_when_the_template_has_none() {
     let kept = export_with(
         "17d-page-numbers-kept",
         "Text.\n",
-        Some(reference()),
+        Some(markdown_reference()),
         &options,
     );
     assert_eq!(
@@ -1493,11 +1478,11 @@ fn front_matter_can_be_left_out() {
         toc: Some(false),
         ..MarkdownOptions::default()
     };
-    let before = reference().core_properties().unwrap();
+    let before = markdown_reference().core_properties().unwrap();
     let out = export_with(
         "18b-no-front-matter",
         "---\ntitle: T\ntoc: true\n---\n\nText.\n",
-        Some(reference()),
+        Some(markdown_reference()),
         &options,
     );
     assert_eq!(
@@ -1549,7 +1534,7 @@ fn html_blocks_convert_and_unknown_tags_are_reported() {
 }
 
 fn export_html(name: &str, html: &str, options: &MarkdownOptions) -> Export {
-    export_html_with(name, reference(), html, options)
+    export_html_with(name, markdown_reference(), html, options)
 }
 
 fn export_html_with(
@@ -1678,7 +1663,7 @@ fn editor_html_maps_every_construct() {
 
 #[test]
 fn inspection_reports_what_a_conversion_takes() {
-    let doc = reference();
+    let doc = markdown_reference();
     let options = MarkdownOptions {
         page_numbers: true,
         ..MarkdownOptions::default()
@@ -1697,7 +1682,7 @@ fn inspection_reports_what_a_conversion_takes() {
     assert_eq!(inspection["toc_title"], "Contents");
     assert_eq!(inspection["roles"]["heading1"]["name"], "Heading 1");
     let before = doc.patch_bytes().unwrap().0;
-    assert_eq!(before, reference().patch_bytes().unwrap().0);
+    assert_eq!(before, markdown_reference().patch_bytes().unwrap().0);
     let blank = docrs::Document::new();
     let inspection = docrs::markdown::inspect(&blank, &MarkdownOptions::default()).unwrap();
     let problems = inspection["problems"].as_array().unwrap();
@@ -2139,7 +2124,7 @@ fn smart_punctuation_is_optional() {
     let out = export_with(
         "22-smart",
         "\"Quotes\" -- and --- dots...\n",
-        Some(reference()),
+        Some(markdown_reference()),
         &options,
     );
     assert_eq!(
@@ -2150,7 +2135,7 @@ fn smart_punctuation_is_optional() {
 
 #[test]
 fn reference_styles_and_layout_are_used_unchanged() {
-    let reference_doc = reference();
+    let reference_doc = markdown_reference();
     let reference_styles = String::from_utf8(docrs::xml::serialize(
         reference_doc.package().xml("word/styles.xml").unwrap(),
     ))
@@ -2366,7 +2351,7 @@ fn placeholder_problems_refuse_without_changes() {
 
 #[test]
 fn strict_mode_refuses_on_any_loss_and_changes_nothing() {
-    let mut doc = reference();
+    let mut doc = markdown_reference();
     let before = doc.patch_bytes().unwrap().0;
     let options = MarkdownOptions {
         strict: true,
@@ -2411,8 +2396,18 @@ fn conversions_are_deterministic() {
         now: Some(docrs::clock::Timestamp::from_unix(1_700_000_000)),
         ..MarkdownOptions::default()
     };
-    let first = export_with("28-showcase", &markdown, Some(reference()), &options);
-    let second = export_with("28-showcase-again", &markdown, Some(reference()), &options);
+    let first = export_with(
+        "28-showcase",
+        &markdown,
+        Some(markdown_reference()),
+        &options,
+    );
+    let second = export_with(
+        "28-showcase-again",
+        &markdown,
+        Some(markdown_reference()),
+        &options,
+    );
     assert_eq!(first.bytes, second.bytes);
     assert!(
         first.report.warnings.is_empty(),
@@ -5030,7 +5025,9 @@ fn converted_with_a_field() -> Document {
         toc: Some(true),
         ..MarkdownOptions::default()
     };
-    convert(&source, Some(reference()), &options).unwrap().0
+    convert(&source, Some(markdown_reference()), &options)
+        .unwrap()
+        .0
 }
 
 fn refresh(doc: &mut Document) -> usize {
@@ -5063,7 +5060,7 @@ fn refreshing_right_page_numbers_leaves_the_package_as_it_was() {
 }
 
 fn insert_serverless(source: &str, format: InputFormat) -> docrs::Result<Document> {
-    let bytes = reference().patch_bytes().unwrap().0;
+    let bytes = markdown_reference().patch_bytes().unwrap().0;
     let mut document = Document::open_bytes(&bytes, &Limits::serverless()).unwrap();
     insert_source(&mut document, source, format, &MarkdownOptions::default())?;
     Ok(document)

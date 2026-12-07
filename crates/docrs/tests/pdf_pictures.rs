@@ -4,7 +4,6 @@ mod reader;
 mod support;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use docrs::clock::Timestamp;
 use docrs::layout::{FontSet, LineRecord, Record, records_with};
@@ -13,7 +12,7 @@ use docrs::pdf::{PdfLimits, PdfOptions, paint_for_tests, preflight, render};
 use docrs::txn::Txn;
 use docrs::{Document, Limits, Tolerance};
 use reader::{Pdf, Value, tokenize_content};
-use support::{ROOT_RELS, RawMember, build_zip};
+use support::{ROOT_RELS, RawMember, build_zip, fixture_file, fixtures_root};
 
 const LIBERATION: &str = "liberation/LiberationSerif-Regular.ttf";
 const EMU: f64 = 12_700.0;
@@ -31,16 +30,8 @@ const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relatio
 const PICTURE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const SECTION: &str = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1080" w:left="1800" w:header="720" w:footer="720" w:gutter="0"/>"#;
 
-fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
-}
-
-fn read(path: &str) -> Vec<u8> {
-    std::fs::read(fixtures().join(path)).unwrap()
-}
-
 fn liberation() -> Vec<u8> {
-    read(&format!("fonts/{LIBERATION}"))
+    fixture_file(&format!("fonts/{LIBERATION}"))
 }
 
 fn fonts() -> FontSet {
@@ -50,7 +41,7 @@ fn fonts() -> FontSet {
 }
 
 fn logo() -> Vec<u8> {
-    read("pdf/images/logo.png")
+    fixture_file("pdf/images/logo.png")
 }
 
 struct Package<'a> {
@@ -945,7 +936,7 @@ fn what_a_picture_cannot_draw_is_a_placeholder_with_a_warning() {
     package.media.extend([
         ("scan.tif", b"II*\0rest of a TIFF".to_vec()),
         ("broken.png", b"\x89PNG\r\n\x1A\ntruncated".to_vec()),
-        ("animated.gif", read("pdf/images/animated.gif")),
+        ("animated.gif", fixture_file("pdf/images/animated.gif")),
         (
             "drawing.svg",
             b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec(),
@@ -983,7 +974,7 @@ fn what_a_picture_cannot_draw_is_a_placeholder_with_a_warning() {
     let mut only_drawing_finds = only_drawing_finds;
     only_drawing_finds
         .media
-        .push(("animated.gif", read("pdf/images/animated.gif")));
+        .push(("animated.gif", fixture_file("pdf/images/animated.gif")));
     let document = only_drawing_finds.document();
     assert!(preflight(&document).unwrap().warnings.is_empty());
     let err = render(&document, &options).unwrap_err();
@@ -1017,7 +1008,7 @@ fn convert(source: &str, format: InputFormat) -> Document {
     let images: BTreeMap<String, Vec<u8>> = ["images/chart.png", "images/banner.jpg"]
         .into_iter()
         .map(|name| {
-            let path = fixtures().join("../../examples/markdown").join(name);
+            let path = fixtures_root().join("../../examples/markdown").join(name);
             (name.to_string(), std::fs::read(path).unwrap())
         })
         .collect();
@@ -1072,9 +1063,13 @@ fn converted_markdown_and_html_pictures_are_drawn_on_their_lines() {
 }
 
 fn open(path: &str) -> Document {
-    Document::open_path_with(fixtures().join(path), &Limits::default(), Tolerance::word())
-        .unwrap()
-        .0
+    Document::open_path_with(
+        fixtures_root().join(path),
+        &Limits::default(),
+        Tolerance::word(),
+    )
+    .unwrap()
+    .0
 }
 
 fn into_template(path: &str, source: &str) -> Document {
@@ -1110,7 +1105,7 @@ fn page_images(pdf: &Pdf) -> Vec<Vec<(String, [f64; 4])>> {
 
 #[test]
 fn the_letterhead_draws_its_first_page_logo_where_anchored_and_later_ones_in_the_header() {
-    let memo = std::fs::read_to_string(fixtures().join("pdf/sources/memo.md")).unwrap();
+    let memo = std::fs::read_to_string(fixtures_root().join("pdf/sources/memo.md")).unwrap();
     let document = into_template("markdown/templates/v2/letterhead-header-footer.docx", &memo);
     let pdf = painted(&document);
     let pages = page_images(&pdf);

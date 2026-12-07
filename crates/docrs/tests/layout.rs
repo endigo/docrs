@@ -926,10 +926,6 @@ fn refresh(doc: &mut Document) -> usize {
         .changed
 }
 
-fn open(bytes: &[u8]) -> Document {
-    Document::open_bytes(bytes, &Limits::default()).unwrap()
-}
-
 #[test]
 fn refresh_rewrites_the_page_numbers_of_a_contents_word_wrote() {
     let toc = word_toc(&[
@@ -951,7 +947,7 @@ fn refresh_rewrites_the_page_numbers_of_a_contents_word_wrote() {
         heading("_Toc1", "One", ""),
         heading("_Toc2", "Two", "")
     );
-    let mut doc = open(&styled_package(&body, ""));
+    let mut doc = open_bytes(&styled_package(&body, ""));
     assert_eq!(refresh(&mut doc), 3);
     assert_eq!(entry_numbers(&doc), ["2", "3", "1", "3"]);
     assert!(document_xml(&doc).contains("<w:t>9</w:t>"));
@@ -978,7 +974,7 @@ fn refresh_leaves_page_numbers_it_cannot_read_whole() {
         entry("_Toc1", "Unclosed", unclosed),
     ]);
     let body = format!("{toc}{}", heading("_Toc1", "One", ""));
-    let mut doc = open(&styled_package(&body, ""));
+    let mut doc = open_bytes(&styled_package(&body, ""));
     assert_eq!(refresh(&mut doc), 1);
     assert_eq!(entry_numbers(&doc), ["12", "5", "2", "6"]);
 }
@@ -994,7 +990,7 @@ fn refresh_writes_roman_and_restarted_page_numbers() {
         heading("_Toc1", "One", ""),
         heading("_Toc2", "Two", "")
     );
-    let mut doc = open(&package_with(&roman, "", None));
+    let mut doc = open_bytes(&package_with(&roman, "", None));
     assert_eq!(refresh(&mut doc), 2);
     assert_eq!(entry_numbers(&doc), ["ii", "iii"]);
     assert_eq!(refresh(&mut doc), 0);
@@ -1004,7 +1000,7 @@ fn refresh_writes_roman_and_restarted_page_numbers() {
         heading("_Toc1", "One", &format!("<w:sectPr>{SECT_PR}</w:sectPr>")),
         heading("_Toc2", "Two", "")
     );
-    let mut doc = open(&package_with(&restarted, "", None));
+    let mut doc = open_bytes(&package_with(&restarted, "", None));
     assert_eq!(refresh(&mut doc), 2);
     assert_eq!(entry_numbers(&doc), ["2", "1"]);
 
@@ -1013,17 +1009,17 @@ fn refresh_writes_roman_and_restarted_page_numbers() {
         heading("_Toc1", "One", ""),
         heading("_Toc2", "Two", "")
     );
-    let mut doc = open(&package_with(&break_in_sdt, "", None));
+    let mut doc = open_bytes(&package_with(&break_in_sdt, "", None));
     assert_eq!(refresh(&mut doc), 2);
     assert_eq!(entry_numbers(&doc), ["2", "1"]);
 
     let decimal_zero = roman.replace("lowerRoman", "decimalZero");
-    let mut doc = open(&package_with(&decimal_zero, "", None));
+    let mut doc = open_bytes(&package_with(&decimal_zero, "", None));
     assert_eq!(refresh(&mut doc), 2);
     assert_eq!(entry_numbers(&doc), ["02", "03"]);
 
     let words = roman.replace("lowerRoman", "cardinalText");
-    let mut doc = open(&package_with(&words, "", None));
+    let mut doc = open_bytes(&package_with(&words, "", None));
     assert_eq!(refresh(&mut doc), 0);
     assert_eq!(entry_numbers(&doc), ["7", "9"]);
 }
@@ -1041,7 +1037,7 @@ fn refresh_leaves_entries_that_do_not_show_a_page_number() {
         heading("_Toc2", "Two", ""),
         heading("_Toc3", "Three", "")
     );
-    let mut doc = open(&package_with(&body, "", None));
+    let mut doc = open_bytes(&package_with(&body, "", None));
     assert_eq!(refresh(&mut doc), 1);
     assert_eq!(entry_numbers(&doc), ["above", "Ab", "4"]);
 }
@@ -1058,7 +1054,7 @@ fn an_unclosed_entry_field_does_not_keep_the_contents_open() {
         page_ref("_Toc1", "\\h", "<w:r><w:t>9</w:t></w:r>")
     );
     let body = format!("{toc}{outside}{}", heading("_Toc1", "One", ""));
-    let mut doc = open(&styled_package(&body, ""));
+    let mut doc = open_bytes(&styled_package(&body, ""));
     assert_eq!(refresh(&mut doc), 1);
     assert_eq!(entry_numbers(&doc), ["6", "2"]);
     assert!(document_xml(&doc).contains("<w:t>9</w:t>"));
@@ -1075,7 +1071,7 @@ fn stale_contents() -> String {
 #[test]
 fn a_protected_document_is_refused_and_left_byte_for_byte() {
     let settings = "<w:documentProtection w:edit=\"readOnly\" w:enforcement=\"1\"/>";
-    let mut doc = open(&package_with(&stale_contents(), "", Some(settings)));
+    let mut doc = open_bytes(&package_with(&stale_contents(), "", Some(settings)));
     let (before, _) = doc.patch_bytes().unwrap();
     let err = docrs::layout::refresh_toc_page_numbers(&mut doc, false).unwrap_err();
     assert_eq!(err.code(), "document_protected", "{err}");
@@ -1087,7 +1083,7 @@ fn a_protected_document_is_refused_and_left_byte_for_byte() {
 fn tracked_changes_refresh_the_cached_result_untracked() {
     let settings =
         "<w:trackRevisions/><w:documentProtection w:edit=\"trackedChanges\" w:enforcement=\"1\"/>";
-    let mut doc = open(&package_with(&stale_contents(), "", Some(settings)));
+    let mut doc = open_bytes(&package_with(&stale_contents(), "", Some(settings)));
     assert_eq!(refresh(&mut doc), 1);
     assert_eq!(entry_numbers(&doc), ["2"]);
     let xml = document_xml(&doc);
@@ -1099,7 +1095,7 @@ fn tracked_changes_refresh_the_cached_result_untracked() {
 
 #[test]
 fn a_conversion_refreshes_its_own_contents_only() {
-    let mut doc = open(&package_with(&stale_contents(), "", None));
+    let mut doc = open_bytes(&package_with(&stale_contents(), "", None));
     let options = docrs::markdown::MarkdownOptions {
         placement: docrs::markdown::Placement::Append,
         ..Default::default()
@@ -3188,7 +3184,7 @@ fn a_row_splits_only_where_every_cell_with_a_line_places_one() {
         );
         let body = format!("{body}<w:sectPr>{SECT_PR}</w:sectPr>");
         let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
-        let doc = open(&package_with(&body, "", Some(mode)));
+        let doc = open_bytes(&package_with(&body, "", Some(mode)));
         let records = records_of(&doc);
         text_lines(&records).find(|l| l.text == "c0").unwrap().page
     };
@@ -3262,7 +3258,7 @@ fn a_cell_s_last_line_needs_room_for_its_space_after() {
         let settings = format!(
             r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
         );
-        let doc = open(&package_with(&body, "", Some(&settings)));
+        let doc = open_bytes(&package_with(&body, "", Some(&settings)));
         let records = records_of(&doc);
         ["w2", "w3", "w4"].map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
     };
@@ -3306,7 +3302,7 @@ fn a_split_row_keeps_room_for_its_widest_bottom_margin() {
         let settings = format!(
             r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
         );
-        let doc = open(&package_with(&body, "", Some(&settings)));
+        let doc = open_bytes(&package_with(&body, "", Some(&settings)));
         let records = records_of(&doc);
         ["w1", "w3", "w4", "w5"]
             .map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
@@ -3334,7 +3330,7 @@ fn a_split_row_keeps_room_for_a_paragraph_s_space_after() {
             r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl><w:sectPr>{SECT_PR}</w:sectPr>"#
         );
         let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
-        let doc = open(&package_with(&body, "", Some(mode)));
+        let doc = open_bytes(&package_with(&body, "", Some(mode)));
         let records = records_of(&doc);
         ["w2", "w3"].map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
     };
@@ -3359,7 +3355,7 @@ fn a_continued_part_keeps_its_first_paragraph_s_space_before() {
             r#"{filler}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl><w:sectPr>{SECT_PR}</w:sectPr>"#
         );
         let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
-        let doc = open(&package_with(&body, "", Some(mode)));
+        let doc = open_bytes(&package_with(&body, "", Some(mode)));
         let records = records_of(&doc);
         let line = text_lines(&records).find(|l| l.text == first).unwrap();
         assert_eq!(line.page, 2, "{first}");
@@ -3380,7 +3376,7 @@ fn a_package_with_no_table_style_hangs_no_margin_out() {
         para("", "")
     );
     let left = |styles: &str| {
-        let doc = open(&package_with(&body, styles, None));
+        let doc = open_bytes(&package_with(&body, styles, None));
         let records = records_of(&doc);
         round(row_parts(&records).next().unwrap().x)
     };
@@ -3393,7 +3389,7 @@ fn pages_after<const N: usize>(filler: usize, table: &str, texts: [&str; N]) -> 
     let filler: String = (0..filler).map(|n| para(&format!("f{n}"), "")).collect();
     let body = format!("{filler}{table}<w:sectPr>{SECT_PR}</w:sectPr>");
     let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
-    let doc = open(&package_with(&body, "", Some(mode)));
+    let doc = open_bytes(&package_with(&body, "", Some(mode)));
     let records = records_of(&doc);
     texts.map(|text| text_lines(&records).find(|l| l.text == text).unwrap().page)
 }
@@ -3450,7 +3446,7 @@ fn a_split_nested_row_goes_on_below_its_own_top_margin() {
             "{filler}{}<w:sectPr>{SECT_PR}</w:sectPr>",
             equal_columns(1, &outer)
         );
-        let records = records_of(&open(&package_with(&body, "", None)));
+        let records = records_of(&open_bytes(&package_with(&body, "", None)));
         let line = text_lines(&records)
             .find(|l| l.page == 2 && l.text.starts_with('n'))
             .unwrap();
@@ -4599,7 +4595,7 @@ fn a_family_installed_in_italics_alone_sets_every_style_as_word_does() {
 fn an_empty_paragraph_mark_in_a_family_of_italics_alone_is_not_listed() {
     let mark = "<w:pPr><w:rPr><w:rFonts w:ascii=\"Zentarq Serif\" w:hAnsi=\"Zentarq Serif\"/></w:rPr></w:pPr>";
     let body = format!("<w:p>{mark}</w:p><w:p><w:r><w:t>Text in Arial</w:t></w:r></w:p>");
-    let doc = open(&styled_package(&body, ""));
+    let doc = open_bytes(&styled_package(&body, ""));
     let txn = Txn::new(&doc);
     let main = doc.package().main_part_name().to_string();
     let layout = docrs::layout::layout_with(&txn, &main, &italics_only()).unwrap();

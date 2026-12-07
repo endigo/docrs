@@ -20,14 +20,6 @@ use support::*;
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const OUTSET: f64 = 1.44;
 
-fn fixtures() -> std::path::PathBuf {
-    repo_root().join("tests/fixtures")
-}
-
-fn font(path: &str) -> Vec<u8> {
-    std::fs::read(fixtures().join("fonts").join(path)).unwrap()
-}
-
 fn fonts() -> FontSet {
     let mut builder = FontSet::builder();
     for path in [
@@ -103,7 +95,7 @@ fn close(a: f64, b: f64) -> bool {
 }
 
 fn converted() -> Document {
-    let source = std::fs::read_to_string(fixtures().join("pdf/sources/borders.md")).unwrap();
+    let source = std::fs::read_to_string(fixtures_root().join("pdf/sources/borders.md")).unwrap();
     convert(&source, "tests/fixtures/pdf/references/inter.docx")
 }
 

@@ -1,14 +1,14 @@
 #[allow(dead_code)]
 #[path = "support/pdf.rs"]
 mod reader;
+mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-use std::process::Command;
 
 use docrs::Limits;
 use docrs::pdf::{Info, SampleLine, Style, glyphs_for_tests, text_document_for_tests};
-use reader::{Dict, Pdf, Value, tokenize_content};
+use reader::{Dict, Pdf, Value, qpdf_check, tokenize_content};
+use support::fixture_file;
 
 const PRODUCER: &str = "docrs-test";
 const BOLD: Style = Style {
@@ -16,24 +16,16 @@ const BOLD: Style = Style {
     italic: false,
 };
 
-fn fixture(path: &str) -> Vec<u8> {
-    std::fs::read(fixtures().join(path)).unwrap()
-}
-
-fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
-}
-
 fn inter() -> Vec<u8> {
-    fixture("fonts/inter/Inter[opsz,wght].ttf")
+    fixture_file("fonts/inter/Inter[opsz,wght].ttf")
 }
 
 fn liberation() -> Vec<u8> {
-    fixture("fonts/liberation/LiberationSerif-Regular.ttf")
+    fixture_file("fonts/liberation/LiberationSerif-Regular.ttf")
 }
 
 fn source_sans() -> Vec<u8> {
-    fixture("fonts/source-sans/SourceSans3-Regular.otf")
+    fixture_file("fonts/source-sans/SourceSans3-Regular.otf")
 }
 
 fn line<'a>(font: &'a [u8], style: Style, text: &str) -> SampleLine<'a> {
@@ -81,13 +73,6 @@ fn descriptor<'a>(pdf: &'a Pdf, font: &'a Dict) -> &'a Dict {
     pdf.get(descendant(pdf, font), "FontDescriptor")
         .dict()
         .unwrap()
-}
-
-fn name_of<'a>(pdf: &'a Pdf, dict: &'a Dict, key: &str) -> &'a str {
-    match pdf.get(dict, key) {
-        Value::Name(name) => name,
-        other => panic!("/{key} is {other:?}"),
-    }
 }
 
 fn program(pdf: &Pdf, font: &Dict) -> (String, Vec<u8>) {
@@ -311,33 +296,6 @@ fn collection(faces: &[&[u8]]) -> Vec<u8> {
     out
 }
 
-fn qpdf_check(name: &str, bytes: &[u8]) {
-    let found = Command::new("qpdf")
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success());
-    if !found {
-        let required = std::env::var_os("CI").is_some() && !cfg!(windows);
-        assert!(!required, "qpdf must be installed in CI");
-        eprintln!("SKIPPED: qpdf is not installed; `brew install qpdf` to run this check");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(name);
-    std::fs::write(&path, bytes).unwrap();
-    let out = Command::new("qpdf")
-        .arg("--check")
-        .arg(&path)
-        .output()
-        .unwrap();
-    let report = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{name}: {report}");
-    assert!(
-        report.contains("No syntax or stream encoding errors found"),
-        "{name}: {report}"
-    );
-}
-
 const SAMPLE: &str = "Office fi \u{1F130} \u{e9}t\u{e9} AVA";
 
 #[test]
@@ -353,7 +311,7 @@ fn inter_instances_and_a_static_font_extract_as_written() {
     let pdf = Pdf::parse(&bytes).unwrap();
     assert_eq!(texts(&pdf), [SAMPLE, SAMPLE, "Office fi \u{e9}t\u{e9} AVA"]);
     let fonts = fonts(&pdf);
-    let base = |name: &str| name_of(&pdf, &fonts[name], "BaseFont").to_string();
+    let base = |name: &str| pdf.name(&fonts[name], "BaseFont").to_string();
     let (regular, bold, serif) = (base("F1"), base("F2"), base("F3"));
     assert_eq!(&regular[6..], "+Inter-Regular");
     assert_eq!(&bold[6..], "+Inter-Bold");
@@ -438,17 +396,11 @@ fn a_cff_font_embeds_as_opentype() {
     assert_eq!(texts(&pdf), [text]);
     let fonts = fonts(&pdf);
     let font = &fonts["F1"];
-    assert_eq!(
-        name_of(&pdf, descendant(&pdf, font), "Subtype"),
-        "CIDFontType0"
-    );
+    assert_eq!(pdf.name(descendant(&pdf, font), "Subtype"), "CIDFontType0");
     assert!(!descendant(&pdf, font).contains_key("CIDToGIDMap"));
-    let cid_font = name_of(&pdf, descendant(&pdf, font), "BaseFont");
+    let cid_font = pdf.name(descendant(&pdf, font), "BaseFont");
     assert!(cid_font.ends_with("+SourceSans3-Regular"), "{cid_font}");
-    assert_eq!(
-        name_of(&pdf, font, "BaseFont"),
-        format!("{cid_font}-Identity-H")
-    );
+    assert_eq!(pdf.name(font, "BaseFont"), format!("{cid_font}-Identity-H"));
     let (key, subset) = program(&pdf, font);
     assert_eq!(key, "FontFile3");
     let file = pdf.get(descriptor(&pdf, font), "FontFile3");
@@ -490,7 +442,7 @@ fn a_face_that_may_not_be_subset_is_embedded_whole() {
     assert_eq!(texts(&pdf), ["Whole"]);
     assert_eq!(program(&pdf, &fonts(&pdf)["F1"]).1, whole);
     assert_eq!(
-        name_of(&pdf, &fonts(&pdf)["F1"], "BaseFont"),
+        pdf.name(&fonts(&pdf)["F1"], "BaseFont"),
         "LiberationSerif",
         "a whole font is not a subset, so it has no tag"
     );
@@ -503,7 +455,7 @@ fn a_face_that_may_not_be_subset_is_embedded_whole() {
     let fonts = fonts(&pdf);
     let (_, embedded) = program(&pdf, &fonts["F1"]);
     assert_eq!(&embedded[..4], b"\x00\x01\x00\x00");
-    assert_eq!(name_of(&pdf, &fonts["F1"], "BaseFont"), "LiberationSerif");
+    assert_eq!(pdf.name(&fonts["F1"], "BaseFont"), "LiberationSerif");
     let (mut ours, mut theirs) = (tables(&embedded, 0), tables(&whole, 0));
     let head = ours.get_mut("head").unwrap();
     assert_eq!(checksum(&embedded), 0xB1B0_AFBA);
@@ -595,7 +547,7 @@ fn a_variation_axis_whose_range_misses_its_default_is_ignored() {
     let bytes = document(&[line(&font, BOLD, "Bold")]).unwrap();
     let pdf = Pdf::parse(&bytes).unwrap();
     assert_eq!(texts(&pdf), ["Bold"]);
-    let base = name_of(&pdf, &fonts(&pdf)["F1"], "BaseFont").to_string();
+    let base = pdf.name(&fonts(&pdf)["F1"], "BaseFont").to_string();
     assert_eq!(
         &base[6..],
         "+Inter-Regular",

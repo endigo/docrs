@@ -3,7 +3,7 @@ mod support;
 use docrs::anchor::BlockTarget;
 use docrs::formatting::{FormatTarget, FormatValue, UNRESOLVED};
 use docrs::package::zip_read::read_archive;
-use docrs::{BlockKind, Document, ErrorKind, FindOptions, Limits, RefusalKind, View};
+use docrs::{BlockKind, Document, ErrorKind, Limits, RefusalKind, View};
 use support::*;
 
 const MINIMAL: &str = "generated/minimal-clean/minimal.docx";
@@ -34,14 +34,6 @@ fn with(body: &str, styles: &str) -> Document {
     Document::open_bytes(&build_zip(&members), &Limits::default()).unwrap()
 }
 
-fn r(text: &str) -> String {
-    format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
-}
-
-fn rp(props: &str, text: &str) -> String {
-    format!("<w:r><w:rPr>{props}</w:rPr><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
-}
-
 fn styled(style: &str, inner: &str) -> String {
     format!("<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>{inner}</w:p>")
 }
@@ -58,12 +50,8 @@ fn char_style(id: &str, extra: &str) -> String {
     )
 }
 
-fn span(doc: &Document, text: &str) -> docrs::Span {
-    doc.find_one(text, &FindOptions::default()).unwrap()
-}
-
 fn run_format(doc: &Document, text: &str) -> docrs::formatting::EffectiveFormat {
-    doc.format_of(FormatTarget::RunAt(&span(doc, text)))
+    doc.format_of(FormatTarget::RunAt(&find(doc, text)))
         .unwrap()
 }
 
@@ -225,7 +213,7 @@ fn paragraph_and_span_targets() {
     ]
     .concat();
     let doc = with(&body, &styles);
-    let centered = span(&doc, "centered");
+    let centered = find(&doc, "centered");
     let paragraph = doc
         .format_of(FormatTarget::Paragraph(BlockTarget::Span(&centered)))
         .unwrap();
@@ -250,7 +238,7 @@ fn paragraph_and_span_targets() {
     );
 
     let mixed = doc
-        .format_of(FormatTarget::Span(&span(&doc, "bold half plain half")))
+        .format_of(FormatTarget::Span(&find(&doc, "bold half plain half")))
         .unwrap();
     assert!(mixed["bold"].value.is_null());
     assert_eq!(mixed["bold"].source, "mixed");
@@ -260,13 +248,13 @@ fn paragraph_and_span_targets() {
     assert_eq!(linked["size_pt"].value, num(17.0));
     assert_eq!(linked["size_pt"].source, "paragraph_style:LinkyPara");
     let only = doc
-        .format_of(FormatTarget::Span(&span(&doc, "only linked text here")))
+        .format_of(FormatTarget::Span(&find(&doc, "only linked text here")))
         .unwrap();
     assert_eq!(only["bold"].value, FormatValue::Bool(true));
     assert_eq!(only["size_pt"].value, num(19.0));
 
     let agreeing = doc
-        .format_of(FormatTarget::Span(&span(&doc, "direct half styled half")))
+        .format_of(FormatTarget::Span(&find(&doc, "direct half styled half")))
         .unwrap();
     assert_eq!(agreeing["bold"].value, FormatValue::Bool(true));
     assert_eq!(agreeing["bold"].source, "agreeing_layers");
@@ -314,18 +302,18 @@ fn rejects_unsupported_and_stale_targets() {
         .format_of(FormatTarget::Paragraph(BlockTarget::Block(&table)))
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidArgument);
-    let cell = span(&doc, "in a cell");
+    let cell = find(&doc, "in a cell");
     assert!(
         doc.format_of(FormatTarget::Paragraph(BlockTarget::Span(&cell)))
             .is_ok()
     );
 
     let other = with(&format!("<w:p>{}</w:p>", r("some words here")), "");
-    let foreign = span(&other, "some words here");
+    let foreign = find(&other, "some words here");
     let err = doc.format_of(FormatTarget::Span(&foreign)).unwrap_err();
     assert_eq!(err.refusal_kind(), Some(RefusalKind::BoundaryViolation));
 
-    let words = span(&doc, "some words here");
+    let words = find(&doc, "some words here");
     doc.replace(&words, "other words here", &Default::default())
         .unwrap();
     let err = doc.format_of(FormatTarget::Span(&words)).unwrap_err();
@@ -341,7 +329,7 @@ fn invalid_size_is_an_argument_error() {
         "<w:style w:type=\"paragraph\" w:styleId=\"Bad\"><w:name w:val=\"Bad\"/><w:rPr><w:sz w:val=\"big\"/></w:rPr></w:style>",
     );
     let err = doc
-        .format_of(FormatTarget::RunAt(&span(&doc, "bad size")))
+        .format_of(FormatTarget::RunAt(&find(&doc, "bad size")))
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidArgument);
 }

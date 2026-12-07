@@ -3,10 +3,6 @@ mod support;
 use docrs::{Document, FindOptions, Limits, RefusalKind};
 use support::*;
 
-fn find(doc: &Document, text: &str) -> docrs::Span {
-    doc.find_one(text, &FindOptions::default()).unwrap()
-}
-
 const MINIMAL: &str = "generated/minimal-clean/minimal.docx";
 
 #[test]

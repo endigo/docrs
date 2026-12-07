@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use docrs::{Document, Limits};
+use docrs::{Document, ErrorKind, FindOptions, Limits, RefusalKind, Span, View};
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 
@@ -11,8 +11,20 @@ pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+pub fn fixtures_root() -> PathBuf {
+    repo_root().join("tests/fixtures")
+}
+
 pub fn fixtures_dir() -> PathBuf {
-    repo_root().join("tests/fixtures/upstream")
+    fixtures_root().join("upstream")
+}
+
+pub fn fixture_file(path: &str) -> Vec<u8> {
+    std::fs::read(fixtures_root().join(path)).unwrap()
+}
+
+pub fn font(path: &str) -> Vec<u8> {
+    std::fs::read(fixtures_root().join("fonts").join(path)).unwrap()
 }
 
 pub fn fixture(rel: &str) -> Vec<u8> {
@@ -301,4 +313,62 @@ pub fn package_with_settings(document_xml: &str, settings_xml: &str) -> Vec<u8> 
         RawMember::new("word/_rels/document.xml.rels", doc_rels.as_bytes()),
         RawMember::new("word/settings.xml", settings_xml.as_bytes()),
     ])
+}
+
+pub fn doc_with(body: &str) -> Document {
+    let bytes = minimal_package_with(&format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}<w:sectPr/></w:body></w:document>"#
+    ));
+    Document::open_bytes(&bytes, &Limits::default()).unwrap()
+}
+
+pub fn find(doc: &Document, text: &str) -> Span {
+    doc.find_one(text, &FindOptions::default()).unwrap()
+}
+
+pub fn refusal(err: &docrs::Error) -> RefusalKind {
+    match err.kind() {
+        ErrorKind::Refusal(kind) => kind,
+        other => panic!("expected a refusal, got {other:?}: {err}"),
+    }
+}
+
+pub fn body_texts(doc: &Document) -> Vec<String> {
+    doc.blocks(View::Current)
+        .unwrap()
+        .into_iter()
+        .filter(|b| b.story == "word/document.xml")
+        .map(|b| b.text)
+        .collect()
+}
+
+pub fn markdown_reference() -> Document {
+    Document::open_path(
+        repo_root().join("examples/markdown/reference.docx"),
+        &Limits::default(),
+    )
+    .expect("examples/markdown/reference.docx opens")
+}
+
+pub fn styled_paragraphs(doc: &Document) -> Vec<(String, String)> {
+    doc.paragraphs()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            let style = p
+                .style(doc)
+                .unwrap()
+                .and_then(|s| s.name)
+                .unwrap_or_else(|| "Normal".into());
+            (style, p.text(doc).unwrap())
+        })
+        .collect()
+}
+
+pub fn r(text: &str) -> String {
+    format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
+}
+
+pub fn rp(props: &str, text: &str) -> String {
+    format!("<w:r><w:rPr>{props}</w:rPr><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
 }
