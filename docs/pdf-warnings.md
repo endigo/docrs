@@ -1,7 +1,8 @@
 # PDF warning codes (experimental)
 
 A PDF report (`PdfReport`, `docrs pdf --json`, `pdfReport` in Node) lists
-what the PDF leaves out or changes: one warning per code and subject, with a
+what the PDF leaves out or changes: one warning per code and subject (per
+requested face for `pdf_font_substituted` with subject `style`), with a
 message, a count and the first ten locations. Two codes always refuse the
 export: `pdf_not_yet_drawn` and `pdf_footnote_layout_unsupported`. Every
 other code lets the PDF be written, unless `strict` is set, which refuses
@@ -46,6 +47,18 @@ The table is `docrs::pdf::WARNING_CODES`.
 
 A picture reported as `pdf_image_unsupported` is drawn as a grey box with a
 cross.
+
+`pdf_font_substituted` with subject `style` is one warning per family and
+style the document asks for, naming the face that drew it, as `Brand Regular
+(drawn in Brand Italic)`. It is raised when a style the bundled table has is
+drawn from another face, and whenever upright text is drawn from an italic
+face: a family supplied in italic faces alone draws its upright text in
+them, and its bold in the bold italic, as Word for Mac does with only those
+faces installed. Supply the upright font files to draw it upright. The
+report's `fonts` gives each face drawn (`selected_family`, `selected_bold`,
+`selected_italic`), and a conversion's contents page numbers raise
+`font_upright_from_italic` for the same faces, which
+`Layout::upright_from_italic` lists too.
 
 ## Notes
 

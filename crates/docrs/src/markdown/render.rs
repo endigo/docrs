@@ -3137,6 +3137,13 @@ impl<'p> Renderer<'_, '_, 'p> {
                 line: None,
             });
         }
+        for face in &layout.upright_from_italic {
+            self.warn(
+                "font_upright_from_italic",
+                format!("{face}; supply the upright font files"),
+                None,
+            );
+        }
         let mut toc = super::TocReport {
             entries: self.toc.numbers.len(),
             ..super::TocReport::default()

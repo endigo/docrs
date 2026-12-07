@@ -426,6 +426,9 @@ export interface PdfFontUse {
   italic: boolean;
   /** `null` for the built-in symbol font. */
   selected_family: string | null;
+  /** The style of the face that drew it, before any synthesized bold or slant; `false` for the built-in symbol font. */
+  selected_bold: boolean;
+  selected_italic: boolean;
   source:
     | "document"
     | "supplied"

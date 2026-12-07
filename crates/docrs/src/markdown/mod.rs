@@ -252,6 +252,10 @@ pub const WARNING_CODES: &[(&str, &str)] = &[
         "a font has no metrics; contents page numbers are estimated with a substitute",
     ),
     (
+        "font_upright_from_italic",
+        "a font has only italic faces, so its upright text is measured with an italic one, as Word draws it; supply the upright font files",
+    ),
+    (
         "html_element_skipped",
         "an HTML element browsers do not display (script, style, head, …) was dropped with its content",
     ),

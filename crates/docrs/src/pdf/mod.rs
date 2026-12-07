@@ -428,6 +428,10 @@ pub struct PdfFontUse {
     /// The family of the face that drew it; `None` for the built-in symbol
     /// font.
     pub selected_family: Option<String>,
+    /// The style of the face that drew it, before any synthesized bold or
+    /// slant; `false` for the built-in symbol font.
+    pub selected_bold: bool,
+    pub selected_italic: bool,
     /// `document` (a font it embeds), `supplied`, `alias`, `fallback`,
     /// `glyph_fallback` (characters the face lacks), `symbols` (the
     /// built-in symbol font), `symbol_fallback` or `not_embedded`.

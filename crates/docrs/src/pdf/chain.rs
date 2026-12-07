@@ -5,7 +5,7 @@ use super::font::{Shape, win_ansi};
 use super::{PdfFontUse, PdfWarning};
 use crate::layout::NumberFormat;
 use crate::layout::fonts::{
-    Face, FaceSource, FontBook, FontKind, blank_in_symbol_font, metric_alias_differs,
+    Face, FaceSource, FontBook, FontKind, blank_in_symbol_font, metric_alias_differs, style_name,
     symbol_encoded, symbol_font, unicode_symbol_font,
 };
 use crate::layout::model::{
@@ -50,6 +50,7 @@ struct Warning {
     count: usize,
     painted_items: Vec<Arc<str>>,
     painted: usize,
+    face: Option<Arc<str>>,
 }
 
 const MAX_ITEMS: usize = 5;
@@ -345,14 +346,15 @@ impl<'b> Chain<'b> {
             FaceSource::Symbols => ("symbols", None),
             FaceSource::Measured | FaceSource::Substitute => ("measured", None),
         };
-        let warning = warning.or_else(|| {
-            let from = style_name(face.bold, face.italic);
-            let item = format!("{} {style} ({licence}drawn from {from})", run.family);
-            run.style_missing
-                .then_some(("pdf_font_substituted", "style", item))
-        });
         self.used(run, &face.family, source, face);
-        warning.map(|(code, subject, item)| self.warn(code, subject, item))
+        if let Some((code, subject, item)) = warning {
+            return Some(self.warn(code, subject, item));
+        }
+        run.style_missing.then(|| {
+            let drawn = format!("{} {}", face.family, style_name(face.bold, face.italic));
+            let item = format!("{} {style} ({licence}drawn in {drawn})", run.family);
+            self.note("pdf_font_substituted", "style", item, true)
+        })
     }
 
     fn symbol(&mut self, run: &RunFace, drawn: char, ch: char, label: bool) -> Option<Drawn> {
@@ -406,6 +408,8 @@ impl<'b> Chain<'b> {
             requested_family: run.family.to_string(),
             bold: run.bold,
             italic: run.italic,
+            selected_bold: selected.is_some() && run.face.bold,
+            selected_italic: selected.is_some() && run.face.italic,
             selected_family: selected,
             source: "symbols",
             synthesized: matches!(shape, Shape::Fallback { bold: true, .. }),
@@ -426,6 +430,8 @@ impl<'b> Chain<'b> {
             bold: run.bold,
             italic: run.italic,
             selected_family: Some(selected.to_string()),
+            selected_bold: face.bold,
+            selected_italic: face.italic,
             source,
             synthesized: face.file().is_some()
                 && ((run.bold && !face.bold) || (run.italic && !face.italic)),
@@ -436,10 +442,22 @@ impl<'b> Chain<'b> {
     }
 
     fn warn(&mut self, code: &'static str, subject: &'static str, item: String) -> Noted {
+        self.note(code, subject, item, false)
+    }
+
+    fn note(
+        &mut self,
+        code: &'static str,
+        subject: &'static str,
+        item: String,
+        per_face: bool,
+    ) -> Noted {
+        let item: Arc<str> = item.into();
+        let face = per_face.then(|| item.clone());
         let at = match self
             .warnings
             .iter()
-            .position(|w| w.code == code && w.subject == subject)
+            .position(|w| w.code == code && w.subject == subject && w.face == face)
         {
             Some(at) => at,
             None => {
@@ -450,11 +468,11 @@ impl<'b> Chain<'b> {
                     count: 0,
                     painted_items: Vec::new(),
                     painted: 0,
+                    face,
                 });
                 self.warnings.len() - 1
             }
         };
-        let item: Arc<str> = item.into();
         quote(&mut self.warnings[at].items, &item);
         Noted { at, item }
     }
@@ -683,15 +701,6 @@ pub(super) fn each_char(para: &Para, f: &mut dyn FnMut(Glyph)) {
             }
             _ => {}
         }
-    }
-}
-
-pub(super) fn style_name(bold: bool, italic: bool) -> &'static str {
-    match (bold, italic) {
-        (false, false) => "Regular",
-        (true, false) => "Bold",
-        (false, true) => "Italic",
-        (true, true) => "Bold Italic",
     }
 }
 

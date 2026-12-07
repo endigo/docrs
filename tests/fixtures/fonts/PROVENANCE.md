@@ -26,6 +26,18 @@ The PDF fixtures in `tests/fixtures/pdf` lay out and later draw with it. Install
 - `source-sans/LICENSE.md`: its licence, the SIL Open Font License 1.1.
 - Source: https://github.com/adobe-fonts/source-sans, branch `release`, commit `87b37a2daaed80fcb8e8ccb0085c4d72ddade12e`, `OTF/SourceSans3-Regular.otf` and `LICENSE.md`. Both files are unmodified.
 
+## Zentarq Serif
+
+- `zentarq/ZentarqSerif-Italic.ttf` and `zentarq/ZentarqSerif-BoldItalic.ttf`: Liberation Serif 2.1.5 Italic and Bold Italic, subset to `a`-`z`, `A`-`F`, `H`, `I`, `R`, `0`-`3` and the space, with every name renamed to Zentarq Serif (the licence's Reserved Font Name asks a modified copy to be renamed) and the copyright notice kept. `crates/docrs/tests/layout.rs` supplies them as a family with italic faces alone, against `tests/fixtures/pdf/italic-only`.
+- `zentarq/LICENSE`: Liberation's licence, the SIL Open Font License 1.1.
+- Source: the Liberation 2.1.5 release above; the faces were subset and renamed with fontTools 4.60.2.
+
+| File | SHA-256 |
+| -- | -- |
+| `zentarq/ZentarqSerif-Italic.ttf` | `c4f0b2040fe3958ba68ca5776e6a955b80ed58ac6800263279e2719de20d6afc` |
+| `zentarq/ZentarqSerif-BoldItalic.ttf` | `4efd6b6d03eceeb649b263e8b02e7cb9a78456f2489f294c06d7cc48d4f5e6c7` |
+| `zentarq/LICENSE` | `93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b` |
+
 | File | SHA-256 |
 | -- | -- |
 | `liberation/LiberationSerif-Regular.ttf` | `058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74` |

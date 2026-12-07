@@ -27,6 +27,8 @@ docrs roundtrip input.docx --out copy.docx    # byte-identical when unchanged
 
 `docrs --help` lists every command and `docrs <command> --help` its options.
 
+`docrs pdf --json` prints the PDF report; its `fonts` lists each family and style the document asks for (`requested_family`, `bold`, `italic`) and the face that drew it: `selected_family`, `selected_bold` and `selected_italic` (that face's own style), `source` and `synthesized`. A family given in italic faces alone draws its upright text in them, as Word does with only those faces installed; each such style is a `pdf_font_substituted` warning naming the face drawn, and a conversion's contents page numbers raise `font_upright_from_italic`. Supply the upright font files to draw it upright ([pdf-warnings.md](../../docs/pdf-warnings.md)).
+
 `from-markdown`, `from-html` and `from-json` read images only from the source file's directory (standard input: the current directory) or `--resource-path`; absolute, UNC and `file:` paths and paths leading out of it are refused with a warning.
 
 **Output and exit codes:**

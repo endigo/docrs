@@ -298,7 +298,11 @@ CFF2, WOFF and Type 1 are refused).
 * A family and style with neither is refused with
   `pdf_font_program_missing`, and every missing one is listed
   (`details.missing_fonts`). A bold or italic the family has none of is
-  synthesized, as Word does.
+  synthesized, as Word does. A family given in italic faces alone draws
+  its upright text in them and its bold in the bold italic, as Word does
+  with only those faces installed, and says so per face
+  (`pdf_font_substituted`, `font_upright_from_italic`); supply the upright
+  files to draw it upright.
 * A name no font has is read as Word for Mac reads it: as its font table
   `w:altName` when Word has that font, else, for a list or a PDF
   converter's name, as the family Word reads it as or Word's substitute.

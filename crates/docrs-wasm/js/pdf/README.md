@@ -158,7 +158,7 @@ const { docx, report, pdf, pdfReport } = fromHtml(html, { reference, fonts, pdf:
 const { pdf: only } = fromHtml(html, { reference, fonts, pdf: { strict: true }, docx: false });
 const { pdf: again } = toPdf(docx, { fonts, limits: "serverless" });
 // pdfReport: { schema_version: 1, pages, warnings: [{ code, subject, message, locations, count }],
-//              fonts: [{ requested_family, bold, italic, selected_family, source, synthesized }] }
+//              fonts: [{ requested_family, bold, italic, selected_family, selected_bold, selected_italic, source, synthesized }] }
 ```
 
 Without `pdf` a conversion's result and types are unchanged. `docx: false`
@@ -188,7 +188,12 @@ Each character is drawn in the face that measured it: a font the document
 embeds, else one of `fonts`. A family and style with neither refuses with
 `pdf_font_program_missing`, and `error.details.missing_fonts` lists each `{
 family, bold, italic, resolved, candidates }` (as `usedFonts` gives them). Supply the files yourself: the package ships none.
-A bold or italic the family lacks entirely is synthesized, as Word does; a
+A bold or italic the family lacks entirely is synthesized, as Word does. A
+family supplied in italic faces alone draws its upright text in them, bold in
+the bold italic, as Word does with only those faces installed; each such
+style is a `pdf_font_substituted` warning naming the face drawn, and
+`selected_bold` and `selected_italic` give the drawn face's style. Supply the
+upright files to draw it upright. A
 character its font lacks is drawn by another face of the family or its alias
 if one has it; a common symbol (check marks, crosses, arrows, geometric
 shapes and ballot boxes) by the face Word for Mac takes it from (an emoji
