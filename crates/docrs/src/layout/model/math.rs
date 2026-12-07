@@ -96,6 +96,10 @@ pub(crate) fn linearize(tree: &XmlTree, math: NodeId, scripts: MathScripts) -> V
     line.out
 }
 
+#[cfg_attr(
+    not(feature = "pdf"),
+    allow(dead_code, reason = "the PDF preflight reads it")
+)]
 pub(crate) fn linear_text(chars: &[MathChar]) -> String {
     chars
         .iter()

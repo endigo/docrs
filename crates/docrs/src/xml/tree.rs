@@ -949,7 +949,7 @@ pub(crate) fn count_work(units: usize) {
     let _ = units;
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(all(feature = "test-support", feature = "pdf"))]
 pub(crate) fn work() -> u64 {
     WORK.with(std::cell::Cell::get)
 }

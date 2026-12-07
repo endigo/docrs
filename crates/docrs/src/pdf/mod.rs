@@ -1,7 +1,5 @@
 //! PDF export.
 
-#![cfg_attr(not(feature = "test-support"), allow(dead_code))]
-
 mod boxes;
 mod chain;
 mod decorate;
@@ -38,6 +36,8 @@ use std::sync::Arc;
 use serde::Serialize;
 use writer::{Dict, Object, Ref, Writer, count, name};
 
+#[cfg(feature = "test-support")]
+use crate::Limits;
 use crate::coreprops::core_properties;
 use crate::layout::fonts::{FaceSource, FontBook, bundled};
 use crate::layout::model::{Model, Piece, StoryId};
@@ -49,7 +49,7 @@ use crate::layout::{
 };
 use crate::package::rels::rt;
 use crate::txn::Txn;
-use crate::{Document, Error, ErrorDetails, Limits, Result, WarningCount};
+use crate::{Document, Error, ErrorDetails, Result, WarningCount};
 
 /// The code of a construct the engine does not draw yet.
 pub const NOT_YET_DRAWN: &str = "pdf_not_yet_drawn";
@@ -905,6 +905,7 @@ impl PdfReport {
 const MIN_PAGE_SIDE: f64 = 3.0;
 const MAX_PAGE_SIDE: f64 = 14_400.0;
 
+#[cfg(feature = "test-support")]
 pub(crate) fn blank_document(
     pages: &[(f64, f64)],
     navigation: nav::Navigation,
@@ -988,6 +989,7 @@ fn write_document(
     Ok((bytes, nav.warnings))
 }
 
+#[cfg(feature = "test-support")]
 fn check_pages(pages: &[(f64, f64)]) -> Result<()> {
     if pages.is_empty() {
         return Err(Error::invalid_argument(

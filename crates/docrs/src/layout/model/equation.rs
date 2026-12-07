@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::build::{DEFAULT_SIZE, Measurer, Pen};
-use super::math::{CAMBRIA_MATH, MathScripts, Role, levels, linear_text, linearize};
+use super::math::{CAMBRIA_MATH, MathScripts, Role, levels, linearize};
 use super::props::{FontRef, RPr};
 use super::{Align, Builder, Equation, Ligature, Para, Piece};
 use crate::layout::fonts::FontKind;
@@ -88,7 +88,6 @@ impl Builder<'_> {
         }
         para.equations.push(Equation {
             pieces: start..para.pieces.len(),
-            text: linear_text(&chars),
         });
     }
 

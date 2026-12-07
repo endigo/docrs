@@ -74,7 +74,6 @@ pub use text_box::{BoxAlign, BoxFrame, TextBox};
 pub use theme::FontTable;
 
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code, reason = "the PDF painter reads them")]
 pub struct Page {
     pub width: f64,
     pub height: f64,
@@ -376,7 +375,10 @@ pub enum Piece {
     },
     LineBreak {
         metric: u32,
-        #[allow(dead_code, reason = "the PDF painter reads it")]
+        #[cfg_attr(
+            not(feature = "pdf"),
+            allow(dead_code, reason = "the PDF painter reads it")
+        )]
         look: u32,
     },
     PageBreak,
@@ -465,10 +467,8 @@ impl Label {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code, reason = "the PDF painter reads them")]
 pub struct Equation {
     pub pieces: std::ops::Range<usize>,
-    pub text: String,
 }
 
 #[derive(Debug, Clone, Default)]

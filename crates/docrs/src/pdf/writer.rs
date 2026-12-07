@@ -157,11 +157,6 @@ impl Writer {
         self.object(at, &Object::Dict(dict))
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub(crate) fn array(&mut self, at: Ref, items: Vec<Object>) -> Result<()> {
-        self.object(at, &Object::Array(items))
-    }
-
     pub(crate) fn stream(&mut self, at: Ref, dict: Dict, data: &[u8]) -> Result<()> {
         let mut stream = self.begin_stream(at, dict)?;
         stream.write(data)?;
@@ -709,7 +704,9 @@ mod tests {
         let filler = writer.alloc().unwrap();
         let mut stream = writer.begin_stream(content, Dict::new()).unwrap();
         stream.write(b"0 0 m 10 10 l S").unwrap();
-        writer.array(filler, vec![text(&"x".repeat(100))]).unwrap();
+        writer
+            .object(filler, &Object::Array(vec![text(&"x".repeat(100))]))
+            .unwrap();
         let before = writer.body().to_vec();
         let err = stream.finish(&mut writer).unwrap_err();
         assert_eq!(err.reason(), "max_output_bytes");
@@ -735,16 +732,6 @@ mod tests {
         writer.stream_raw(array, filters, None, b"FFD8>").unwrap();
         let text = String::from_utf8_lossy(writer.body());
         assert!(text.contains("<< /Filter [/ASCIIHexDecode /DCTDecode] /Length 5 >>"));
-    }
-
-    #[test]
-    fn arrays_are_written_as_objects() {
-        let mut writer = Writer::new(u64::MAX).unwrap();
-        let at = writer.alloc().unwrap();
-        writer
-            .array(at, vec![Object::Int(1), name("A"), at.into()])
-            .unwrap();
-        assert!(writer.body().ends_with(b"1 0 obj\n[1 /A 1 0 R]\nendobj\n"));
     }
 
     #[test]
@@ -779,7 +766,10 @@ mod tests {
         drop(stream);
         let long = text(&"x".repeat(500));
         assert_eq!(
-            writer.array(at, vec![long]).unwrap_err().reason(),
+            writer
+                .object(at, &Object::Array(vec![long]))
+                .unwrap_err()
+                .reason(),
             "max_output_bytes"
         );
         let nul = Dict::new().with("a\0", 1_i64);

@@ -303,7 +303,10 @@ impl Settled {
         flow::paginate(&self.model, &self.values, sink).map(|_| ())
     }
 
-    #[allow(dead_code, reason = "the PDF painter reads it")]
+    #[cfg_attr(
+        not(feature = "pdf"),
+        allow(dead_code, reason = "the PDF painter reads it")
+    )]
     pub(crate) fn model(&self) -> &model::Model {
         &self.model
     }
