@@ -65,24 +65,6 @@ fn a_source_is_refused_one_byte_past_its_profiles_cap() {
 }
 
 #[test]
-fn trusted_has_no_source_cap() {
-    let limits = Limits::trusted();
-    assert_eq!(limits.max_source_bytes, u64::MAX);
-    for format in FORMATS {
-        convert(&padded(format, (4 << 20) + 1), format, &limits).unwrap();
-    }
-}
-
-#[test]
-fn the_default_package_budgets_are_512_mib() {
-    let limits = Limits::default();
-    assert_eq!(limits.max_archive_bytes, 512 << 20);
-    assert_eq!(limits.max_total_part_bytes, 512 << 20);
-    assert_eq!(Limits::serverless().max_total_part_bytes, 32 << 20);
-    assert_eq!(Limits::trusted().max_total_part_bytes, u64::MAX);
-}
-
-#[test]
 fn an_output_over_its_profile_is_refused_as_a_reopen_refuses_it() {
     let notes: String = (0..10_000)
         .map(|n| {

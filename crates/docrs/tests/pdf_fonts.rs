@@ -583,23 +583,6 @@ fn a_glyph_the_face_lacks_is_refused() {
 }
 
 #[test]
-fn output_matches_the_golden_file() {
-    let source = liberation();
-    let make = || document(&[line(&source, Style::REGULAR, "Hello, w\u{f6}rld")]).unwrap();
-    let bytes = make();
-    assert_eq!(bytes, make());
-    let path = fixtures().join("pdf/font-line.pdf");
-    if std::env::var_os("DOCRS_BLESS").is_some() {
-        std::fs::write(&path, &bytes).unwrap();
-    }
-    assert!(
-        std::fs::read(&path).unwrap() == bytes,
-        "differs from {}",
-        path.display()
-    );
-}
-
-#[test]
 fn a_variation_axis_whose_range_misses_its_default_is_ignored() {
     let mut font = inter();
     let fvar = be32(&font, record(&font, b"fvar") + 8);

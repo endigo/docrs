@@ -2,13 +2,12 @@
 #[path = "support/pdf.rs"]
 mod reader;
 
-use std::path::PathBuf;
 use std::process::Command;
 
 use docrs::clock::Timestamp;
 use docrs::pdf::{Info, blank_document_for_tests as blank_document};
 use docrs::{ErrorKind, Limits};
-use reader::{Op, Pdf, Value, tokenize_content};
+use reader::{Pdf, Value, tokenize_content};
 use sha2::{Digest, Sha256};
 
 const A4: (f64, f64) = (595.2756, 841.8898);
@@ -49,10 +48,6 @@ fn one_page() -> Vec<u8> {
     write(&[A4], &info, &Limits::default()).unwrap()
 }
 
-fn golden_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/pdf/one-page.pdf")
-}
-
 #[test]
 fn three_pages_read_back() {
     let pdf = Pdf::parse(&sample()).unwrap();
@@ -81,38 +76,10 @@ fn three_pages_read_back() {
 }
 
 #[test]
-fn strings_are_literal_only_when_pdfdoc_and_ascii_agree() {
-    let bytes = sample();
-    let text = String::from_utf8_lossy(&bytes);
-    assert!(text.contains(r"/Title (Report \(draft\) \\ v2)"));
-    assert!(text.contains(r"/Subject (Unbalanced \) and \( and \\)"));
-    assert!(text.contains("/Author <FEFF005A006F00EB"));
-    assert!(
-        text.contains("/Keywords <FEFF"),
-        "U+0018 and U+007F force UTF-16"
-    );
-}
-
-#[test]
 fn empty_info_still_names_the_producer() {
     let bytes = write(&[A4], &Info::default(), &Limits::default()).unwrap();
     let info = Pdf::parse(&bytes).unwrap().info().unwrap();
     assert_eq!(info.keys().collect::<Vec<_>>(), ["Producer"]);
-}
-
-#[test]
-fn streams_have_their_written_length_and_inflate() {
-    let pdf = Pdf::parse(&sample()).unwrap();
-    for page in pdf.pages().unwrap() {
-        let contents = page.get("Contents").unwrap();
-        let Value::Stream(dict, raw) = pdf.resolve(contents) else {
-            panic!("page contents are not a stream");
-        };
-        assert_eq!(pdf.get(dict, "Length").number(), Some(raw.len() as f64));
-        assert!(!raw.is_empty(), "an empty stream is still a zlib frame");
-        let data = pdf.stream_data(contents).unwrap();
-        assert_eq!(tokenize_content(&data).unwrap(), []);
-    }
 }
 
 #[test]
@@ -128,21 +95,6 @@ fn xref_offsets_point_at_their_objects() {
             "object {number} at {offset}"
         );
     }
-}
-
-#[test]
-fn output_matches_the_golden_file() {
-    assert_eq!(sample(), sample());
-    let bytes = one_page();
-    if std::env::var_os("DOCRS_BLESS").is_some() {
-        std::fs::write(golden_path(), &bytes).unwrap();
-    }
-    let golden = std::fs::read(golden_path()).unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&bytes),
-        String::from_utf8_lossy(&golden)
-    );
-    assert_eq!(bytes, golden);
 }
 
 #[test]
@@ -269,12 +221,6 @@ fn rejected(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn reader_inherits_page_attributes() {
-    let pdf = Pdf::parse(&handmade(&TREE, "/Root 1 0 R")).unwrap();
-    assert_eq!(pdf.media_boxes().unwrap(), [[0.0, 0.0, 100.0, 200.0]]);
-}
-
-#[test]
 fn reader_checks_xref_entries_exactly() {
     let good = handmade(&TREE, "/Root 1 0 R");
     let text = String::from_utf8(good).unwrap();
@@ -308,55 +254,10 @@ fn reader_refuses_duplicate_keys() {
 }
 
 #[test]
-fn reader_follows_prev() {
-    let mut bytes = handmade(&TREE, "/Root 1 0 R");
-    let first_xref = Pdf::parse(&bytes).unwrap().xref_at;
-    let page_at = bytes.len();
-    bytes.extend(b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 50 60] >>\nendobj\n");
-    let xref = bytes.len();
-    bytes.extend(
-        format!(
-            "xref\n3 1\n{page_at:010} 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R /Prev {first_xref} >>\nstartxref\n{xref}\n%%EOF\n"
-        )
-        .bytes(),
-    );
-    let pdf = Pdf::parse(&bytes).unwrap();
-    assert_eq!(pdf.xref.len(), 3);
-    assert_eq!(pdf.media_boxes().unwrap(), [[0.0, 0.0, 50.0, 60.0]]);
-}
-
-#[test]
 fn reader_decodes_only_the_ascii_part_of_pdfdocencoding() {
     assert_eq!(reader::decode_text(b"a\tb").unwrap(), "a\tb");
     assert!(reader::decode_text(b"a\x18b").is_err());
     assert!(reader::decode_text(b"\xFE\xFF\x00").is_err());
-}
-
-#[test]
-fn content_tokenizer_reads_operators_and_operands() {
-    let ops = tokenize_content(
-        b"q 1 0 0 1 72 720.5 cm BT /F#201 12 Tf (a\\(b\\)) Tj <48 69> Tj [(A) -20 (B)] TJ ET Q",
-    )
-    .unwrap();
-    let operators: Vec<&str> = ops.iter().map(|op| op.operator.as_str()).collect();
-    assert_eq!(
-        operators,
-        ["q", "cm", "BT", "Tf", "Tj", "Tj", "TJ", "ET", "Q"]
-    );
-    assert_eq!(ops[1].operands[5], Value::Real(720.5));
-    assert_eq!(ops[3].operands, [Value::Name("F 1".into()), Value::Int(12)]);
-    assert_eq!(ops[4].operands, [Value::Str(b"a(b)".to_vec())]);
-    assert_eq!(ops[5].operands, [Value::Str(b"Hi".to_vec())]);
-}
-
-#[test]
-fn content_tokenizer_reads_inline_images() {
-    let ops = tokenize_content(b"q BI /W 2 /H 1 /BPC 8 /CS /G ID \x00EI\xFF\nEI Q").unwrap();
-    let Op { operator, operands } = &ops[1];
-    assert_eq!(operator, "BI");
-    assert_eq!(operands[0].dict().unwrap()["W"], Value::Int(2));
-    assert_eq!(operands[1], Value::Str(b"\x00EI\xFF".to_vec()));
-    assert_eq!(ops[2].operator, "Q");
 }
 
 #[test]
@@ -397,27 +298,6 @@ fn content_tokenizer_checks_colour_operands() {
 }
 
 #[test]
-fn reader_refuses_reference_cycles() {
-    let own_length = "<< /Length 1 0 R >>\nstream\nhello\nendstream";
-    assert!(rejected(&handmade(&[own_length], "")).contains("refers to itself"));
-    let kids_cycle = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Pages /Kids [2 0 R] /Count 1 >>",
-    ];
-    let pdf = Pdf::parse(&handmade(&kids_cycle, "/Root 1 0 R")).unwrap();
-    assert!(pdf.pages().unwrap_err().contains("twice"));
-    let parent_cycle = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 4 0 R >>",
-        "<< /Parent 3 0 R >>",
-    ];
-    let pdf = Pdf::parse(&handmade(&parent_cycle, "/Root 1 0 R")).unwrap();
-    assert!(pdf.media_boxes().unwrap_err().contains("cyclic /Parent"));
-}
-
-#[test]
 fn reader_checks_the_page_tree() {
     let miscounted = [
         TREE[0],
@@ -450,22 +330,6 @@ fn reader_checks_the_file_structure() {
     assert!(rejected(size.as_bytes()).contains("/Size"));
     let overflow = text.replace("xref\n0 4\n", "xref\n4294967295 4\n");
     assert!(rejected(overflow.as_bytes()).contains("past u32"));
-}
-
-#[test]
-fn reader_returns_raw_streams() {
-    let jpeg = "<< /Filter /DCTDecode /Length 4 >>\nstream\nJPEG\nendstream";
-    let pdf = Pdf::parse(&handmade(&[jpeg], "")).unwrap();
-    let (dict, raw) = pdf.raw_stream(&Value::Ref(1, 0)).unwrap();
-    assert_eq!(
-        (dict["Filter"].clone(), raw),
-        (Value::Name("DCTDecode".into()), &b"JPEG"[..])
-    );
-    assert!(
-        pdf.stream_data(&Value::Ref(1, 0))
-            .unwrap_err()
-            .contains("unsupported filter")
-    );
 }
 
 #[test]

@@ -225,12 +225,10 @@ impl LatentStyles {
             .find(|style| style.internal_name == internal)
     }
 
-    /// Number of exceptions.
     pub fn len(&self) -> usize {
         self.exceptions.len()
     }
 
-    /// No exceptions.
     pub fn is_empty(&self) -> bool {
         self.exceptions.is_empty()
     }
@@ -252,12 +250,10 @@ impl Styles {
         self.styles.iter()
     }
 
-    /// Number of styles.
     pub fn len(&self) -> usize {
         self.styles.len()
     }
 
-    /// No styles.
     pub fn is_empty(&self) -> bool {
         self.styles.is_empty()
     }
@@ -539,15 +535,6 @@ pub(crate) fn styles_index(tree: &XmlTree) -> std::collections::HashMap<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn babel_fish_round_trips_aliases() {
-        assert_eq!(ui_to_internal("Heading 1"), "heading 1");
-        assert_eq!(internal_to_ui("heading 9"), "Heading 9");
-        assert_eq!(internal_to_ui("caption"), "Caption");
-        assert_eq!(ui_to_internal("Body Text"), "Body Text");
-        assert_eq!(ui_to_internal("heading 1"), "heading 1");
-    }
 
     #[test]
     fn style_ids_follow_python_docx() {

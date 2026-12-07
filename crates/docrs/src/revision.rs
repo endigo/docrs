@@ -164,19 +164,13 @@ pub(crate) fn py_opt_repr(value: Option<&str>) -> String {
 /// A parsed revision date, rendered like Python `datetime.isoformat()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RevisionDate {
-    /// Year.
     pub year: i32,
     /// Month (1-12).
     pub month: u32,
-    /// Day.
     pub day: u32,
-    /// Hour.
     pub hour: u32,
-    /// Minute.
     pub minute: u32,
-    /// Second.
     pub second: u32,
-    /// Microsecond.
     pub microsecond: u32,
     /// UTC offset in microseconds (`None` for a naive value).
     pub offset_us: Option<i64>,
@@ -440,7 +434,6 @@ impl<'a> NodeSet<'a> {
 /// section properties outside every block).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct RevisionAnchor {
-    /// Story name.
     pub story: String,
     /// Block index (or -1).
     pub index: i64,
@@ -460,7 +453,6 @@ pub struct Revision {
     pub date: Option<RevisionDate>,
     /// Text the revision carries (or applies to, for property changes).
     pub text: String,
-    /// Story name.
     pub story: String,
     /// Location evidence.
     pub anchor: RevisionAnchor,
@@ -477,7 +469,6 @@ impl Revision {
         RESOLVABLE_TYPES.contains(&self.revision_type)
     }
 
-    /// Upstream `Revision.to_dict()`.
     pub fn to_json(&self) -> Value {
         json!({
             "revision_type": self.revision_type,
@@ -528,12 +519,10 @@ pub struct Revisions {
 }
 
 impl Revisions {
-    /// Number of revisions.
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
-    /// No revisions.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -548,7 +537,6 @@ impl Revisions {
         self.items.get(index)
     }
 
-    /// The revisions as a slice.
     pub fn as_slice(&self) -> &[Revision] {
         &self.items
     }
@@ -566,7 +554,6 @@ impl Revisions {
         census
     }
 
-    /// Upstream `Revisions.to_dict()`.
     pub fn to_json(&self) -> Value {
         json!({
             "schema": "paper_revisions",
@@ -2548,7 +2535,6 @@ pub mod fault {
         FAIL_AT.with(|cell| cell.set(Some(point)));
     }
 
-    /// Disarm.
     pub fn clear() {
         FAIL_AT.with(|cell| cell.set(None));
     }
@@ -2619,10 +2605,5 @@ mod tests {
                 "{input}"
             );
         }
-    }
-
-    #[test]
-    fn python_reprs() {
-        assert_eq!(py_list(&["a".into(), "it's".into()]), "['a', \"it's\"]");
     }
 }

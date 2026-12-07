@@ -99,7 +99,6 @@ fn sdt_pr_has(tree: &XmlTree, sdt_pr: Option<NodeId>, local: &str) -> bool {
 pub enum ControlValue {
     /// Text for text, rich-text, combo, dropdown and date controls.
     Text(String),
-    /// Checkbox state.
     Checked(bool),
     /// A calendar date (upstream `datetime.date`): midnight, no zone.
     Date {
@@ -107,7 +106,6 @@ pub enum ControlValue {
         year: i32,
         /// Month (1..=12).
         month: u32,
-        /// Day of month.
         day: u32,
     },
     /// An instant (upstream aware `datetime`), formatted in UTC.
@@ -246,7 +244,6 @@ pub struct ControlInfo {
     pub control_type: String,
     /// Current value as text (`"True"`/`"False"` for checkboxes).
     pub value: String,
-    /// Story name.
     pub story: String,
     /// `w:showingPlcHdr` is present.
     pub showing_placeholder: bool,
@@ -257,7 +254,6 @@ pub struct ControlInfo {
 }
 
 impl ControlInfo {
-    /// Upstream `to_dict()`.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::to_value(self).unwrap_or_default()
     }
@@ -382,7 +378,6 @@ impl Control {
         Ok(sdt_pr_val(tree, self.sdt_pr(tree), local).map(str::to_string))
     }
 
-    /// Story name.
     pub fn story(&self) -> &str {
         &self.story
     }
@@ -397,7 +392,6 @@ impl Control {
         self.pr_value(document, "alias")
     }
 
-    /// Control type token.
     pub fn control_type(&self, document: &Document) -> Result<&'static str> {
         let tree = self.tree(document)?;
         Ok(control_type(tree, self.sdt_pr(tree)))
@@ -427,7 +421,6 @@ impl Control {
         })
     }
 
-    /// Identity and state.
     pub fn info(&self, document: &Document) -> Result<ControlInfo> {
         let tree = self.tree(document)?;
         let sdt_pr = self.sdt_pr(tree);

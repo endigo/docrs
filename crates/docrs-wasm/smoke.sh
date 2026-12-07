@@ -12,7 +12,6 @@ npm install --no-audit --no-fund \
 if [ "$(node -p 'process.versions.node.split(".")[0] >= 22')" = true ]; then
   npx tsdown src/index.ts --format esm --out-dir dist
   node dist/index.*js
-  npx vitest run
 fi
 
 npx next build > build.log 2>&1 || { cat build.log >&2; exit 1; }

@@ -11,11 +11,9 @@ use crate::{Document, Error, RefusalKind, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum OperationClass {
-    /// Adding or editing comments.
     Comment,
     /// Setting a form-field / control value.
     FormFieldValue,
-    /// Changing body content.
     BodyContent,
 }
 

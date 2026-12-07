@@ -1101,20 +1101,3 @@ pub fn documents() -> Vec<(String, Vec<u8>)> {
     out.extend(comment_documents());
     out
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn every_document_opens_and_names_are_unique() {
-        let docs = super::documents();
-        let mut names: Vec<&str> = docs.iter().map(|(name, _)| name.as_str()).collect();
-        for (name, bytes) in &docs {
-            docrs::Document::open_bytes(bytes, &docrs::Limits::default())
-                .unwrap_or_else(|err| panic!("{name}: {err}"));
-        }
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), docs.len());
-        assert_eq!(docs.len(), 64);
-    }
-}

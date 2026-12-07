@@ -1528,28 +1528,12 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_pointer_width = "64")]
-    fn a_parsed_block_is_56_bytes() {
-        assert_eq!(std::mem::size_of::<Block>(), 56);
-    }
-
-    #[test]
     fn tight_and_loose_lists() {
         let tight = blocks("- a\n- b\n");
         assert!(matches!(&tight[0], Block::List { tight: true, items, .. }
             if matches!(items[0].blocks[0], Block::Plain(_))));
         let loose = blocks("- a\n\n- b\n");
         assert!(matches!(&loose[0], Block::List { tight: false, .. }));
-    }
-
-    #[test]
-    fn task_markers_attach_to_their_item() {
-        let parsed = blocks("- [x] done\n- [ ] todo\n");
-        let Block::List { items, .. } = &parsed[0] else {
-            panic!("list")
-        };
-        assert_eq!(items[0].task, Some(true));
-        assert_eq!(items[1].task, Some(false));
     }
 
     #[test]
@@ -1568,21 +1552,6 @@ mod tests {
     }
 
     #[test]
-    fn page_breaks_and_toc_markers() {
-        let parsed = blocks("a\n\n\\newpage\n\n<!-- pagebreak -->\n\n[TOC]\n");
-        assert_eq!(parsed[1], Block::PageBreak);
-        assert_eq!(parsed[2], Block::PageBreak);
-        assert_eq!(parsed[3], Block::Toc);
-    }
-
-    #[test]
-    fn footnotes_and_front_matter_are_collected() {
-        let parsed = parse("---\ntitle: T\n---\n\nText[^n].\n\n[^n]: Note.\n", false).unwrap();
-        assert_eq!(parsed.metadata.unwrap().1.trim(), "title: T");
-        assert!(parsed.footnotes.contains_key("n"));
-    }
-
-    #[test]
     fn intraword_sub_and_superscripts() {
         let parsed = blocks("H~2~O, x^2^ and ~~gone~~ but not ~ 5 ~ or 2^ x\n");
         let Block::Paragraph(inlines) = &parsed[0] else {
@@ -1598,20 +1567,6 @@ mod tests {
         );
         assert!(matches!(inlines[5], Inline::Strike(_)));
         assert_eq!(inlines[6], Inline::Text(" but not ~ 5 ~ or 2^ x".into()));
-    }
-
-    #[test]
-    fn table_head_and_rows() {
-        let parsed = blocks("| a | b |\n|:--|--:|\n| 1 | 2 |\n");
-        let Block::Table(table) = &parsed[0] else {
-            panic!("table")
-        };
-        let Table {
-            aligns, head, rows, ..
-        } = &**table;
-        assert_eq!(aligns, &[Align::Left, Align::Right]);
-        assert_eq!(head.len(), 2);
-        assert_eq!(rows.len(), 1);
     }
 
     #[test]

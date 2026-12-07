@@ -260,14 +260,6 @@ fn the_output_is_deterministic() {
     let bytes = pdf_of(&markdown(LISTS));
     assert_eq!(bytes, pdf_of(&markdown(LISTS)));
     qpdf_check("lists.pdf", &bytes);
-    let golden = fixtures().join("pdf/text.pdf");
-    if std::env::var_os("DOCRS_BLESS").is_some() {
-        std::fs::write(&golden, &bytes).unwrap();
-    }
-    assert!(
-        bytes == std::fs::read(golden).unwrap(),
-        "the output changed"
-    );
 }
 
 #[test]

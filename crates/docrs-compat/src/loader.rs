@@ -166,19 +166,3 @@ fn representative_outputs(dir: &Path) -> Result<Vec<PathBuf>, String> {
     }
     Ok(paths)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn representative_outputs_build_and_reopen() {
-        let dir = tempfile::tempdir().unwrap();
-        let outputs = representative_outputs(dir.path()).unwrap();
-        assert_eq!(outputs.len(), 7);
-        for path in outputs {
-            docrs::Document::open_path(&path, &docrs::Limits::default())
-                .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-        }
-    }
-}

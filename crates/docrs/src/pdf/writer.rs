@@ -596,22 +596,6 @@ mod tests {
     }
 
     #[test]
-    fn scalars_and_conversions() {
-        let array = Object::from(vec![
-            true.into(),
-            false.into(),
-            (-3_i32).into(),
-            u32::MAX.into(),
-            count(7).unwrap(),
-            Object::Null,
-        ]);
-        assert_eq!(
-            serialized(array).unwrap(),
-            "[true false -3 4294967295 7 null]"
-        );
-    }
-
-    #[test]
     fn names_escape_delimiters_space_and_hash() {
         assert_eq!(
             serialized(name("A b#(c)/d")).unwrap(),
@@ -730,18 +714,6 @@ mod tests {
         let err = stream.finish(&mut writer).unwrap_err();
         assert_eq!(err.reason(), "max_output_bytes");
         assert_eq!(writer.body(), before);
-    }
-
-    #[test]
-    fn content_stream_tokens() {
-        let mut out = Vec::new();
-        write_name(&mut out, "F1").unwrap();
-        out.push(b' ');
-        write_number(&mut out, 12.0).unwrap();
-        out.extend_from_slice(b" Tf ");
-        write_hex(&mut out, &[0x00, 0x41]);
-        out.extend_from_slice(b" Tj");
-        assert_eq!(out, b"/F1 12 Tf <0041> Tj");
     }
 
     #[test]

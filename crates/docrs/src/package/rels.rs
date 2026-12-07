@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use crate::xml::chars::is_ncname;
 use crate::xml::{self, NodeData};
 
-/// Relationships content type.
 pub const RELS_CONTENT_TYPE: &str = "application/vnd.openxmlformats-package.relationships+xml";
 use crate::{Error, Limits, Result};
 
@@ -16,46 +15,32 @@ const STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/";
 
 /// Relationship type URIs (transitional spelling).
 pub mod rt {
-    /// Main document.
     pub const OFFICE_DOCUMENT: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
-    /// Core properties.
     pub const CORE_PROPERTIES: &str =
         "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
-    /// Styles.
     pub const STYLES: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
-    /// Settings.
     pub const SETTINGS: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
-    /// Numbering.
     pub const NUMBERING: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
-    /// Font table.
     pub const FONT_TABLE: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable";
-    /// Header.
     pub const HEADER: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
-    /// Footer.
     pub const FOOTER: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
-    /// Footnotes.
     pub const FOOTNOTES: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
-    /// Endnotes.
     pub const ENDNOTES: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes";
-    /// Comments.
     pub const COMMENTS: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
-    /// Theme.
     pub const THEME: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
-    /// Image.
     pub const IMAGE: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
-    /// Hyperlink.
     pub const HYPERLINK: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 }
@@ -77,7 +62,6 @@ pub fn is_relationship_type(actual: &str, expected: &str) -> bool {
     }
 }
 
-/// One relationship record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relationship {
     /// `Id`.

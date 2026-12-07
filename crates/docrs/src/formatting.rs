@@ -54,13 +54,11 @@ pub const UNRESOLVED: &[&str] = &[
     "section_properties",
 ];
 
-/// A resolved property value.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum FormatValue {
     /// Not specified anywhere (or disagreeing across a span).
     Null,
-    /// A toggle.
     Bool(bool),
     /// A token or name (`"single"`, `"0000ff"`, `"theme:minorHAnsi"`, …).
     Text(String),
@@ -69,7 +67,6 @@ pub enum FormatValue {
 }
 
 impl FormatValue {
-    /// The boolean, if this is a toggle.
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             FormatValue::Bool(value) => Some(*value),
@@ -77,7 +74,6 @@ impl FormatValue {
         }
     }
 
-    /// The text, if this is a token or name.
     pub fn as_str(&self) -> Option<&str> {
         match self {
             FormatValue::Text(value) => Some(value),
@@ -85,7 +81,6 @@ impl FormatValue {
         }
     }
 
-    /// The number, if this is numeric.
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             FormatValue::Number(value) => Some(*value),
@@ -105,7 +100,6 @@ impl FormatValue {
 /// `mixed` or `none`; `chain` holds the contributing layers.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ResolvedValue {
-    /// The value.
     pub value: FormatValue,
     /// Provenance.
     pub source: String,
@@ -126,7 +120,6 @@ impl ResolvedValue {
         Self::new(FormatValue::Null, "none", Vec::new())
     }
 
-    /// Upstream `ResolvedValue.to_dict()`.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({"value": self.value, "source": self.source, "chain": self.chain})
     }
@@ -136,7 +129,6 @@ impl ResolvedValue {
 /// (upstream `EffectiveFormat`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EffectiveFormat {
-    /// Property key → resolution.
     pub properties: BTreeMap<String, ResolvedValue>,
     /// [`UNRESOLVED`].
     pub unresolved: Vec<&'static str>,
@@ -148,7 +140,6 @@ impl EffectiveFormat {
         self.properties.get(key)
     }
 
-    /// Upstream `value_of(key)`.
     pub fn value_of(&self, key: &str) -> Option<&FormatValue> {
         self.properties.get(key).map(|resolved| &resolved.value)
     }

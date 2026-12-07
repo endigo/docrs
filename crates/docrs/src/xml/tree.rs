@@ -16,16 +16,13 @@ impl NodeId {
     }
 }
 
-/// Interned namespace URI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NsId(pub(crate) u32);
 
-/// A lexical qualified name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QName {
     /// Lexical prefix (`None` for unprefixed names).
     pub prefix: Option<Box<str>>,
-    /// Local part.
     pub local: Box<str>,
 }
 
@@ -42,7 +39,6 @@ impl QName {
 /// An attribute with its resolved namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attr {
-    /// Lexical name.
     pub name: QName,
     /// Resolved namespace (unprefixed attributes have none).
     pub ns: Option<NsId>,
@@ -59,12 +55,9 @@ pub struct NsDecl {
     pub uri: Option<NsId>,
 }
 
-/// Element payload.
 #[derive(Debug, Clone)]
 pub struct Element {
-    /// Lexical name.
     pub name: QName,
-    /// Resolved namespace.
     pub ns: Option<NsId>,
     /// Namespace declarations in original order.
     pub ns_decls: Vec<NsDecl>,
@@ -73,18 +66,12 @@ pub struct Element {
     pub(crate) children: Vec<NodeId>,
 }
 
-/// Node payload.
 #[derive(Debug, Clone)]
 pub enum NodeData {
-    /// An element.
     Element(Element),
-    /// Character data.
     Text(String),
-    /// A comment.
     Comment(String),
-    /// A processing instruction.
     Pi {
-        /// PI target.
         target: String,
         /// PI data (leading whitespace removed).
         data: String,
@@ -99,7 +86,6 @@ struct Slot {
     struct_gen: u32,
 }
 
-/// XML declaration fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XmlDecl {
     /// `version`.
@@ -110,7 +96,6 @@ pub struct XmlDecl {
     pub standalone: Option<bool>,
 }
 
-/// A parsed XML part.
 #[derive(Debug, Clone)]
 pub struct XmlTree {
     slots: Vec<Slot>,
@@ -204,7 +189,6 @@ impl XmlTree {
         self.incarnation = incarnation;
     }
 
-    /// The document element.
     pub fn root(&self) -> NodeId {
         self.root
     }
@@ -241,7 +225,6 @@ impl XmlTree {
         (id.0 as usize) < self.slots.len()
     }
 
-    /// Node payload.
     pub fn data(&self, id: NodeId) -> &NodeData {
         &self.slots[id.0 as usize].data
     }
@@ -277,7 +260,6 @@ impl XmlTree {
         children
     }
 
-    /// Element children only.
     pub fn child_elements(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         self.children(id)
             .iter()
@@ -330,7 +312,6 @@ impl XmlTree {
             .and_then(|element| element.ns.map(|ns| self.uri(ns)))
     }
 
-    /// Local name of an element.
     pub fn local_name(&self, id: NodeId) -> Option<&str> {
         self.element(id).map(|element| &*element.name.local)
     }
@@ -459,7 +440,6 @@ impl XmlTree {
         self.mutations += 1;
     }
 
-    /// Replace a text node's character data.
     pub fn set_text(&mut self, id: NodeId, text: impl Into<String>) -> Result<()> {
         match &mut self.slots[id.0 as usize].data {
             NodeData::Text(existing) => {
@@ -925,7 +905,6 @@ impl XmlTree {
     }
 }
 
-/// Iterator over ancestors.
 pub struct Ancestors<'a> {
     tree: &'a XmlTree,
     next: Option<NodeId>,

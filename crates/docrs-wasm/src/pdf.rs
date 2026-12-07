@@ -439,7 +439,6 @@ export interface PdfFontUse {
   synthesized: boolean;
 }
 
-/** A PDF and its report. */
 export interface PdfOutput {
   pdf: Uint8Array;
   pdfReport: PdfReport;
@@ -567,7 +566,6 @@ export interface FontFace {
   subsettable: boolean;
 }
 
-/** Options of `loadFonts`. */
 export interface FontOptions {
   /** Budgets the set is loaded under; every call checks it against its own `limits` too. */
   limits?: "default" | "serverless";

@@ -8,11 +8,8 @@ other code lets the PDF be written, unless `strict` is set, which refuses
 any warning with `pdf_not_faithful`. What raises each code, and why, is in
 [compatibility.md](compatibility.md#what-strict-refuses).
 
-The table is `docrs::pdf::WARNING_CODES`, checked by
-`crates/docrs/tests/pdf_warning_docs.rs`; after changing the codes, rewrite
-it with `DOCRS_UPDATE_SNAPSHOTS=1 cargo test -p docrs --test pdf_warning_docs`.
+The table is `docrs::pdf::WARNING_CODES`.
 
-<!-- warning codes -->
 | Code | Meaning |
 | -- | -- |
 | `pdf_not_yet_drawn` | the PDF engine does not draw this yet; a PDF would leave it out |
@@ -46,7 +43,6 @@ it with `DOCRS_UPDATE_SNAPSHOTS=1 cargo test -p docrs --test pdf_warning_docs`.
 | `pdf_glyph_missing` | a character its font lacks was drawn and measured with a fallback font |
 | `pdf_symbol_substituted` | a symbol was drawn as the character it stands for in another font, or as a box |
 | `pdf_font_not_embedded` | a font is referenced by name and not embedded; viewers without it substitute another |
-<!-- end warning codes -->
 
 A picture reported as `pdf_image_unsupported` is drawn as a grey box with a
 cross.
@@ -58,12 +54,10 @@ lines on the command line) list what the PDF changes without changing what
 a reader sees enough to refuse: no check refuses a note, `strict` included.
 They are tallied as warnings are.
 
-<!-- note codes -->
 | Code | Meaning |
 | -- | -- |
 | `pdf_image_downsampled` | a picture over the per-image pixel budget is drawn with fewer pixels, the most at its shape the budget allows, at the size and place Word draws it |
 | `pdf_font_alt_name_used` | a font neither the document nor the supplied fonts have is drawn and measured in its font table altName, as Word draws it without that font; with the font, Word breaks lines differently |
-<!-- end note codes -->
 
 A picture of more pixels than `max_image_pixels`, up to four times as many,
 is reduced to the most pixels at its shape the budget allows, each pixel

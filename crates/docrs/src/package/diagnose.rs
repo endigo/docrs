@@ -12,10 +12,8 @@ use crate::{ErrorKind, Limits};
 
 const CFB_MAGIC: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 
-/// Diagnosis result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PackageDiagnosis {
-    /// The diagnosed path.
     pub path: String,
     /// Whether this crate can open it as a WordprocessingML document.
     pub readable: bool,

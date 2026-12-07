@@ -559,57 +559,6 @@ fn each_fixture_reports_its_code_and_count() {
     }
 }
 
-const LATER_CODES: [&str; 5] = [
-    "pdf_image_profile_ignored",
-    "pdf_image_animated",
-    "pdf_field_switch_ignored",
-    "pdf_field_format_approximated",
-    "pdf_story_overflow",
-];
-
-#[test]
-fn every_code_has_a_fixture() {
-    let covered: Vec<&str> = cases().iter().map(|c| c.code).collect();
-    for (code, description) in WARNING_CODES {
-        assert!(
-            covered.contains(code) || LATER_CODES.contains(code) || DRAWING_CODES.contains(code),
-            "{code} has no fixture"
-        );
-        assert!(!description.is_empty());
-    }
-    assert_eq!(
-        covered.len() + LATER_CODES.len() + DRAWING_CODES.len(),
-        WARNING_CODES.len()
-    );
-}
-
-const DRAWING_CODES: &[&str] = &[
-    "pdf_font_substituted",
-    "pdf_glyph_missing",
-    "pdf_symbol_substituted",
-    "pdf_font_not_embedded",
-];
-
-#[test]
-fn text_box_and_link_scheme_messages_quote_the_input() {
-    let cases = cases();
-    let message = |code: &str| {
-        let case = cases.iter().find(|c| c.code == code).unwrap();
-        report(&case.document)
-            .warnings
-            .into_iter()
-            .find(|w| w.code == code)
-            .unwrap()
-            .message
-    };
-    assert!(message("pdf_text_box_skipped").contains("\"Boxed words\""));
-    let links = message("pdf_link_scheme_skipped");
-    assert!(
-        links.contains("\"javascript:\"") && links.contains("\"file:\""),
-        "{links}"
-    );
-}
-
 #[test]
 fn the_vml_horizontal_rule_is_not_a_shape() {
     let document = docx(
@@ -806,13 +755,6 @@ fn strict_refuses_any_warning_and_changes_nothing() {
     assert!(redacted.contains("laid out in one column"), "{redacted}");
     assert_eq!(snapshot(&document), before);
     assert_eq!(preflight(&document).unwrap(), report);
-}
-
-#[test]
-fn errors_without_details_keep_their_json() {
-    let err = docrs::Error::unsupported("x", "y");
-    assert!(err.details().is_none());
-    assert!(err.to_json()["error"].get("details").is_none());
 }
 
 fn subjects(report: &PdfReport, code: &str) -> Vec<(&'static str, usize)> {

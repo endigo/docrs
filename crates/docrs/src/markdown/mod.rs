@@ -36,10 +36,8 @@ pub enum Placement {
     Placeholder(String),
 }
 
-/// Conversion options.
 #[derive(Debug, Clone)]
 pub struct MarkdownOptions {
-    /// Where the body goes.
     pub placement: Placement,
     /// Missing reference styles: create or refuse.
     pub style_policy: StylePolicy,
@@ -139,7 +137,6 @@ impl Default for MarkdownOptions {
 pub struct MarkdownWarning {
     /// Stable code (`image_not_found`, `raw_html_dropped`, …).
     pub code: &'static str,
-    /// What happened.
     pub message: String,
     /// 1-based Markdown line, when known.
     pub line: Option<usize>,
@@ -148,37 +145,28 @@ pub struct MarkdownWarning {
 /// Element counts of a conversion.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct MarkdownCounts {
-    /// Headings.
     pub headings: usize,
     /// Paragraphs of every kind (list items and cell paragraphs included).
     pub paragraphs: usize,
-    /// List items.
     pub list_items: usize,
-    /// Tables.
     pub tables: usize,
-    /// Pictures.
     pub images: usize,
-    /// Footnotes.
     pub footnotes: usize,
     /// Hyperlinks (external and internal).
     pub links: usize,
-    /// Code blocks.
     pub code_blocks: usize,
     /// Equations (inline and display math).
     pub equations: usize,
 }
 
-/// What a conversion did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct MarkdownReport {
-    /// Element counts.
     pub counts: MarkdownCounts,
     /// Role → style used (keyed by role key).
     pub styles: BTreeMap<String, RoleStyle>,
     /// Styles the conversion added to the reference document.
     pub created_styles: Vec<String>,
-    /// Package parts written.
     pub changed_parts: Vec<String>,
     /// Template parts left out of the output: sample-body pictures,
     /// embedded files, comments, the package thumbnail (a picture of the
@@ -213,7 +201,6 @@ pub struct MarkdownReport {
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct TocReport {
-    /// Entries numbered.
     pub entries: usize,
     /// Estimated page count.
     pub pages: u32,
@@ -373,7 +360,6 @@ impl MarkdownReport {
     }
 }
 
-/// The source format of a conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum InputFormat {
     /// CommonMark with GitHub tables, task lists, strikethrough, footnotes

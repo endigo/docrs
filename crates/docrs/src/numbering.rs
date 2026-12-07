@@ -48,7 +48,6 @@ pub struct NumberingDefinition {
 /// A paragraph whose effective numbering resolves to a definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NumberedParagraph {
-    /// Story name.
     pub story: String,
     /// Block index of the paragraph (or of its table).
     pub index: usize,
@@ -62,7 +61,6 @@ pub struct NumberedParagraph {
     pub table_cell: Option<(usize, i64, usize)>,
 }
 
-/// Upstream `NumberingReport`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NumberingReport {
     /// Definitions sorted by numId.
@@ -723,7 +721,6 @@ pub fn apply_list_style(
     document.commit(staged)
 }
 
-/// Canonical definition kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListKind {
     /// `PaperBulletList`.

@@ -3,7 +3,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PdfLimits {
-    /// Pages in one PDF.
     pub max_pages: u32,
     /// Bytes of the PDF file, enforced while writing.
     pub max_output_bytes: u64,

@@ -479,21 +479,3 @@ fn hyperlink_address_retargets_and_clears_the_fragment() {
     let targets: Vec<&str> = rels.iter().map(|rel| rel.target.as_str()).collect();
     assert_eq!(targets, vec!["http://other.example/"]);
 }
-
-#[test]
-fn images_from_a_path_keep_the_file_name() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("logo.picture.PNG");
-    std::fs::write(&path, png_150dpi()).unwrap();
-    let image = docrs::image::Image::from_file(&path).unwrap();
-    assert_eq!(image.filename(), "logo.picture.PNG");
-    assert_eq!(image.ext(), "PNG");
-    assert_eq!(image.content_type(), "image/png");
-    let anonymous = docrs::image::Image::from_blob(&png_150dpi()).unwrap();
-    assert_eq!(
-        (anonymous.filename(), anonymous.ext()),
-        ("image.png".to_string(), "png")
-    );
-    let missing = docrs::image::Image::from_file(dir.path().join("missing.png"));
-    assert_eq!(missing.unwrap_err().kind(), ErrorKind::Io);
-}

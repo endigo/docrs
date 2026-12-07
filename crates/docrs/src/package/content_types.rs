@@ -6,7 +6,6 @@ use crate::unicode::{casefold, py_strip};
 use crate::xml::{self, NodeData, XmlTree};
 use crate::{Error, Limits, Result};
 
-/// The content-types namespace.
 pub const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 
 /// Parsed content-type declarations, in document order.
@@ -197,7 +196,6 @@ pub fn media_type(content_type: &str) -> String {
     casefold(py_strip(content_type.split(';').next().unwrap_or("")))
 }
 
-/// Upstream `content_type_matches`.
 pub fn content_type_matches(actual: &str, expected: &str) -> bool {
     media_type(actual) == media_type(expected)
 }
