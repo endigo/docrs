@@ -4001,8 +4001,37 @@ fn closing_marks_hang_at_the_margin_where_word_hangs_them() {
 
 #[test]
 fn a_paragraph_at_the_page_bottom_stays_where_word_keeps_it() {
-    let dir = repo_root().join("tests/fixtures/pdf/bottom");
-    let record = std::fs::read_to_string(dir.join("word.tsv")).unwrap();
+    kept_as_in_word("bottom", "word.tsv");
+}
+
+#[test]
+fn twips_spacing_and_line_heights_fill_the_page_in_word_units() {
+    kept_as_in_word("spacing-units", "kept.tsv");
+}
+
+#[test]
+fn a_line_after_twips_spacing_is_drawn_where_word_draws_it() {
+    let dir = repo_root().join("tests/fixtures/pdf/spacing-units");
+    let lines = body_lines(&dir.join("s-drawn.docx"));
+    let record = std::fs::read_to_string(dir.join("drawn.tsv")).unwrap();
+    let grid = 0.24;
+    for row in record.lines() {
+        let (label, word) = row.split_once('\t').unwrap();
+        let at = lines.iter().position(|l| l.3 == label).unwrap();
+        let target = lines[at..].iter().find(|l| l.3 == "target").unwrap();
+        let drawn = (target.1 / grid + 0.5).floor() * grid;
+        let word: f64 = word.parse().unwrap();
+        assert!(
+            (drawn - word).abs() < 0.001,
+            "{label}: {} on Word's grid is {drawn}, Word drew {word}",
+            target.1
+        );
+    }
+}
+
+fn kept_as_in_word(fixtures: &str, record: &str) {
+    let dir = repo_root().join("tests/fixtures/pdf").join(fixtures);
+    let record = std::fs::read_to_string(dir.join(record)).unwrap();
     for row in record.lines() {
         let (name, word) = row.split_once('\t').unwrap();
         let doc =

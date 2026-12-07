@@ -7,7 +7,9 @@ use super::ligate::{self, Ligating};
 use super::look::{Appearance, Caps, Link, ParaBorders, Strike, VertAlign, is_ascii_slot};
 use super::numbering::Suffix;
 use super::object::{self, Drawing};
-use super::props::{BODY_TEXT, FontRef, Frame, Hanging, RPr, indent, length, read_rpr};
+use super::props::{
+    BODY_TEXT, FontRef, Frame, Hanging, RPr, in_word_units, indent, length, read_rpr,
+};
 use super::table::{TableCtx, cell_deleted, row_deleted};
 use super::{
     Align, Anchor, Block, Bookmark, Builder, FieldPen, Label, Ligature, LineRule, LineSpacing,
@@ -768,8 +770,12 @@ impl Builder<'_> {
             line: match ppr.line {
                 None => LineSpacing::Multiple(1.0),
                 Some((line, LineRule::Auto)) => LineSpacing::Multiple(line / 240.0),
-                Some((line, LineRule::Exact)) => LineSpacing::Exact(line / TWIPS_PER_PT as f64),
-                Some((line, LineRule::AtLeast)) => LineSpacing::AtLeast(line / TWIPS_PER_PT as f64),
+                Some((line, LineRule::Exact)) => {
+                    LineSpacing::Exact(in_word_units(line / TWIPS_PER_PT as f64))
+                }
+                Some((line, LineRule::AtLeast)) => {
+                    LineSpacing::AtLeast(in_word_units(line / TWIPS_PER_PT as f64))
+                }
             },
             left: indent(ppr.left, ppr.left_chars, char_unit),
             right: indent(ppr.right, ppr.right_chars, char_unit),
