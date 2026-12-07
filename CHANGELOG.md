@@ -14,6 +14,9 @@
 ### Fonts
 
 - A font no font has, measured in its font table `w:altName` (as Word draws it without that font), is reported. The layout and the contents report list it in a new `alt_name_fonts` field (`name`, `stand_in`, `candidates`); a conversion's report gains `notes`, changes `strict` does not refuse, with a `font_alt_name_used` note per family naming both fonts; a PDF drawn in the altName gets a `pdf_font_alt_name_used` note. `missing_fonts` and `font_metrics_missing` are unchanged, and so are layout and output. It was silent, so contents page numbers estimated in another font went unnoticed.
+- A bold run of a family supplied in italic faces alone is measured and drawn in the bold italic face, as Word for Mac draws it with only those faces installed. It took the italic face with a synthesized bold, so its lines were wider than Word's. Upright text of such a family stays in the italic face, as in Word. A `.docx`'s contents page numbers can change in such documents.
+- Upright text drawn from an italic face, where it was silent, is a note per face naming the face drawn (`Brand Regular (drawn in Brand Italic)`), which `strict` does not refuse: `pdf_font_upright_from_italic` in a PDF report, for a family the bundled table does not know or faces the document embeds, and `font_upright_from_italic` for a conversion's contents page numbers. `Layout::upright_from_italic` lists the faces. `pdf_font_substituted` with subject `style` is raised where it was before. Supply the upright font files to draw such text upright.
+- A PDF report's `fonts` gives the style of the face that drew each family and style: `selected_bold` and `selected_italic` (in Rust, Node and `docrs pdf --json`).
 
 ## 1.2.1 (2026-12-07)
 

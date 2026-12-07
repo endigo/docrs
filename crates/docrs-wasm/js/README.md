@@ -26,8 +26,10 @@ gives each `{ name, candidates }`: the families any of which, supplied,
 measures it, in the order Word for Mac tries them. A font no font has that
 was measured in its font table `w:altName`, as Word draws it without the
 font, is in `report.toc.alt_name_fonts` as `{ name, stand_in, candidates }`
-instead, and `report.notes` holds a `font_alt_name_used` note naming both;
-`strict` does not refuse a note. `pdfrs-wasm`'s
+instead, and `report.notes` holds a `font_alt_name_used` note naming both.
+A family given in italic faces alone, whose upright text is measured in an
+italic face as Word draws it, gives a `font_upright_from_italic` note per
+face; `strict` does not refuse a note. `pdfrs-wasm`'s
 `usedFonts` gives a PDF's faces the same way, with `family` the name the
 document gives (as in 1.1) and `resolved` the family it is drawn under.
 

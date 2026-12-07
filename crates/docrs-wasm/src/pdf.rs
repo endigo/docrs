@@ -412,7 +412,7 @@ export interface PdfWarning {
 export interface PdfReport {
   schema_version: 1;
   warnings: PdfWarning[];
-  /** Changes no check refuses, `strict` included: `pdf_image_downsampled`, `pdf_font_alt_name_used`. */
+  /** Changes no check refuses, `strict` included: `pdf_image_downsampled`, `pdf_font_alt_name_used`, `pdf_font_upright_from_italic`. */
   notes: PdfWarning[];
   pages: number;
   /** Each family and style the document asks for, and what drew it. */
@@ -426,6 +426,9 @@ export interface PdfFontUse {
   italic: boolean;
   /** `null` for the built-in symbol font. */
   selected_family: string | null;
+  /** The style of the face that drew it, before any synthesized bold or slant; `false` for the built-in symbol font. */
+  selected_bold: boolean;
+  selected_italic: boolean;
   source:
     | "document"
     | "supplied"

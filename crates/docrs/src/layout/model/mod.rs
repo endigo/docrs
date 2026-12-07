@@ -918,6 +918,16 @@ pub struct RunFace {
     pub restricted: bool,
 }
 
+impl RunFace {
+    pub(crate) fn upright_from_italic(&self) -> bool {
+        matches!(
+            self.source,
+            FaceSource::Document | FaceSource::Supplied | FaceSource::Alias { .. }
+        ) && !self.italic
+            && self.face.italic
+    }
+}
+
 pub struct Model {
     pub sections: Vec<Section>,
     pub blocks: Vec<Block>,
@@ -988,6 +998,7 @@ pub(super) struct Builder<'a> {
     faces: Vec<RunFace>,
     font_names: HashMap<Option<FontRef>, build::FontName>,
     face_index: HashMap<(build::FontName, Style, usize), u32>,
+    faces_with_text: HashSet<u32>,
     glyph_pens: HashMap<(u32, usize), (build::Measurer, u32)>,
     lacking_pens: HashMap<(u32, char), Option<(build::Measurer, u32)>>,
     shapes: ligate::Shapes,
@@ -1086,6 +1097,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         faces: Vec::new(),
         font_names: HashMap::new(),
         face_index: HashMap::new(),
+        faces_with_text: HashSet::new(),
         glyph_pens: HashMap::new(),
         lacking_pens: HashMap::new(),
         shapes: ligate::Shapes::default(),

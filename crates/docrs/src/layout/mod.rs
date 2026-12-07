@@ -86,6 +86,9 @@ pub struct Layout {
     pub embedded_fonts: Vec<String>,
     /// Fonts no font has, measured in their font table `w:altName`.
     pub alt_name_fonts: Vec<AltNameFont>,
+    /// Upright styles measured with an italic face, the family having no
+    /// upright one, as `Family Regular (drawn in Family Italic)`.
+    pub upright_from_italic: Vec<String>,
     bookmarks: HashMap<String, u32>,
     numbers: Vec<fields::Number>,
 }
@@ -235,6 +238,7 @@ pub fn layout_with(txn: &Txn<'_>, main: &str, fonts: &FontSet) -> Result<Layout>
         missing_font_candidates,
         embedded_fonts: embedded_names,
         alt_name_fonts: alt_name_fonts(&model),
+        upright_from_italic: book.upright_from_italic,
         numbers: pages.numbers,
     })
 }
@@ -353,6 +357,7 @@ pub(crate) fn settle(
                 missing_font_candidates,
                 embedded_fonts: embedded_names,
                 alt_name_fonts: alt_name_fonts(&model),
+                upright_from_italic: book.upright_from_italic.clone(),
                 numbers: pages.numbers,
             };
             let settled = Settled {

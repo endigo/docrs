@@ -1691,6 +1691,7 @@ pub struct FontBook {
     /// Families that had to be substituted, as the document names them.
     pub missing: Vec<String>,
     missing_seen: HashSet<String>,
+    pub(crate) upright_from_italic: Vec<String>,
     instances: HashMap<(usize, Style), Arc<Face>>,
 }
 
@@ -1835,6 +1836,15 @@ fn canonical(key: &str) -> &str {
     }
 }
 
+pub(crate) fn style_name(bold: bool, italic: bool) -> &'static str {
+    match (bold, italic) {
+        (false, false) => "Regular",
+        (true, false) => "Bold",
+        (false, true) => "Italic",
+        (true, true) => "Bold Italic",
+    }
+}
+
 pub(crate) fn substitute_family(kind: FontKind) -> &'static str {
     match kind {
         FontKind::Serif => "Cambria",
@@ -1886,9 +1896,14 @@ fn merged(own: Option<Slots>, supplied: Option<Slots>) -> Option<Slots> {
 }
 
 fn pick(set: &Slots, wanted: usize) -> (Source, usize) {
-    [wanted, wanted & 1, wanted & 2, 0, 1, 2, 3]
+    let supplied_italic_of_weight =
+        set[2 | (wanted & 1)].filter(|(from, _)| !matches!(from, Source::Own));
+    [wanted, wanted & 1, wanted & 2, 0, 1]
         .iter()
-        .find_map(|slot| set[*slot])
+        .find_map(|&slot| set[slot])
+        .or(supplied_italic_of_weight)
+        .or(set[2])
+        .or(set[3])
         .expect("a face set has a face")
 }
 
@@ -2085,6 +2100,15 @@ impl FontBook {
         self.direct(&substitute)
             .or_else(|| builtin_slots(&substitute))
             .expect("bundled substitute fonts")
+    }
+
+    pub(crate) fn note_upright_from_italic(&mut self, family: &str, bold: bool, face: &Face) {
+        let wanted = style_name(bold, false);
+        let drawn = style_name(face.bold, face.italic);
+        let item = format!("{family} {wanted} (drawn in {} {drawn})", face.family);
+        if !self.upright_from_italic.contains(&item) {
+            self.upright_from_italic.push(item);
+        }
     }
 
     fn note_missing(&mut self, family: &str) {
@@ -3495,6 +3519,22 @@ mod font_set {
         assert!(book.face("Brand", true, false, FontKind::Sans).bold);
         assert!(!book.face("Brand", false, false, FontKind::Sans).bold);
         assert!(!book.face("Brand", false, true, FontKind::Sans).bold);
+    }
+
+    #[test]
+    fn a_bold_run_of_a_family_in_italics_alone_takes_its_bold_italic_unless_embedded() {
+        let faces = || {
+            ["Italic", "Bold Italic"].map(|style| {
+                let bold = style.starts_with("Bold");
+                Face::try_parse(&font(style, vec![]), "Brand", bold, true).unwrap()
+            })
+        };
+        let mut supplied = FontBook::with_fonts(Vec::new(), &FontSet::from_faces(faces().into()));
+        let mut embedded = FontBook::with_fonts(faces().into(), &FontSet::default());
+        for (book, drawn) in [(&mut supplied, "Bold Italic"), (&mut embedded, "Italic")] {
+            let face = book.face("Brand", true, false, FontKind::Sans);
+            assert_eq!(style_name(face.bold, face.italic), drawn);
+        }
     }
 
     #[test]

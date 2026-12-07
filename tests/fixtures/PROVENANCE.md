@@ -51,5 +51,8 @@ for Mac 16.115 saved each as PDF, and `pdf/row-height/word.tsv`, `lines.tsv`,
 for the spacing and line-height unit checks (WordprocessingML only, no
 `docProps`); Word for Mac 16.115 saved each as PDF, and
 `pdf/spacing-units/kept.tsv` and `drawn.tsv` record Word's kept paragraphs
-and drawn positions. `fonts/` holds openly licensed fonts the
+and drawn positions. `pdf/italic-only/` holds 2 generated documents for a family
+installed in italic faces alone (WordprocessingML only, no `docProps`); Word
+for Mac 16.115 saved each as PDF with the `fonts/zentarq` faces installed, and
+`pdf/italic-only/word.tsv` records Word's line widths. `fonts/` holds openly licensed fonts the
 fixtures use, with their licences (`fonts/PROVENANCE.md`).

@@ -4517,3 +4517,95 @@ fn an_exact_row_height_adds_the_bottom_cell_margin_below_it_as_in_word() {
 fn exact_rows_keep_the_bottom_cell_margin_below_the_height_and_move_whole_as_in_word() {
     holds_to_word("exact-lines.tsv", split_row_probe);
 }
+
+fn italics_only() -> docrs::layout::FontSet {
+    let dir = repo_root().join("tests/fixtures/fonts/zentarq");
+    let mut builder = docrs::layout::FontSet::builder();
+    for file in ["ZentarqSerif-Italic.ttf", "ZentarqSerif-BoldItalic.ttf"] {
+        builder.add(std::fs::read(dir.join(file)).unwrap()).unwrap();
+    }
+    builder.build()
+}
+
+fn widths_for(
+    doc: &Document,
+    fonts: &docrs::layout::FontSet,
+    target: docrs::layout::LayoutTarget,
+) -> Vec<f64> {
+    let txn = Txn::new(doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut widths = Vec::new();
+    docrs::layout::records_for(
+        &txn,
+        &main,
+        fonts,
+        target,
+        |_, _| Ok(()),
+        |record| {
+            if let Record::Line(line) = record {
+                widths.push(line.width);
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    widths
+}
+
+#[test]
+fn a_family_installed_in_italics_alone_sets_every_style_as_word_does() {
+    let dir = repo_root().join("tests/fixtures/pdf/italic-only");
+    let record = std::fs::read_to_string(dir.join("word.tsv")).unwrap();
+    let fonts = italics_only();
+    for name in ["h-installed", "i-installed-alt"] {
+        let word: Vec<f64> = record
+            .lines()
+            .find_map(|row| row.strip_prefix(&format!("{name}\t")))
+            .unwrap()
+            .split(',')
+            .map(|w| w.parse().unwrap())
+            .collect();
+        let doc =
+            Document::open_path(dir.join(format!("{name}.docx")), &Limits::default()).unwrap();
+        for target in [
+            docrs::layout::LayoutTarget::Word,
+            docrs::layout::LayoutTarget::Pdf {
+                allow_unembedded: false,
+            },
+        ] {
+            let ours = widths_for(&doc, &fonts, target);
+            assert_eq!(ours.len(), word.len(), "{name} {target:?}");
+            for (at, (ours, word)) in ours.iter().zip(&word).enumerate() {
+                assert!(
+                    (ours - word).abs() <= 0.02,
+                    "{name} line {at}: {ours} against Word's {word}"
+                );
+            }
+        }
+        let txn = Txn::new(&doc);
+        let main = doc.package().main_part_name().to_string();
+        let layout = docrs::layout::layout_with(&txn, &main, &fonts).unwrap();
+        assert_eq!(
+            layout.upright_from_italic,
+            [
+                "Zentarq Serif Regular (drawn in Zentarq Serif Italic)",
+                "Zentarq Serif Bold (drawn in Zentarq Serif Bold Italic)",
+            ]
+        );
+    }
+}
+
+#[test]
+fn an_empty_paragraph_mark_in_a_family_of_italics_alone_is_not_listed() {
+    let mark = "<w:pPr><w:rPr><w:rFonts w:ascii=\"Zentarq Serif\" w:hAnsi=\"Zentarq Serif\"/></w:rPr></w:pPr>";
+    let body = format!("<w:p>{mark}</w:p><w:p><w:r><w:t>Text in Arial</w:t></w:r></w:p>");
+    let doc = open(&styled_package(&body, ""));
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let layout = docrs::layout::layout_with(&txn, &main, &italics_only()).unwrap();
+    assert!(
+        layout.upright_from_italic.is_empty(),
+        "{:?}",
+        layout.upright_from_italic
+    );
+}

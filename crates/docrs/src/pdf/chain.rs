@@ -5,7 +5,7 @@ use super::font::{Shape, win_ansi};
 use super::{PdfFontUse, PdfWarning};
 use crate::layout::NumberFormat;
 use crate::layout::fonts::{
-    Face, FaceSource, FontBook, FontKind, blank_in_symbol_font, metric_alias_differs,
+    Face, FaceSource, FontBook, FontKind, blank_in_symbol_font, metric_alias_differs, style_name,
     symbol_encoded, symbol_font, unicode_symbol_font,
 };
 use crate::layout::model::{
@@ -50,6 +50,7 @@ struct Warning {
     count: usize,
     painted_items: Vec<Arc<str>>,
     painted: usize,
+    face: Option<Arc<str>>,
 }
 
 const MAX_ITEMS: usize = 5;
@@ -352,7 +353,14 @@ impl<'b> Chain<'b> {
                 .then_some(("pdf_font_substituted", "style", item))
         });
         self.used(run, &face.family, source, face);
-        warning.map(|(code, subject, item)| self.warn(code, subject, item))
+        if let Some((code, subject, item)) = warning {
+            return Some(self.warn(code, subject, item));
+        }
+        run.upright_from_italic().then(|| {
+            let drawn = format!("{} {}", face.family, style_name(face.bold, face.italic));
+            let item = format!("{} {style} (drawn in {drawn})", run.family);
+            self.note(super::UPRIGHT_FROM_ITALIC, "style", item)
+        })
     }
 
     fn symbol(&mut self, run: &RunFace, drawn: char, ch: char, label: bool) -> Option<Drawn> {
@@ -402,13 +410,16 @@ impl<'b> Chain<'b> {
         warning: Option<Noted>,
     ) -> Drawn {
         let selected = (run.source == FaceSource::Symbols).then(|| run.face.family.clone());
+        let synthesized = matches!(shape, Shape::Fallback { bold: true, .. });
         let entry = PdfFontUse {
             requested_family: run.family.to_string(),
             bold: run.bold,
             italic: run.italic,
+            selected_bold: selected.is_some() && run.face.bold && !synthesized,
+            selected_italic: selected.is_some() && run.face.italic,
             selected_family: selected,
             source: "symbols",
-            synthesized: matches!(shape, Shape::Fallback { bold: true, .. }),
+            synthesized,
         };
         if !self.fonts.contains(&entry) {
             self.fonts.push(entry);
@@ -426,6 +437,8 @@ impl<'b> Chain<'b> {
             bold: run.bold,
             italic: run.italic,
             selected_family: Some(selected.to_string()),
+            selected_bold: face.bold,
+            selected_italic: face.italic,
             source,
             synthesized: face.file().is_some()
                 && ((run.bold && !face.bold) || (run.italic && !face.italic)),
@@ -436,10 +449,26 @@ impl<'b> Chain<'b> {
     }
 
     fn warn(&mut self, code: &'static str, subject: &'static str, item: String) -> Noted {
+        self.entry(code, subject, item, false)
+    }
+
+    fn note(&mut self, code: &'static str, subject: &'static str, item: String) -> Noted {
+        self.entry(code, subject, item, true)
+    }
+
+    fn entry(
+        &mut self,
+        code: &'static str,
+        subject: &'static str,
+        item: String,
+        per_face: bool,
+    ) -> Noted {
+        let item: Arc<str> = item.into();
+        let face = per_face.then(|| item.clone());
         let at = match self
             .warnings
             .iter()
-            .position(|w| w.code == code && w.subject == subject)
+            .position(|w| w.code == code && w.subject == subject && w.face == face)
         {
             Some(at) => at,
             None => {
@@ -450,22 +479,29 @@ impl<'b> Chain<'b> {
                     count: 0,
                     painted_items: Vec::new(),
                     painted: 0,
+                    face,
                 });
                 self.warnings.len() - 1
             }
         };
-        let item: Arc<str> = item.into();
         quote(&mut self.warnings[at].items, &item);
         Noted { at, item }
     }
 
     pub(super) fn report(&self) -> (Vec<PdfWarning>, Vec<PdfFontUse>) {
-        let warnings = self.warnings_counting(|w| (w.count, &w.items));
+        let warnings = self.warnings_counting(false, |w| (w.count, &w.items));
         (warnings, self.fonts.clone())
     }
 
+    pub(super) fn notes(&self) -> Vec<PdfWarning> {
+        self.warnings_counting(true, |w| match w.count {
+            0 => (w.painted, &w.painted_items),
+            count => (count, &w.items),
+        })
+    }
+
     pub(super) fn painted_only(&self) -> Vec<PdfWarning> {
-        self.warnings_counting(|w| {
+        self.warnings_counting(false, |w| {
             let painted = if w.count == 0 { w.painted } else { 0 };
             (painted, &w.painted_items)
         })
@@ -473,10 +509,12 @@ impl<'b> Chain<'b> {
 
     fn warnings_counting(
         &self,
+        notes: bool,
         counted: impl Fn(&Warning) -> (usize, &[Arc<str>]),
     ) -> Vec<PdfWarning> {
         self.warnings
             .iter()
+            .filter(|w| w.face.is_some() == notes)
             .filter_map(|w| {
                 let (count, items) = counted(w);
                 (count > 0).then(|| PdfWarning {
@@ -683,15 +721,6 @@ pub(super) fn each_char(para: &Para, f: &mut dyn FnMut(Glyph)) {
             }
             _ => {}
         }
-    }
-}
-
-pub(super) fn style_name(bold: bool, italic: bool) -> &'static str {
-    match (bold, italic) {
-        (false, false) => "Regular",
-        (true, false) => "Bold",
-        (false, true) => "Italic",
-        (true, true) => "Bold Italic",
     }
 }
 

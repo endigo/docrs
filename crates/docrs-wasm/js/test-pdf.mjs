@@ -545,7 +545,16 @@ test("toPdf and every conversion with pdf draw a PDF, with or without the docx",
   assert.deepEqual(both.report, plain.report);
   assert.ok(isPdf(both.pdf));
   const used = (requested_family, bold, selected_family, source) =>
-    ({ requested_family, bold, italic: false, selected_family, source, synthesized: false });
+    ({
+      requested_family,
+      bold,
+      italic: false,
+      selected_family,
+      selected_bold: bold,
+      selected_italic: false,
+      source,
+      synthesized: false,
+    });
   assert.deepEqual(both.pdfReport, {
     schema_version: 1,
     warnings: [],

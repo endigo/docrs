@@ -158,7 +158,7 @@ const { docx, report, pdf, pdfReport } = fromHtml(html, { reference, fonts, pdf:
 const { pdf: only } = fromHtml(html, { reference, fonts, pdf: { strict: true }, docx: false });
 const { pdf: again } = toPdf(docx, { fonts, limits: "serverless" });
 // pdfReport: { schema_version: 1, pages, warnings: [{ code, subject, message, locations, count }],
-//              fonts: [{ requested_family, bold, italic, selected_family, source, synthesized }] }
+//              fonts: [{ requested_family, bold, italic, selected_family, selected_bold, selected_italic, source, synthesized }] }
 ```
 
 Without `pdf` a conversion's result and types are unchanged. `docx: false`
@@ -178,7 +178,8 @@ A picture over the per-picture cap, up to four times as many pixels, is
 reduced to fit it, and `report.notes` holds `pdf_image_downsampled` naming
 its part and both sizes; `strict` does not refuse a note. A font drawn in
 its font table `w:altName`, as Word draws it without the font, gives a
-`pdf_font_alt_name_used` note naming both families. A picture past
+`pdf_font_alt_name_used` note naming both families, and upright text drawn
+from an italic face a `pdf_font_upright_from_italic` note. A picture past
 four times the cap, or an interlaced PNG or GIF, a progressive JPEG or a
 picture wider than 65,535 pixels over it, refuses with `max_image_pixels`;
 the message names its part, why it is not reduced and the size to shrink it
@@ -188,7 +189,13 @@ Each character is drawn in the face that measured it: a font the document
 embeds, else one of `fonts`. A family and style with neither refuses with
 `pdf_font_program_missing`, and `error.details.missing_fonts` lists each `{
 family, bold, italic, resolved, candidates }` (as `usedFonts` gives them). Supply the files yourself: the package ships none.
-A bold or italic the family lacks entirely is synthesized, as Word does; a
+A bold or italic the family lacks entirely is synthesized, as Word does. A
+family supplied in italic faces alone draws its upright text in them, bold in
+the bold italic, as Word does with only those faces installed; each such
+style is a `pdf_font_upright_from_italic` note naming the face drawn (a
+`pdf_font_substituted` warning, as before, where the bundled table has the
+style), and `selected_bold` and `selected_italic` give the drawn face's style. Supply the
+upright files to draw it upright. A
 character its font lacks is drawn by another face of the family or its alias
 if one has it; a common symbol (check marks, crosses, arrows, geometric
 shapes and ballot boxes) by the face Word for Mac takes it from (an emoji
