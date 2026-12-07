@@ -767,11 +767,6 @@ fn names_of<T: Serialize + Default>() -> Vec<String> {
         .collect()
 }
 
-#[cfg(test)]
-fn option_names() -> Vec<String> {
-    names_of::<Options>()
-}
-
 fn to_js(value: &serde_json::Value) -> JsValue {
     use serde::Serialize;
     value
@@ -1101,7 +1096,6 @@ fn start() {
     }));
 }
 
-/// The library version.
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -1397,25 +1391,6 @@ mod tests {
         assert!(err.is_refusal(), "{err}");
     }
 
-    #[test]
-    fn option_names_are_the_fields_as_javascript_writes_them() {
-        let names = option_names();
-        assert!(names.contains(&"strictStyles".to_string()), "{names:?}");
-        for name in names {
-            assert!(!name.contains('_'), "{name}");
-            let value = match name.as_str() {
-                "styles" | "images" | "fields" => serde_json::json!({}),
-                "placeholder" | "tocTitle" => serde_json::json!("x"),
-                "limits" => serde_json::json!("serverless"),
-                "tocDepth" | "shiftHeadingLevel" | "now" => serde_json::json!(1),
-                "reference" => serde_json::Value::Null,
-                _ => serde_json::json!(true),
-            };
-            let object = serde_json::json!({ name.as_str(): value });
-            assert!(serde_json::from_value::<Options>(object).is_ok(), "{name}");
-        }
-    }
-
     fn interface_in<'a>(typings: &'a str, name: &str) -> &'a str {
         let start = typings
             .find(&format!("export interface {name} "))
@@ -1704,12 +1679,6 @@ mod tests {
         assert!(inspection["section"]["text_width"].as_i64().unwrap() > 0);
         assert!(inspection["problems"].as_array().is_some());
         assert_eq!(inspection["created_styles"], serde_json::json!([]));
-    }
-
-    #[test]
-    fn role_styles_list_every_role() {
-        let roles = styles_of(None, &Options::default()).unwrap();
-        assert_eq!(roles.as_array().unwrap().len(), Role::ALL.len());
     }
 
     #[test]

@@ -1101,7 +1101,6 @@ pub struct ThreadEntry {
     pub comment_id: i64,
     /// `w:author`.
     pub author: String,
-    /// Comment body text.
     pub text: String,
     /// `w15:done`.
     pub resolved: bool,

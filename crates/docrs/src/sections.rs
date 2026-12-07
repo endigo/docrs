@@ -27,7 +27,6 @@ pub enum Orientation {
 }
 
 impl Orientation {
-    /// XML token.
     pub fn as_str(self) -> &'static str {
         match self {
             Orientation::Portrait => "portrait",
@@ -70,7 +69,6 @@ impl HeaderFooterType {
     }
 }
 
-/// Header or footer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum HeaderFooterRole {
     /// `w:headerReference` / header part.
@@ -668,32 +666,26 @@ impl Section {
         }
     }
 
-    /// Upstream `Section.header`.
     pub fn header(&self) -> HeaderFooter {
         self.header_footer(HeaderFooterRole::Header, HeaderFooterType::Primary)
     }
 
-    /// Upstream `Section.footer`.
     pub fn footer(&self) -> HeaderFooter {
         self.header_footer(HeaderFooterRole::Footer, HeaderFooterType::Primary)
     }
 
-    /// Upstream `Section.first_page_header`.
     pub fn first_page_header(&self) -> HeaderFooter {
         self.header_footer(HeaderFooterRole::Header, HeaderFooterType::FirstPage)
     }
 
-    /// Upstream `Section.first_page_footer`.
     pub fn first_page_footer(&self) -> HeaderFooter {
         self.header_footer(HeaderFooterRole::Footer, HeaderFooterType::FirstPage)
     }
 
-    /// Upstream `Section.even_page_header`.
     pub fn even_page_header(&self) -> HeaderFooter {
         self.header_footer(HeaderFooterRole::Header, HeaderFooterType::EvenPage)
     }
 
-    /// Upstream `Section.even_page_footer`.
     pub fn even_page_footer(&self) -> HeaderFooter {
         self.header_footer(HeaderFooterRole::Footer, HeaderFooterType::EvenPage)
     }
@@ -705,7 +697,6 @@ impl Section {
 }
 
 impl HeaderFooter {
-    /// Header or footer.
     pub fn role(&self) -> HeaderFooterRole {
         self.role
     }
@@ -715,7 +706,6 @@ impl HeaderFooter {
         self.kind
     }
 
-    /// The section.
     pub fn section(&self) -> &Section {
         &self.section
     }

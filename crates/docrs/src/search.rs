@@ -13,7 +13,6 @@ use crate::wml::{W, first_choice_children, is_w, leading_text, w_attr, w_child};
 use crate::xml::{NodeData, NodeId, XmlTree, serialize_node};
 use crate::{Document, Error, Limits, RefusalKind, Result};
 
-/// Match policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MatchPolicy {
@@ -24,7 +23,6 @@ pub enum MatchPolicy {
 }
 
 impl MatchPolicy {
-    /// Upstream token.
     pub fn as_str(self) -> &'static str {
         match self {
             MatchPolicy::Exact => "exact",
@@ -32,7 +30,6 @@ impl MatchPolicy {
         }
     }
 
-    /// Parse an upstream token.
     pub fn parse(token: &str) -> Result<MatchPolicy> {
         match token {
             "exact" => Ok(MatchPolicy::Exact),
@@ -52,7 +49,6 @@ pub struct FindOptions {
     pub policy: MatchPolicy,
     /// Text layer (default current).
     pub view: View,
-    /// Restrict to one story name.
     pub story: Option<String>,
     /// 1-based selection by document position (exclusive with `near`).
     pub nth: Option<usize>,
@@ -471,12 +467,10 @@ impl Span {
         &self.text
     }
 
-    /// Story name.
     pub fn story(&self) -> &str {
         &self.story
     }
 
-    /// Inert location evidence.
     pub fn anchor(&self) -> &Anchor {
         &self.anchor
     }
@@ -496,7 +490,6 @@ impl Span {
         self.in_content_control
     }
 
-    /// Any atom inside a text box.
     pub fn in_text_box(&self) -> bool {
         self.in_text_box
     }
@@ -531,7 +524,6 @@ impl Span {
         self.match_start
     }
 
-    /// Owning document.
     pub fn document_id(&self) -> DocumentId {
         self.document
     }

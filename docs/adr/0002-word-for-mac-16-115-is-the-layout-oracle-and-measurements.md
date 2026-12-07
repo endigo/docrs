@@ -82,6 +82,6 @@ Expected values stay traceable without comments; a failing assertion prints its 
 - `crates/docrs/src/pdf/boxes.rs`: `lines_are_drawn_in_whole_device_units_as_word_draws_them`, `broken_lines_have_words_dashes`
 - `crates/docrs/src/pdf/decorate.rs`: `tests::underline_shapes_follow_word_in_two_faces`, `underline_shapes_follow_word_in_two_faces`
 - `crates/docrs/tests/layout.rs`, `pdf_borders.rs`, `pdf_notes.rs`, `pdf_pictures.rs`, `pdf_tables.rs`, `pdf_text.rs`, `pdf_links.rs`, `pdf_gaps.rs`, `pdf_preflight.rs`, `pdf_chain.rs`, `appearance.rs`, `markdown.rs`
-- `crates/docrs-cli/tests/layout_snapshots.rs`: `BaselineCheck`, `baseline_residuals`
+- `crates/docrs-cli/tests/layout_word_baselines.rs`: `BaselineCheck`, `baseline_residuals`
 - `crates/docrs-cli/tests/cli.rs`
 - `crates/docrs-wasm/js/test-pdf.mjs`

@@ -31,48 +31,33 @@ pub mod ct {
     /// WordprocessingML main document.
     pub const WML_DOCUMENT_MAIN: &str =
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
-    /// Core properties.
     pub const OPC_CORE_PROPERTIES: &str =
         "application/vnd.openxmlformats-package.core-properties+xml";
-    /// Relationships.
     pub const OPC_RELATIONSHIPS: &str = super::rels::RELS_CONTENT_TYPE;
-    /// Styles.
     pub const WML_STYLES: &str =
         "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
-    /// SpreadsheetML styles.
     pub const SML_STYLES: &str =
         "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
-    /// Settings.
     pub const WML_SETTINGS: &str =
         "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml";
-    /// Numbering.
     pub const WML_NUMBERING: &str =
         "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
-    /// Font table.
     pub const WML_FONT_TABLE: &str =
         "application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml";
-    /// Header.
     pub const WML_HEADER: &str =
         "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
-    /// Footer.
     pub const WML_FOOTER: &str =
         "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
-    /// Footnotes.
     pub const WML_FOOTNOTES: &str =
         "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml";
-    /// Endnotes.
     pub const WML_ENDNOTES: &str =
         "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml";
-    /// Comments.
     pub const WML_COMMENTS: &str =
         "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
-    /// PresentationML comments.
     pub const PML_COMMENTS: &str =
         "application/vnd.openxmlformats-officedocument.presentationml.comments+xml";
-    /// SpreadsheetML comments.
     pub const SML_COMMENTS: &str =
         "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
-    /// Theme.
     pub const OFC_THEME: &str = "application/vnd.openxmlformats-officedocument.theme+xml";
     /// Comments extended (w15).
     pub const WML_COMMENTS_EXTENDED: &str =
@@ -125,7 +110,6 @@ pub fn is_xml_part_name(name: &str) -> bool {
     name.ends_with(".xml") || name.ends_with(".rels")
 }
 
-/// One package member.
 #[derive(Debug, Clone)]
 pub struct Part {
     name: String,
@@ -231,7 +215,6 @@ fn rels_source_base(member: &str) -> String {
     }
 }
 
-/// A validated OPC package.
 #[derive(Debug)]
 pub struct Package {
     source: Option<Arc<Vec<u8>>>,
@@ -679,7 +662,6 @@ impl Package {
         &self.limits
     }
 
-    /// Original archive bytes.
     pub fn source_bytes(&self) -> Option<&[u8]> {
         self.source.as_deref().map(Vec::as_slice)
     }
@@ -699,7 +681,6 @@ impl Package {
         self.parts.iter().filter(|part| !part.removed)
     }
 
-    /// Member by exact name.
     pub fn part(&self, name: &str) -> Option<&Part> {
         self.index
             .get(name)

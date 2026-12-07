@@ -22,7 +22,6 @@ pub const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 pub const XMLNS_NS: &str = "http://www.w3.org/2000/xmlns/";
 /// Markup Compatibility (ECMA-376 Part 3).
 pub const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
-/// XML Schema instance.
 pub const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
 /// Failure to parse an XML part.

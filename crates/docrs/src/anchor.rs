@@ -11,7 +11,6 @@ use crate::{Document, Error, FindOptions, RefusalKind, Result, Span};
 pub enum BlockTarget<'a> {
     /// Exact text, located with `find_one` (exact, current view).
     Text(&'a str),
-    /// A live block.
     Block(&'a Block),
     /// A live span within one paragraph.
     Span(&'a Span),
@@ -35,16 +34,12 @@ impl<'a> From<&'a Span> for BlockTarget<'a> {
     }
 }
 
-/// A resolved paragraph anchor.
 #[derive(Debug, Clone)]
 pub struct Located {
-    /// Story name.
     pub story: String,
-    /// Package member.
     pub part: String,
     /// The element (a paragraph unless `kind` says otherwise).
     pub element: NodeId,
-    /// Kind of the located block.
     pub kind: BlockKind,
 }
 
@@ -52,7 +47,6 @@ fn stale(reason: &'static str, message: impl Into<String>) -> Error {
     Error::refusal(RefusalKind::TargetNotFound, reason, message)
 }
 
-/// Upstream `require_anchor_owner`.
 pub fn require_owner(document: &Document, target: BlockTarget<'_>, argument: &str) -> Result<()> {
     match target {
         BlockTarget::Text(_) => Ok(()),
@@ -85,7 +79,6 @@ pub fn require_owner(document: &Document, target: BlockTarget<'_>, argument: &st
     }
 }
 
-/// Upstream `_require_current_mutation_view`.
 pub fn require_current_view(target: BlockTarget<'_>) -> Result<()> {
     let (view, label) = match target {
         BlockTarget::Text(_) => return Ok(()),

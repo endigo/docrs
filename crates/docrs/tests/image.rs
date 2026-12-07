@@ -1,6 +1,6 @@
 mod support;
 
-use docrs::image::{Image, ImageFormat, upstream_exception};
+use docrs::image::{Image, ImageFormat};
 use support::{PNG_150DPI, hex};
 
 const PNG_NO_IHDR: &str =
@@ -96,36 +96,23 @@ fn native_and_scaled_dimensions_follow_python_arithmetic() {
 }
 
 #[test]
-fn malformed_streams_map_to_upstream_exception_classes() {
+fn malformed_streams_report_their_failure_reason() {
     let cases = [
-        (
-            PNG_NO_IHDR,
-            "invalid_image_stream",
-            "InvalidImageStreamError",
-        ),
-        (
-            PNG_TRUNCATED,
-            "unexpected_end_of_file",
-            "UnexpectedEndOfFileError",
-        ),
-        (GIF_TRUNCATED, "truncated_struct", "error"),
-        (JFIF_NO_SOF, "missing_jpeg_marker", "KeyError"),
-        (&JFIF_72[..40], "jpeg_unexpected_end_of_file", "Exception"),
-        (TIFF_ZERO_DEN, "zero_division", "ZeroDivisionError"),
-        (TIFF_ASCII_ZERO, "truncated_struct", "error"),
-        (TIFF_ASCII_RES, "non_numeric_value", "TypeError"),
-        (
-            "6e6f7420616e20696d616765",
-            "unrecognized_image",
-            "UnrecognizedImageError",
-        ),
-        ("", "unrecognized_image", "UnrecognizedImageError"),
+        (PNG_NO_IHDR, "invalid_image_stream"),
+        (PNG_TRUNCATED, "unexpected_end_of_file"),
+        (GIF_TRUNCATED, "truncated_struct"),
+        (JFIF_NO_SOF, "missing_jpeg_marker"),
+        (&JFIF_72[..40], "jpeg_unexpected_end_of_file"),
+        (TIFF_ZERO_DEN, "zero_division"),
+        (TIFF_ASCII_ZERO, "truncated_struct"),
+        (TIFF_ASCII_RES, "non_numeric_value"),
+        ("6e6f7420616e20696d616765", "unrecognized_image"),
+        ("", "unrecognized_image"),
     ];
-    for (bytes, reason, class) in cases {
+    for (bytes, reason) in cases {
         let err = Image::from_blob(&hex(bytes)).unwrap_err();
         assert_eq!(err.code(), "invalid_argument", "{reason}");
         assert_eq!(err.reason(), reason);
-        assert_eq!(upstream_exception(err.reason()), Some(class));
     }
 }
 

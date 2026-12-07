@@ -4,9 +4,7 @@ use crate::xml::{NodeData, NodeId, XmlTree};
 
 /// `w:` namespace.
 pub const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-/// Office math.
 pub const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
-/// DrawingML main.
 pub const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 /// DrawingML wordprocessingDrawing (`wp:`).
 pub const WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
@@ -14,7 +12,6 @@ pub const WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordproce
 pub const PIC: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 /// Office relationships (`r:`).
 pub const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-/// Markup compatibility.
 pub const MC: &str = crate::xml::MC_NS;
 /// Word 2010 (`w14`).
 pub const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";

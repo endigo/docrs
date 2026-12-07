@@ -180,7 +180,6 @@ pub struct Style {
 /// `w:lsdException` (upstream `_LatentStyle`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LatentStyle {
-    /// UI name.
     pub name: String,
     /// Raw `w:name`.
     pub internal_name: String,
@@ -225,12 +224,10 @@ impl LatentStyles {
             .find(|style| style.internal_name == internal)
     }
 
-    /// Number of exceptions.
     pub fn len(&self) -> usize {
         self.exceptions.len()
     }
 
-    /// No exceptions.
     pub fn is_empty(&self) -> bool {
         self.exceptions.is_empty()
     }
@@ -252,12 +249,10 @@ impl Styles {
         self.styles.iter()
     }
 
-    /// Number of styles.
     pub fn len(&self) -> usize {
         self.styles.len()
     }
 
-    /// No styles.
     pub fn is_empty(&self) -> bool {
         self.styles.is_empty()
     }

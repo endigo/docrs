@@ -25,7 +25,7 @@ PDF output is checked by a strict reader written apart from the writer, independ
 ### PDF tests: independent readers, golden files, and unmeasured constructs warned of
 
 - Test-side decoders and the PDF reader are written independently of the library so a shared mistake cannot pass.
-- Golden files are regenerated only with `DOCRS_BLESS=1 cargo test -p docrs --test <name> ...`, then checked by the external PDF checker and reviewed.
+- PDF output is checked through parsed page, text, font, image, and link behavior, with Word geometry used for layout comparisons.
 - The external checker is skipped locally when missing and required on CI.
 - `DOCRS_IMAGE_CASES=DIR` keeps image cases for `tools/pdf/image_check.swift`.
 - Constructs Word was not measured on are drawn and reported with a warning code; `strict` refuses exactly when a warning is raised; the same broken link in per-page header copies is counted once; VML fallbacks are not counted twice.

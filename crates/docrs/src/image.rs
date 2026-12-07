@@ -38,11 +38,9 @@ pub(crate) fn py_round(value: f64) -> i64 {
     value.round_ties_even() as i64
 }
 
-/// Recognized image format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ImageFormat {
-    /// PNG.
     Png,
     /// JPEG with a JFIF (APP0) header.
     Jfif,
@@ -52,7 +50,6 @@ pub enum ImageFormat {
     Gif,
     /// TIFF (either byte order).
     Tiff,
-    /// Windows bitmap.
     Bmp,
 }
 
@@ -153,17 +150,14 @@ impl Image {
         Ok(image)
     }
 
-    /// The image bytes.
     pub fn blob(&self) -> &[u8] {
         &self.blob
     }
 
-    /// Recognized format.
     pub fn format(&self) -> ImageFormat {
         self.format
     }
 
-    /// MIME content type.
     pub fn content_type(&self) -> &'static str {
         self.format.content_type()
     }
@@ -193,17 +187,14 @@ impl Image {
         self.px_width
     }
 
-    /// Vertical pixel count.
     pub fn px_height(&self) -> Option<i64> {
         self.px_height
     }
 
-    /// Horizontal dots per inch.
     pub fn horz_dpi(&self) -> i64 {
         self.horz_dpi
     }
 
-    /// Vertical dots per inch.
     pub fn vert_dpi(&self) -> i64 {
         self.vert_dpi
     }

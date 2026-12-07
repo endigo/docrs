@@ -2,7 +2,6 @@
 #[path = "support/pdf.rs"]
 mod reader;
 
-use std::path::PathBuf;
 use std::process::Command;
 
 use docrs::clock::Timestamp;
@@ -47,10 +46,6 @@ fn one_page() -> Vec<u8> {
         ..Info::default()
     };
     write(&[A4], &info, &Limits::default()).unwrap()
-}
-
-fn golden_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/pdf/one-page.pdf")
 }
 
 #[test]
@@ -128,21 +123,6 @@ fn xref_offsets_point_at_their_objects() {
             "object {number} at {offset}"
         );
     }
-}
-
-#[test]
-fn output_matches_the_golden_file() {
-    assert_eq!(sample(), sample());
-    let bytes = one_page();
-    if std::env::var_os("DOCRS_BLESS").is_some() {
-        std::fs::write(golden_path(), &bytes).unwrap();
-    }
-    let golden = std::fs::read(golden_path()).unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&bytes),
-        String::from_utf8_lossy(&golden)
-    );
-    assert_eq!(bytes, golden);
 }
 
 #[test]

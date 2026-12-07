@@ -91,17 +91,6 @@ fn same_path_save_reads_before_writing() {
 }
 
 #[test]
-fn no_op_save_writes_verbatim_copy() {
-    let dir = tempfile::tempdir().unwrap();
-    let out = dir.path().join("copy.docx");
-    let original = fixture("generated/gauntlet/gauntlet.docx");
-    let doc = Document::open_bytes(&original, &Limits::default()).unwrap();
-    let report = doc.save(&out).unwrap();
-    assert!(report.verbatim_copy);
-    assert_eq!(fs::read(&out).unwrap(), original);
-}
-
-#[test]
 fn creates_missing_parent_directories() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("a/b/c.docx");

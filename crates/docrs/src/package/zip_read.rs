@@ -40,7 +40,6 @@ pub(crate) const CONTENT_TYPES_NAME: &str = "[Content_Types].xml";
 pub struct ZipMember {
     /// Member name (OPC part name without the leading slash).
     pub name: String,
-    /// Inflated bytes.
     pub data: Vec<u8>,
 }
 
@@ -108,7 +107,6 @@ pub(crate) struct ReadArchive {
 }
 
 impl ZipContents {
-    /// Member bytes by exact name.
     pub fn get(&self, name: &str) -> Option<&[u8]> {
         self.members
             .iter()

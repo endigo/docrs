@@ -1829,7 +1829,6 @@ fn row_layout<'m>(
     }
 }
 
-/// Where each paragraph landed.
 #[derive(Debug, Clone)]
 pub struct Placed {
     pub node: Option<NodeId>,

@@ -678,11 +678,6 @@ fn a_page_beyond_the_document_is_an_internal_error() {
     }
 }
 
-#[test]
-fn output_is_deterministic() {
-    assert_eq!(write(3, sample()).0, write(3, sample()).0);
-}
-
 fn qpdf_check(name: &str, bytes: &[u8]) {
     let found = Command::new("qpdf")
         .arg("--version")

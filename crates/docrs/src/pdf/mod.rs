@@ -262,7 +262,6 @@ fn message(code: &str, subject: &str) -> &'static str {
     }
 }
 
-/// Where a construct is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct PdfLocation {
@@ -291,7 +290,6 @@ pub struct PdfWarning {
     pub message: String,
     /// The first locations, at most [`MAX_LOCATIONS`].
     pub locations: Vec<PdfLocation>,
-    /// Occurrences.
     pub count: usize,
 }
 
@@ -478,7 +476,6 @@ impl UsedFont {
     }
 }
 
-/// How to export.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct PdfOptions {

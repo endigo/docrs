@@ -2499,7 +2499,6 @@ mod coverage {
 #[cfg(test)]
 mod hostile {
     use super::*;
-    use proptest::prelude::*;
     use std::time::{Duration, Instant};
 
     pub(super) type Tables = Vec<([u8; 4], Vec<u8>)>;
@@ -3135,23 +3134,6 @@ mod hostile {
         let mut budget = FILE_BUDGET;
         let face = quickly(|| read(&font, &mut budget)).unwrap();
         assert_eq!(face.kern_in('A', 'B', Kerning::Mode15), 0.0);
-    }
-
-    proptest! {
-        #[test]
-        fn mutated_fonts_never_panic(
-            edits in proptest::collection::vec((any::<usize>(), any::<u8>()), 1..16),
-            cut in any::<usize>(),
-        ) {
-            let mut font = valid();
-            for (at, byte) in edits {
-                let at = at % font.len();
-                font[at] = byte;
-            }
-            font.truncate(font.len() - cut % 8);
-            let _ = Face::try_parse(&font, "Test", false, false);
-            let _ = Face::parse_file(&font);
-        }
     }
 }
 

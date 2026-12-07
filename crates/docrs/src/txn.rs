@@ -46,12 +46,10 @@ const DEFAULT_CONTENT_TYPES: &[(&str, &str)] = &[
 
 const CONTENT_TYPES: &str = "[Content_Types].xml";
 
-/// Relationship target.
 #[derive(Debug, Clone, Copy)]
 pub enum RelTarget<'a> {
     /// An internal part (member name).
     Part(&'a str),
-    /// An external URI.
     External(&'a str),
 }
 
@@ -170,7 +168,6 @@ impl Staged {
             .collect()
     }
 
-    /// Nothing staged.
     pub fn is_empty(&self) -> bool {
         self.trees.is_empty() && self.binaries.is_empty() && self.removed.is_empty()
     }
@@ -313,7 +310,6 @@ impl Txn<'_> {
 }
 
 impl<'d> Txn<'d> {
-    /// Begin a transaction.
     pub fn new(doc: &'d Document) -> Self {
         Txn {
             doc,
@@ -329,7 +325,6 @@ impl<'d> Txn<'d> {
         }
     }
 
-    /// The document being edited.
     pub fn document(&self) -> &'d Document {
         self.doc
     }

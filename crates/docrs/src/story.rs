@@ -18,12 +18,10 @@ pub enum View {
     Current,
     /// Deletions in, insertions out.
     Original,
-    /// Everything.
     All,
 }
 
 impl View {
-    /// Upstream token.
     pub fn as_str(self) -> &'static str {
         match self {
             View::Current => "current",
@@ -32,7 +30,6 @@ impl View {
         }
     }
 
-    /// Parse an upstream token.
     pub fn parse(token: &str) -> Result<View> {
         match token {
             "current" => Ok(View::Current),
@@ -94,7 +91,6 @@ pub fn stories(document: &Document) -> Vec<Story> {
 /// Inert location evidence (story + block index + content hash).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Anchor {
-    /// Story name.
     pub story: String,
     /// Block index within the story.
     pub index: usize,
@@ -111,11 +107,9 @@ pub struct TableShape {
     pub columns: usize,
     /// Any `w:vMerge`/`w:gridSpan` descendant.
     pub has_merges: bool,
-    /// Any nested table.
     pub has_nested_table: bool,
 }
 
-/// Block kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BlockKind {
@@ -128,15 +122,11 @@ pub enum BlockKind {
 /// One paragraph or table observed during traversal.
 #[derive(Debug, Clone)]
 pub struct Block {
-    /// Story name.
     pub story: String,
-    /// Kind.
     pub kind: BlockKind,
-    /// Index within the story.
     pub index: usize,
     /// Location evidence.
     pub anchor: Anchor,
-    /// View-filtered text.
     pub text: String,
     /// `w:pPr/w:pStyle/@w:val`.
     pub style_id: Option<String>,
@@ -193,7 +183,6 @@ pub(crate) fn container_elements(tree: &XmlTree, element: NodeId) -> Vec<NodeId>
 }
 
 impl Block {
-    /// Upstream `Block.to_dict()`.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "story": self.story,
@@ -233,7 +222,6 @@ pub const BLIND_REGION_KEYS: &[&str] = &[
 pub struct Outline {
     /// Story names in traversal order.
     pub story_parts: Vec<String>,
-    /// Every block of every story.
     pub blocks: Vec<Block>,
     /// Regions the traversal flags or cannot read.
     pub blind_region_counts: BTreeMap<String, usize>,
@@ -259,13 +247,11 @@ pub const BARRIER_TEXT: &str = "\u{FFFC}";
 /// Plain-text contribution of one direct `w:r` child.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Projection {
-    /// Contributed text.
     pub text: String,
     /// Visible but unmodeled.
     pub barrier: bool,
 }
 
-/// Upstream `project_run_child`.
 pub fn project_run_child(tree: &XmlTree, id: NodeId) -> Projection {
     let plain = |text: String| Projection {
         text,

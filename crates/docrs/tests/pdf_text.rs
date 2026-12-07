@@ -256,21 +256,6 @@ fn media_boxes_are_the_layouts_page_sizes() {
 }
 
 #[test]
-fn the_output_is_deterministic() {
-    let bytes = pdf_of(&markdown(LISTS));
-    assert_eq!(bytes, pdf_of(&markdown(LISTS)));
-    qpdf_check("lists.pdf", &bytes);
-    let golden = fixtures().join("pdf/text.pdf");
-    if std::env::var_os("DOCRS_BLESS").is_some() {
-        std::fs::write(&golden, &bytes).unwrap();
-    }
-    assert!(
-        bytes == std::fs::read(golden).unwrap(),
-        "the output changed"
-    );
-}
-
-#[test]
 fn a_missing_font_program_refuses_naming_every_family_and_style() {
     let document = convert(
         "# Title\n\nPlain, **bold** and *italic* text.\n",

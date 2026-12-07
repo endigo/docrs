@@ -131,7 +131,6 @@ pub enum SectionStart {
     /// A page-break paragraph precedes the appended content.
     #[default]
     NewPage,
-    /// The content follows flush.
     Continuous,
 }
 
@@ -188,7 +187,6 @@ pub struct InsertBlocksOptions<'a> {
     /// Blocks to copy when there is no end anchor (validated `>= 1` even
     /// with an end anchor).
     pub count: i64,
-    /// Style reconciliation.
     pub styles: StylesMode,
     /// Include the start anchor's block.
     pub include_start: bool,
@@ -213,9 +211,7 @@ impl Default for InsertBlocksOptions<'_> {
 pub struct AppendOptions {
     /// Page break before the appended content, or flush.
     pub section: SectionStart,
-    /// Style reconciliation.
     pub styles: StylesMode,
-    /// Letterhead source.
     pub headers: HeadersFrom,
 }
 
@@ -225,7 +221,6 @@ pub struct CompositionFinding {
     /// Finding kind (`bookmark_partially_in_range`,
     /// `letterhead_first_page_skipped`).
     pub kind: String,
-    /// Human-readable detail.
     pub detail: String,
 }
 

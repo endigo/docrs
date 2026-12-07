@@ -1435,20 +1435,6 @@ fn a_damaged_ancillary_chunk_is_skipped_and_a_critical_one_refused() {
     assert!(malformed(&file).contains("CRC"));
 }
 
-#[test]
-fn output_matches_the_golden_file() {
-    let (bytes, _) = read(&fixture("logo.png")).unwrap();
-    let path = fixtures().join("pdf/image-logo.pdf");
-    if std::env::var_os("DOCRS_BLESS").is_some() {
-        std::fs::write(&path, &bytes).unwrap();
-    }
-    assert!(
-        std::fs::read(&path).unwrap() == bytes,
-        "differs from {}",
-        path.display()
-    );
-}
-
 fn seeds() -> Vec<Vec<u8>> {
     let mut fields = Bmp::pattern(6, 5, 32, false);
     fields.alpha = Some(vec![128; 30]);

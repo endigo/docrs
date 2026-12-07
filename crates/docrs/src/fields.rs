@@ -429,13 +429,11 @@ pub mod fieldcode {
     /// One token of a field instruction.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct FieldOperand {
-        /// Unquoted value.
         pub value: String,
         /// Scalar start offset (inclusive, quotes included).
         pub start: usize,
         /// Scalar end offset (exclusive).
         pub end: usize,
-        /// Written in double quotes.
         pub quoted: bool,
     }
 

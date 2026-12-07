@@ -28,11 +28,9 @@ use crate::{Document, Error, RefusalKind, Result};
 /// Outcome of a block-level edit (upstream `BlockEditResult`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BlockEditResult {
-    /// Story edited.
     pub story: String,
     /// Inserted blocks (paragraphs, tables and table padding).
     pub inserted_blocks: usize,
-    /// Paragraphs marked deleted.
     pub deleted_blocks: usize,
     /// Visible text of each deleted paragraph.
     pub deleted_text: Vec<String>,
@@ -55,21 +53,16 @@ impl BlockEditResult {
     }
 }
 
-/// One run of a rich paragraph.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TextRun {
-    /// Run text.
     pub text: String,
-    /// Bold.
     pub bold: bool,
-    /// Italic.
     pub italic: bool,
 }
 
 /// A paragraph built from styled runs.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RichParagraph {
-    /// Runs in order.
     pub runs: Vec<TextRun>,
     /// Paragraph style id, validated against the document.
     pub style: Option<String>,
@@ -78,7 +71,6 @@ pub struct RichParagraph {
 /// A real bullet/decimal list backed by a canonical numbering definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListBlock {
-    /// Item texts.
     pub items: Vec<String>,
     /// `"bullet"` or `"decimal"`.
     pub kind: String,
@@ -99,18 +91,14 @@ impl Default for ListBlock {
 /// A rectangular table of plain-text cells.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TableBlock {
-    /// Rows of cell texts.
     pub rows: Vec<Vec<String>>,
 }
 
 /// One typed block for [`insert_blocks_after`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RichBlock {
-    /// A styled paragraph.
     Paragraph(RichParagraph),
-    /// A list.
     List(ListBlock),
-    /// A table.
     Table(TableBlock),
 }
 
@@ -119,9 +107,7 @@ pub enum RichBlock {
 pub struct SectionOptions<'a> {
     /// Heading style id (default `Heading2`).
     pub heading_style: Option<&'a str>,
-    /// Body paragraph style id.
     pub body_style: Option<&'a str>,
-    /// Insert as tracked changes.
     pub tracked: bool,
     /// Revision author (required when tracked).
     pub author: Option<&'a str>,
@@ -144,7 +130,6 @@ impl Default for SectionOptions<'_> {
 /// A paragraph range: `start` through `end`, or `count` sibling paragraphs.
 #[derive(Debug, Clone, Copy)]
 pub struct ParagraphRange<'a> {
-    /// First paragraph.
     pub start: BlockTarget<'a>,
     /// Last paragraph (overrides `count`).
     pub end: Option<BlockTarget<'a>>,

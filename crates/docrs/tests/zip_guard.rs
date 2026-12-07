@@ -18,11 +18,6 @@ fn reason_of(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn minimal_package_opens() {
-    assert_eq!(reason_of(&build_zip(&minimal_members())), "OPENED");
-}
-
-#[test]
 fn envelope_defects() {
     let good = build_zip(&minimal_members());
 

@@ -2,26 +2,9 @@
 
 What the layout code decides today, recorded before the PDF engine changes `crates/docrs/src/layout`, and tools to compare our lines and pages with Word for Mac's.
 
-## Layout snapshots (CI)
+## Word baseline test (CI)
 
-`crates/docrs-cli/tests/layout_snapshots.rs` runs `docrs --json layout` and compares the output with `tests/fixtures/layout/`:
-
-| Snapshot | Document |
-| -- | -- |
-| `templates/*.json`, `templates/v2/*.json` | each reference template in `tests/fixtures/markdown/templates` (45) |
-| `examples/*.json` | each DOCX in `examples/markdown` |
-| `corpus/<case>.json` | each conversion in `corpus.tsv` (84) |
-| `pdf/<case>.json` | each PDF fixture in `tests/fixtures/pdf/cases.tsv` |
-
-A snapshot is the layout JSON without `schema_version`, with one paragraph per line: page, `y` (points from the page top, rounded to 0.01), whether it starts a bookmark (`heading`), a table row end, whether it belongs to a table of contents (`toc`: a TOC field or Table of Contents content control), and its first 40 characters as Word shows them (field results, not codes). It also holds the page count and the missing and embedded fonts. Layout reads only the bundled metrics table and the fonts named on the command line, so the output is the same on every machine.
-
-A PR that should not move pagination leaves every snapshot unchanged. When a change is intended:
-
-```
-DOCRS_UPDATE_SNAPSHOTS=1 cargo test -p docrs-cli --test layout_snapshots
-```
-
-rewrites the snapshots, deletes those no document makes any more and rewrites the hashes in `corpus.tsv`. Review the diff.
+`crates/docrs-cli/tests/layout_word_baselines.rs` compares the laid out line positions of the PDF fixtures with Word's recorded line positions. It fails when too few lines match or a baseline moves beyond the case's measured tolerance.
 
 ## Corpus
 
@@ -38,7 +21,7 @@ Each is converted with `--toc`.
 tools/pdf/corpus.sh OUT_DIR
 ```
 
-checks the hashes, converts and lays out each document, and writes `OUT_DIR/baseline.tsv`: each case's page count, then each bookmarked paragraph's page and text. It needs jq. The corpus snapshots under `tests/fixtures/layout/corpus` hold the same pages, so later PRs compare against those.
+checks the hashes, converts and lays out each document, and writes `OUT_DIR/baseline.tsv`: each case's page count, then each bookmarked paragraph's page and text. It needs jq.
 
 ## Word oracle (macOS with Word; not in CI)
 

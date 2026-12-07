@@ -52,7 +52,6 @@ pub enum Role {
     Heading8,
     /// Level 9 (reachable with a heading offset).
     Heading9,
-    /// Ordinary paragraphs.
     Body,
     /// The first paragraph after a heading or other non-paragraph block.
     FirstParagraph,
@@ -66,13 +65,10 @@ pub enum Role {
     InlineCode,
     /// Link text (character style).
     Hyperlink,
-    /// Footnote paragraphs.
     FootnoteText,
     /// Footnote marks (character style).
     FootnoteReference,
-    /// Definition-list terms.
     DefinitionTerm,
-    /// Definition-list definitions.
     Definition,
     /// The paragraph holding a stand-alone image.
     Figure,
@@ -111,7 +107,6 @@ pub enum Role {
 }
 
 impl Role {
-    /// Every role, in report order.
     pub const ALL: [Role; 41] = [
         Role::Title,
         Role::Subtitle,
@@ -327,10 +322,8 @@ impl Role {
     }
 }
 
-/// How a role was satisfied.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RoleStyle {
-    /// UI name of the style used.
     pub name: String,
     /// Its style id; `None` writes no explicit style (the default style).
     pub style_id: Option<String>,

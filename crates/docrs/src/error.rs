@@ -66,7 +66,6 @@ pub enum ErrorKind {
     InvalidArgument,
     /// An explicit resource budget was exceeded: nothing changed.
     ResourceLimit,
-    /// Filesystem failure.
     Io,
     /// Internal invariant failure (a bug in this crate).
     Internal,
@@ -77,7 +76,6 @@ pub enum ErrorKind {
 pub struct LimitExceeded {
     /// The `Limits` field name, e.g. `"max_part_bytes"`.
     pub limit: &'static str,
-    /// The configured budget.
     pub allowed: u64,
     /// The observed amount (a lower bound when work stopped early).
     pub observed: u64,
@@ -121,7 +119,6 @@ pub struct MissingFont {
 pub struct WarningCount {
     /// Stable warning code.
     pub code: &'static str,
-    /// Occurrences.
     pub count: usize,
     /// The code's fixed description.
     pub description: &'static str,
@@ -165,7 +162,6 @@ impl Error {
         Self::refusal(RefusalKind::TargetNotFound, reason, message)
     }
 
-    /// An invalid caller argument.
     pub fn invalid_argument(reason: &'static str, message: impl Into<String>) -> Self {
         Error {
             kind: ErrorKind::InvalidArgument,
@@ -205,7 +201,6 @@ impl Error {
         }
     }
 
-    /// An exceeded resource budget.
     pub fn limit(limit: &'static str, allowed: u64, observed: u64) -> Self {
         Error {
             kind: ErrorKind::ResourceLimit,
@@ -310,7 +305,6 @@ impl Error {
         }
     }
 
-    /// The outcome class.
     pub fn kind(&self) -> ErrorKind {
         self.kind
     }
@@ -440,5 +434,4 @@ impl std::error::Error for Error {
     }
 }
 
-/// Crate result alias.
 pub type Result<T, E = Error> = std::result::Result<T, E>;

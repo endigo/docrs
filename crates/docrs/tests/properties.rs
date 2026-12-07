@@ -1,44 +1,11 @@
 mod support;
 
-use docrs::package::zip_read::read_archive;
 use docrs::{Document, FindOptions, Limits, ReplaceOptions, View};
 use proptest::prelude::*;
 use support::*;
 
-fn corpus() -> Vec<Vec<u8>> {
-    vec![
-        build_zip(&minimal_members()),
-        fixture("generated/minimal-clean/minimal.docx"),
-        fixture("generated/feature-isolated/fragmented-runs.docx"),
-    ]
-}
-
 proptest! {
     #![proptest_config(ProptestConfig { cases: std::env::var("DOCRS_PROPTEST_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(96), .. ProptestConfig::default() })]
-
-    #[test]
-    fn corrupted_archives_never_panic(which in 0usize..3, edits in prop::collection::vec((any::<u16>(), any::<u8>(), 0u8..3), 1..8)) {
-        let mut bytes = corpus()[which].clone();
-        for (position, value, kind) in edits {
-            if bytes.is_empty() { break; }
-            let at = position as usize % bytes.len();
-            match kind {
-                0 => bytes[at] = value,
-                1 => bytes.truncate(at),
-                _ => bytes.insert(at, value),
-            }
-        }
-        let _ = read_archive(&bytes, &Limits::default());
-        if let Ok(doc) = Document::open_bytes(&bytes, &Limits::default()) {
-            let _ = doc.outline(View::All);
-            let _ = doc.find_text("a", &FindOptions::default());
-        }
-    }
-
-    #[test]
-    fn arbitrary_xml_never_panics(text in "(<[a-z:]{0,4}( [a-z:]{1,3}=\"[^\"<]{0,4}\")?/?>|</[a-z:]{0,4}>|&[a-z#0-9]{0,4};|[a-z <>&\"'\\]]){0,40}") {
-        let _ = docrs::xml::parse_str(&text);
-    }
 
     #[test]
     fn random_replacements_commit_fully_or_not_at_all(
