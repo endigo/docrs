@@ -285,7 +285,8 @@ impl<'m> Merges<'m> {
             );
             layout.lines.sort_by(|a, b| a.offset.total_cmp(&b.offset));
             layout.drawn.sort_by(|a, b| a.offset.total_cmp(&b.offset));
-            let room = next_top - table.rows[row].border_bottom - merge.bottom;
+            let bottom = merge.at + merge.content + cell.margins[1];
+            let room = next_top - table.rows[row].border_bottom - bottom;
             if merge.aligned {
                 aligned.push(MergeRoom {
                     at: (merge.first_row, cell.column),

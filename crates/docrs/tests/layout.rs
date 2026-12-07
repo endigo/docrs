@@ -4354,3 +4354,106 @@ fn a_paragraph_below_zero_size_header_rows_stays_where_word_keeps_it() {
         assert_eq!(kept, word, "{name}");
     }
 }
+
+fn row_height_lines(path: &std::path::Path) -> Vec<LineRecord> {
+    let doc = Document::open_path(path, &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut lines = Vec::new();
+    docrs::layout::line_records(
+        &txn,
+        &main,
+        Vec::new(),
+        |_, _| Ok(()),
+        |line| {
+            if line.story == "body" {
+                lines.push(line);
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    lines.sort_by(|a, b| {
+        (a.page, (a.y * 10.0).round(), a.x)
+            .partial_cmp(&(b.page, (b.y * 10.0).round(), b.x))
+            .unwrap()
+    });
+    lines
+}
+
+fn line_starting(lines: &[LineRecord], label: &str) -> usize {
+    lines
+        .iter()
+        .position(|line| line.text.trim().starts_with(label))
+        .unwrap()
+}
+
+fn row_height_probe(lines: &[LineRecord], [name, label]: [&str; 2]) -> f64 {
+    let top = |label: &str| lines[line_starting(lines, label)].y;
+    match &name[..1] {
+        "b" => top(&format!("A{}", &label[1..])) - top(label) - 12.0,
+        "h" => top(label) - top("H01"),
+        _ => {
+            let page = lines[line_starting(lines, label)].page;
+            let tiny = lines
+                .iter()
+                .filter(|line| line.page == page && line.text.trim() == "x");
+            tiny.count() as f64
+        }
+    }
+}
+
+fn split_row_probe(lines: &[LineRecord], [label, measure]: [&str; 2]) -> f64 {
+    let (at, after) = (
+        line_starting(lines, label),
+        line_starting(lines, &format!("A{}", &label[1..])),
+    );
+    let (label, after) = (&lines[at], &lines[after]);
+    let inner = || {
+        lines[at + 1..]
+            .iter()
+            .take_while(|line| !std::ptr::eq(*line, after))
+            .filter(|line| line.page == label.page)
+    };
+    match measure {
+        "height" => after.y - label.y - 12.0,
+        "lowest" => inner().map(|line| line.y).fold(f64::MIN, f64::max) - label.y - 12.0,
+        "first" => inner().count() as f64,
+        _ => after.y - 72.0,
+    }
+}
+
+fn holds_to_word(record: &str, probe: fn(&[LineRecord], [&str; 2]) -> f64) {
+    let dir = repo_root().join("tests/fixtures/pdf/row-height");
+    let record = std::fs::read_to_string(dir.join(record)).unwrap();
+    let mut laid = std::collections::BTreeMap::new();
+    for row in record.lines() {
+        let columns: Vec<_> = row.split('\t').collect();
+        let [name, first, ref second @ .., word] = columns[..] else {
+            panic!("{row}")
+        };
+        let lines = laid
+            .entry(name)
+            .or_insert_with(|| row_height_lines(&dir.join(format!("{name}.docx"))));
+        let case = match second {
+            [measure] => [first, measure],
+            _ => [name, first],
+        };
+        let docrs = probe(lines, case);
+        let word: f64 = word.parse().unwrap();
+        assert!(
+            (docrs - word).abs() <= 0.3,
+            "{row}: {docrs} against Word's {word}"
+        );
+    }
+}
+
+#[test]
+fn an_at_least_row_height_leaves_the_cell_margins_outside_it_as_in_word() {
+    holds_to_word("word.tsv", row_height_probe);
+}
+
+#[test]
+fn split_and_aligned_rows_keep_the_cell_margins_outside_the_height_as_in_word() {
+    holds_to_word("lines.tsv", split_row_probe);
+}
