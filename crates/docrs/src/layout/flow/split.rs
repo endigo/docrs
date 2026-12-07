@@ -2,11 +2,11 @@ use std::ops::Range;
 
 use super::boxes::BoxIndex;
 use super::merge::continues;
+use super::{BOTTOM_EPSILON, RowSlice, Table, UNPROBED_BOTTOM_EPSILON};
 use super::{
     CellPart, EPSILON, Flow, HANGING_LINE, Headers, Item, MIN_SKIP, ParaOffset, Placed, Point,
     RowLayout, Sink, TopEdge, closing, drawn_between, notes,
 };
-use super::{RowSlice, Table, UNPROBED_BOTTOM_EPSILON};
 use crate::Result;
 use crate::layout::model::NoteId;
 use crate::layout::model::{Cell, Row};
@@ -63,7 +63,7 @@ impl<'a, 'm> Rest<'a, 'm> {
         }
         let lines = &self.part.layout.lines;
         let shift = top - self.start;
-        let over = |end: f64| shift + end > available + EPSILON;
+        let over = |end: f64| shift + end > available + BOTTOM_EPSILON;
         let found = (self.line..lines.len()).find(|&k| {
             let line = &lines[k];
             over(line.offset + line.height + line.after + self.below)

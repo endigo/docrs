@@ -4010,6 +4010,26 @@ fn twips_spacing_and_line_heights_fill_the_page_in_word_units() {
 }
 
 #[test]
+fn a_row_ending_on_the_page_bottom_tie_leaves_its_earlier_lines_where_word_does() {
+    let dir = repo_root().join("tests/fixtures/pdf/spacing-units");
+    let lines = body_lines(&dir.join("r-fit-m15.docx"));
+    let find = |text: &str| lines.iter().position(|l| l.3 == text).unwrap();
+    for case in ["027", "028", "030"] {
+        let (label, marker) = (find(&format!("B{case}")), find(&format!("M{case}")));
+        let page = lines[label].0;
+        let row = &lines[label..marker];
+        assert!(
+            row.iter().filter(|l| l.3 == "probe").all(|l| l.0 == page),
+            "B{case}: a row line left the label's page"
+        );
+        assert!(
+            row.iter().any(|l| l.3 == "probe test" && l.0 == page + 1),
+            "B{case}: the row's last line stayed"
+        );
+    }
+}
+
+#[test]
 fn a_line_after_twips_spacing_is_drawn_where_word_draws_it() {
     let dir = repo_root().join("tests/fixtures/pdf/spacing-units");
     let lines = body_lines(&dir.join("s-drawn.docx"));
@@ -4053,9 +4073,10 @@ fn kept_as_in_word(fixtures: &str, record: &str) {
         )
         .unwrap();
         let index_of = |text: &str| lines.iter().position(|(_, t)| t == text).unwrap();
+        let label_of = |text: &str| lines.iter().find(|(_, t)| t.starts_with(text)).unwrap();
         let kept: String = (1..=word.len())
             .map(|case| {
-                let label = lines[index_of(&format!("B{case:03}"))].0;
+                let label = label_of(&format!("B{case:03}")).0;
                 let tested = lines[index_of(&format!("M{case:03}")) - 1].0;
                 if tested == label { '1' } else { '0' }
             })

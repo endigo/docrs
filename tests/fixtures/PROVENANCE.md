@@ -47,7 +47,7 @@ synthesized bold checks (WordprocessingML only, no `docProps`); Word for Mac
 and line widths. `pdf/sz0/` holds 10 generated documents for the size-0 border checks (WordprocessingML only, no `docProps`); Word for Mac 16.115 saved each as PDF, and `pdf/sz0/heights.tsv` and `kept.tsv` record Word's case heights and kept paragraphs. `pdf/row-height/` holds 26 generated documents for the
 "at least" and exact row height checks (WordprocessingML only, no `docProps`); Word
 for Mac 16.115 saved each as PDF, and `pdf/row-height/word.tsv`, `lines.tsv`,
-`exact-word.tsv` and `exact-lines.tsv` record Word's measures per case. `pdf/spacing-units/` holds 3 generated documents
+`exact-word.tsv` and `exact-lines.tsv` record Word's measures per case. `pdf/spacing-units/` holds 4 generated documents
 for the spacing and line-height unit checks (WordprocessingML only, no
 `docProps`); Word for Mac 16.115 saved each as PDF, and
 `pdf/spacing-units/kept.tsv` and `drawn.tsv` record Word's kept paragraphs
