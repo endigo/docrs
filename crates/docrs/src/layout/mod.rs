@@ -99,6 +99,10 @@ pub struct Layout {
 pub struct FontCandidates {
     pub name: String,
     pub candidates: Vec<String>,
+    /// The font table `w:altName` it was measured in, where that stood in
+    /// for it; otherwise a substitute of its kind was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stand_in: Option<String>,
 }
 
 impl Layout {
@@ -497,23 +501,44 @@ fn font_report(
     unread: Vec<String>,
     model: &model::Model,
 ) -> (Vec<String>, Vec<FontCandidates>) {
-    let missing = missing_fonts(substituted, unread);
+    let stand_ins = alt_name_stand_ins(model);
+    let named = stand_ins.iter().map(|(name, _)| name.clone());
+    let missing = missing_fonts(substituted, named.chain(unread));
     let candidates = missing
         .iter()
         .map(|name| FontCandidates {
             name: name.clone(),
             candidates: model.font_table.candidates(name),
+            stand_in: stand_ins
+                .iter()
+                .find(|(stood_for, _)| stood_for.eq_ignore_ascii_case(name))
+                .map(|(_, alt)| alt.clone()),
         })
         .collect();
     (missing, candidates)
 }
 
-fn missing_fonts(substituted: &[String], unread: Vec<String>) -> Vec<String> {
+fn alt_name_stand_ins(model: &model::Model) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for face in &model.faces {
+        let stands_in = !face.name.eq_ignore_ascii_case(&face.family)
+            && model.font_table.alt_name(&face.name) == Some(&*face.family);
+        if stands_in
+            && !out
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(&face.name))
+        {
+            out.push((face.name.to_string(), face.family.to_string()));
+        }
+    }
+    out
+}
+
+fn missing_fonts(substituted: &[String], more: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut seen: HashSet<String> = substituted.iter().map(|m| m.to_lowercase()).collect();
     let mut out = substituted.to_vec();
     out.extend(
-        unread
-            .into_iter()
+        more.into_iter()
             .filter(|family| seen.insert(family.to_lowercase())),
     );
     out

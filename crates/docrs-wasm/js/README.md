@@ -23,7 +23,9 @@ const { docx, report } = fromMarkdown(markdown, {
 With `toc`, `report.toc.missing_fonts` lists the fonts its page numbers
 were measured with a substitute for, and `report.toc.missing_font_candidates`
 gives each `{ name, candidates }`: the families any of which, supplied,
-measures it, in the order Word for Mac tries them. `pdfrs-wasm`'s
+measures it, in the order Word for Mac tries them. A font measured in its
+font table `w:altName` is listed too, with that family as `stand_in`, and
+its `font_metrics_missing` warning names both. `pdfrs-wasm`'s
 `usedFonts` gives a PDF's faces the same way, with `family` the name the
 document gives (as in 1.1) and `resolved` the family it is drawn under.
 

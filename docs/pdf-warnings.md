@@ -62,6 +62,7 @@ They are tallied as warnings are.
 | Code | Meaning |
 | -- | -- |
 | `pdf_image_downsampled` | a picture over the per-image pixel budget is drawn with fewer pixels, the most at its shape the budget allows, at the size and place Word draws it |
+| `pdf_font_alt_name_used` | a font neither the document nor the supplied fonts have is drawn and measured in its font table altName, as Word draws it without that font; with the font, Word breaks lines differently |
 <!-- end note codes -->
 
 A picture of more pixels than `max_image_pixels`, up to four times as many,

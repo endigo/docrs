@@ -634,10 +634,15 @@ export interface MarkdownReport {
     entries: number;
     /** Estimated page count. */
     pages: number;
-    /** Fonts with no metrics, laid out with a substitute (also `font_metrics_missing` warnings). */
+    /** Fonts with no metrics, laid out with a substitute or their font table `w:altName` (also `font_metrics_missing` warnings). */
     missing_fonts: string[];
     /** For each of `missing_fonts`, in its order: the name and the families any of which, supplied, measures it, in the order Word for Mac tries them (the name itself, its font table `w:altName`, then the family Word reads the name as or Word's substitute for a list). */
-    missing_font_candidates: { name: string; candidates: string[] }[];
+    missing_font_candidates: {
+      name: string;
+      candidates: string[];
+      /** The font table `w:altName` it was measured in, where that stood in for it. */
+      stand_in?: string;
+    }[];
     /** Fonts measured from the template's embedded copies. */
     embedded_fonts: string[];
   } | null;

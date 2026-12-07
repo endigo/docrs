@@ -308,7 +308,10 @@ CFF2, WOFF and Type 1 are refused).
   (`resolved`) and the families that draw it in the order Word tries them
   (`candidates`); the
   layout's `missing_fonts` have theirs in `missing_font_candidates`
-  (`docrs layout --json` too).
+  (`docrs layout --json` too). A name measured in its `w:altName` is one of
+  the layout's `missing_fonts`, with the altName as its `stand_in` (and a
+  conversion's `font_metrics_missing` warning names both); a PDF drawn in it
+  has a `pdf_font_alt_name_used` note.
 * **Aliases** draw one family in another: `--metric-aliases` (Arial, Times
   New Roman, Times and Courier New in the Liberation fonts you give),
   `FontSet::builder().alias()` in Rust, `aliases` in Node.

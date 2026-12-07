@@ -3118,11 +3118,16 @@ impl<'p> Renderer<'_, '_, 'p> {
             }
             result => result?.1,
         };
-        for font in &layout.missing_fonts {
+        for font in &layout.missing_font_candidates {
+            let substitute = font.stand_in.as_ref().map_or_else(
+                || "a substitute".to_string(),
+                |alt| format!("its font table altName {alt:?}"),
+            );
             self.warn(
                 "font_metrics_missing",
                 format!(
-                    "no metrics for the font {font:?}; contents page numbers are estimated with a substitute"
+                    "no metrics for the font {:?}; contents page numbers are estimated with {substitute}",
+                    font.name
                 ),
                 None,
             );

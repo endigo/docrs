@@ -7,6 +7,7 @@ use docrs::markdown::{
     InputFormat, MarkdownOptions, MarkdownReport, Placement, Role, StylePolicy, convert,
     insert_source, reference_document, role_styles,
 };
+use docrs::txn::Txn;
 use docrs::{Document, ErrorKind, Limits, RefusalKind};
 use support::{part_xml, png_150dpi, repo_root};
 
@@ -1342,6 +1343,72 @@ fn a_font_without_metrics_is_named_in_a_warning() {
         .find(|w| w.code == "font_metrics_missing")
         .expect("a font_metrics_missing warning");
     assert!(warning.message.contains("Nosuch Grotesk"), "{warning:?}");
+}
+
+fn with_alt_name(mut doc: Document, name: &str, alt: &str) -> Document {
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let staged = {
+        let mut txn = Txn::new(&mut doc);
+        let table = txn.resolve("word/fontTable.xml").unwrap();
+        let tree = txn.tree_mut(&table).unwrap();
+        let root = tree.root();
+        let font = tree.create_element(root, W, "font").unwrap();
+        let alt_name = tree.create_element(root, W, "altName").unwrap();
+        tree.insert(root, 0, font).unwrap();
+        tree.insert(font, 0, alt_name).unwrap();
+        tree.set_attr(font, Some(W), "name", name).unwrap();
+        tree.set_attr(alt_name, Some(W), "val", alt).unwrap();
+        txn.finish().unwrap()
+    };
+    doc.commit_for_tests(staged).unwrap();
+    doc
+}
+
+fn font_warnings(name: &str, doc: Document, family: &str) -> (Export, Vec<String>) {
+    let options = MarkdownOptions {
+        toc: Some(true),
+        ..MarkdownOptions::default()
+    };
+    let span = format!("<p><span style=\"font-family: '{family}'\">text</span></p>");
+    let html = format!("<h1>A</h1>{span}<h1>B</h1>{span}");
+    let out = export_html_with(name, doc, &html, &options);
+    let warnings = out
+        .report
+        .warnings
+        .iter()
+        .filter(|w| w.code == "font_metrics_missing")
+        .map(|w| w.message.clone())
+        .collect();
+    (out, warnings)
+}
+
+#[test]
+fn a_font_measured_in_its_alt_name_is_named_with_it_in_one_warning() {
+    let doc = with_alt_name(reference(), "Nosuch Grotesk", "Arial");
+    let (out, warnings) = font_warnings("17i-toc-alt-name", doc, "Nosuch Grotesk");
+    assert_eq!(
+        warnings,
+        [
+            "no metrics for the font \"Nosuch Grotesk\"; contents page numbers are estimated with its font table altName \"Arial\""
+        ]
+    );
+    let toc = out.report.toc.as_ref().expect("a contents report");
+    assert_eq!(toc.missing_fonts, ["Nosuch Grotesk"]);
+    let stand_ins: Vec<_> = toc
+        .missing_font_candidates
+        .iter()
+        .map(|font| (font.name.as_str(), font.stand_in.as_deref()))
+        .collect();
+    assert_eq!(stand_ins, [("Nosuch Grotesk", Some("Arial"))]);
+}
+
+#[test]
+fn a_font_with_metrics_does_not_warn_for_its_alt_name() {
+    let doc = with_alt_name(reference(), "Arial", "Calibri");
+    let (out, warnings) = font_warnings("17i-toc-alt-name-known", doc, "Arial");
+    assert_eq!(warnings, Vec::<String>::new());
+    let toc = out.report.toc.as_ref().expect("a contents report");
+    assert!(toc.missing_fonts.is_empty(), "{toc:?}");
 }
 
 #[test]

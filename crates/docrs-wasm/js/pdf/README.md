@@ -176,7 +176,9 @@ them as options of its own. A cap only ever lowers the `limits` profile's:
 
 A picture over the per-picture cap, up to four times as many pixels, is
 reduced to fit it, and `report.notes` holds `pdf_image_downsampled` naming
-its part and both sizes; `strict` does not refuse a note. A picture past
+its part and both sizes; `strict` does not refuse a note. A font drawn in
+its font table `w:altName`, as Word draws it without the font, gives a
+`pdf_font_alt_name_used` note naming both families. A picture past
 four times the cap, or an interlaced PNG or GIF, a progressive JPEG or a
 picture wider than 65,535 pixels over it, refuses with `max_image_pixels`;
 the message names its part, why it is not reduced and the size to shrink it

@@ -310,14 +310,19 @@ fn missing_fonts_name_the_families_word_tries_for_them() {
     let estimate = layout_of(&package);
     assert_eq!(
         estimate.missing_fonts,
-        ["Brand;Calibri", "Brand", "Brand Theme"]
+        [
+            "Brand;Calibri",
+            "Brand",
+            "Brand Theme",
+            "Brand-SemiBold;Calibri"
+        ]
     );
-    let candidates: Vec<(&str, Vec<&str>)> = estimate
+    let candidates: Vec<(&str, Vec<&str>, Option<&str>)> = estimate
         .missing_font_candidates
         .iter()
         .map(|font| {
             let families = font.candidates.iter().map(String::as_str).collect();
-            (font.name.as_str(), families)
+            (font.name.as_str(), families, font.stand_in.as_deref())
         })
         .collect();
     assert_eq!(
@@ -325,10 +330,16 @@ fn missing_fonts_name_the_families_word_tries_for_them() {
         [
             (
                 "Brand;Calibri",
-                vec!["Brand;Calibri", "Brand Text", "Calibri"]
+                vec!["Brand;Calibri", "Brand Text", "Calibri"],
+                None
             ),
-            ("Brand", vec!["Brand", "Brand Text"]),
-            ("Brand Theme", vec!["Brand Theme", "Brand Text"]),
+            ("Brand", vec!["Brand", "Brand Text"], None),
+            ("Brand Theme", vec!["Brand Theme", "Brand Text"], None),
+            (
+                "Brand-SemiBold;Calibri",
+                vec!["Brand-SemiBold;Calibri", "Cambria"],
+                Some("Cambria")
+            ),
         ]
     );
 }
