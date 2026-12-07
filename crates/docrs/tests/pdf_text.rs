@@ -353,8 +353,8 @@ fn a_synthesized_bold_is_measured_wider() {
         )
     };
     let extra = width(&serif("strong")) - width(&serif("span"));
-    let glyphs = text.chars().count() as f64;
-    assert!((extra - glyphs * 11.0 * 0.018).abs() < 1e-9, "{extra}");
+    let glyphs = text.chars().filter(|ch| *ch != ' ').count() as f64;
+    assert!((extra - glyphs * 11.0 * 0.02).abs() < 1e-9, "{extra}");
     let bytes = pdf_of(&convert(
         &serif("strong"),
         InputFormat::Html,

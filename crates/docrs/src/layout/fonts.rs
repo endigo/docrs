@@ -1763,7 +1763,7 @@ pub(crate) fn fallback_symbol(ch: char) -> bool {
     matches!(ch, '\u{2190}'..='\u{2718}') && FALLBACK_SYMBOLS.contains(ch)
 }
 
-pub(crate) const SYNTHETIC_BOLD_SYMBOL_ADVANCE: f64 = 0.02;
+pub(crate) const SYNTHETIC_BOLD_ADVANCE: f64 = 0.02;
 
 #[cfg(feature = "pdf")]
 pub(crate) fn gothic_advance(ch: char) -> f64 {

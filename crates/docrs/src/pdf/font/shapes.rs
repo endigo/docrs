@@ -2,7 +2,7 @@ use std::f64::consts::PI;
 
 use super::to_unicode;
 use crate::Result;
-use crate::layout::fonts::{SYNTHETIC_BOLD_SYMBOL_ADVANCE, fallback_symbol, gothic_advance};
+use crate::layout::fonts::{SYNTHETIC_BOLD_ADVANCE, fallback_symbol, gothic_advance};
 use crate::pdf::writer::{Dict, Matrix, Object, Ref, Writer, name, write_numbers};
 
 const SIDE_BEARING: f64 = 50.0;
@@ -159,7 +159,7 @@ impl Shape {
 
     fn bold_ink(self) -> f64 {
         match self {
-            Shape::Fallback { bold: true, .. } => 1000.0 * SYNTHETIC_BOLD_SYMBOL_ADVANCE,
+            Shape::Fallback { bold: true, .. } => 1000.0 * SYNTHETIC_BOLD_ADVANCE,
             _ => 0.0,
         }
     }

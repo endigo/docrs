@@ -4,6 +4,7 @@
 
 ### Layout
 
+- A bold run in a face without a bold program widens each glyph by 0.02 of its size and leaves the space and the no-break space as they are, a list label's suffix space too, as in Word. It added 0.018 to every character, spaces included, so lines with few spaces fitted where Word wraps them and lines with many spaces wrapped early. A `.docx`'s contents page numbers can change in such documents.
 - At the page bottom, a line with automatic spacing below single (`w:lineRule="auto"`, `w:line` under 240) fits by its scaled height, as in Word. It used to need the full single height, so it moved to the next page with room to spare. A `.docx`'s contents page numbers can change in such documents.
 - At the page bottom, a paragraph's last line fits together with the bottom border placed below it (the border's width and `w:space`), as in Word; this counts for widow control and `w:keepLines` too. The paragraph used to stay with its border past the bottom margin. A `.docx`'s contents page numbers can change in such documents.
 - Ligatures (`w14:ligatures`) are measured and drawn as in Word, in compatibility mode 15 and with OpenType features enabled (`enableOpenTypeFeatures`); a PDF's text keeps every letter of a ligature. A `.docx`'s contents page numbers can change in documents whose runs ligate.

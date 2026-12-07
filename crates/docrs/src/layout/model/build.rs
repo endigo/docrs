@@ -21,8 +21,8 @@ use crate::layout::fields::{
     instruction, lock_holds, locked, merge_format, saved_in_body,
 };
 use crate::layout::fonts::{
-    Face, FaceSource, FontKind, Kerning, Resolved, SYNTHETIC_BOLD_SYMBOL_ADVANCE,
-    blank_in_symbol_font, fallback_symbol, unicode_symbol_font, word_reads_as,
+    Face, FaceSource, FontKind, Kerning, Resolved, SYNTHETIC_BOLD_ADVANCE, blank_in_symbol_font,
+    fallback_symbol, unicode_symbol_font, word_reads_as,
 };
 use crate::layout::variation::Style;
 use crate::units::TWIPS_PER_PT;
@@ -725,7 +725,6 @@ impl Builder<'_> {
                     .flatten()
                 })?
         };
-        let cascaded = source == FaceSource::Symbols;
         let key = (pen.look, Arc::as_ptr(&face) as usize);
         if let Some(known) = self.glyph_pens.get(&key) {
             return Some(known.clone());
@@ -737,10 +736,7 @@ impl Builder<'_> {
             restricted: false,
         };
         let faces = [(font.clone(), resolved.clone()), (font, resolved)];
-        let mut measurer = self.measurer_of(rpr, m.style, faces);
-        if cascaded && measurer.emboldening > 0.0 {
-            measurer.emboldening = SYNTHETIC_BOLD_SYMBOL_ADVANCE;
-        }
+        let measurer = self.measurer_of(rpr, m.style, faces);
         let look = self.look(rpr, &measurer, pen.link);
         self.glyph_pens.insert(key, (measurer.clone(), look));
         Some((measurer, look))
@@ -1337,8 +1333,6 @@ fn bookmark_names(tree: &XmlTree, node: NodeId) -> impl Iterator<Item = String> 
         .map(str::to_string)
 }
 
-const SYNTHETIC_BOLD_ADVANCE: f64 = 0.018;
-
 #[derive(Debug, Clone)]
 pub(crate) struct Measurer {
     ascii: Arc<Face>,
@@ -1377,7 +1371,7 @@ impl Measurer {
         let face = self.face(ch);
         let (ch, size) = self.caps.apply(ch, self.size);
         let ch = face.shown_as(ch);
-        let emboldened = if face.bold {
+        let emboldened = if face.bold || matches!(ch, ' ' | '\u{a0}') {
             0.0
         } else {
             size * self.emboldening
