@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Layout
+
+- A table row with an exact height (`w:hRule="exact"`) adds the cells' bottom margin below that height, as in Word; the text and the top margin stay inside it, and bottom or centred text sits on the height, not on the margin. It used to keep the margin inside the height. Such rows grow by their bottom margin in the body, headers and footers, and an exact row no longer splits across pages, in a nested table too: one that does not fit with its margin moves to the next page whole. A `.docx`'s contents page numbers can change in such documents.
+
 ## 1.2.1 (2026-12-07)
 
 Layout changes below follow measurements of Word for Mac 16.115, and each applies both when drawing a PDF and when computing a `.docx`'s contents page numbers.

@@ -4419,6 +4419,13 @@ fn split_row_probe(lines: &[LineRecord], [label, measure]: [&str; 2]) -> f64 {
         "height" => after.y - label.y - 12.0,
         "lowest" => inner().map(|line| line.y).fold(f64::MIN, f64::max) - label.y - 12.0,
         "first" => inner().count() as f64,
+        "repeat" => {
+            let heading = lines
+                .iter()
+                .position(|line| line.page == after.page && line.text.trim() == "heading")
+                .unwrap();
+            lines[heading + 1].y - lines[heading].y
+        }
         _ => after.y - 72.0,
     }
 }
@@ -4456,4 +4463,14 @@ fn an_at_least_row_height_leaves_the_cell_margins_outside_it_as_in_word() {
 #[test]
 fn split_and_aligned_rows_keep_the_cell_margins_outside_the_height_as_in_word() {
     holds_to_word("lines.tsv", split_row_probe);
+}
+
+#[test]
+fn an_exact_row_height_adds_the_bottom_cell_margin_below_it_as_in_word() {
+    holds_to_word("exact-word.tsv", row_height_probe);
+}
+
+#[test]
+fn exact_rows_keep_the_bottom_cell_margin_below_the_height_and_move_whole_as_in_word() {
+    holds_to_word("exact-lines.tsv", split_row_probe);
 }
