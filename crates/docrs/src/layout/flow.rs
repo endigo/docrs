@@ -1512,7 +1512,7 @@ fn cell_layout<'m>(
                         row_end: true,
                     });
                     let lineless = layout.cells.iter().all(|p| p.layout.lines.is_empty());
-                    if row.cant_split || row.header || lineless {
+                    if kept_whole(row) || lineless {
                         out.lines.push(CellLine {
                             offset: y,
                             height: layout.height,
@@ -5050,6 +5050,27 @@ mod tests {
         };
         let drawing = drawn_after(4, vec![row], 115.0);
         assert_eq!(drawing.rows, [(2, 60.0)]);
+    }
+
+    #[test]
+    fn a_nested_exact_row_that_does_not_fit_moves_whole() {
+        let exact = || Row {
+            cells: vec![margined(2, [0.0, 0.0], 0, 0)],
+            height: Some((30.0, true)),
+            ..Row::default()
+        };
+        let mut outer = margined(0, [0.0, 0.0], 0, 0);
+        outer.blocks = vec![Block::Table(Table {
+            rows: vec![exact(), exact()],
+            ..Table::default()
+        })];
+        let row = Row {
+            cells: vec![outer],
+            ..Row::default()
+        };
+        let drawing = drawn_after(4, vec![row], 115.0);
+        let next_page = drawing.lines.iter().filter(|(page, _)| *page == 2);
+        assert_eq!(next_page.count(), 2, "{:?}", drawing.lines);
     }
 
     #[test]

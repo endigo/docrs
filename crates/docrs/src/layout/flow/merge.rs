@@ -294,7 +294,7 @@ impl<'m> Merges<'m> {
                 });
             }
             if last {
-                below |= merge.baseline > next_top + EPSILON;
+                below |= merge.baseline > next_top - cell.margins[1] + EPSILON;
                 let shift = merge.share * room.max(0.0);
                 self.found.insert((merge.first_row, cell.column), shift);
                 self.open.remove(&cell.column);
