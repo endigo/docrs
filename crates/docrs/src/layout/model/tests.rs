@@ -57,6 +57,7 @@ fn border(style: BorderStyle, width: f64, space: f64, colour: Colour) -> Border 
         width,
         space,
         colour,
+        hairline: false,
     }
 }
 
@@ -122,6 +123,72 @@ fn paragraph_shading_and_borders_come_from_the_style_and_direct_formatting() {
         borders(odd).right.map(|b| (b.style, b.width)),
         Some((BorderStyle::Art, 20.0))
     );
+}
+
+#[test]
+fn a_zero_size_border_is_drawn_at_the_thinnest_and_takes_no_room() {
+    let side = |sz: &str| format!(r#"<w:bottom w:val="single"{sz} w:space="1"/>"#);
+    let body = format!(
+        r#"<w:p><w:pPr><w:pBdr>{}</w:pBdr></w:pPr></w:p><w:p><w:pPr><w:pBdr>{}</w:pBdr></w:pPr></w:p><w:p><w:pPr><w:pBdr>{}</w:pBdr></w:pPr></w:p>"#,
+        side(r#" w:sz="0""#),
+        side(""),
+        side(r#" w:sz="2""#)
+    );
+    let model = model(&body, "");
+    let [zero, no_size, two] = paras(&model.blocks)[..] else {
+        panic!()
+    };
+    let [zero, no_size, two] = [zero, no_size, two].map(|para| borders(para).bottom.unwrap());
+    for hairline in [zero, no_size] {
+        assert_eq!(
+            (
+                hairline.width,
+                hairline.drawn_thickness(),
+                hairline.thickness(),
+                hairline.extent()
+            ),
+            (0.25, 0.25, 0.0, 1.0)
+        );
+    }
+    assert_eq!(
+        (two.width, two.thickness(), two.extent()),
+        (0.25, 0.25, 1.25)
+    );
+}
+
+#[test]
+fn a_zero_size_cell_border_adds_nothing_to_the_row() {
+    let style = r#"<w:style w:type="table" w:styleId="Header"><w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders><w:bottom w:val="single" w:sz="0"/></w:tcBorders></w:tcPr></w:tblStylePr></w:style>"#;
+    let rows = |look: &str, cell_borders: &str| {
+        let row = format!(
+            r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:tcBorders>{cell_borders}</w:tcBorders></w:tcPr><w:p/></w:tc></w:tr>"#
+        );
+        format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Header"/><w:tblLook w:firstRow="{look}"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>{row}{row}</w:tbl>"#
+        )
+    };
+    let body = [
+        rows("1", ""),
+        rows("0", r#"<w:bottom w:val="single" w:sz="0"/>"#),
+        rows(
+            "0",
+            r#"<w:top w:val="single" w:sz="0"/><w:bottom w:val="single" w:sz="0"/>"#,
+        ),
+        rows("0", r#"<w:bottom w:val="single" w:sz="2"/>"#),
+    ]
+    .concat();
+    let model = model(&body, style);
+    let room: Vec<f64> = tables(&model)
+        .iter()
+        .map(|table| {
+            table
+                .rows
+                .iter()
+                .map(|row| row.border_top + row.border_bottom)
+                .sum()
+        })
+        .collect();
+    assert_eq!(room, [0.0, 0.0, 0.0, 0.5]);
 }
 
 fn tables(model: &Model) -> Vec<&Table> {

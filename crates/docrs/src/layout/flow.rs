@@ -4162,6 +4162,7 @@ mod tests {
             width: 0.75,
             space: 1.0,
             colour: Default::default(),
+            hairline: false,
         };
         Para {
             borders: Some(Box::new(ParaBorders {

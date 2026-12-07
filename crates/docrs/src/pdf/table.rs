@@ -303,6 +303,7 @@ mod tests {
             width,
             space: 0.0,
             colour: Colour::Auto,
+            hairline: false,
         }
     }
 

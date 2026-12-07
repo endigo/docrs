@@ -332,6 +332,7 @@ mod tests {
             width,
             space,
             colour: Colour::Auto,
+            hairline: false,
         }
     }
 

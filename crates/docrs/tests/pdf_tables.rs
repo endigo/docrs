@@ -1843,3 +1843,36 @@ fn a_split_set_height_row_warns_only_past_the_bottom_margin() {
     assert_eq!(subjects(nested("", 30, 1)), [""; 0]);
     assert_eq!(subjects(nested("<w:tblHeader/>", 2, 30)), [""; 0]);
 }
+
+#[test]
+fn a_zero_size_vertical_border_is_centred_on_its_grid_line() {
+    let cases = [
+        (r#"w:val="single" w:sz="0""#, 0xC00001, 1_u32),
+        (r#"w:val="single""#, 0xC00002, 1_u32),
+        (r#"w:val="double" w:sz="0""#, 0xC00003, 3_u32),
+    ];
+    let body: String = cases
+        .iter()
+        .map(|(attributes, colour, _)| {
+            let right = format!(
+                r#"<w:tcBorders><w:right {attributes} w:space="0" w:color="{colour:06X}"/></w:tcBorders>"#
+            );
+            para("case") + &table("", 2, &[row("", &[cell(&right, &para("a")), cell("", &para("b"))])])
+        })
+        .collect();
+    let document = document(&body);
+    let rows = row_records(&document);
+    let page = &shapes(&pdf(&document))[0];
+    for ((attributes, colour, lines), row) in cases.iter().zip(&rows) {
+        let grid = row.cells[1].x;
+        let lefts: Vec<f64> = down(page, *colour).iter().map(|line| line.left).collect();
+        let first = device(grid - 0.25 * *lines as f64 / 2.0);
+        let want: Vec<f64> = (0..(*lines as usize).div_ceil(2))
+            .map(|k| first + 2.0 * k as f64 * DEVICE)
+            .collect();
+        assert_eq!(lefts.len(), want.len(), "{attributes}");
+        for (got, want) in lefts.iter().zip(&want) {
+            assert!(close(*got, *want), "{attributes}: {got} against {want}");
+        }
+    }
+}

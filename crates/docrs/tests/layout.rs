@@ -4250,3 +4250,107 @@ fn a_synthesized_bold_glyph_is_as_wide_as_word_s() {
         );
     }
 }
+
+fn labelled_lines(path: &std::path::Path) -> Vec<(u32, f64, String)> {
+    let doc = Document::open_path(path, &Limits::default()).unwrap();
+    let txn = Txn::new(&doc);
+    let main = doc.package().main_part_name().to_string();
+    let mut lines = Vec::new();
+    docrs::layout::line_records(
+        &txn,
+        &main,
+        Vec::new(),
+        |_, _| Ok(()),
+        |line| {
+            if line.story == "body" && !line.text.trim().is_empty() {
+                lines.push((line.page, line.y, line.text.trim().to_string()));
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    lines
+}
+
+fn case_heights(lines: &[(u32, f64, String)], to_last_line: bool) -> Vec<Option<f64>> {
+    let labels: Vec<usize> = (0..lines.len())
+        .filter(|&at| {
+            let text = &lines[at].2;
+            text.len() == 3
+                && text.starts_with('K')
+                && text[1..].bytes().all(|b| b.is_ascii_digit())
+        })
+        .collect();
+    labels
+        .windows(2)
+        .map(|pair| {
+            let (label, next) = (&lines[pair[0]], &lines[pair[1]]);
+            let body = &lines[pair[0] + 1..pair[1]];
+            if next.0 == label.0 {
+                Some(next.1 - label.1)
+            } else if to_last_line && next.0 == label.0 + 1 && body.iter().all(|l| l.0 == label.0) {
+                body.last().map(|last| last.1 - label.1)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_zero_size_border_takes_no_room_as_in_word() {
+    let dir = repo_root().join("tests/fixtures/pdf/sz0");
+    let record = std::fs::read_to_string(dir.join("heights.tsv")).unwrap();
+    for row in record.lines() {
+        let [name, measure, word] = row.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{row}")
+        };
+        let ours = case_heights(
+            &labelled_lines(&dir.join(format!("{name}.docx"))),
+            measure == "last",
+        );
+        let word: Vec<Option<f64>> = word.split(',').map(|h| h.parse().ok()).collect();
+        assert_eq!(ours.len(), word.len(), "{name}");
+        let mut offsets: Vec<f64> = word
+            .iter()
+            .zip(&ours)
+            .filter_map(|(word, ours)| Some((*word)? - (*ours)?))
+            .collect();
+        offsets.sort_by(f64::total_cmp);
+        let median = offsets[offsets.len() / 2];
+        for (at, (word, ours)) in word.iter().zip(&ours).enumerate() {
+            if let Some(word) = word {
+                let ours = ours.unwrap_or(f64::NAN);
+                assert!(
+                    (word - ours - median).abs() <= 0.3,
+                    "{name} case {}: {ours} against Word's {word}",
+                    at + 1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_paragraph_below_zero_size_header_rows_stays_where_word_keeps_it() {
+    let dir = repo_root().join("tests/fixtures/pdf/sz0");
+    let record = std::fs::read_to_string(dir.join("kept.tsv")).unwrap();
+    for row in record.lines() {
+        let (name, word) = row.split_once('\t').unwrap();
+        let lines = labelled_lines(&dir.join(format!("{name}.docx")));
+        let kept: String = (0..lines.len())
+            .filter(|&at| lines[at].2.len() == 4 && lines[at].2.starts_with('B'))
+            .map(|at| {
+                let follower = (at..lines.len())
+                    .find(|&l| lines[l].2.starts_with("follower"))
+                    .unwrap();
+                if lines[follower - 1].0 == lines[at].0 {
+                    '1'
+                } else {
+                    '0'
+                }
+            })
+            .collect();
+        assert_eq!(kept, word, "{name}");
+    }
+}

@@ -44,5 +44,5 @@ each as PDF, and `pdf/ligatures/word.tsv` records each row's first line
 in Word: its word count and width. `pdf/bold/` holds 3 generated documents for the
 synthesized bold checks (WordprocessingML only, no `docProps`); Word for Mac
 16.115 saved each as PDF, and `pdf/bold/word.tsv` records Word's line counts
-and line widths. `fonts/` holds openly licensed fonts the
+and line widths. `pdf/sz0/` holds 10 generated documents for the size-0 border checks (WordprocessingML only, no `docProps`); Word for Mac 16.115 saved each as PDF, and `pdf/sz0/heights.tsv` and `kept.tsv` record Word's case heights and kept paragraphs. `fonts/` holds openly licensed fonts the
 fixtures use, with their licences (`fonts/PROVENANCE.md`).

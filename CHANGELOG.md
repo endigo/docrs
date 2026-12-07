@@ -4,6 +4,7 @@
 
 ### Layout
 
+- A border with `w:sz="0"` or no `w:sz` (a table cell's, a table's or a paragraph's, on any side) is drawn at the thinnest width as before but takes no room, as in Word, and loses a conflict to any border with a size. A vertical one stays centred on its grid line. It added 0.25 pt, so each table whose header row has such a border pushed what follows it 0.25 pt lower, and a paragraph at the page bottom could move to the next page. A `.docx`'s contents page numbers can change in such documents.
 - A bold run in a face without a bold program widens each glyph by 0.02 of its size and leaves the space and the no-break space as they are, a list label's suffix space too, as in Word. It added 0.018 to every character, spaces included, so lines with few spaces fitted where Word wraps them and lines with many spaces wrapped early. A `.docx`'s contents page numbers can change in such documents.
 - At the page bottom, a line with automatic spacing below single (`w:lineRule="auto"`, `w:line` under 240) fits by its scaled height, as in Word. It used to need the full single height, so it moved to the next page with room to spare. A `.docx`'s contents page numbers can change in such documents.
 - At the page bottom, a paragraph's last line fits together with the bottom border placed below it (the border's width and `w:space`), as in Word; this counts for widow control and `w:keepLines` too. The paragraph used to stay with its border past the bottom margin. A `.docx`'s contents page numbers can change in such documents.
