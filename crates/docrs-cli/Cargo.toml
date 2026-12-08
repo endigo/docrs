@@ -28,7 +28,6 @@ sha2.workspace = true
 crc32fast.workspace = true
 flate2.workspace = true
 tempfile.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true
