@@ -52,27 +52,21 @@ fn scale_package(steps: usize) -> Vec<u8> {
     build_zip(&members)
 }
 
-fn steps() -> usize {
-    std::env::var("DOCRS_SCALE_STEPS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(6_700)
-}
+const STEPS: usize = 6_700;
 
 #[test]
 fn twenty_thousand_chained_parts_open_under_trusted_limits() {
-    let steps = steps();
-    let bytes = scale_package(steps);
+    let bytes = scale_package(STEPS);
     let started = std::time::Instant::now();
     let doc = Document::open_bytes(&bytes, &Limits::trusted()).unwrap();
     eprintln!(
         "opened {} members ({} bytes) in {:?}",
-        3 * steps + 4,
+        3 * STEPS + 4,
         bytes.len(),
         started.elapsed()
     );
     let package = doc.package();
-    assert_eq!(package.parts().count(), 3 * steps + 4);
+    assert_eq!(package.parts().count(), 3 * STEPS + 4);
     let unreached: Vec<&str> = package
         .parts()
         .filter(|part| !part.is_reachable())
@@ -80,7 +74,7 @@ fn twenty_thousand_chained_parts_open_under_trusted_limits() {
         .filter(|name| *name != "[Content_Types].xml" && !name.ends_with(".rels"))
         .collect();
     assert!(unreached.is_empty(), "{unreached:?}");
-    for i in [1, steps / 2, steps] {
+    for i in [1, STEPS / 2, STEPS] {
         let node = package.part(&format!("word/parts/n{i}.xml")).unwrap();
         assert_eq!(node.content_type(), Some(NODE_CT));
         let leaf = package.part(&format!("word/parts/l{i}.xml")).unwrap();

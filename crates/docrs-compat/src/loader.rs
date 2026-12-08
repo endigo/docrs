@@ -3,9 +3,6 @@ use std::process::Command;
 
 fn candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Ok(explicit) = std::env::var("DOCRS_SOFFICE") {
-        out.push(PathBuf::from(explicit));
-    }
     for name in ["soffice", "libreoffice"] {
         if let Ok(path) = std::env::var("PATH") {
             for dir in std::env::split_paths(&path) {
