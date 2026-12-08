@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Command line
+
+- The prebuilt `docrs` binaries on the release page are built with link-time optimisation and one codegen unit, and are smaller: 21–26% on macOS and Linux (10.3 MB to 7.8 MB on Apple silicon), 8% on Windows. They behave the same. `cargo install docrs-cli` builds as before.
+
 ## 1.2.3 (2026-12-08)
 
 A patch release: a PDF is no longer refused for a zero-width character that no supplied font maps, and numeric attributes are read as the upstream library reads them.
