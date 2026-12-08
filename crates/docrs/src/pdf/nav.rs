@@ -102,6 +102,7 @@ pub(super) struct Written {
 }
 
 impl Navigation {
+    #[cfg(feature = "test-support")]
     pub fn link(&mut self, id: LinkId, page: usize, line: usize, rect: Rect, target: &Link) {
         self.place(id, page, line, rect, resolve(target));
     }

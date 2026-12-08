@@ -585,11 +585,7 @@ pub fn synthetic_document(name: &str) -> Option<&'static [u8]> {
     .map(Vec::as_slice)
 }
 
-#[allow(unused_imports, dead_code)]
 pub mod build {
-    pub use super::support::{
-        CT_XML, DOCUMENT_XML, ROOT_RELS, RawMember, build_zip, minimal_members,
-        minimal_package_with, package_with_settings,
-    };
+    pub use super::support::{CT_XML, ROOT_RELS, RawMember, build_zip, minimal_package_with};
     pub const DECLS: &str = super::W_NS_DECLS;
 }

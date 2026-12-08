@@ -613,7 +613,6 @@ fn an_inline_equation_is_its_linear_text_where_it_stands() {
         panic!()
     };
     assert_eq!(equation.pieces, 2..5);
-    assert_eq!(equation.text, "x^2", "the text a reader extracts");
 }
 
 #[test]
@@ -1085,7 +1084,6 @@ fn a_paragraphs_fields_are_shown_in_one_pass_that_keeps_its_marks_in_place() {
     });
     para.equations.push(Equation {
         pieces: end as usize - 3..end as usize,
-        text: "aaa".to_string(),
     });
     let stored = para.pieces.len() - 2_000;
     let page = Number {
