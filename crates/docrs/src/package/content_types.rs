@@ -28,10 +28,6 @@ struct LookupIndex {
     overrides: HashMap<String, usize>,
 }
 
-fn malformed(reason: &'static str, message: impl Into<String>) -> Error {
-    Error::malformed(reason, message)
-}
-
 pub(crate) fn parse_tree(data: &[u8], limits: &Limits) -> Result<XmlTree> {
     parse_tree_counted(data, limits, 0).map(|(tree, _)| tree)
 }
@@ -45,11 +41,11 @@ pub(crate) fn parse_tree_counted(
         xml::XmlError::Malformed {
             reason: "dtd_prohibited",
             ..
-        } => malformed(
+        } => Error::malformed(
             "content_types_dtd",
             "[Content_Types].xml contains a prohibited DTD",
         ),
-        xml::XmlError::Malformed { .. } => malformed(
+        xml::XmlError::Malformed { .. } => Error::malformed(
             "content_types_malformed",
             "[Content_Types].xml is malformed",
         ),
@@ -69,7 +65,7 @@ pub(crate) fn parse_content_types_within(data: &[u8], limits: &Limits) -> Result
 pub(crate) fn content_types_from_tree(tree: &XmlTree) -> Result<ContentTypes> {
     let root = tree.root();
     if !tree.is(root, CT_NS, "Types") {
-        return Err(malformed(
+        return Err(Error::malformed(
             "content_types_root",
             "[Content_Types].xml has an unexpected root element",
         ));
@@ -97,7 +93,7 @@ pub(crate) fn content_types_from_tree(tree: &XmlTree) -> Result<ContentTypes> {
             }
             let key = extension.to_lowercase();
             if types.index.defaults.contains_key(&key) {
-                return Err(malformed(
+                return Err(Error::malformed(
                     "content_types_duplicate_default",
                     format!(
                         "[Content_Types].xml declares the extension {extension:?} in more than one Default \
@@ -129,7 +125,7 @@ pub(crate) fn content_types_from_tree(tree: &XmlTree) -> Result<ContentTypes> {
                 return Err(invalid_override());
             }
             if !override_keys.insert(casefold(part_name)) {
-                return Err(malformed(
+                return Err(Error::malformed(
                     "content_types_ambiguous_override",
                     "[Content_Types].xml contains an ambiguous Override declaration",
                 ));
@@ -144,7 +140,7 @@ pub(crate) fn content_types_from_tree(tree: &XmlTree) -> Result<ContentTypes> {
                 .push((part_name.to_string(), content_type.to_string()));
             continue;
         }
-        return Err(malformed(
+        return Err(Error::malformed(
             "content_types_unsupported_declaration",
             "[Content_Types].xml contains an unsupported declaration",
         ));
@@ -153,14 +149,14 @@ pub(crate) fn content_types_from_tree(tree: &XmlTree) -> Result<ContentTypes> {
 }
 
 fn invalid_default() -> Error {
-    malformed(
+    Error::malformed(
         "content_types_invalid_default",
         "[Content_Types].xml contains an invalid Default declaration",
     )
 }
 
 fn invalid_override() -> Error {
-    malformed(
+    Error::malformed(
         "content_types_invalid_override",
         "[Content_Types].xml contains an invalid Override declaration",
     )

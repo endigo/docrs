@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
+use std::process::Command;
 
 use flate2::read::ZlibDecoder;
 
@@ -176,6 +177,13 @@ impl Pdf {
     pub fn get<'a>(&'a self, dict: &'a Dict, key: &str) -> &'a Value {
         dict.get(key)
             .map_or(&Value::Null, |value| self.resolve(value))
+    }
+
+    pub fn name<'a>(&'a self, dict: &'a Dict, key: &str) -> &'a str {
+        match self.get(dict, key) {
+            Value::Name(name) => name,
+            other => panic!("/{key} is {other:?}"),
+        }
     }
 
     pub fn raw_stream<'a>(&'a self, value: &'a Value) -> Result<(&'a Dict, &'a [u8]), String> {
@@ -1022,4 +1030,31 @@ fn decode_name(raw: &[u8]) -> Result<String, String> {
         }
     }
     String::from_utf8(out).map_err(|_| "name is not UTF-8".into())
+}
+
+pub fn qpdf_check(name: &str, bytes: &[u8]) {
+    let found = Command::new("qpdf")
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !found {
+        let required = std::env::var_os("CI").is_some() && !cfg!(windows);
+        assert!(!required, "qpdf must be installed in CI");
+        eprintln!("SKIPPED: qpdf is not installed; `brew install qpdf` to run this check");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    let out = Command::new("qpdf")
+        .arg("--check")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{name}: {report}");
+    assert!(
+        report.contains("No syntax or stream encoding errors found"),
+        "{name}: {report}"
+    );
 }

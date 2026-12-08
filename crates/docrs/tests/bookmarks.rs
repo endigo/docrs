@@ -4,19 +4,6 @@ use docrs::{Document, FindOptions, Limits, RefusalKind};
 use serde_json::json;
 use support::*;
 
-const DECLS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
-
-fn doc_with(body: &str) -> Document {
-    let bytes = minimal_package_with(&format!(
-        r#"<w:document {DECLS}><w:body>{body}<w:sectPr/></w:body></w:document>"#
-    ));
-    Document::open_bytes(&bytes, &Limits::default()).unwrap()
-}
-
-fn find(doc: &Document, text: &str) -> docrs::Span {
-    doc.find_one(text, &FindOptions::default()).unwrap()
-}
-
 const MINIMAL: &str = "generated/minimal-clean/minimal.docx";
 const BOOKMARKS: &str = "generated/feature-isolated/bookmarks.docx";
 

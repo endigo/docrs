@@ -7,17 +7,13 @@ use crate::controls::{refuse_control_surface, tail_nodes};
 use crate::oxml::add_t;
 use crate::package::rels::rt;
 use crate::protection::{OperationClass, refuse_if_protected};
-use crate::replace::validate_fresh;
+use crate::replace::{boundary, validate_fresh};
 use crate::search::Span;
 use crate::tracked::{insert_after, insert_before, set_preserved_text};
 use crate::txn::{RelTarget, Txn};
 use crate::wml::{R, W, is_w, node_children, run_text, w_attr, w_child};
 use crate::xml::{NodeData, NodeId, XmlTree};
 use crate::{Document, Error, RefusalKind, Result};
-
-fn boundary(reason: &'static str, message: impl Into<String>) -> Error {
-    Error::refusal(RefusalKind::BoundaryViolation, reason, message)
-}
 
 pub(crate) fn require_span_owner(document: &Document, span: &Span) -> Result<()> {
     if span.document != document.id() {

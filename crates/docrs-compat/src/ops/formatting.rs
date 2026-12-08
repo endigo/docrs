@@ -74,7 +74,7 @@ fn summary(styles: &Styles, style: Option<&Style>) -> Value {
     })
 }
 
-fn latent_summary(latent: &LatentStyle) -> Value {
+pub(crate) fn latent_summary(latent: &LatentStyle) -> Value {
     json!({
         "name": latent.name,
         "hidden": latent.hidden,

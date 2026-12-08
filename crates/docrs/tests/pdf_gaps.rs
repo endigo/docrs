@@ -11,9 +11,9 @@ use std::path::PathBuf;
 use docrs::layout::{FontKind, FontSet, FontSetBuilder};
 use docrs::pdf::{PdfOptions, PdfReport, preflight, render, used_fonts};
 use docrs::{Document, Limits};
-use reader::{Pdf, Value};
+use reader::{Pdf, Value, qpdf_check};
 use support::{RawMember, build_zip};
-use text::{assert_same_places, expected, glyphs, qpdf_check, records};
+use text::{assert_same_places, expected, glyphs, records};
 
 const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
 const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";

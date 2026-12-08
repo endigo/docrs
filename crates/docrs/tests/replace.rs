@@ -34,10 +34,6 @@ fn body_text(doc: &Document) -> String {
         .join("\n")
 }
 
-fn find(doc: &Document, needle: &str) -> docrs::Span {
-    doc.find_one(needle, &FindOptions::default()).unwrap()
-}
-
 fn plain() -> ReplaceOptions {
     ReplaceOptions::default()
 }

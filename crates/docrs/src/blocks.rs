@@ -150,10 +150,6 @@ impl<'a> ParagraphRange<'a> {
     }
 }
 
-fn value_error(reason: &'static str, message: impl Into<String>) -> Error {
-    Error::invalid_argument(reason, message)
-}
-
 fn is_xml_representable(c: char) -> bool {
     matches!(c as u32, 0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
@@ -167,7 +163,7 @@ pub(crate) fn validate_xml_characters(value: &str, argument: &str) -> Result<()>
     invalid.sort();
     invalid.dedup();
     if !invalid.is_empty() {
-        return Err(value_error(
+        return Err(Error::invalid_argument(
             "invalid_xml_characters",
             format!("{argument} contains character(s) XML 1.0 cannot represent: {invalid:?}"),
         ));
@@ -533,7 +529,7 @@ pub fn insert_section_after(
     options: &SectionOptions<'_>,
 ) -> Result<BlockEditResult> {
     if options.tracked && options.author.is_none_or(str::is_empty) {
-        return Err(value_error(
+        return Err(Error::invalid_argument(
             "author_required",
             "author is required when tracked=True",
         ));
@@ -609,7 +605,10 @@ fn select_paragraph_range(
     range: &ParagraphRange<'_>,
 ) -> Result<(String, String, Vec<NodeId>)> {
     if range.count < 1 {
-        return Err(value_error("invalid_count", "count must be >= 1"));
+        return Err(Error::invalid_argument(
+            "invalid_count",
+            "count must be >= 1",
+        ));
     }
     require_owner(document, range.start, "start_anchor")?;
     if let Some(end) = range.end {
@@ -693,7 +692,10 @@ fn select_paragraph_range(
 
 fn require_author(author: &str) -> Result<()> {
     if author.is_empty() {
-        return Err(value_error("author_required", "author is required"));
+        return Err(Error::invalid_argument(
+            "author_required",
+            "author is required",
+        ));
     }
     validate_tracked_identity(Some(author))
 }
@@ -791,14 +793,17 @@ fn validate_rich_blocks(
     tracked: bool,
 ) -> Result<()> {
     if blocks.is_empty() {
-        return Err(value_error("empty_blocks", "blocks must not be empty"));
+        return Err(Error::invalid_argument(
+            "empty_blocks",
+            "blocks must not be empty",
+        ));
     }
     for (position, block) in blocks.iter().enumerate() {
         let label = format!("blocks[{position}]");
         match block {
             RichBlock::Paragraph(rich) => {
                 if rich.runs.is_empty() {
-                    return Err(value_error(
+                    return Err(Error::invalid_argument(
                         "empty_runs",
                         format!("{label}: RichParagraph needs at least one run"),
                     ));
@@ -814,19 +819,19 @@ fn validate_rich_blocks(
             }
             RichBlock::List(list) => {
                 if !matches!(list.kind.as_str(), "bullet" | "decimal") {
-                    return Err(value_error(
+                    return Err(Error::invalid_argument(
                         "invalid_list_kind",
                         format!("{label}: kind must be 'bullet' or 'decimal'"),
                     ));
                 }
                 if !(0..=2).contains(&list.level) {
-                    return Err(value_error(
+                    return Err(Error::invalid_argument(
                         "invalid_list_level",
                         format!("{label}: level must be 0..2"),
                     ));
                 }
                 if list.items.is_empty() {
-                    return Err(value_error(
+                    return Err(Error::invalid_argument(
                         "empty_list",
                         format!("{label}: ListBlock needs at least one item"),
                     ));
@@ -844,14 +849,14 @@ fn validate_rich_blocks(
                     ));
                 }
                 if table.rows.is_empty() || table.rows.iter().any(Vec::is_empty) {
-                    return Err(value_error(
+                    return Err(Error::invalid_argument(
                         "empty_table",
                         format!("{label}: TableBlock rows must be non-empty"),
                     ));
                 }
                 let width = table.rows[0].len();
                 if table.rows.iter().any(|row| row.len() != width) {
-                    return Err(value_error(
+                    return Err(Error::invalid_argument(
                         "non_rectangular_table",
                         format!("{label}: TableBlock rows must be rectangular"),
                     ));
@@ -881,7 +886,7 @@ fn twips_measure_emu(value: &str) -> Result<i64> {
             "pt" => 12_700.0,
             "pc" | "pi" => 152_400.0,
             _ => {
-                return Err(value_error(
+                return Err(Error::invalid_argument(
                     "malformed_measure",
                     format!("unknown measurement unit in {value:?}"),
                 ));
@@ -891,7 +896,7 @@ fn twips_measure_emu(value: &str) -> Result<i64> {
             .trim_matches(crate::unicode::is_py_space)
             .parse()
             .map_err(|_| {
-                value_error(
+                Error::invalid_argument(
                     "malformed_measure",
                     format!("could not convert {value:?} to float"),
                 )
@@ -899,7 +904,7 @@ fn twips_measure_emu(value: &str) -> Result<i64> {
         return Ok(py_round(quantity * multiplier));
     }
     let twips = py_int(value).ok_or_else(|| {
-        value_error(
+        Error::invalid_argument(
             "malformed_measure",
             format!("invalid twips measure {value:?}"),
         )
@@ -987,7 +992,7 @@ pub fn insert_blocks_after(
     date: Option<Timestamp>,
 ) -> Result<BlockEditResult> {
     if tracked && author.is_none_or(str::is_empty) {
-        return Err(value_error(
+        return Err(Error::invalid_argument(
             "author_required",
             "author is required when tracked=True",
         ));

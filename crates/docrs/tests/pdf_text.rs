@@ -17,17 +17,9 @@ use docrs::pdf::{
 };
 use docrs::txn::Txn;
 use docrs::{Document, Limits, Tolerance};
-use reader::{Pdf, Value, tokenize_content};
-use support::{RawMember, build_zip};
-use text::{Glyph, assert_same_places, expected, glyphs, page_fonts, qpdf_check, records};
-
-fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
-}
-
-fn font(path: &str) -> Vec<u8> {
-    std::fs::read(fixtures().join("fonts").join(path)).unwrap()
-}
+use reader::{Pdf, Value, qpdf_check, tokenize_content};
+use support::{RawMember, build_zip, fixtures_root, font};
+use text::{Glyph, assert_same_places, expected, glyphs, page_fonts, records};
 
 const INTER: &str = "inter/Inter[opsz,wght].ttf";
 const LIBERATION: &str = "liberation/LiberationSerif-Regular.ttf";
@@ -49,7 +41,7 @@ fn open(path: &Path) -> Document {
 
 fn convert(source: &str, format: InputFormat, reference: Option<&str>) -> Document {
     let mut document = reference.map_or_else(Document::new, |name| {
-        open(&fixtures().join("pdf/references").join(name))
+        open(&fixtures_root().join("pdf/references").join(name))
     });
     let options = MarkdownOptions {
         now: Some(Timestamp::from_utc(2026, 11, 28, 9, 0, 0).unwrap()),
@@ -77,7 +69,7 @@ fn page_texts(pages: &[Vec<Glyph>]) -> Vec<String> {
 }
 
 fn memo() -> Document {
-    let source = std::fs::read_to_string(fixtures().join("pdf/sources/memo.md")).unwrap();
+    let source = std::fs::read_to_string(fixtures_root().join("pdf/sources/memo.md")).unwrap();
     markdown(&source)
 }
 
@@ -104,7 +96,7 @@ fn extracted_text_is_the_documents_per_page() {
 }
 
 fn cases() -> Vec<(String, Document)> {
-    let cases = std::fs::read_to_string(fixtures().join("pdf/cases.tsv")).unwrap();
+    let cases = std::fs::read_to_string(fixtures_root().join("pdf/cases.tsv")).unwrap();
     cases
         .lines()
         .skip(1)
@@ -112,8 +104,9 @@ fn cases() -> Vec<(String, Document)> {
             let [case, source, reference, ..] = row.split('\t').collect::<Vec<_>>()[..] else {
                 panic!("{row}");
             };
-            let source = std::fs::read_to_string(fixtures().join("../..").join(source)).unwrap();
-            let mut document = open(&fixtures().join("../..").join(reference));
+            let source =
+                std::fs::read_to_string(fixtures_root().join("../..").join(source)).unwrap();
+            let mut document = open(&fixtures_root().join("../..").join(reference));
             let options = MarkdownOptions {
                 now: Some(Timestamp::from_utc(2026, 11, 28, 9, 0, 0).unwrap()),
                 ..MarkdownOptions::default()
@@ -145,13 +138,16 @@ fn every_glyph_is_where_layout_placed_it() {
             documents.push((path.display().to_string(), open(&path)));
         }
     };
-    docx(fixtures().join("layout/geometry"));
-    docx(fixtures().join("layout/tables"));
-    docx(fixtures().join("markdown/templates"));
-    docx(fixtures().join("markdown/templates/v2"));
-    docx(fixtures().join("../../examples/markdown"));
+    docx(fixtures_root().join("layout/geometry"));
+    docx(fixtures_root().join("layout/tables"));
+    docx(fixtures_root().join("markdown/templates"));
+    docx(fixtures_root().join("markdown/templates/v2"));
+    docx(fixtures_root().join("../../examples/markdown"));
     for name in ["appearance.docx", "decorations.docx"] {
-        documents.push((name.to_string(), open(&fixtures().join("pdf").join(name))));
+        documents.push((
+            name.to_string(),
+            open(&fixtures_root().join("pdf").join(name)),
+        ));
     }
     documents.extend(cases());
     let stand_in = font(LIBERATION);
@@ -443,7 +439,7 @@ fn content_of(bytes: &[u8]) -> String {
 
 #[test]
 fn leaders_repeat_their_character_on_a_grid_from_the_page_edge() {
-    let source = std::fs::read_to_string(fixtures().join("pdf/sources/toc.md")).unwrap();
+    let source = std::fs::read_to_string(fixtures_root().join("pdf/sources/toc.md")).unwrap();
     let document = markdown(&source);
     let (lines, _) = records(&document, &fonts());
     let mut leaders = 0;
@@ -773,7 +769,7 @@ fn a_justified_line_ending_in_a_break_is_spread() {
 }
 
 fn decorations() -> Document {
-    open(&fixtures().join("pdf/decorations.docx"))
+    open(&fixtures_root().join("pdf/decorations.docx"))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1049,7 +1045,7 @@ fn a_mixed_size_underline_is_one_line_near_words() {
 
 #[test]
 fn trailing_tabs_and_no_break_spaces_are_decorated() {
-    let bytes = pdf_of(&open(&fixtures().join("pdf/fill-in.docx")));
+    let bytes = pdf_of(&open(&fixtures_root().join("pdf/fill-in.docx")));
     qpdf_check("fill-in.pdf", &bytes);
     let pdf = Pdf::parse(&bytes).unwrap();
     let glyphs = &glyphs(&pdf)[0];
@@ -1234,7 +1230,7 @@ fn each_page_draws_its_header_and_page_x_of_y_footer_as_word_does() {
         .find(|(case, _)| case == "stories-arial")
         .unwrap();
     let bytes = paint_for_tests(&document, &fonts(), &font(LIBERATION)).unwrap();
-    let word = std::fs::read_to_string(fixtures().join("pdf/stories-arial/word.lines.json"));
+    let word = std::fs::read_to_string(fixtures_root().join("pdf/stories-arial/word.lines.json"));
     let word: serde_json::Value = serde_json::from_str(&word.unwrap()).unwrap();
     let word: Vec<Vec<String>> = word["pages"]
         .as_array()
@@ -1410,7 +1406,7 @@ fn drawn_contents_numbers(bytes: &[u8], document: &Document, fonts: &FontSet) ->
 #[test]
 fn the_contents_numbers_drawn_are_the_pdf_s_pages_on_every_contents_fixture() {
     let tsv = |path: &str| {
-        let text = std::fs::read_to_string(fixtures().join("../..").join(path)).unwrap();
+        let text = std::fs::read_to_string(fixtures_root().join("../..").join(path)).unwrap();
         text.lines()
             .skip(1)
             .map(|l| l.split('\t').map(str::to_string).collect::<Vec<_>>())
@@ -1433,7 +1429,7 @@ fn the_contents_numbers_drawn_are_the_pdf_s_pages_on_every_contents_fixture() {
         let mut builder = FontSet::builder();
         if let Some(font) = font {
             builder
-                .add(std::fs::read(fixtures().join("../..").join(font)).unwrap())
+                .add(std::fs::read(fixtures_root().join("../..").join(font)).unwrap())
                 .unwrap();
         }
         let fonts = builder.build();
@@ -1442,8 +1438,8 @@ fn the_contents_numbers_drawn_are_the_pdf_s_pages_on_every_contents_fixture() {
             Some("json") => InputFormat::Tiptap,
             _ => InputFormat::Markdown,
         };
-        let source = std::fs::read_to_string(fixtures().join("../..").join(input)).unwrap();
-        let mut document = open(&fixtures().join("../..").join(reference));
+        let source = std::fs::read_to_string(fixtures_root().join("../..").join(input)).unwrap();
+        let mut document = open(&fixtures_root().join("../..").join(reference));
         let options = MarkdownOptions {
             toc: Some(true),
             ..MarkdownOptions::default()

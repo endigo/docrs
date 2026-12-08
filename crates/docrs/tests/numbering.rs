@@ -6,10 +6,6 @@ use support::*;
 
 const W_DECL: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
 
-fn refusal(err: &docrs::Error) -> Option<RefusalKind> {
-    err.refusal_kind()
-}
-
 #[test]
 fn reports_definitions_and_numbered_paragraphs() {
     let doc = open_fixture("generated/feature-isolated/numbering-custom.docx");
@@ -88,7 +84,7 @@ fn refuses_undefined_definitions_and_levels_atomically() {
     let err = doc
         .apply_numbering(BlockTarget::Text("Introduction"), 999, 0)
         .unwrap_err();
-    assert_eq!(refusal(&err), Some(RefusalKind::TargetNotFound));
+    assert_eq!(err.refusal_kind(), Some(RefusalKind::TargetNotFound));
     let err = doc
         .apply_numbering(BlockTarget::Text("Introduction"), 42, 7)
         .unwrap_err();
@@ -172,13 +168,13 @@ fn refuses_restarting_missing_or_customized_definitions() {
     let mut doc = open_fixture("generated/minimal-clean/minimal.docx");
     let before = snapshot(&doc);
     let err = doc.restart_numbering(999).unwrap_err();
-    assert_eq!(refusal(&err), Some(RefusalKind::TargetNotFound));
+    assert_eq!(err.refusal_kind(), Some(RefusalKind::TargetNotFound));
     assert_eq!(snapshot(&doc), before);
     let num_id = doc.ensure_decimal_definition().unwrap();
     let restarted = doc.restart_numbering(num_id).unwrap();
     let edited = snapshot(&doc);
     let err = doc.restart_numbering(restarted).unwrap_err();
-    assert_eq!(refusal(&err), Some(RefusalKind::UnsupportedStructure));
+    assert_eq!(err.refusal_kind(), Some(RefusalKind::UnsupportedStructure));
     assert!(err.message().contains("level overrides"));
     assert_eq!(snapshot(&doc), edited);
 }
@@ -193,7 +189,7 @@ fn applies_list_styles_by_ui_name() {
             "No Such List Style",
         )
         .unwrap_err();
-    assert_eq!(refusal(&err), Some(RefusalKind::TargetNotFound));
+    assert_eq!(err.refusal_kind(), Some(RefusalKind::TargetNotFound));
     assert_eq!(snapshot(&doc), before);
     doc.apply_list_style(BlockTarget::Text("Second body paragraph"), "Heading 2")
         .unwrap();
@@ -229,7 +225,7 @@ fn protection_and_stale_targets_refuse_without_change() {
     let mut doc = open_fixture("generated/feature-isolated/protected-readonly.docx");
     let before = snapshot(&doc);
     let err = doc.ensure_bullet_definition().unwrap_err();
-    assert_eq!(refusal(&err), Some(RefusalKind::DocumentProtected));
+    assert_eq!(err.refusal_kind(), Some(RefusalKind::DocumentProtected));
     assert_eq!(snapshot(&doc), before);
 
     let mut doc = open_fixture("generated/feature-isolated/numbering-custom.docx");
@@ -243,7 +239,7 @@ fn protection_and_stale_targets_refuse_without_change() {
     let err = doc
         .apply_numbering(BlockTarget::Span(&foreign), 42, 0)
         .unwrap_err();
-    assert_eq!(refusal(&err), Some(RefusalKind::BoundaryViolation));
+    assert_eq!(err.refusal_kind(), Some(RefusalKind::BoundaryViolation));
     doc.apply_numbering(BlockTarget::Span(&span), 42, 0)
         .unwrap();
     doc.apply_numbering(BlockTarget::Span(&span), 42, 1)

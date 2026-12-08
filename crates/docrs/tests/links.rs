@@ -1,23 +1,11 @@
 mod support;
 
-use docrs::{Document, FindOptions, Limits, RefusalKind, ReplaceOptions};
+use docrs::{Document, FindOptions, RefusalKind, ReplaceOptions};
 use support::*;
 
-const DECLS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
 const URL: &str = "https://example.com/a";
 const HYPERLINK_RT: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
-
-fn doc_with(body: &str) -> Document {
-    let bytes = minimal_package_with(&format!(
-        r#"<w:document {DECLS}><w:body>{body}<w:sectPr/></w:body></w:document>"#
-    ));
-    Document::open_bytes(&bytes, &Limits::default()).unwrap()
-}
-
-fn find(doc: &Document, text: &str) -> docrs::Span {
-    doc.find_one(text, &FindOptions::default()).unwrap()
-}
 
 fn hyperlink_rels(doc: &Document, source: &str) -> Vec<(String, String)> {
     doc.package()

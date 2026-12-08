@@ -380,7 +380,7 @@ impl<'t> NoteState<'t> {
 }
 
 pub(crate) fn custom_mark_follows(tree: &XmlTree, reference: NodeId) -> bool {
-    w_attr(tree, reference, "customMarkFollows").is_some_and(|v| matches!(v, "1" | "true" | "on"))
+    w_attr(tree, reference, "customMarkFollows").is_some_and(crate::styles::on_off)
 }
 
 impl Builder<'_> {

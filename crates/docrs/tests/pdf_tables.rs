@@ -14,8 +14,7 @@ use docrs::Document;
 use docrs::layout::{FontSet, Record, RowRecord};
 use docrs::pdf::{PdfOptions, preflight, render};
 use docrs::txn::Txn;
-use glyphs::qpdf_check;
-use reader::Pdf;
+use reader::{Pdf, qpdf_check};
 use shapes::{Shape, coloured, shapes};
 use support::*;
 

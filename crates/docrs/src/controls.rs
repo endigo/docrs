@@ -2,15 +2,15 @@
 
 use serde::Serialize;
 
-use crate::clock::Timestamp;
+use crate::clock::{Timestamp, civil_from_days, days_from_civil};
 use crate::document::DocumentId;
 use crate::protection::{OperationClass, refuse_if_protected};
 use crate::replace::validate_writable_text;
 use crate::search::Span;
 use crate::txn::Txn;
 use crate::wml::{
-    W, W14, first_choice_children, is_w, leading_text, node_children, set_leading_text, w_attr,
-    w_child, w_children,
+    W, W14, first_choice_children, is_w, is_w_any, leading_text, node_children, set_leading_text,
+    w_attr, w_child, w_children,
 };
 use crate::xml::{NodeData, NodeId, XSI_NS, XmlTree};
 use crate::{Document, Error, RefusalKind, Result};
@@ -158,36 +158,13 @@ struct Stamp {
     weekday: usize,
 }
 
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
-    (year, month as u32, day as u32)
-}
-
 impl Stamp {
     fn from_days_secs(days: i64, secs: i64) -> Stamp {
         let (year, month, day) = civil_from_days(days);
         Stamp {
             year,
-            month,
-            day,
+            month: month as u32,
+            day: day as u32,
             hour: (secs / 3600) as u32,
             minute: ((secs % 3600) / 60) as u32,
             second: (secs % 60) as u32,
@@ -200,7 +177,9 @@ impl Stamp {
             ControlValue::Date { year, month, day } => {
                 let (year, month, day) = (*year as i64, *month, *day);
                 let days = days_from_civil(year, month as i64, day as i64);
-                if !(1..=12).contains(&month) || civil_from_days(days) != (year, month, day) {
+                if !(1..=12).contains(&month)
+                    || civil_from_days(days) != (year, month as i64, day as i64)
+                {
                     return Err(Error::invalid_argument(
                         "invalid_date",
                         format!("{year:04}-{month:02}-{day:02} is not a calendar date"),
@@ -302,7 +281,7 @@ fn choices(tree: &XmlTree, sdt_pr: Option<NodeId>) -> Vec<String> {
     Vec::new()
 }
 
-fn content_text(tree: &XmlTree, sdt: NodeId) -> String {
+pub(crate) fn content_text(tree: &XmlTree, sdt: NodeId) -> String {
     let Some(content) = w_child(tree, sdt, "sdtContent") else {
         return String::new();
     };
@@ -1002,11 +981,7 @@ fn control_level(tree: &XmlTree, sdt: NodeId, content: Option<NodeId>) -> Result
     let parent_level = tree.parent(sdt).and_then(|parent| {
         if is_w(tree, parent, "p") {
             Some(Level::Inline)
-        } else if tree.ns_uri(parent) == Some(W)
-            && tree
-                .local_name(parent)
-                .is_some_and(|local| BLOCK_CONTROL_PARENTS.contains(&local))
-        {
+        } else if is_w_any(tree, parent, BLOCK_CONTROL_PARENTS) {
             Some(Level::Block)
         } else {
             None

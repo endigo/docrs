@@ -1,11 +1,11 @@
 #[allow(dead_code)]
 #[path = "support/pdf.rs"]
 mod reader;
+mod support;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::Command;
 
 use docrs::ErrorKind;
 use docrs::pdf::{Info, PdfLimits, image_document_for_tests};
@@ -13,16 +13,13 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use proptest::prelude::*;
-use reader::{Dict, Pdf, Value};
+use reader::{Dict, Pdf, Value, qpdf_check};
+use support::fixtures_root;
 
 const PRODUCER: &str = "docrs-test";
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(fixtures().join("pdf/images").join(name)).unwrap()
-}
-
-fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
+    std::fs::read(fixtures_root().join("pdf/images").join(name)).unwrap()
 }
 
 fn document_with(
@@ -44,7 +41,7 @@ fn read(data: &[u8]) -> docrs::Result<(Vec<u8>, Vec<&'static str>)> {
 fn case(name: &str, source: &[u8], extension: &str) -> (Pdf, Vec<&'static str>) {
     let (bytes, warnings) = read(source).unwrap_or_else(|err| panic!("{name}: {err}"));
     assert_eq!(bytes, read(source).unwrap().0, "{name}: not deterministic");
-    qpdf_check(name, &bytes);
+    qpdf_check(&format!("{name}.pdf"), &bytes);
     if let Some(dir) = std::env::var_os("DOCRS_IMAGE_CASES") {
         let dir = PathBuf::from(dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -52,33 +49,6 @@ fn case(name: &str, source: &[u8], extension: &str) -> (Pdf, Vec<&'static str>) 
         std::fs::write(dir.join(format!("{name}.{extension}")), source).unwrap();
     }
     (Pdf::parse(&bytes).unwrap(), warnings)
-}
-
-fn qpdf_check(name: &str, bytes: &[u8]) {
-    let found = Command::new("qpdf")
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success());
-    if !found {
-        let required = std::env::var_os("CI").is_some() && !cfg!(windows);
-        assert!(!required, "qpdf must be installed in CI");
-        eprintln!("SKIPPED: qpdf is not installed; `brew install qpdf` to run this check");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(format!("{name}.pdf"));
-    std::fs::write(&path, bytes).unwrap();
-    let out = Command::new("qpdf")
-        .arg("--check")
-        .arg(&path)
-        .output()
-        .unwrap();
-    let report = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{name}: {report}");
-    assert!(
-        report.contains("No syntax or stream encoding errors found"),
-        "{name}: {report}"
-    );
 }
 
 fn xobject(pdf: &Pdf) -> (&Dict, Option<&Dict>) {
@@ -103,13 +73,6 @@ fn stream<'a>(pdf: &'a Pdf, dict: &'a Dict) -> &'a Value {
 
 fn number(pdf: &Pdf, dict: &Dict, key: &str) -> f64 {
     pdf.get(dict, key).number().unwrap()
-}
-
-fn name<'a>(pdf: &'a Pdf, dict: &'a Dict, key: &str) -> &'a str {
-    match pdf.get(dict, key) {
-        Value::Name(name) => name,
-        other => panic!("/{key} is {other:?}"),
-    }
 }
 
 fn rgba(pdf: &Pdf) -> (u32, u32, Vec<[u8; 4]>) {
@@ -143,7 +106,7 @@ fn rgba(pdf: &Pdf) -> (u32, u32, Vec<[u8; 4]>) {
     }
     assert_eq!(data.len(), (width * height) as usize * components);
     let alpha = mask.map(|mask| {
-        assert_eq!(name(pdf, mask, "ColorSpace"), "DeviceGray");
+        assert_eq!(pdf.name(mask, "ColorSpace"), "DeviceGray");
         assert_eq!(number(pdf, mask, "Width"), f64::from(width));
         let data = pdf.stream_data(stream(pdf, mask)).unwrap();
         match pdf.get(mask, "DecodeParms").dict() {
@@ -522,7 +485,7 @@ fn a_passed_through_png_keeps_its_compressed_data() {
     let (_, raw) = pdf.raw_stream(stream(&pdf, image)).unwrap();
     let mut inflated = Vec::new();
     ZlibDecoder::new(raw).read_to_end(&mut inflated).unwrap();
-    assert_eq!(name(&pdf, image, "Filter"), "FlateDecode");
+    assert_eq!(pdf.name(image, "Filter"), "FlateDecode");
     assert_eq!(inflated.len(), 9 * (16 * 3 + 1));
     let idat: Vec<u8> = file
         .windows(4)
@@ -768,7 +731,7 @@ fn grey_rgb_and_progressive_jpegs_pass_through() {
         let (image, mask) = xobject(&pdf);
         assert!(mask.is_none());
         assert_eq!(name_of(&pdf, image), space);
-        assert_eq!(name(&pdf, image, "Filter"), "DCTDecode");
+        assert_eq!(pdf.name(image, "Filter"), "DCTDecode");
         assert_eq!(
             (number(&pdf, image, "Width"), number(&pdf, image, "Height")),
             (48.0, 32.0)
@@ -782,7 +745,7 @@ fn grey_rgb_and_progressive_jpegs_pass_through() {
 }
 
 fn name_of<'a>(pdf: &'a Pdf, image: &'a Dict) -> &'a str {
-    name(pdf, image, "ColorSpace")
+    pdf.name(image, "ColorSpace")
 }
 
 #[test]
@@ -793,7 +756,7 @@ fn adobe_cmyk_and_ycck_jpegs_are_passed_through_with_inverted_decode() {
         assert!(warnings.is_empty(), "{photo}: {warnings:?}");
         let (image, _) = xobject(&pdf);
         assert_eq!(name_of(&pdf, image), "DeviceCMYK");
-        assert_eq!(name(&pdf, image, "Filter"), "DCTDecode");
+        assert_eq!(pdf.name(image, "Filter"), "DCTDecode");
         assert_eq!(
             pdf.raw_stream(stream(&pdf, image)).unwrap().1,
             file.as_slice()
@@ -1550,7 +1513,7 @@ fn reduced(name: &str, source: &[u8], budget: u64) -> docrs::Result<(Pdf, Vec<&'
     let mut limits = PdfLimits::default();
     limits.max_image_pixels = budget;
     let (bytes, mut warnings) = document_with(&[("word/media/image1", source)], &limits)?;
-    qpdf_check(name, &bytes);
+    qpdf_check(&format!("{name}.pdf"), &bytes);
     Ok((Pdf::parse(&bytes).unwrap(), warnings.remove(0)))
 }
 

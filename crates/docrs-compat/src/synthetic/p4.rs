@@ -1,3 +1,4 @@
+use super::hex;
 use crate::hostile::build::{DECLS, RawMember, build_zip};
 
 const CT_HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -14,13 +15,6 @@ pub const TINY_PNG_HEX: &str = "89504e470d0a1a0a0000000d494844520000000100000001
 3de0000000c4944415408d763f8cfc000000301010018dd8db00000000049454e44ae426082";
 
 pub const GIF_HEX: &str = "47494638396105000700800000000000ffffff2c00000000010001000002024401003b";
-
-fn hex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("valid hex"))
-        .collect()
-}
 
 fn rels(entries: &[(&str, &str, &str, bool)]) -> String {
     let mut out = String::from(

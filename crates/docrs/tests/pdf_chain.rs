@@ -7,7 +7,6 @@ mod support;
 mod text;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use docrs::anchor::BlockTarget;
 use docrs::clock::Timestamp;
@@ -17,10 +16,9 @@ use docrs::pdf::{
     PdfLimits, PdfOptions, PdfReport, render, render_unchecked_for_tests, used_fonts,
 };
 use docrs::{Document, Limits, Tolerance};
-use reader::{Pdf, Value};
-use text::{
-    Glyph, assert_same_positions, built_in, expected, glyphs, page_fonts, qpdf_check, records_for,
-};
+use reader::{Pdf, Value, qpdf_check};
+use support::{fixtures_root, font};
+use text::{Glyph, assert_same_positions, built_in, expected, glyphs, page_fonts, records_for};
 
 const INTER: &str = "inter/Inter[opsz,wght].ttf";
 const WORD: LayoutTarget = LayoutTarget::Word;
@@ -31,14 +29,6 @@ const SERIF: &str = "liberation/LiberationSerif-Regular.ttf";
 const SANS: &str = "liberation/LiberationSans-Regular.ttf";
 const MONO: &str = "liberation/LiberationMono-Regular.ttf";
 const SOURCE_SANS: &str = "source-sans/SourceSans3-Regular.otf";
-
-fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
-}
-
-fn font(path: &str) -> Vec<u8> {
-    std::fs::read(fixtures().join("fonts").join(path)).unwrap()
-}
 
 fn set(files: Vec<Vec<u8>>, with: impl FnOnce(&mut FontSetBuilder)) -> FontSet {
     let mut builder = FontSet::builder();
@@ -54,7 +44,7 @@ fn fonts(paths: &[&str]) -> FontSet {
 }
 
 fn convert(source: &str, format: InputFormat, reference: &str) -> Document {
-    let path = fixtures().join("pdf/references").join(reference);
+    let path = fixtures_root().join("pdf/references").join(reference);
     let mut document = Document::open_path_with(&path, &Limits::default(), Tolerance::word())
         .unwrap()
         .0;
@@ -1471,7 +1461,7 @@ fn a_strict_conversion_with_a_contents_notes_upright_text_measured_with_an_itali
         vec![styled(font(SERIF), "Zentarq Serif", "Italic"), font(INTER)],
         |_| {},
     );
-    let path = fixtures().join("pdf/references/inter.docx");
+    let path = fixtures_root().join("pdf/references/inter.docx");
     let options = MarkdownOptions {
         toc: Some(true),
         strict: true,

@@ -30,14 +30,6 @@ fn with_body(body: &str) -> Vec<u8> {
     build_zip(&members)
 }
 
-fn r(text: &str) -> String {
-    format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
-}
-
-fn rp(props: &str, text: &str) -> String {
-    format!("<w:r><w:rPr>{props}</w:rPr><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
-}
-
 fn tc(inner: &str) -> String {
     format!("<w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"4320\"/></w:tcPr>{inner}</w:tc>")
 }

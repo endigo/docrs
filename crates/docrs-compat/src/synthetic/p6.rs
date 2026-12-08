@@ -1,3 +1,4 @@
+use super::{bmp, hex, r};
 use crate::hostile::build::{RawMember, build_zip};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -7,34 +8,6 @@ const HEADER_CT: &str = "application/vnd.openxmlformats-officedocument.wordproce
 const FOOTER_CT: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
 const DRAWING_NS: &str = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
 xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"";
-
-fn hex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("valid hex"))
-        .collect()
-}
-
-fn bmp(r: u8, g: u8, b: u8) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(b"BM");
-    out.extend_from_slice(&58u32.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&54u32.to_le_bytes());
-    out.extend_from_slice(&40u32.to_le_bytes());
-    out.extend_from_slice(&1i32.to_le_bytes());
-    out.extend_from_slice(&1i32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&24u16.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&4u32.to_le_bytes());
-    out.extend_from_slice(&2835i32.to_le_bytes());
-    out.extend_from_slice(&2835i32.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&[b, g, r, 0]);
-    out
-}
 
 struct Pkg {
     members: Vec<(String, Vec<u8>)>,
@@ -242,14 +215,10 @@ fn bookmark(id: &str, name: &str, inner: &str) -> String {
     )
 }
 
-fn run(text: &str) -> String {
-    format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
-}
-
 fn simple_field(instr: &str, result: &str) -> String {
     format!(
         "<w:fldSimple w:instr=\"{instr}\">{}</w:fldSimple>",
-        run(result)
+        r(result)
     )
 }
 
@@ -267,7 +236,7 @@ fn complex_ref(fragments: &[&str], result: &str) -> String {
         out.push_str(&instr(fragment));
     }
     out.push_str(&fld_char("separate"));
-    out.push_str(&run(result));
+    out.push_str(&r(result));
     out.push_str(&fld_char("end"));
     out
 }
@@ -320,7 +289,7 @@ fn with_decimal(pkg: Pkg, extra_abstract: &str) -> Pkg {
 fn numbered(text: &str, num_id: &str) -> String {
     format!(
         "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{num_id}\"/></w:numPr></w:pPr>{}</w:p>",
-        run(text)
+        r(text)
     )
 }
 
@@ -336,17 +305,17 @@ fn field_destination(kind: &str, closed: bool) -> Vec<u8> {
         String::new()
     };
     let body = match kind {
-        "paragraph" => format!("<w:p>{begin}{}{end}</w:p>", run("Destination anchor")),
+        "paragraph" => format!("<w:p>{begin}{}{end}</w:p>", r("Destination anchor")),
         "table" => format!(
             "<w:p>{begin}{}</w:p><w:tbl><w:tblPr><w:tblW w:type=\"auto\" w:w=\"0\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"8640\"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"8640\"/></w:tcPr><w:p>{}{end}</w:p></w:tc></w:tr></w:tbl>",
-            run("Field result begins"),
-            run("Destination table")
+            r("Field result begins"),
+            r("Destination table")
         ),
         "empty_control" => format!("<w:p>{begin}</w:p><w:sdt><w:sdtPr/><w:sdtContent/></w:sdt>"),
         _ => format!(
             "<w:p>{begin}{}</w:p><w:sdt><w:sdtPr><w:id w:val=\"7\"/></w:sdtPr><w:sdtContent><w:p>{}{end}</w:p></w:sdtContent></w:sdt>",
-            run("Field result begins"),
-            run("Destination control")
+            r("Field result begins"),
+            r("Destination control")
         ),
     };
     Pkg::blank().body(&body).build()
@@ -510,13 +479,13 @@ fn destinations() -> Vec<(String, Vec<u8>)> {
         (
             "p6-dest-grossincome".into(),
             Pkg::blank()
-                .body(&format!("<w:p>{}</w:p>", bookmark("0", "GrossIncome", &run("existing"))))
+                .body(&format!("<w:p>{}</w:p>", bookmark("0", "GrossIncome", &r("existing"))))
                 .build(),
         ),
         (
             "p6-dest-capital-term".into(),
             Pkg::blank()
-                .body(&format!("<w:p>{}</w:p>", bookmark("0", "Term", &run("destination term"))))
+                .body(&format!("<w:p>{}</w:p>", bookmark("0", "Term", &r("destination term"))))
                 .build(),
         ),
         (
@@ -524,8 +493,8 @@ fn destinations() -> Vec<(String, Vec<u8>)> {
             Pkg::blank()
                 .body(&format!(
                     "<w:p>{}{}</w:p>",
-                    run("Destination anchor"),
-                    bookmark("8", &"A".repeat(40), &run(""))
+                    r("Destination anchor"),
+                    bookmark("8", &"A".repeat(40), &r(""))
                 ))
                 .build(),
         ),
@@ -591,8 +560,8 @@ fn destinations() -> Vec<(String, Vec<u8>)> {
         Pkg::blank()
             .body(&format!(
                 "<w:p>{}</w:p><w:p>{}</w:p>",
-                bookmark("0", "GRÖSSE-1", &run("Destination anchor")),
-                bookmark("1", "Cafe\u{301}", &run("second destination"))
+                bookmark("0", "GRÖSSE-1", &r("Destination anchor")),
+                bookmark("1", "Cafe\u{301}", &r("second destination"))
             ))
             .build(),
     ));
@@ -693,7 +662,7 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             "p6-src-term-ref".into(),
             src(&format!(
                 "<w:p>{}</w:p><w:p>{}</w:p>",
-                bookmark("1", "Term", &run("the definition body")),
+                bookmark("1", "Term", &r("the definition body")),
                 simple_field(" REF Term \\h ", "(cross-reference)")
             ))
             .build(),
@@ -703,7 +672,7 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             src(&format!(
                 "{}<w:p><w:r><w:t xml:space=\"preserve\">Tracked </w:t></w:r><w:ins w:id=\"1\" w:author=\"Alice Editor\" w:date=\"2024-01-02T03:04:05Z\">{}</w:ins></w:p>",
                 p("First body paragraph"),
-                run("insertion")
+                r("insertion")
             ))
             .build(),
         ),
@@ -750,7 +719,7 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             "p6-src-aaaa".into(),
             src(&format!(
                 "<w:p>{}</w:p><w:p>{}</w:p>",
-                bookmark("1", &"A".repeat(40), &run("Source bookmark target")),
+                bookmark("1", &"A".repeat(40), &r("Source bookmark target")),
                 complex_ref(&[" r", &format!("ef {}", "A".repeat(20)), &format!("{} \\h ", "A".repeat(20))], "(reference)")
             ))
             .build(),
@@ -759,7 +728,7 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             "p6-src-malformed-id".into(),
             src(&format!(
                 "<w:p><w:pPr><w:pStyle w:val=\"AuditImportedStyle\"/></w:pPr>{}</w:p>",
-                bookmark("not-a-number", "Malformed", &run("Malformed target"))
+                bookmark("not-a-number", "Malformed", &r("Malformed target"))
             ))
             .style(&paragraph_style("AuditImportedStyle", "AuditImportedStyle", ""))
             .build(),
@@ -812,7 +781,7 @@ fn sources() -> Vec<(String, Vec<u8>)> {
         ),
         (
             "p6-src-page-field".into(),
-            src(&format!("<w:p>{}{}</w:p>", run("Field source"), "<w:fldSimple w:instr=\" PAGE \"/>")).build(),
+            src(&format!("<w:p>{}{}</w:p>", r("Field source"), "<w:fldSimple w:instr=\" PAGE \"/>")).build(),
         ),
         (
             "p6-src-numbered".into(),
@@ -834,24 +803,24 @@ fn sources() -> Vec<(String, Vec<u8>)> {
         ),
         (
             "p6-src-clauseref".into(),
-            with_decimal(src(&format!("<w:p>{}{}</w:p>", run("Field source"), "<w:fldSimple w:instr=\" STYLEREF ClauseRef \"/>")), "")
+            with_decimal(src(&format!("<w:p>{}{}</w:p>", r("Field source"), "<w:fldSimple w:instr=\" STYLEREF ClauseRef \"/>")), "")
                 .style(&paragraph_style("ClauseRef", "ClauseRef", "<w:pPr><w:numPr><w:numId w:val=\"10\"/></w:numPr></w:pPr>"))
                 .build(),
         ),
         (
             "p6-src-grossincome".into(),
-            src(&format!("<w:p>{}{}</w:p>", bookmark("0", "GrossIncome", &run("100")), "<w:fldSimple w:instr=\" =ROUND(GrossIncome,0) \"/>")).build(),
+            src(&format!("<w:p>{}{}</w:p>", bookmark("0", "GrossIncome", &r("100")), "<w:fldSimple w:instr=\" =ROUND(GrossIncome,0) \"/>")).build(),
         ),
         (
             "p6-src-term-lower".into(),
-            src(&format!("<w:p>{}{}</w:p>", bookmark("0", "term", &run("source term")), "<w:fldSimple w:instr=\" REF term \"/>")).build(),
+            src(&format!("<w:p>{}{}</w:p>", bookmark("0", "term", &r("source term")), "<w:fldSimple w:instr=\" REF term \"/>")).build(),
         ),
         (
             "p6-src-ref-outside".into(),
             src(&format!(
                 "<w:p>{}</w:p><w:p>{}{}</w:p>",
-                bookmark("0", "Term", &run("defined term")),
-                run("Reference block"),
+                bookmark("0", "Term", &r("defined term")),
+                r("Reference block"),
                 "<w:fldSimple w:instr=\" REF Term \"/>"
             ))
             .build(),
@@ -860,8 +829,8 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             "p6-src-link-outside".into(),
             src(&format!(
                 "<w:p>{}</w:p><w:p><w:hyperlink w:anchor=\"Term\">{}</w:hyperlink></w:p>",
-                bookmark("0", "Term", &run("defined term")),
-                run("Link block")
+                bookmark("0", "Term", &r("defined term")),
+                r("Link block")
             ))
             .build(),
         ),
@@ -869,8 +838,8 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             "p6-src-ambiguous".into(),
             src(&format!(
                 "<w:p>{}</w:p><w:p>{}</w:p>",
-                bookmark("0", "Term", &run("first term")),
-                bookmark("1", "TERM", &run("second term"))
+                bookmark("0", "Term", &r("first term")),
+                bookmark("1", "TERM", &r("second term"))
             ))
             .build(),
         ),
@@ -882,8 +851,8 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             "p6-src-wide".into(),
             src(&format!(
                 "<w:p>{}<w:bookmarkStart w:id=\"5\" w:name=\"Wide\"/></w:p><w:p>{}<w:bookmarkEnd w:id=\"5\"/></w:p>",
-                run("range starts here"),
-                run("copied tail")
+                r("range starts here"),
+                r("copied tail")
             ))
             .build(),
         ),
@@ -891,8 +860,8 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             "p6-src-gone".into(),
             src(&format!(
                 "<w:p><w:bookmarkStart w:id=\"3\" w:name=\"_GoBack\"/>{}<w:bookmarkEnd w:id=\"3\"/><w:bookmarkStart w:id=\"4\" w:name=\"Kept\"/>{}<w:bookmarkEnd w:id=\"4\"/></w:p>",
-                run("cursor noise "),
-                run("kept mark")
+                r("cursor noise "),
+                r("kept mark")
             ))
             .build(),
         ),
@@ -913,7 +882,7 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             "p6-src-split-ref".into(),
             src(&format!(
                 "<w:p>{}</w:p><w:p>{}</w:p>",
-                bookmark("1", "Target", &run("the target text")),
+                bookmark("1", "Target", &r("the target text")),
                 complex_ref(&[" REF ", "Target \\h "], "(ref)")
             ))
             .build(),
@@ -980,7 +949,7 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             src(&format!(
                 "{}<w:p><w:pPr><w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/></w:sectPr></w:pPr>{}</w:p>{}",
                 p("Section one"),
-                run("Section break"),
+                r("Section break"),
                 p("Section two")
             ))
             .build(),
@@ -994,8 +963,8 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             "p6-src-unicode-mark".into(),
             src(&format!(
                 "<w:p>{}</w:p><w:p>{}</w:p><w:p>{}{}</w:p>",
-                bookmark("1", "Größe-1", &run("unicode target")),
-                bookmark("2", "café", &run("combining target")),
+                bookmark("1", "Größe-1", &r("unicode target")),
+                bookmark("2", "café", &r("combining target")),
                 "<w:fldSimple w:instr=\" REF Größe-1 \\h \"/>",
                 "<w:hyperlink w:anchor=\"CAFÉ\"><w:r><w:t>jump</w:t></w:r></w:hyperlink>"
             ))
@@ -1005,8 +974,8 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             "p6-src-anchor-link".into(),
             src(&format!(
                 "<w:p>{}</w:p><w:p><w:hyperlink w:anchor=\"Term\">{}</w:hyperlink></w:p>",
-                bookmark("1", "Term", &run("the definition body")),
-                run("jump to term")
+                bookmark("1", "Term", &r("the definition body")),
+                r("jump to term")
             ))
             .build(),
         ),
@@ -1057,7 +1026,7 @@ fn sources() -> Vec<(String, Vec<u8>)> {
             with_decimal(
                 src(&format!(
                     "<w:p>{}{}</w:p>",
-                    run("Complex field source"),
+                    r("Complex field source"),
                     complex_ref(&[" STYLE", "REF Clause", "Ref \\* MERGEFORMAT "], "ref")
                 )),
                 "",
@@ -1183,7 +1152,7 @@ fn letterhead_sources() -> Vec<(String, Vec<u8>)> {
                 "default",
                 &format!(
                     "<w:p><w:pPr><w:pStyle w:val=\"Header\"/></w:pPr>{}</w:p>",
-                    bookmark("0", "SharedMark", &run("HeaderMark"))
+                    bookmark("0", "SharedMark", &r("HeaderMark"))
                 ),
             )
             .build(),
@@ -1197,7 +1166,7 @@ fn letterhead_sources() -> Vec<(String, Vec<u8>)> {
         ),
         (
             "p6-src-hdr-refs".into(),
-            m().body_append(&format!("<w:p>{}</w:p>", bookmark("0", "SharedMark", &run("Source body mark"))))
+            m().body_append(&format!("<w:p>{}</w:p>", bookmark("0", "SharedMark", &r("Source body mark"))))
                 .hdrftr(
                     true,
                     1,
@@ -1208,7 +1177,7 @@ fn letterhead_sources() -> Vec<(String, Vec<u8>)> {
                         &format!(
                             "{}<w:hyperlink w:anchor=\"SharedMark\">{}</w:hyperlink>",
                             simple_field(" REF SharedMark \\h ", "see mark"),
-                            run("jump")
+                            r("jump")
                         ),
                     ),
                 )
@@ -1236,7 +1205,7 @@ fn letterhead_sources() -> Vec<(String, Vec<u8>)> {
         ),
         (
             "p6-src-hdr-malformed-id".into(),
-            m().hdrftr(true, 1, "rId20", "default", &format!("<w:p>{}</w:p>", bookmark("x", "Bad", &run("bad id"))))
+            m().hdrftr(true, 1, "rId20", "default", &format!("<w:p>{}</w:p>", bookmark("x", "Bad", &r("bad id"))))
                 .build(),
         ),
         (

@@ -23,12 +23,8 @@ pub fn upstream_exception(reason: &str) -> Option<&'static str> {
     })
 }
 
-fn err(reason: &'static str, message: impl Into<String>) -> Error {
-    Error::invalid_argument(reason, message)
-}
-
 fn eof() -> Error {
-    err(
+    Error::invalid_argument(
         "unexpected_end_of_file",
         "unexpected end of file while reading the image stream",
     )
@@ -274,7 +270,10 @@ fn scale(
         (None, Some(height)) => {
             let native = native_height()?;
             if native == 0 {
-                return Err(err("zero_division", "image has zero native height"));
+                return Err(Error::invalid_argument(
+                    "zero_division",
+                    "image has zero native height",
+                ));
             }
             let factor = height as f64 / native as f64;
             Ok((py_round(native_width()? as f64 * factor), height))
@@ -282,7 +281,10 @@ fn scale(
         (Some(width), None) => {
             let native = native_width()?;
             if native == 0 {
-                return Err(err("zero_division", "image has zero native width"));
+                return Err(Error::invalid_argument(
+                    "zero_division",
+                    "image has zero native width",
+                ));
             }
             let factor = width as f64 / native as f64;
             Ok((width, py_round(native_height()? as f64 * factor)))
@@ -292,13 +294,16 @@ fn scale(
 
 fn native(px: Option<i64>, dpi: i64) -> Result<i64> {
     let Some(px) = px else {
-        return Err(err(
+        return Err(Error::invalid_argument(
             "non_numeric_value",
             "image pixel dimension is not available",
         ));
     };
     if dpi == 0 {
-        return Err(err("zero_division", "image resolution is zero dpi"));
+        return Err(Error::invalid_argument(
+            "zero_division",
+            "image resolution is zero dpi",
+        ));
     }
     Ok(((px as f64 / dpi as f64) * EMUS_PER_INCH) as i64)
 }
@@ -322,7 +327,7 @@ fn detect(blob: &[u8]) -> Result<ImageFormat> {
             return Ok(*format);
         }
     }
-    Err(err(
+    Err(Error::invalid_argument(
         "unrecognized_image",
         "the image stream could not be recognized as BMP, GIF, JPEG, PNG or TIFF",
     ))
@@ -374,8 +379,9 @@ impl<'a> Reader<'a> {
 
     fn string(&self, at: u64, count: u64) -> Result<String> {
         let bytes = self.bytes(at, count)?;
-        String::from_utf8(bytes.to_vec())
-            .map_err(|_| err("invalid_utf8_string", "image header string is not UTF-8"))
+        String::from_utf8(bytes.to_vec()).map_err(|_| {
+            Error::invalid_argument("invalid_utf8_string", "image header string is not UTF-8")
+        })
     }
 }
 
@@ -405,7 +411,7 @@ fn bmp(blob: &[u8]) -> Result<Header> {
 
 fn gif(blob: &[u8]) -> Result<Header> {
     let bytes = blob.get(6..10).ok_or_else(|| {
-        err(
+        Error::invalid_argument(
             "truncated_struct",
             "GIF logical screen descriptor is truncated",
         )
@@ -450,8 +456,9 @@ fn png(blob: &[u8]) -> Result<Header> {
         }
         chunk_offset += 4 + 4 + u64::from(data_len) + 4;
     }
-    let (px_width, px_height) =
-        ihdr.ok_or_else(|| err("invalid_image_stream", "no IHDR chunk in PNG image"))?;
+    let (px_width, px_height) = ihdr.ok_or_else(|| {
+        Error::invalid_argument("invalid_image_stream", "no IHDR chunk in PNG image")
+    })?;
     let dpi = |units: u8, per_unit: u32| {
         if units == 1 && per_unit != 0 {
             py_round(per_unit as f64 * 0.0254)
@@ -490,7 +497,7 @@ enum Marker {
 }
 
 fn jpeg_eof() -> Error {
-    err(
+    Error::invalid_argument(
         "jpeg_unexpected_end_of_file",
         "unexpected end of file while scanning JPEG markers",
     )
@@ -612,7 +619,7 @@ fn jpeg(blob: &[u8], format: ImageFormat) -> Result<Header> {
             _ => None,
         })
         .ok_or_else(|| {
-            err(
+            Error::invalid_argument(
                 "missing_jpeg_marker",
                 "no start of frame (SOFn) marker in image",
             )
@@ -627,7 +634,7 @@ fn jpeg(blob: &[u8], format: ImageFormat) -> Result<Header> {
             _ => None,
         });
     let (horz_dpi, vert_dpi) = dpi.ok_or_else(|| {
-        err(
+        Error::invalid_argument(
             "missing_jpeg_marker",
             if format == ImageFormat::Jfif {
                 "no APP0 marker in image"
@@ -688,7 +695,7 @@ impl Tiff {
                 2 => {
                     let wanted = i64::from(value_count) - 1;
                     if wanted < 0 {
-                        return Err(err(
+                        return Err(Error::invalid_argument(
                             "truncated_struct",
                             "TIFF ASCII entry has a zero value count",
                         ));
@@ -702,7 +709,7 @@ impl Tiff {
                     let numerator = reader.long(value_offset)?;
                     let denominator = reader.long(value_offset + 4)?;
                     if denominator == 0 {
-                        return Err(err(
+                        return Err(Error::invalid_argument(
                             "zero_division",
                             "TIFF rational entry has a zero denominator",
                         ));
@@ -758,7 +765,7 @@ impl Tiff {
             TiffValue::Int(value) => Ok(py_round(*value as f64 * 2.54)),
             TiffValue::Float(value) if inches => Ok(py_round(*value)),
             TiffValue::Float(value) => Ok(py_round(*value * 2.54)),
-            TiffValue::Str => Err(err(
+            TiffValue::Str => Err(Error::invalid_argument(
                 "non_numeric_value",
                 "TIFF resolution entry is not numeric",
             )),

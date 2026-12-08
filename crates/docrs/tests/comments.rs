@@ -19,17 +19,6 @@ fn target_doc() -> Document {
     Document::open_bytes(&bytes, &Limits::default()).unwrap()
 }
 
-fn refusal(err: &docrs::Error) -> RefusalKind {
-    match err.kind() {
-        ErrorKind::Refusal(kind) => kind,
-        other => panic!("expected a refusal, got {other:?}: {err}"),
-    }
-}
-
-fn find(doc: &Document, text: &str) -> docrs::Span {
-    doc.find_one(text, &FindOptions::default()).unwrap()
-}
-
 #[test]
 fn span_comment_creates_parts_and_identity() {
     let mut doc = target_doc();

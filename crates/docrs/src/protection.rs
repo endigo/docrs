@@ -180,6 +180,6 @@ pub fn set_protection(document: &mut Document, edit: &str) -> Result<ProtectionS
     }
     let staged = txn.finish()?;
     document.commit(staged)?;
-    document.set_protection_acknowledged(false);
+    document.clear_protection_acknowledgement();
     status(document)
 }

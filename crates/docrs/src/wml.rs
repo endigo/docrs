@@ -44,6 +44,13 @@ pub fn is_w(tree: &XmlTree, id: NodeId, local: &str) -> bool {
     tree.is(id, W, local)
 }
 
+pub(crate) fn is_w_any(tree: &XmlTree, node: NodeId, names: &[&str]) -> bool {
+    tree.ns_uri(node) == Some(W)
+        && tree
+            .local_name(node)
+            .is_some_and(|local| names.contains(&local))
+}
+
 /// `w:local` attribute.
 pub fn w_attr<'a>(tree: &'a XmlTree, id: NodeId, local: &str) -> Option<&'a str> {
     tree.attr(id, Some(W), local)

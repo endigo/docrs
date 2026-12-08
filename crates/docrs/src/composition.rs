@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::anchor::{self, BlockTarget, Located};
 use crate::blocks::field_open_flags;
+use crate::bookmarks::py_int;
 use crate::fields::fieldcode;
 use crate::image::Image;
 use crate::numbering::{add_next, add_previous};
@@ -20,8 +21,8 @@ use crate::story;
 use crate::txn::{RelTarget, Txn};
 use crate::unicode::{casefold, is_py_alnum, is_py_alpha};
 use crate::wml::{
-    A, OFFICE, R, VML, W, iter_nodes, leading_text, node_children, set_leading_text, w_attr,
-    w_child,
+    A, OFFICE, R, VML, W, is_w_any, iter_nodes, leading_text, node_children, set_leading_text,
+    w_attr, w_child,
 };
 use crate::xml::{NodeData, NodeId, XmlTree};
 use crate::{Document, Error, Result};
@@ -60,13 +61,6 @@ fn py_repr(text: &str) -> String {
     out
 }
 
-fn is_w_any(tree: &XmlTree, node: NodeId, names: &[&str]) -> bool {
-    tree.ns_uri(node) == Some(W)
-        && tree
-            .local_name(node)
-            .is_some_and(|local| names.contains(&local))
-}
-
 fn is_w(tree: &XmlTree, node: NodeId, local: &str) -> bool {
     tree.is(node, W, local)
 }
@@ -85,10 +79,6 @@ fn w_direct(tree: &XmlTree, parent: NodeId, local: &str) -> Vec<NodeId> {
     tree.child_elements(parent)
         .filter(|child| is_w(tree, *child, local))
         .collect()
-}
-
-fn py_int(raw: &str) -> Option<i64> {
-    crate::bookmarks::py_int(raw)
 }
 
 fn char_slice(chars: &[char], start: usize, end: usize) -> String {

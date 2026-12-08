@@ -299,7 +299,7 @@ fn search<T>(
 pub(super) mod tests {
     use super::*;
 
-    fn be(values: &[u16]) -> Vec<u8> {
+    pub(crate) fn be(values: &[u16]) -> Vec<u8> {
         values.iter().flat_map(|v| v.to_be_bytes()).collect()
     }
 

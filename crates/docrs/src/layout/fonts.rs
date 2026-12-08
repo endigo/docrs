@@ -2522,6 +2522,7 @@ mod coverage {
 
 #[cfg(test)]
 mod hostile {
+    pub(super) use super::super::gpos::tests::be;
     use super::*;
     use proptest::prelude::*;
     use std::time::{Duration, Instant};
@@ -2547,10 +2548,6 @@ mod hostile {
         }
         out.extend(body);
         out
-    }
-
-    pub(super) fn be(values: &[u16]) -> Vec<u8> {
-        values.iter().flat_map(|v| v.to_be_bytes()).collect()
     }
 
     pub(super) fn name_table(records: &[(u16, &str)]) -> Vec<u8> {

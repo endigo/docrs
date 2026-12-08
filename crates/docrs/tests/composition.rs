@@ -118,15 +118,6 @@ fn changed_parts(doc: &Document) -> (Vec<String>, Vec<String>) {
     (list("changed_parts"), list("added_parts"))
 }
 
-fn texts(doc: &Document) -> Vec<String> {
-    doc.blocks(View::Current)
-        .unwrap()
-        .into_iter()
-        .filter(|b| b.story == "word/document.xml")
-        .map(|b| b.text)
-        .collect()
-}
-
 fn insert(
     doc: &mut Document,
     source: &Document,
@@ -147,10 +138,6 @@ fn count(n: i64) -> InsertBlocksOptions<'static> {
         count: n,
         ..InsertBlocksOptions::default()
     }
-}
-
-fn refusal_kind(err: &docrs::Error) -> Option<RefusalKind> {
-    err.refusal_kind()
 }
 
 fn styles_source() -> Document {
@@ -207,7 +194,7 @@ fn copies_a_styled_range_adopting_the_house_look() {
         ])
     );
     assert_eq!(
-        texts(&doc),
+        body_texts(&doc),
         [
             "Minimal Clean Document",
             "First body paragraph with perfectly ordinary text.",
@@ -247,7 +234,7 @@ fn controls_endpoint_inclusion_and_ignores_count_with_an_end_anchor() {
         };
         let report = insert(&mut doc, &source, "Block A", "Destination anchor", options).unwrap();
         assert_eq!(report.inserted_blocks, expected.len());
-        let copied: Vec<String> = texts(&doc)
+        let copied: Vec<String> = body_texts(&doc)
             .into_iter()
             .filter(|t| t.starts_with("Block"))
             .collect();
@@ -260,7 +247,7 @@ fn controls_endpoint_inclusion_and_ignores_count_with_an_end_anchor() {
         ..InsertBlocksOptions::default()
     };
     insert(&mut doc, &source, "Block A", "Destination anchor", options).unwrap();
-    let copied: Vec<String> = texts(&doc)
+    let copied: Vec<String> = body_texts(&doc)
         .into_iter()
         .filter(|t| t.starts_with("Block"))
         .collect();
@@ -312,7 +299,7 @@ fn range_refusals_leave_the_destination_unchanged() {
         let err = insert(&mut doc, &source, start, "Destination anchor", options).unwrap_err();
         match kind {
             None => assert_eq!(err.kind(), ErrorKind::InvalidArgument, "{err}"),
-            Some(kind) => assert_eq!(refusal_kind(&err), Some(kind), "{err}"),
+            Some(kind) => assert_eq!(err.refusal_kind(), Some(kind), "{err}"),
         }
         assert_eq!(snapshot(&doc), before);
     }
@@ -602,7 +589,7 @@ fn refuses_content_composition_cannot_carry_atomically() {
         )
         .unwrap_err();
         assert_eq!(
-            refusal_kind(&err),
+            err.refusal_kind(),
             Some(RefusalKind::UnsupportedStructure),
             "{body}: {err}"
         );
@@ -741,7 +728,7 @@ fn letterhead_refusal_after_the_body_compose_is_atomic() {
         ..AppendOptions::default()
     };
     let err = doc.append_document(&source, &options).unwrap_err();
-    assert_eq!(refusal_kind(&err), Some(RefusalKind::UnsupportedStructure));
+    assert_eq!(err.refusal_kind(), Some(RefusalKind::UnsupportedStructure));
     assert_eq!(err.reason(), "even_odd_document_wide");
     assert_eq!(snapshot(&doc), before);
 }
@@ -775,7 +762,7 @@ fn destination_handles_stay_fresh_and_foreign_handles_refuse() {
     )
     .unwrap();
     assert_eq!(
-        texts(&doc),
+        body_texts(&doc),
         ["Destination anchor", "Source block", "Source block"]
     );
     let source_span = source
@@ -790,7 +777,7 @@ fn destination_handles_stay_fresh_and_foreign_handles_refuse() {
             &options,
         )
         .unwrap_err();
-    assert_eq!(refusal_kind(&err), Some(RefusalKind::BoundaryViolation));
+    assert_eq!(err.refusal_kind(), Some(RefusalKind::BoundaryViolation));
     let err = doc
         .insert_blocks_from(
             &source,
@@ -799,7 +786,7 @@ fn destination_handles_stay_fresh_and_foreign_handles_refuse() {
             &options,
         )
         .unwrap_err();
-    assert_eq!(refusal_kind(&err), Some(RefusalKind::BoundaryViolation));
+    assert_eq!(err.refusal_kind(), Some(RefusalKind::BoundaryViolation));
     assert_eq!(snapshot(&doc), before);
     let historical = doc
         .find_one(

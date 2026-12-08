@@ -1,10 +1,11 @@
-use docrs::styles::{LatentStyle, StyleType, Styles};
+use docrs::styles::{StyleType, Styles};
 use docrs::styles_write::{
     LatentDefaultsChange, LatentStyleChange, StyleChange, StyleRef, latent_style_refs,
 };
 use docrs::{Document, Result};
 use serde_json::{Map, Value, json};
 
+use crate::ops::formatting::latent_summary;
 use crate::ops::inherited::{error_class, font_changes, font_json, parfmt_json, parfmt_props};
 use crate::ops::{OpFn, Step, bad};
 
@@ -182,17 +183,6 @@ fn style_set_parfmt(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     }))
 }
 
-fn latent_json(latent: &LatentStyle) -> Value {
-    json!({
-        "name": latent.name,
-        "hidden": latent.hidden,
-        "locked": latent.locked,
-        "priority": latent.priority,
-        "quick_style": latent.quick_style,
-        "unhide_when_used": latent.unhide_when_used,
-    })
-}
-
 fn latent_styles(doc: &mut Document, _step: &Step<'_>) -> Result<Value> {
     let snapshot = doc.styles()?;
     let Some(latent) = snapshot.latent_styles() else {
@@ -223,7 +213,7 @@ fn latent_style(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
     let key = key(step)?;
     classify(
         doc.latent_style(key)
-            .and_then(|latent| Ok(latent_json(&latent.info(doc)?))),
+            .and_then(|latent| Ok(latent_summary(&latent.info(doc)?))),
     )
 }
 
@@ -270,7 +260,7 @@ fn latent_add(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
         .as_str()
         .ok_or_else(|| bad("name must be a string"))?;
     let latent = doc.add_latent_style(name)?;
-    Ok(latent_json(&latent.info(doc)?))
+    Ok(latent_summary(&latent.info(doc)?))
 }
 
 fn latent_delete(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
@@ -309,7 +299,7 @@ fn latent_style_set(doc: &mut Document, step: &Step<'_>) -> Result<Value> {
             });
         }
         latent.set(doc, &changes)?;
-        Ok(latent_json(&latent.info(doc)?))
+        Ok(latent_summary(&latent.info(doc)?))
     }))
 }
 

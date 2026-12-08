@@ -6,6 +6,8 @@ use std::ops::Range;
 use serde::Serialize;
 
 use crate::blocks::validate_xml_characters;
+use crate::controls::content_text;
+use crate::links::require_span_owner;
 use crate::protection::{OperationClass, refuse_if_protected};
 use crate::search::{Atom, MatchPolicy, Span, find_text, include_atom, signature, story_atoms};
 use crate::story::{self, Anchor, View};
@@ -163,12 +165,8 @@ fn inject_before_commit() -> Result<()> {
     Ok(())
 }
 
-fn boundary(reason: &'static str, message: impl Into<String>) -> Error {
+pub(crate) fn boundary(reason: &'static str, message: impl Into<String>) -> Error {
     Error::refusal(RefusalKind::BoundaryViolation, reason, message)
-}
-
-fn stale(reason: &'static str, message: impl Into<String>) -> Error {
-    Error::not_found(reason, message)
 }
 
 fn ambiguous_affix() -> Error {
@@ -258,13 +256,13 @@ pub(crate) fn validate_fresh(
     census: Option<&Census>,
 ) -> Result<()> {
     if document.is_consumed(span.token) {
-        return Err(stale(
+        return Err(Error::not_found(
             "span_consumed",
             "span was consumed by a successful replacement; re-find the text",
         ));
     }
     if span.current_slice(tree) != span.text {
-        return Err(stale(
+        return Err(Error::not_found(
             "span_text_changed",
             format!(
                 "span is stale: expected {:?} at its anchor ({}#{}) but the document has changed",
@@ -276,13 +274,13 @@ pub(crate) fn validate_fresh(
         .iter()
         .any(|story| story.name == span.story)
     {
-        return Err(stale(
+        return Err(Error::not_found(
             "story_removed",
             "span is stale: its story part was removed from the document",
         ));
     }
     if tree.incarnation() != span.incarnation {
-        return Err(stale(
+        return Err(Error::not_found(
             "story_replaced",
             "span is stale: its story part was removed and added again; re-find the text",
         ));
@@ -306,7 +304,7 @@ pub(crate) fn validate_fresh(
             .get(&captured.element)
             .map(|index| &atoms[*index]);
         if current.is_none_or(|atom| signature(tree, atom) != *expected) {
-            return Err(stale(
+            return Err(Error::not_found(
                 "span_context_changed",
                 "span is stale: its field, hyperlink, content-control, revision, or containing structure has \
                  changed or was removed",
@@ -334,7 +332,7 @@ pub(crate) fn validate_fresh(
         _ => &[],
     };
     if current != span.atom_sequence.as_slice() {
-        return Err(stale(
+        return Err(Error::not_found(
             "span_sequence_changed",
             "span is stale: the text-atom sequence inside its captured interval has changed",
         ));
@@ -821,16 +819,6 @@ pub(crate) fn placeholder_controls(tree: &XmlTree, atoms: &[Atom]) -> Vec<NodeId
         }
     }
     controls
-}
-
-fn placeholder_prompt_text(tree: &XmlTree, sdt: NodeId) -> String {
-    let Some(content) = w_child(tree, sdt, "sdtContent") else {
-        return String::new();
-    };
-    tree.descendants(content)
-        .filter(|node| is_w(tree, *node, "t"))
-        .map(|node| leading_text(tree, node))
-        .collect()
 }
 
 fn in_nested_sdt(tree: &XmlTree, node: NodeId, outer: NodeId) -> bool {
@@ -1371,7 +1359,7 @@ pub(crate) fn plan_replace(
             }
         };
         if span.text == new_text {
-            return Err(stale(
+            return Err(Error::not_found(
                 "replacement_equals_text",
                 "replacement equals the existing text; nothing to change",
             ));
@@ -1427,7 +1415,7 @@ pub(crate) fn plan_replace(
         ));
     }
     for sdt in &placeholders {
-        let prompt = placeholder_prompt_text(tree, *sdt);
+        let prompt = content_text(tree, *sdt);
         if span.text != prompt {
             return Err(Error::unsupported(
                 "partial_placeholder",
@@ -1771,23 +1759,13 @@ pub(crate) fn apply_plan(tree: &mut XmlTree, plan: &Plan) -> Result<()> {
     Ok(())
 }
 
-fn require_owner(document: &Document, span: &Span) -> Result<()> {
-    if span.document != document.id() {
-        return Err(boundary(
-            "foreign_span",
-            "span belongs to a different document; re-find the text in the document passed to this operation",
-        ));
-    }
-    Ok(())
-}
-
 pub(crate) fn replace(
     document: &mut Document,
     span: &Span,
     new_text: &str,
     options: &ReplaceOptions,
 ) -> Result<ReplaceReport> {
-    require_owner(document, span)?;
+    require_span_owner(document, span)?;
     let tree = document.package().xml(&span.part)?;
     let next_id = if options.tracked {
         next_revision_id(document, &BTreeMap::new())?

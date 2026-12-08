@@ -1,7 +1,7 @@
 mod support;
 
 use docrs::revision::remaining_markup;
-use docrs::{Document, ErrorKind, FindOptions, Limits, RefusalKind, ReplaceOptions, View};
+use docrs::{Document, ErrorKind, FindOptions, Limits, RefusalKind, ReplaceOptions};
 use support::*;
 
 const W_DECLS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml""#;
@@ -11,22 +11,6 @@ fn with_body(body: &str) -> Document {
         r#"<w:document {W_DECLS}><w:body>{body}</w:body></w:document>"#
     ));
     Document::open_bytes(&bytes, &Limits::default()).unwrap()
-}
-
-fn texts(doc: &Document) -> Vec<String> {
-    doc.blocks(View::Current)
-        .unwrap()
-        .into_iter()
-        .filter(|b| b.story == "word/document.xml")
-        .map(|b| b.text)
-        .collect()
-}
-
-fn refusal(err: &docrs::Error) -> RefusalKind {
-    match err.kind() {
-        ErrorKind::Refusal(kind) => kind,
-        other => panic!("expected a refusal, got {other:?}: {err}"),
-    }
 }
 
 const FIXTURES_WITH_REVISIONS: &[(&str, usize)] = &[
@@ -138,7 +122,7 @@ fn author_filter_and_individual_resolution() {
         .unwrap()
         .clone();
     deletion.reject(&mut doc).unwrap();
-    assert!(texts(&doc)[1].contains("forty-two"));
+    assert!(body_texts(&doc)[1].contains("forty-two"));
 }
 
 #[test]
@@ -150,7 +134,7 @@ fn multiround_reject_all_restores_the_original() {
     );
     let reopened = reopen(&doc);
     assert_eq!(
-        texts(&reopened),
+        body_texts(&reopened),
         vec![
             "Engagement letter, revised across two rounds.",
             "This agreement is made between the parties.",
@@ -188,7 +172,7 @@ fn moves_resolve_as_pairs_from_either_site() {
         .unwrap()
         .clone();
     from.accept(&mut doc).unwrap();
-    let after = texts(&doc);
+    let after = body_texts(&doc);
     assert_eq!(after.iter().filter(|t| t.contains(moved)).count(), 1);
     let middle = after
         .iter()
@@ -206,7 +190,7 @@ fn moves_resolve_as_pairs_from_either_site() {
         .unwrap()
         .clone();
     to.reject(&mut doc).unwrap();
-    let after = texts(&doc);
+    let after = body_texts(&doc);
     let middle = after
         .iter()
         .position(|t| t == "Paragraph between the move ends.")
@@ -218,10 +202,10 @@ fn moves_resolve_as_pairs_from_either_site() {
 fn row_revisions_keep_or_remove_rows() {
     let mut doc = open_fixture("generated/feature-isolated/row-revisions.docx");
     doc.revisions().unwrap().accept_all(&mut doc, None).unwrap();
-    assert_eq!(texts(&doc)[1], "Item\nAmount\nFiling fee\n$100");
+    assert_eq!(body_texts(&doc)[1], "Item\nAmount\nFiling fee\n$100");
     let mut doc = open_fixture("generated/feature-isolated/row-revisions.docx");
     doc.revisions().unwrap().reject_all(&mut doc, None).unwrap();
-    assert_eq!(texts(&doc)[1], "Item\nAmount\nOld charge\n$50");
+    assert_eq!(body_texts(&doc)[1], "Item\nAmount\nOld charge\n$50");
     let types: Vec<&str> = open_fixture("generated/feature-isolated/row-revisions.docx")
         .revisions()
         .unwrap()
@@ -369,7 +353,7 @@ fn tracked_edit_algebra() {
         preserve_revision: false,
     };
     tracked.replace(&span, "$85–110/hr", &options).unwrap();
-    let pristine = texts(&open_fixture(
+    let pristine = body_texts(&open_fixture(
         "generated/feature-isolated/fragmented-runs.docx",
     ));
     let mut rejected =
@@ -386,13 +370,13 @@ fn tracked_edit_algebra() {
     plain
         .replace(&span, "$85–110/hr", &ReplaceOptions::default())
         .unwrap();
-    assert_eq!(texts(&reopen(&tracked)), texts(&reopen(&plain)));
+    assert_eq!(body_texts(&reopen(&tracked)), body_texts(&reopen(&plain)));
     rejected
         .revisions()
         .unwrap()
         .reject_all(&mut rejected, None)
         .unwrap();
-    assert_eq!(texts(&reopen(&rejected)), pristine);
+    assert_eq!(body_texts(&reopen(&rejected)), pristine);
 }
 
 #[test]
@@ -483,7 +467,7 @@ fn paragraph_mark_resolution_joins_and_splits() {
         .clone();
     mark.accept(&mut doc).unwrap();
     assert!(
-        texts(&doc)
+        body_texts(&doc)
             .iter()
             .any(|t| t == "This sentence continues onto the following line.")
     );
@@ -497,7 +481,7 @@ fn paragraph_mark_resolution_joins_and_splits() {
         .clone();
     mark.reject(&mut doc).unwrap();
     assert!(
-        texts(&doc)
+        body_texts(&doc)
             .iter()
             .any(|t| t == "A tracked split divides this once-single sentence.")
     );

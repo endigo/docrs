@@ -11,17 +11,13 @@ use docrs::layout::FontSet;
 use docrs::markdown::{InputFormat, MarkdownOptions, insert_source_with};
 use docrs::pdf::{PdfOptions, paint_for_tests, render, render_unchecked_for_tests};
 use docrs::{Document, Limits, Tolerance};
-use reader::{Pdf, tokenize_content};
-use support::{RawMember, build_zip, repo_root};
-use text::{Glyph, glyphs, qpdf_check};
+use reader::{Pdf, qpdf_check, tokenize_content};
+use support::{RawMember, build_zip, font, repo_root};
+use text::{Glyph, glyphs};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const LIBERATION: &str = "liberation/LiberationSerif-Regular.ttf";
-
-fn font(path: &str) -> Vec<u8> {
-    std::fs::read(repo_root().join("tests/fixtures/fonts").join(path)).unwrap()
-}
 
 #[derive(Debug, Clone, Copy)]
 struct Rule {
