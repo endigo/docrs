@@ -20,12 +20,12 @@ use crate::search::{
     Atom, MatchPolicy, Span, collect_block_atoms, new_span_token, signature, slice_chars,
 };
 use crate::story::{self, Anchor, BlockKind, View, iter_block_elements};
-use crate::styles::py_int;
 use crate::tracked::{
     add_tracked_run, hollowed_bookmarks, insert_after, new_revision, next_revision_id,
     pieces_in_range, set_preserved_text,
 };
 use crate::txn::Txn;
+use crate::unicode::py_int;
 use crate::unicode::py_strip;
 use crate::wml::{is_w, leading_text, node_children, paragraph_text, w_attr, w_child, w_children};
 use crate::xml::{NodeData, NodeId, XmlTree};

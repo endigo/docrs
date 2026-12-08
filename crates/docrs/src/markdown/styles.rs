@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::numbering::import_fragment;
 use crate::styles::{StyleType, internal_to_ui, style_id_from_name, ui_to_internal};
 use crate::txn::Txn;
+use crate::unicode::py_int;
 use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Error, Result};
@@ -1596,7 +1597,7 @@ impl Sample {
                     num_pr
                         .and_then(|n| w_child(tree, n, local))
                         .and_then(|v| w_attr(tree, v, "val"))
-                        .and_then(|v| v.parse::<i64>().ok())
+                        .and_then(py_int)
                 };
                 if let (Some(styles), Some(numbering)) = (styles_tree, numbering_tree)
                     && let Some(num_id) = value("numId").filter(|n| *n != 0)

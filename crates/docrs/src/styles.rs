@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use crate::package::rels::rt;
-use crate::unicode::py_strip;
+use crate::unicode::py_int;
 use crate::wml::{w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Document, Error, Result};
@@ -109,24 +109,6 @@ impl StyleType {
 
 pub(crate) fn on_off(value: &str) -> bool {
     matches!(value, "1" | "true" | "on")
-}
-
-pub(crate) fn py_int(value: &str) -> Option<i64> {
-    let trimmed = py_strip(value);
-    let (negative, digits) = match trimmed.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
-    };
-    if digits.is_empty()
-        || digits.starts_with('_')
-        || digits.ends_with('_')
-        || digits.contains("__")
-        || !digits.chars().all(|c| c.is_ascii_digit() || c == '_')
-    {
-        return None;
-    }
-    let parsed: i64 = digits.replace('_', "").parse().ok()?;
-    Some(if negative { -parsed } else { parsed })
 }
 
 fn decimal(value: &str, what: &str) -> Result<i64> {
@@ -541,19 +523,5 @@ mod tests {
         assert_eq!(style_id_from_name("heading 3"), "Heading3");
         assert_eq!(style_id_from_name("caption"), "Caption");
         assert_eq!(style_id_from_name("Body Text 2"), "BodyText2");
-    }
-
-    #[test]
-    fn python_int_accepts_whitespace_sign_and_underscores() {
-        assert_eq!(py_int(" 42 "), Some(42));
-        assert_eq!(py_int("+4_2"), Some(42));
-        assert_eq!(py_int("-7"), Some(-7));
-        assert_eq!(py_int(" 007 "), Some(7));
-        assert_eq!(py_int("4__2"), None);
-        assert_eq!(py_int("_1"), None);
-        assert_eq!(py_int("1.0"), None);
-        assert_eq!(py_int("\u{0665}"), None);
-        assert_eq!(py_int("x"), None);
-        assert_eq!(py_int(""), None);
     }
 }

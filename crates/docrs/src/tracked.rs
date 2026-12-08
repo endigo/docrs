@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::search::{Atom, slice_chars};
-use crate::styles::py_int;
 use crate::unicode::is_py_space;
+use crate::unicode::py_int;
 use crate::wml::{W, is_w, iter_nodes, leading_text, set_leading_text, w_attr, w_child};
 use crate::xml::{NodeId, XML_NS, XmlTree};
 use crate::{Document, Error, Result};

@@ -8,7 +8,6 @@ use serde::Serialize;
 
 use crate::anchor::{self, BlockTarget, Located};
 use crate::blocks::field_open_flags;
-use crate::bookmarks::py_int;
 use crate::fields::fieldcode;
 use crate::image::Image;
 use crate::numbering::{add_next, add_previous};
@@ -19,6 +18,7 @@ use crate::revision::is_scan_tag;
 use crate::sections::{HeaderFooterRole, HeaderFooterType, add_definition, insert_settings_child};
 use crate::story;
 use crate::txn::{RelTarget, Txn};
+use crate::unicode::py_int;
 use crate::unicode::{casefold, is_py_alnum, is_py_alpha};
 use crate::wml::{
     A, OFFICE, R, VML, W, is_w_any, iter_nodes, leading_text, node_children, set_leading_text,

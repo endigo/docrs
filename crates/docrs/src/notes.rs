@@ -78,7 +78,7 @@ fn next_note_id(tree: &XmlTree, kind: Kind) -> Result<i64> {
         let Some(raw) = w_attr(tree, note, "id") else {
             continue;
         };
-        let id = crate::bookmarks::py_int(raw).ok_or_else(|| {
+        let id = crate::unicode::py_int(raw).ok_or_else(|| {
             Error::invalid_argument(
                 "non_numeric_note_id",
                 format!(

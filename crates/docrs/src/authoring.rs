@@ -2246,7 +2246,7 @@ fn parse_hps_measure(value: &str) -> Result<i64> {
     if value.contains('m') || value.contains('n') || value.contains('p') {
         return parse_universal_measure(value);
     }
-    let half_points = crate::styles::py_int(value).ok_or_else(|| {
+    let half_points = crate::unicode::py_int(value).ok_or_else(|| {
         Error::invalid_argument(
             "invalid_measure",
             format!("invalid literal for int() with base 10: {value:?}"),
@@ -3037,7 +3037,7 @@ fn check_token(value: &str, tokens: &[&str], enum_name: &str, reason: &'static s
 fn decimal_attr(tree: &XmlTree, element: Option<NodeId>, local: &str) -> Result<Option<i64>> {
     match element.and_then(|e| w_attr(tree, e, local)) {
         None => Ok(None),
-        Some(raw) => crate::styles::py_int(raw).map(Some).ok_or_else(|| {
+        Some(raw) => crate::unicode::py_int(raw).map(Some).ok_or_else(|| {
             Error::invalid_argument(
                 "invalid_decimal",
                 format!("invalid literal for int() with base 10: {raw:?}"),
@@ -3923,7 +3923,7 @@ fn positive_coordinate(tree: &XmlTree, element: NodeId, local: &str) -> Result<i
             format!("required '{local}' attribute not present"),
         )
     })?;
-    crate::styles::py_int(raw).ok_or_else(|| {
+    crate::unicode::py_int(raw).ok_or_else(|| {
         Error::invalid_argument(
             "invalid_decimal",
             format!("invalid literal for int() with base 10: {raw:?}"),

@@ -1387,11 +1387,30 @@ fn a_font_measured_in_its_alt_name_is_noted_once_and_strict_converts() {
         .collect();
     let candidates = vec!["Nosuch Grotesk".to_string(), "Arial".to_string()];
     assert_eq!(fonts, [("Nosuch Grotesk", "Arial", candidates)]);
+}
 
+#[test]
+fn redacting_a_report_replaces_a_notes_text_with_its_fixed_description() {
+    let doc = with_alt_name(markdown_reference(), "Nosuch Grotesk", "Arial");
+    let out = strict_with_contents("17i-toc-alt-name-redacted", doc, "Nosuch Grotesk");
     let mut redacted = out.report.clone();
     redacted.redact();
-    let fixed = docrs::markdown::NOTE_CODES[0].1;
-    assert_eq!(redacted.notes[0].message, fixed);
+    let fixed = docrs::markdown::NOTE_CODES
+        .iter()
+        .find(|(code, _)| *code == "font_alt_name_used")
+        .unwrap()
+        .1;
+    let notes: Vec<_> = redacted
+        .notes
+        .iter()
+        .map(|n| (n.code, n.message.as_str()))
+        .collect();
+    assert_eq!(notes, [("font_alt_name_used", fixed)]);
+    let json = serde_json::to_string(&redacted.notes).unwrap();
+    assert!(
+        !json.contains("Nosuch Grotesk") && !json.contains("Arial"),
+        "{json}"
+    );
     assert_eq!(redacted.toc, out.report.toc);
 }
 
@@ -4432,6 +4451,53 @@ fn list_item(style: &str, num_id: u8, text: &str) -> String {
         "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{num_id}\"/></w:numPr></w:pPr>\
          <w:r><w:t>{text}</w:t></w:r></w:p>"
     )
+}
+
+fn lists_with_reference_ids(name: &str, one: &str, two: &str, extra_num: &str) -> (String, String) {
+    let numbering = BULLET_AND_DECIMAL_NUMBERING
+        .replace("w:numId=\"1\"", &format!("w:numId=\"{one}\""))
+        .replace("w:numId=\"2\"", &format!("w:numId=\"{two}\""))
+        + extra_num;
+    let style = |id: &str, name: &str, num_id: &str| {
+        format!(
+            "<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:basedOn w:val=\"Normal\"/>\
+             <w:pPr><w:numPr><w:numId w:val=\"{num_id}\"/></w:numPr></w:pPr></w:style>"
+        )
+    };
+    let template = synthetic(Synthetic {
+        styles: &(style("ListBullet", "List Bullet", one)
+            + &style("ListNumber", "List Number", two)),
+        numbering: &numbering,
+        ..Synthetic::default()
+    });
+    let out = export_with(
+        name,
+        "- A bullet\n- Another bullet\n\n1. A step\n2. Another step\n",
+        Some(template),
+        &MarkdownOptions::default(),
+    );
+    (out.part("word/numbering.xml"), out.body())
+}
+
+#[test]
+fn a_reference_with_unicode_digit_or_lowest_i64_numbering_ids_converts_as_with_ascii_ids() {
+    let ascii = lists_with_reference_ids("98-reference-ids-ascii", "1", "2", "");
+    let arabic_indic =
+        lists_with_reference_ids("98-reference-ids-arabic-indic", "\u{661}", "\u{662}", "");
+    let ascii_digits = |text: &str| text.replace('\u{661}', "1").replace('\u{662}', "2");
+    assert_eq!(
+        num_ids_in_order(&ascii.0).len(),
+        num_ids_in_order(&arabic_indic.0).len()
+    );
+    assert_eq!(ascii_digits(&arabic_indic.0), ascii.0);
+    assert_eq!(ascii_digits(&arabic_indic.1), ascii.1);
+
+    let lowest = "<w:num w:numId=\"-9223372036854775808\"><w:abstractNumId w:val=\"0\"/></w:num>";
+    let (numbering, _) = lists_with_reference_ids("98-reference-ids-lowest", "1", "2", lowest);
+    assert_eq!(
+        num_ids_in_order(&numbering)[..3],
+        ["1", "2", "-9223372036854775808"]
+    );
 }
 
 #[test]
