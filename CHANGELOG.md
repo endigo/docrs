@@ -1,22 +1,30 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 (2026-12-07)
+
+Layout changes below follow measurements of Word for Mac 16.115, and each applies both when drawing a PDF and when computing a `.docx`'s contents page numbers.
 
 ### Breaking
 
-- **`MarkdownReport` and `TocReport` are `#[non_exhaustive]`** (breaking for struct literals). Code outside the crate can no longer build them with a struct literal or match them without `..`; reading their fields is unaffected. They gained fields in this release (`notes`, `alt_name_fonts`), and further fields will not break callers.
+- **`MarkdownReport` and `TocReport` are `#[non_exhaustive]` (breaking for struct literals and exhaustive matches).** Code outside the crate can no longer build them with a struct literal or match them without `..`; reading their fields is unaffected. They gain fields in this release (`notes`, `alt_name_fonts`), and further fields will not break callers.
 
 ### Layout
 
-- A table row with an exact height (`w:hRule="exact"`) adds the cells' bottom margin below that height, as in Word; the text and the top margin stay inside it, and bottom or centred text sits on the height, not on the margin. It used to keep the margin inside the height. Such rows grow by their bottom margin in the body, headers and footers, and an exact row no longer splits across pages, in a nested table too: one that does not fit with its margin moves to the next page whole. A `.docx`'s contents page numbers can change in such documents.
-- Paragraph spacing (`w:before`, `w:after`) and exact and "at least" line heights (`w:lineRule` `exact` or `atLeast`) are held in 1/4096 pt, as in Word, wherever they come from (direct formatting, styles or document defaults). A line is placed and fits at the page bottom by those values; three 1.8 pt gaps on a page filled to its bottom now move its last paragraph to the next page, as in Word. A `.docx`'s contents page numbers can change in such documents.
+- A table row with an exact height (`w:hRule="exact"`) adds the cells' bottom margin below that height. The text and the top margin stay inside it, and bottom or centred text sits on the height. It used to keep the margin inside the height. Such rows grow by their bottom margin in the body, headers and footers.
+- An exact-height row no longer splits across pages, in a nested table too: one that does not fit with its bottom margin moves to the next page whole.
+- Paragraph spacing (`w:before`, `w:after`) and exact and "at least" line heights (`w:lineRule` `exact` or `atLeast`) are held in 1/4096 pt, whether they come from direct formatting, styles or document defaults. Lines are placed and fit at the page bottom by those values, so three 1.8 pt gaps on a page filled to its bottom now move its last paragraph to the next page. A table row that ends there keeps its earlier lines and moves only its last line.
 
 ### Fonts
 
-- A font no font has, measured in its font table `w:altName` (as Word draws it without that font), is reported. The layout and the contents report list it in a new `alt_name_fonts` field (`name`, `stand_in`, `candidates`); a conversion's report gains `notes`, changes `strict` does not refuse, with a `font_alt_name_used` note per family naming both fonts; a PDF drawn in the altName gets a `pdf_font_alt_name_used` note. `missing_fonts` and `font_metrics_missing` are unchanged, and so are layout and output. It was silent, so contents page numbers estimated in another font went unnoticed.
-- A bold run of a family supplied in italic faces alone is measured and drawn in the bold italic face, as Word for Mac draws it with only those faces installed. It took the italic face with a synthesized bold, so its lines were wider than Word's. Upright text of such a family stays in the italic face, as in Word. A `.docx`'s contents page numbers can change in such documents.
-- Upright text drawn from an italic face, where it was silent, is a note per face naming the face drawn (`Brand Regular (drawn in Brand Italic)`), which `strict` does not refuse: `pdf_font_upright_from_italic` in a PDF report, for a family the bundled table does not know or faces the document embeds, and `font_upright_from_italic` for a conversion's contents page numbers. `Layout::upright_from_italic` lists the faces. `pdf_font_substituted` with subject `style` is raised where it was before. Supply the upright font files to draw such text upright.
+- A font that is not supplied but is measured in its font table `w:altName`, as Word draws it without that font, is reported; it was silent. The layout and the contents report list it in a new `alt_name_fonts` field (`name`, `stand_in`, `candidates`), also in `docrs layout --json`. A conversion's report gains `notes`, changes that `strict` does not refuse, with one `font_alt_name_used` note per family naming both fonts. A PDF drawn in the altName gets a `pdf_font_alt_name_used` note. Layout, output, `missing_fonts` and `font_metrics_missing` are unchanged.
+- With `MarkdownReport::redact`, a note's message becomes its code's fixed description (`markdown::NOTE_CODES`), as a warning's does; the contents report's font names stay.
+- A family supplied in italic faces alone draws bold runs in its bold italic face, as Word for Mac does. It used the italic face with a synthesized bold, so bold lines were wider than Word's. Line breaks and a `.docx`'s contents page numbers can change in such documents. Faces a document embeds are unchanged.
+- Upright text of such a family stays in the italic face, as in Word, and is now reported. There is one note per face, naming the face drawn (`Brand Regular (drawn in Brand Italic)`), and `strict` does not refuse it. It is `font_upright_from_italic` for a conversion's contents page numbers, and `pdf_font_upright_from_italic` in a PDF report for a family the bundled table does not know or faces the document embeds. `Layout::upright_from_italic` lists the faces. `pdf_font_substituted` with subject `style` is raised where it was before. Supply the upright font files to draw such text upright.
 - A PDF report's `fonts` gives the style of the face that drew each family and style: `selected_bold` and `selected_italic` (in Rust, Node and `docrs pdf --json`).
+
+### Node packages
+
+- The typings and READMEs of `docrs-wasm` and `pdfrs-wasm` give the new fields and notes: the conversion report's `notes`, the contents report's `alt_name_fonts`, and the PDF report's `selected_bold`, `selected_italic` and notes.
 
 ## 1.2.1 (2026-12-07)
 
