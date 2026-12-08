@@ -8,6 +8,7 @@ use crate::layout::fonts::{
     Face, FaceSource, FontBook, FontKind, blank_in_symbol_font, metric_alias_differs, style_name,
     symbol_encoded, symbol_font, unicode_symbol_font,
 };
+use crate::layout::ignorable::unmapped;
 use crate::layout::model::{
     Appearance, Block, Model, NoteId, NoteKind, NoteNumbering, Para, Piece, Restart, RunFace,
     read_as,
@@ -146,6 +147,9 @@ impl<'b> Chain<'b> {
     }
 
     pub(super) fn count(&mut self, model: &Model, look: u32, ch: char, label: bool) {
+        if blank(model, look, ch) {
+            return;
+        }
         let look = &model.looks[look as usize];
         if let Some(noted) = self.drawn(model, look, ch, label).and_then(|d| d.warning) {
             self.warnings[noted.at].count += 1;
@@ -696,6 +700,11 @@ pub(super) struct Glyph {
     pub(super) ch: char,
     pub(super) label: bool,
     pub(super) sure: bool,
+}
+
+pub(super) fn blank(model: &Model, look: u32, ch: char) -> bool {
+    let look = &model.looks[look as usize];
+    unmapped(&model.faces[look.face(ch) as usize].face, ch)
 }
 
 pub(super) fn each_char(para: &Para, f: &mut dyn FnMut(Glyph)) {

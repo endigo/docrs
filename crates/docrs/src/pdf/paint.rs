@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::chain::{Chain, Draw, Drawn};
+use super::chain::{self, Chain, Draw, Drawn};
 use super::decorate::{self, Span};
 use super::font::{FaceRef, FontResources, PdfFont, Shape};
 use super::picture::{Pictures, Rect, clip_to, inline_rect};
@@ -878,6 +878,7 @@ fn marks(
 ) -> Vec<Option<Mark>> {
     let (origins, label_origins) = line.origins(para);
     let mut leaders = line.leaders(para, model, left).into_iter().peekable();
+    let blank = |piece: &Piece| matches!(piece, Piece::Char { ch, look, .. } if chain::blank(model, *look, *ch));
     let char_mark = |piece: &Piece, x: f64, label: bool| match piece {
         Piece::Char {
             ch, look, ligature, ..
@@ -897,6 +898,7 @@ fn marks(
                 .pieces
                 .iter()
                 .zip(&label_origins)
+                .filter(|(p, _)| !blank(p))
                 .map(|(p, x)| char_mark(p, *x, true)),
         );
         out.push(None);
@@ -906,6 +908,7 @@ fn marks(
     for (at, (piece, x)) in pieces.iter().zip(&origins).enumerate() {
         match piece {
             Piece::SoftHyphen { .. } => {}
+            piece if blank(piece) => {}
             Piece::NoteRef {
                 note, width, look, ..
             } => {

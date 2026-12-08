@@ -828,3 +828,17 @@ void loadFontManifest([{ id: "b", family: "Inter", data: new Uint8Array(4) }], {
 `,
   ),
 );
+
+test("zero-width characters no font maps draw nothing, in text and alone in a cell (#306)", () => {
+  const html = (ch) => `<p>Signed${ch}here</p><table><tr><td><p>Signed</p></td><td><p>${ch}</p></td></tr></table>`;
+  const families = [...new Set(lib.usedFonts({ html: html("") }).map((f) => f.family))];
+  const fonts = lib.loadFonts([SERIF], { aliases: Object.fromEntries(families.map((f) => [f, "Liberation Serif"])) });
+  const raised = (report) => [...report.warnings, ...report.notes].map((w) => [w.code, w.message]);
+  const plain = raised(lib.fromHtml(html(""), { fonts, pdf: true, docx: false }).pdfReport);
+  for (const ch of ["\u200b", "\u2060", "\ufeff", "\u200c", "\u200d"]) {
+    const { pdf, pdfReport } = lib.fromHtml(html(ch), { fonts, pdf: true, docx: false });
+    assert.ok(isPdf(pdf), ch);
+    assert.deepEqual(raised(pdfReport), plain, ch);
+  }
+  fonts.free();
+});

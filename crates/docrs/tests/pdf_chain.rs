@@ -1543,3 +1543,79 @@ fn a_strict_pdf_draws_a_document_that_embeds_only_italic_faces_and_notes_them() 
         ]
     );
 }
+
+const ZERO_WIDTH: [char; 5] = ['\u{200B}', '\u{2060}', '\u{FEFF}', '\u{200C}', '\u{200D}'];
+
+#[test]
+fn the_five_zero_width_characters_draw_with_no_warning_in_text_and_alone_in_a_cell() {
+    for (family, path) in [("Liberation Mono", MONO), ("Liberation Serif", SERIF)] {
+        let fonts = fonts(&[path, INTER]);
+        let body = |inside: &str, alone: &str| {
+            format!(
+                "{}<table><tr><td>{}</td><td>{}</td></tr></table>{}",
+                para(family, &format!("Signed{inside}here")),
+                para(family, "Signed"),
+                para(family, alone),
+                para(family, alone),
+            )
+        };
+        let plain = records_for(&html(&body("", "x")), &fonts, PDF).0;
+        let geometry = |lines: &[docrs::layout::LineRecord]| {
+            lines
+                .iter()
+                .map(|l| (l.page, l.y, l.height))
+                .collect::<Vec<_>>()
+        };
+        for ch in ZERO_WIDTH {
+            let ch = ch.to_string();
+            let document = html(&body(&ch, &ch));
+            let (bytes, report) = render(&document, &options(&fonts)).unwrap();
+            qpdf_check("zero-width.pdf", &bytes);
+            let name = format!("{family} {ch:?}");
+            assert_eq!(codes(&report), [], "{name}");
+            let lines = records_for(&document, &fonts, PDF).0;
+            assert_eq!(geometry(&lines), geometry(&plain), "{name}");
+            assert_eq!(lines[0].width, plain[0].width, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_long_word_breaks_after_u200b_and_u200c_as_in_word_but_not_after_u2060() {
+    let fonts = fonts(&[MONO]);
+    let half = "m".repeat(40);
+    let first_line = |ch: char| {
+        let document = html(&para("Liberation Mono", &format!("{half}{ch}{half}")));
+        records_for(&document, &fonts, PDF).0[0].text.clone()
+    };
+    for ch in ['\u{200B}', '\u{200C}'] {
+        assert_eq!(first_line(ch).trim_end_matches(ch), half);
+    }
+    for ch in ['\u{2060}', '\u{FEFF}', '\u{200D}'] {
+        assert!(first_line(ch).len() > half.len() + 1, "U+{:04X}", ch as u32);
+    }
+}
+
+#[test]
+fn u200d_and_ufeff_keep_a_hyphen_from_ending_the_line_and_u2060_does_not() {
+    let fonts = fonts(&[MONO]);
+    let half = "m".repeat(40);
+    let first_line = |joiner: &str| {
+        let text = format!("{half}-{joiner}{half}");
+        let document = html(&para("Liberation Mono", &text));
+        records_for(&document, &fonts, PDF).0[0].text.clone()
+    };
+    assert_eq!(first_line(""), format!("{half}-"));
+    assert_eq!(first_line("\u{2060}"), format!("{half}-"));
+    for joiner in ["\u{200D}", "\u{FEFF}"] {
+        assert!(first_line(joiner).len() > half.len() + 4, "{joiner:?}");
+    }
+}
+
+#[test]
+fn a_visible_character_no_face_maps_still_refuses_beside_zero_width_ones() {
+    let document = html(&para("Liberation Serif", "Signed\u{200B}\u{2060} \u{2318}"));
+    let error = render(&document, &options(&fonts(&[SERIF]))).unwrap_err();
+    assert_eq!(error.reason(), "pdf_glyph_missing");
+    assert_eq!(error.message(), "no font draws U+2318 (Liberation Serif)");
+}

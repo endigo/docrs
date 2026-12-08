@@ -26,6 +26,7 @@ use crate::layout::fonts::{
     Face, FaceSource, FontKind, Kerning, Resolved, SYNTHETIC_BOLD_ADVANCE, blank_in_symbol_font,
     fallback_symbol, unicode_symbol_font, word_reads_as,
 };
+use crate::layout::ignorable::unmapped;
 use crate::layout::variation::Style;
 use crate::units::TWIPS_PER_PT;
 use crate::wml::{M, OFFICE, R, VML, W, first_choice_children, w_attr, w_child};
@@ -629,14 +630,15 @@ impl Builder<'_> {
     }
 
     fn char_piece(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> Piece {
-        let (measurer, look) = match self.glyph_pen(rpr, pen, ch) {
+        let blank = unmapped(pen.measurer.face(ch), ch);
+        let (measurer, look) = match self.glyph_pen(rpr, pen, ch).filter(|_| !blank) {
             Some((measurer, look)) => (measurer, look),
             None => (pen.measurer.clone(), pen.look),
         };
         self.note_text_face(measurer.faces[usize::from(!is_ascii_slot(ch))]);
         Piece::Char {
             ch,
-            width: measurer.width(ch),
+            width: if blank { 0.0 } else { measurer.width(ch) },
             metric: measurer.metric_of(ch),
             look,
             hangs: !self.shaping_stops_hanging(rpr, &pen.measurer)

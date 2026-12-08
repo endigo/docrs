@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.2.3 (2026-12-08)
+
+A patch release: a PDF is no longer refused for a zero-width character that no supplied font maps, and numeric attributes are read as the upstream library reads them.
 
 ### Fixes
 
+- A PDF conversion no longer refuses a document whose text holds a zero-width character no supplied font maps (U+200B zero width space, U+2060 word joiner, U+FEFF zero width no-break space, U+200C, U+200D, or any other Unicode default-ignorable code point). It was refused with `pdf_glyph_missing`; editors often put a lone U+200B in empty table cells. Such a character now takes no width, draws nothing and raises no warning, in the PDF and in a `.docx`'s contents page numbers. A line may break after U+200B or U+200C, as in Word for Mac, and U+200D or U+FEFF keeps a hyphen before it from ending a line. A visible character no font maps still refuses with `pdf_glyph_missing`. A U+200D that does not follow an emoji no longer raises `pdf_text_unsupported` ("emoji sequence").
 - The library's editing and reading operations read a document's numbering ids and levels, font sizes, style priorities, table spans, page measures, comment, note, revision and bookmark ids, and the core properties' revision as the upstream library does, with Python's `int()`: any Unicode decimal digit counts (an Arabic-Indic `٢` is 2), and `-9223372036854775808` is accepted. Most of these readers took ASCII digits only and refused such values as malformed; bookmark, note and composition ids already took Unicode digits but refused that most negative value.
 - A conversion into a reference document whose numbering ids use Unicode digits or `-9223372036854775808` converts; it was refused with `malformed_integer`. It reads the reference's list styles and numbering with the same rules, so a reference with `w:numId="٢"` gives the same lists as one with `w:numId="2"`.
 
