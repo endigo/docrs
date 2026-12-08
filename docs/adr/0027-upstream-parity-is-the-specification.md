@@ -126,7 +126,6 @@ Where a Rust function ports one upstream function, this is its counterpart.
 | `new_rich_paragraph` | `_new_rich_paragraph` |
 | **`bookmarks.rs`** | |
 | `(module)` | Bookmark enumeration, creation and deletion — upstream `bookmarks.py` |
-| `py_int` | Python `int(text)` for decimal strings (whitespace, sign, `_` separators and Unicode decimal digits … |
 | `revision_scope` | `_revision_scope` |
 | `is_word_legal_name` | Word's bookmark-name rule (upstream `_NAME_RE`, `^[^\W\d_][\w]{0,39}$` on a Python `str`, where `$` … |
 | `revision_wrapper_between` | `_revision_wrapper_between` |
@@ -386,7 +385,6 @@ Where a Rust function ports one upstream function, this is its counterpart.
 | `iter_block_elements` | `_iter_block_elements` |
 | **`styles.rs`** | |
 | `DEFAULT_STYLES` | The default styles part (upstream `templates/default-styles.xml`) |
-| `py_int` | Python `int(text)` for `ST_DecimalNumber` (surrounding whitespace, sign and digit-group underscores … |
 | `on_off_child` | `CT_OnOff` child value |
 | `styles_index` | `w:styleId` → element, later duplicates winning (upstream `formatting._styles_index`) |
 | **`styles_write.rs`** | |
@@ -428,6 +426,8 @@ Where a Rust function ports one upstream function, this is its counterpart.
 | **`txn.rs`** | |
 | `DEFAULT_CONTENT_TYPES` | upstream `default_content_types` |
 | `partname_idx` | `PackURI.idx` |
+| **`unicode/mod.rs`** | |
+| `py_int` | Python `int(text)`: whitespace, sign, `_` separators and Unicode decimal digits, for values that fit an `i64` |
 | **`wml.rs`** | |
 | `set_leading_text` | upstream XML `element.text = value` |
 | **`crates/docrs/tests/protection_matrix.rs`** | |

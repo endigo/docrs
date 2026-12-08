@@ -902,14 +902,22 @@ const MIN_PAGE_SIDE: f64 = 3.0;
 const MAX_PAGE_SIDE: f64 = 14_400.0;
 
 #[cfg(feature = "test-support")]
-pub(crate) fn blank_document(
+fn blank_document(
     pages: &[(f64, f64)],
     navigation: nav::Navigation,
     info: &meta::Info,
     producer: &str,
     limits: &Limits,
 ) -> Result<(Vec<u8>, Vec<PdfWarning>)> {
-    check_pages(pages)?;
+    if pages.is_empty() {
+        return Err(Error::invalid_argument(
+            "pdf_no_pages",
+            "a PDF needs at least one page",
+        ));
+    }
+    pages
+        .iter()
+        .try_for_each(|&(width, height)| check_page(width, height))?;
     let mut writer = Writer::new(limits.max_output_bytes)?;
     let pages = pages
         .iter()
@@ -983,19 +991,6 @@ fn write_document(
             .with("ID", id),
     )?;
     Ok((bytes, nav.warnings))
-}
-
-#[cfg(feature = "test-support")]
-fn check_pages(pages: &[(f64, f64)]) -> Result<()> {
-    if pages.is_empty() {
-        return Err(Error::invalid_argument(
-            "pdf_no_pages",
-            "a PDF needs at least one page",
-        ));
-    }
-    pages
-        .iter()
-        .try_for_each(|&(width, height)| check_page(width, height))
 }
 
 fn check_page(width: f64, height: f64) -> Result<()> {

@@ -272,7 +272,7 @@ fn date_of(tree: &XmlTree, property: CoreProperty) -> Option<Timestamp> {
 
 fn revision_of(tree: &XmlTree) -> i64 {
     child(tree, CoreProperty::Revision)
-        .and_then(|element| crate::styles::py_int(&leading_text(tree, element)))
+        .and_then(|element| crate::unicode::py_int(&leading_text(tree, element)))
         .filter(|value| *value >= 0)
         .unwrap_or(0)
 }

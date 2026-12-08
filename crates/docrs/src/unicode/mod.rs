@@ -35,6 +35,32 @@ pub(crate) fn py_decimal_value(c: char) -> Option<u32> {
     range_of(tables::ISDECIMAL, c).map(|(lo, _)| (c as u32 - lo) % 10)
 }
 
+pub(crate) fn py_int(s: &str) -> Option<i64> {
+    let trimmed = py_strip(s);
+    let (negative, digits) = match trimmed.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
+    };
+    if digits.is_empty()
+        || digits.starts_with('_')
+        || digits.ends_with('_')
+        || digits.contains("__")
+    {
+        return None;
+    }
+    let mut value: i64 = 0;
+    for c in digits.chars().filter(|&c| c != '_') {
+        let digit = i64::from(py_decimal_value(c)?);
+        value = value.checked_mul(10)?;
+        value = if negative {
+            value.checked_sub(digit)?
+        } else {
+            value.checked_add(digit)?
+        };
+    }
+    Some(value)
+}
+
 pub(crate) fn is_py_word(c: char) -> bool {
     c == '_' || is_py_alnum(c)
 }
@@ -151,6 +177,31 @@ mod tests {
         ] {
             assert_eq!((is_py_alpha(c), is_py_alnum(c)), (alpha, alnum), "{c:?}");
             assert_eq!(is_py_word(c), alnum || c == '_', "{c:?}");
+        }
+    }
+
+    #[test]
+    fn python_int_reads_unicode_digits_and_the_full_i64_range() {
+        for (raw, value) in [
+            (" 42 ", Some(42)),
+            ("+4_2", Some(42)),
+            ("-7", Some(-7)),
+            ("\u{3000}007\u{85}", Some(7)),
+            ("\u{0665}", Some(5)),
+            ("1\u{0661}", Some(11)),
+            ("-9223372036854775808", Some(i64::MIN)),
+            ("9223372036854775807", Some(i64::MAX)),
+            ("9223372036854775808", None),
+            ("-9223372036854775809", None),
+            ("\u{b2}", None),
+            ("4__2", None),
+            ("_1", None),
+            ("1_", None),
+            ("- 1", None),
+            ("1.0", None),
+            ("", None),
+        ] {
+            assert_eq!(py_int(raw), value, "{raw:?}");
         }
     }
 

@@ -11,11 +11,11 @@ use crate::package::ct;
 use crate::package::rels::rt;
 use crate::protection::{OperationClass, refuse_if_protected};
 use crate::story::{self, BlockKind, View, iter_block_elements, subtree_text};
-use crate::styles::py_int;
 use crate::styles::{
     default_styles_tree, internal_to_ui, style_element_by_id, style_elements, ui_to_internal,
 };
 use crate::txn::Txn;
+use crate::unicode::py_int;
 use crate::unicode::py_strip;
 use crate::wml::{
     W, first_choice_children, is_w, leading_text, node_children, w_attr, w_child, w_children,
@@ -961,8 +961,8 @@ impl NumAppender {
         abstract_id: &str,
         restart: Option<(i64, u64)>,
     ) -> Result<i64> {
-        if let Some(last_id) = self.last_id {
-            require_int(Some(&last_id.to_string()), "w:numId")?;
+        if self.last_id == Some(i64::MIN) {
+            return Err(malformed_int("w:numId", Some(&i64::MIN.to_string())));
         }
         let root = tree.root();
         let num_id = self.next_id;

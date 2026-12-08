@@ -30,6 +30,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p docrs --lib -- -D warnings
       - run: cargo clippy -p docrs --lib --features markdown -- -D warnings
+      - run: cargo clippy -p docrs --lib --features pdf -- -D warnings
       - run: cargo clippy -p docrs-wasm --all-targets --no-default-features -- -D warnings
       - run: cargo test -p docrs-wasm --no-default-features
       - run: cargo test --workspace --no-fail-fast

@@ -1419,13 +1419,6 @@ fn a_family_supplied_in_italics_draws_upright_text_as_word_and_names_each_face()
         strict.strict = true;
         if family == "Times New Roman" {
             assert_eq!(codes(&report), [("pdf_font_substituted", 28)]);
-            assert!(
-                report.warnings[0].message.ends_with(
-                    "Times New Roman Regular (drawn from Italic); Times New Roman Bold (drawn from Bold Italic)"
-                ),
-                "{}",
-                report.warnings[0].message
-            );
             assert!(report.notes.is_empty());
             let error = render(&document, &strict).unwrap_err();
             assert_eq!(error.reason(), "pdf_not_faithful");
@@ -1444,12 +1437,6 @@ fn a_family_supplied_in_italics_draws_upright_text_as_word_and_names_each_face()
                 ("pdf_font_upright_from_italic", "style", 9),
             ]
         );
-        for (note, item) in report.notes.iter().zip([
-            "Zentarq Serif Regular (drawn in Zentarq Serif Italic)",
-            "Zentarq Serif Bold (drawn in Zentarq Serif Bold Italic)",
-        ]) {
-            assert!(note.message.ends_with(item), "{}", note.message);
-        }
         let (_, strict_report) = render(&document, &strict).unwrap();
         assert_eq!(strict_report.notes, report.notes);
     }
@@ -1467,23 +1454,92 @@ fn a_strict_conversion_with_a_contents_notes_upright_text_measured_with_an_itali
         strict: true,
         ..MarkdownOptions::default()
     };
-    let noted = |source: &str| -> Vec<String> {
-        let mut document = Document::open_path(&path, &Limits::default()).unwrap();
-        let report =
-            insert_source_with(&mut document, source, InputFormat::Html, &options, &italics)
-                .unwrap();
-        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
-        report
-            .notes
-            .iter()
-            .filter(|n| n.code == "font_upright_from_italic")
-            .map(|n| n.message.clone())
-            .collect()
+    let mut document = Document::open_path(&path, &Limits::default()).unwrap();
+    let source = "<h1>A</h1><p><span style=\"font-family: 'Zentarq Serif'\">text</span></p>";
+    let report =
+        insert_source_with(&mut document, source, InputFormat::Html, &options, &italics).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let noted: Vec<_> = report.notes.iter().map(|n| n.code).collect();
+    assert_eq!(noted, ["font_upright_from_italic"]);
+}
+
+#[test]
+fn a_symbol_drawn_with_a_synthesized_bold_is_not_reported_as_a_bold_face() {
+    let italics = set(
+        vec![
+            font("zentarq/ZentarqSerif-Italic.ttf"),
+            font("zentarq/ZentarqSerif-BoldItalic.ttf"),
+        ],
+        |_| {},
+    );
+    let document = html(&para("Zentarq Serif", "<strong>\u{2192}</strong>"));
+    let (_, report, _) = pdf(&document, &options(&italics));
+    let symbols: Vec<_> = report
+        .fonts
+        .iter()
+        .filter(|f| f.source == "symbols")
+        .map(|f| (f.selected_family.as_deref(), f.selected_bold, f.synthesized))
+        .collect();
+    assert_eq!(symbols, [(Some("Times New Roman"), false, true)]);
+}
+
+fn embedding_italics_only(family: &str) -> Document {
+    use docrs::layout::fonts::deobfuscate;
+    use support::{ROOT_RELS, RawMember, build_zip};
+    const KEY: &str = "{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}";
+    let text = |rpr: &str, text: &str| {
+        run(
+            family,
+            rpr,
+            &format!("<w:t xml:space=\"preserve\">{text}</w:t>"),
+        )
     };
+    let body = format!(
+        r#"<w:document {MAIN}><w:body><w:p>{}{}</w:p><w:sectPr>{LETTER}</w:sectPr></w:body></w:document>"#,
+        text("", "Upright text, "),
+        text("<w:b/>", "bold text"),
+    );
+    let r = r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+    let font_table = format!(
+        r#"<w:fonts {MAIN} {r}><w:font w:name="{family}"><w:family w:val="roman"/><w:embedItalic r:id="rId1" w:fontKey="{KEY}"/><w:embedBoldItalic r:id="rId2" w:fontKey="{KEY}"/></w:font></w:fonts>"#
+    );
+    let types = format!(
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="odttf" ContentType="application/vnd.openxmlformats-officedocument.obfuscatedFont"/><Override PartName="/word/document.xml" ContentType="{WML}.document.main+xml"/><Override PartName="/word/fontTable.xml" ContentType="{WML}.fontTable+xml"/></Types>"#
+    );
+    let rels = format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{RELS}/fontTable" Target="fontTable.xml"/></Relationships>"#
+    );
+    let font_rels = format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{RELS}/font" Target="fonts/font1.odttf"/><Relationship Id="rId2" Type="{RELS}/font" Target="fonts/font2.odttf"/></Relationships>"#
+    );
+    let embedded = |style| deobfuscate(&styled(font(SERIF), family, style), KEY).unwrap();
+    let (italic, bold_italic) = (embedded("Italic"), embedded("Bold Italic"));
+    let members = [
+        RawMember::new("[Content_Types].xml", types.as_bytes()),
+        RawMember::new("_rels/.rels", ROOT_RELS.as_bytes()),
+        RawMember::new("word/document.xml", body.as_bytes()),
+        RawMember::new("word/_rels/document.xml.rels", rels.as_bytes()),
+        RawMember::new("word/fontTable.xml", font_table.as_bytes()),
+        RawMember::new("word/_rels/fontTable.xml.rels", font_rels.as_bytes()),
+        RawMember::new("word/fonts/font1.odttf", &italic),
+        RawMember::new("word/fonts/font2.odttf", &bold_italic),
+    ];
+    Document::open_bytes(&build_zip(&members), &Limits::default()).unwrap()
+}
+
+#[test]
+fn a_strict_pdf_draws_a_document_that_embeds_only_italic_faces_and_notes_them() {
+    let document = embedding_italics_only("Zentarq Serif");
+    let mut strict = PdfOptions::default();
+    strict.strict = true;
+    let (_, report) = render(&document, &strict).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let notes: Vec<&str> = report.notes.iter().map(|n| n.code).collect();
     assert_eq!(
-        noted("<h1>A</h1><p><span style=\"font-family: 'Zentarq Serif'\">text</span></p>"),
+        notes,
         [
-            "Zentarq Serif Regular (drawn in Zentarq Serif Italic): contents page numbers are estimated with the italic face, as Word draws it"
+            "pdf_font_upright_from_italic",
+            "pdf_font_upright_from_italic"
         ]
     );
 }

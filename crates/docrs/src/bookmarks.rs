@@ -9,7 +9,9 @@ use crate::search::Span;
 use crate::story::{is_direct_run_child, project_run_child, stories};
 use crate::tracked::{insert_after, insert_before};
 use crate::txn::Txn;
-use crate::unicode::{casefold, is_py_alnum, is_py_alpha, is_py_decimal, is_py_space, is_py_word};
+use crate::unicode::{
+    casefold, is_py_alnum, is_py_alpha, is_py_decimal, is_py_space, is_py_word, py_int,
+};
 use crate::wml::{W, W14, is_w, iter_nodes, w_attr};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Document, Error, RefusalKind, Result};
@@ -51,42 +53,6 @@ impl BookmarkInfo {
         })
         .unwrap_or_default()
     }
-}
-
-pub(crate) fn py_int(raw: &str) -> Option<i64> {
-    let trimmed = raw.trim_matches(is_py_space);
-    let (negative, body) = match trimmed.chars().next() {
-        Some('-') => (true, &trimmed[1..]),
-        Some('+') => (false, &trimmed[1..]),
-        _ => (false, trimmed),
-    };
-    if body.is_empty() || body.starts_with('_') || body.ends_with('_') || body.contains("__") {
-        return None;
-    }
-    let mut value: i64 = 0;
-    for c in body.chars() {
-        if c == '_' {
-            continue;
-        }
-        if !is_py_decimal(c) {
-            return None;
-        }
-        let digit = decimal_value(c)?;
-        value = value.checked_mul(10)?.checked_add(digit)?;
-    }
-    Some(if negative { -value } else { value })
-}
-
-fn decimal_value(c: char) -> Option<i64> {
-    if c.is_ascii_digit() {
-        return Some(c as i64 - '0' as i64);
-    }
-    let cp = c as u32;
-    let mut start = cp;
-    while start > 0 && char::from_u32(start - 1).is_some_and(is_py_decimal) {
-        start -= 1;
-    }
-    Some(((cp - start) % 10) as i64)
 }
 
 fn int_or_invalid(raw: &str) -> Result<i64> {
@@ -594,16 +560,6 @@ mod tests {
         assert!(!is_word_legal_name(""));
         assert!(!is_word_legal_name(&"x".repeat(41)));
         assert!(is_word_legal_name(&"x".repeat(40)));
-    }
-
-    #[test]
-    fn python_int_parsing() {
-        assert_eq!(py_int("05"), Some(5));
-        assert_eq!(py_int(" +7 "), Some(7));
-        assert_eq!(py_int("1_0"), Some(10));
-        assert_eq!(py_int("\u{0665}"), Some(5));
-        assert_eq!(py_int("bad"), None);
-        assert_eq!(py_int(""), None);
     }
 
     #[test]

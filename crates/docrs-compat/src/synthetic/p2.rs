@@ -336,6 +336,22 @@ pub fn documents() -> Vec<(String, Vec<u8>)> {
             ),
         ),
         (
+            "p2-numbering-arabic-indic".to_string(),
+            package(
+                &[
+                    numbered("\u{0662}", "0", "Arabic-Indic numbered"),
+                    para("Plain"),
+                ]
+                .concat(),
+                &[
+                    styles(),
+                    numbering(
+                        "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"/></w:abstractNum><w:num w:numId=\"\u{0662}\"><w:abstractNumId w:val=\"\u{0660}\"/></w:num>",
+                    ),
+                ],
+            ),
+        ),
+        (
             "p2-numbering-missing".to_string(),
             package(
                 &[numbered("9", "0", "Dangling numbered"), para("Plain")].concat(),

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "m4.numbering.arabic-indic",
+  "upstream": ["src/docx/numbering.py::_definitions and apply_numbering (int() reads Unicode decimal digits)"],
+  "fixture": "synthetic:p2-numbering-arabic-indic",
+  "cases": [
+    {"name": "report-arabic-indic", "steps": [{"op": "numbering.list_numbering"}],
+     "expect": {"steps": [{"outcome": "ok"}]}},
+    {"name": "apply-arabic-indic", "steps": [
+      {"op": "numbering.apply_numbering", "args": [{"$paragraph": "Plain"}], "kwargs": {"num_id": 2}}],
+     "expect": {"steps": [{"outcome": "ok"}], "changed_parts": ["word/document.xml"]}}
+  ]
+}

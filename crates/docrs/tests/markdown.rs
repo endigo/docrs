@@ -1387,11 +1387,30 @@ fn a_font_measured_in_its_alt_name_is_noted_once_and_strict_converts() {
         .collect();
     let candidates = vec!["Nosuch Grotesk".to_string(), "Arial".to_string()];
     assert_eq!(fonts, [("Nosuch Grotesk", "Arial", candidates)]);
+}
 
+#[test]
+fn redacting_a_report_replaces_a_notes_text_with_its_fixed_description() {
+    let doc = with_alt_name(markdown_reference(), "Nosuch Grotesk", "Arial");
+    let out = strict_with_contents("17i-toc-alt-name-redacted", doc, "Nosuch Grotesk");
     let mut redacted = out.report.clone();
     redacted.redact();
-    let fixed = docrs::markdown::NOTE_CODES[0].1;
-    assert_eq!(redacted.notes[0].message, fixed);
+    let fixed = docrs::markdown::NOTE_CODES
+        .iter()
+        .find(|(code, _)| *code == "font_alt_name_used")
+        .unwrap()
+        .1;
+    let notes: Vec<_> = redacted
+        .notes
+        .iter()
+        .map(|n| (n.code, n.message.as_str()))
+        .collect();
+    assert_eq!(notes, [("font_alt_name_used", fixed)]);
+    let json = serde_json::to_string(&redacted.notes).unwrap();
+    assert!(
+        !json.contains("Nosuch Grotesk") && !json.contains("Arial"),
+        "{json}"
+    );
     assert_eq!(redacted.toc, out.report.toc);
 }
 
