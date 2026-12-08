@@ -5,6 +5,7 @@
 ### Fixes
 
 - The library's editing and reading operations read a document's numbering ids and levels, font sizes, style priorities, table spans, page measures, comment, note, revision and bookmark ids, and the core properties' revision as the upstream library does, with Python's `int()`: any Unicode decimal digit counts (an Arabic-Indic `٢` is 2), and `-9223372036854775808` is accepted. Most of these readers took ASCII digits only and refused such values as malformed; bookmark, note and composition ids already took Unicode digits but refused that most negative value.
+- A conversion into a reference document whose numbering ids use Unicode digits or `-9223372036854775808` converts; it was refused with `malformed_integer`. It reads the reference's list styles and numbering with the same rules, so a reference with `w:numId="٢"` gives the same lists as one with `w:numId="2"`.
 
 ## 1.2.2 (2026-12-07)
 

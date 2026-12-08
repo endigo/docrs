@@ -26,6 +26,7 @@ use crate::oxml::{
 use crate::package::rels::rt;
 use crate::styles::StyleType;
 use crate::txn::{RelTarget, Txn};
+use crate::unicode::py_int;
 use crate::wml::{W, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 use crate::{Error, RefusalKind, Result};
@@ -1020,9 +1021,7 @@ fn blank_first_page(tree: &XmlTree, body_node: NodeId) -> bool {
 
 pub(crate) fn level_format(numbering: &XmlTree, num_id: i64, ilvl: i64) -> Option<String> {
     let root = numbering.root();
-    let int = |node: NodeId, name: &str| {
-        w_attr(numbering, node, name).and_then(|v| v.parse::<i64>().ok())
-    };
+    let int = |node: NodeId, name: &str| w_attr(numbering, node, name).and_then(py_int);
     let abstract_id = w_children(numbering, root, "num")
         .find(|n| int(*n, "numId") == Some(num_id))
         .and_then(|n| w_child(numbering, n, "abstractNumId"))
@@ -2686,7 +2685,7 @@ impl<'p> Renderer<'_, '_, 'p> {
                         let value = |local: &str| {
                             w_child(tree, num_pr, local)
                                 .and_then(|n| w_attr(tree, n, "val"))
-                                .and_then(|v| v.parse::<i64>().ok())
+                                .and_then(py_int)
                         };
                         num_id = num_id.or_else(|| value("numId"));
                         ilvl = ilvl.or_else(|| value("ilvl"));
@@ -2729,8 +2728,7 @@ impl<'p> Renderer<'_, '_, 'p> {
                 let package = self.txn.document().package();
                 let main = package.xml(package.main_part_name())?;
                 let int = |node: Option<NodeId>| {
-                    node.and_then(|n| w_attr(main, n, "val"))
-                        .and_then(|v| v.parse::<i64>().ok())
+                    node.and_then(|n| w_attr(main, n, "val")).and_then(py_int)
                 };
                 let body = w_child(main, main.root(), "body");
                 for p in body
@@ -2788,16 +2786,13 @@ impl<'p> Renderer<'_, '_, 'p> {
         };
         let root = tree.root();
         let instance = |num_id: i64| -> Option<(i64, LevelIndents)> {
-            let num = w_children(tree, root, "num").find(|n| {
-                w_attr(tree, *n, "numId").and_then(|v| v.parse::<i64>().ok()) == Some(num_id)
-            })?;
+            let num = w_children(tree, root, "num")
+                .find(|n| w_attr(tree, *n, "numId").and_then(py_int) == Some(num_id))?;
             let abstract_id = w_child(tree, num, "abstractNumId")
                 .and_then(|a| w_attr(tree, a, "val"))
-                .and_then(|v| v.parse::<i64>().ok())?;
-            let definition = w_children(tree, root, "abstractNum").find(|a| {
-                w_attr(tree, *a, "abstractNumId").and_then(|v| v.parse::<i64>().ok())
-                    == Some(abstract_id)
-            });
+                .and_then(py_int)?;
+            let definition = w_children(tree, root, "abstractNum")
+                .find(|a| w_attr(tree, *a, "abstractNumId").and_then(py_int) == Some(abstract_id));
             let mut levels = BTreeMap::new();
             let defined = definition
                 .into_iter()
@@ -2808,7 +2803,7 @@ impl<'p> Renderer<'_, '_, 'p> {
                         .collect::<Vec<_>>(),
                 );
             for lvl in defined {
-                if let Some(level) = w_attr(tree, lvl, "ilvl").and_then(|v| v.parse::<i64>().ok()) {
+                if let Some(level) = w_attr(tree, lvl, "ilvl").and_then(py_int) {
                     let ind = w_child(tree, lvl, "pPr").and_then(|ppr| w_child(tree, ppr, "ind"));
                     let value = |names: [&str; 2]| {
                         ind.and_then(|ind| {
@@ -2904,7 +2899,7 @@ impl<'p> Renderer<'_, '_, 'p> {
         let existing = w_children(tree, root, "abstractNum")
             .find(|a| w_child(tree, *a, "name").and_then(|n| w_attr(tree, n, "val")) == Some(name));
         if let Some(existing) = existing
-            && let Some(id) = w_attr(tree, existing, "abstractNumId").and_then(|v| v.parse().ok())
+            && let Some(id) = w_attr(tree, existing, "abstractNumId").and_then(py_int)
         {
             return Ok(id);
         }

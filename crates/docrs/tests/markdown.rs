@@ -4453,6 +4453,53 @@ fn list_item(style: &str, num_id: u8, text: &str) -> String {
     )
 }
 
+fn lists_with_reference_ids(name: &str, one: &str, two: &str, extra_num: &str) -> (String, String) {
+    let numbering = BULLET_AND_DECIMAL_NUMBERING
+        .replace("w:numId=\"1\"", &format!("w:numId=\"{one}\""))
+        .replace("w:numId=\"2\"", &format!("w:numId=\"{two}\""))
+        + extra_num;
+    let style = |id: &str, name: &str, num_id: &str| {
+        format!(
+            "<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:basedOn w:val=\"Normal\"/>\
+             <w:pPr><w:numPr><w:numId w:val=\"{num_id}\"/></w:numPr></w:pPr></w:style>"
+        )
+    };
+    let template = synthetic(Synthetic {
+        styles: &(style("ListBullet", "List Bullet", one)
+            + &style("ListNumber", "List Number", two)),
+        numbering: &numbering,
+        ..Synthetic::default()
+    });
+    let out = export_with(
+        name,
+        "- A bullet\n- Another bullet\n\n1. A step\n2. Another step\n",
+        Some(template),
+        &MarkdownOptions::default(),
+    );
+    (out.part("word/numbering.xml"), out.body())
+}
+
+#[test]
+fn a_reference_with_unicode_digit_or_lowest_i64_numbering_ids_converts_as_with_ascii_ids() {
+    let ascii = lists_with_reference_ids("98-reference-ids-ascii", "1", "2", "");
+    let arabic_indic =
+        lists_with_reference_ids("98-reference-ids-arabic-indic", "\u{661}", "\u{662}", "");
+    let ascii_digits = |text: &str| text.replace('\u{661}', "1").replace('\u{662}', "2");
+    assert_eq!(
+        num_ids_in_order(&ascii.0).len(),
+        num_ids_in_order(&arabic_indic.0).len()
+    );
+    assert_eq!(ascii_digits(&arabic_indic.0), ascii.0);
+    assert_eq!(ascii_digits(&arabic_indic.1), ascii.1);
+
+    let lowest = "<w:num w:numId=\"-9223372036854775808\"><w:abstractNumId w:val=\"0\"/></w:num>";
+    let (numbering, _) = lists_with_reference_ids("98-reference-ids-lowest", "1", "2", lowest);
+    assert_eq!(
+        num_ids_in_order(&numbering)[..3],
+        ["1", "2", "-9223372036854775808"]
+    );
+}
+
 #[test]
 fn an_unused_list_style_takes_the_sample_lists_font_and_size() {
     let template = || fixture_template("theme-default-list-bullet-and-heading-4.docx");
