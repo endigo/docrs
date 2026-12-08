@@ -427,3 +427,12 @@ void v; void bytes; void same; void also; void code;
     await compile(packaged, `consumer-${consumer}`, ["es2022"], source, options);
   }
 });
+
+test("zero-width characters in text and alone in a cell convert without warnings (#306)", () => {
+  for (const ch of ["​", "⁠", "﻿", "‌", "‍"]) {
+    const html = `<p>Signed${ch}here</p><table><tr><td><p>Signed</p></td><td><p>${ch}</p></td></tr></table>`;
+    const { docx, report } = lib.fromHtml(html, { strict: true });
+    assert.ok(isZip(docx), ch);
+    assert.deepEqual(report.warnings, [], ch);
+  }
+});

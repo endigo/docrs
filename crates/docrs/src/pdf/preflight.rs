@@ -746,10 +746,13 @@ impl<'s, 'd> Scan<'s, 'd> {
     }
 
     fn scripts(&mut self, text: &str) {
+        let mut previous = None;
         for ch in text.chars() {
-            if let Some(script) = unsupported_script(ch) {
+            let lone_joiner = ch == '\u{200D}' && !previous.is_some_and(pictographic);
+            if let Some(script) = unsupported_script(ch).filter(|_| !lone_joiner) {
                 self.note_once(TEXT, script);
             }
+            previous = Some(ch);
         }
     }
 
@@ -1247,6 +1250,10 @@ pub(super) fn unsupported_image(content_type: &str, part: &str) -> Option<&'stat
     } else {
         None
     }
+}
+
+fn pictographic(ch: char) -> bool {
+    matches!(u32::from(ch), 0x2600..=0x27BF | 0xFE0F | 0x1F000..=0x1FAFF)
 }
 
 fn unsupported_script(ch: char) -> Option<&'static str> {

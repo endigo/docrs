@@ -306,7 +306,7 @@ impl Face {
         }
     }
 
-    fn has(&self, ch: char) -> bool {
+    pub(crate) fn has(&self, ch: char) -> bool {
         match self.file {
             Some(_) => self.glyph(ch).is_some(),
             None => self.recorded(ch).is_some_and(|width| width < UNKNOWN),

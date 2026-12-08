@@ -19,6 +19,7 @@ use super::anchor::{self, Framed};
 use super::beside::{self, Lanes};
 use super::fields::{LayoutWarning, Values};
 use super::furniture::{Across, Frame, Furniture, PageAt, Pages};
+use super::ignorable::glues;
 use super::model::{
     Align, Block, Leader, Ligature, LineSpacing, Metric, Model, NoteId, Para, Piece, Positional,
     Row, Section, TabKind, TabStop, Table, VAlign,
@@ -275,7 +276,10 @@ const JUSTIFIED_SHRINK: f64 = 0.25;
 const JUSTIFIED_STRETCH: f64 = 0.5;
 
 fn breaks_after(ch: char) -> bool {
-    matches!(ch, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}')
+    matches!(
+        ch,
+        '-' | '\u{2010}' | '\u{2013}' | '\u{2014}' | '\u{200B}' | '\u{200C}'
+    )
 }
 
 fn metric(metrics: &[Metric], metric: u32) -> Metric {
@@ -918,7 +922,7 @@ impl Breaker<'_, '_> {
             if hangs {
                 line.hang = width;
             }
-            if breaks_after(ch) {
+            if breaks_after(ch) && !self.glued(index + 1) {
                 if let Some(at) = self.wrap_earlier() {
                     return at;
                 }
@@ -926,6 +930,10 @@ impl Breaker<'_, '_> {
             }
         }
         index + 1
+    }
+
+    fn glued(&self, index: usize) -> bool {
+        matches!(self.para.pieces.get(index), Some(Piece::Char { ch, .. }) if glues(*ch))
     }
 
     fn object(&mut self, index: usize, width: f64, height: f64) {

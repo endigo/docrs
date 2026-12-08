@@ -1201,7 +1201,7 @@ fn scripts_that_need_shaping_are_flagged() {
     }
     let latin = docx(
         &para(&run(
-            "<w:t>Caf\u{e9} \u{201c}na\u{ef}ve\u{201d} \u{2013} \u{20ac}5 \u{2610} \u{1F600}</w:t>",
+            "<w:t>Caf\u{e9} \u{201c}na\u{ef}ve\u{201d} \u{2013} \u{20ac}5 \u{2610} \u{1F600} a\u{200D}b</w:t>",
         )),
         &[],
         &[],

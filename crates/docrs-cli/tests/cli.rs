@@ -1799,3 +1799,45 @@ fn from_markdown_stops_reading_a_source_past_max_source_bytes() {
         "{report}"
     );
 }
+
+#[test]
+fn zero_width_characters_no_font_maps_convert_to_pdf_without_warnings() {
+    let dir = tempfile::tempdir().unwrap();
+    let serif = repo("tests/fixtures/fonts/liberation/LiberationSerif-Regular.ttf");
+    for ch in ['\u{200B}', '\u{2060}', '\u{FEFF}', '\u{200C}', '\u{200D}'] {
+        let span = |text: &str| {
+            format!(r#"<p><span style="font-family: 'Liberation Serif'">{text}</span></p>"#)
+        };
+        let html = dir.path().join("cell.html");
+        std::fs::write(
+            &html,
+            format!(
+                "{}<table><tr><td>{}</td><td>{}</td></tr></table>",
+                span(&format!("Signed{ch}here")),
+                span("Signed"),
+                span(&ch.to_string()),
+            ),
+        )
+        .unwrap();
+        let output = bin()
+            .args(["--json", "from-html"])
+            .arg(&html)
+            .arg("--reference")
+            .arg(repo("tests/fixtures/pdf/references/inter.docx"))
+            .arg("--out")
+            .arg(dir.path().join("cell.pdf"))
+            .args(["--format", "pdf", "--strict", "--font"])
+            .arg(&serif)
+            .arg("--font-dir")
+            .arg(repo(INTER_DIR))
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "U+{:04X} {output:?}",
+            ch as u32
+        );
+        assert_eq!(json_of(&output)["pdf"]["warnings"], serde_json::json!([]));
+    }
+}
