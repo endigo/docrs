@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::chain::{self, Chain, Draw, Drawn};
-use super::colour::{self, Forms};
 use super::decorate::{self, Span};
+use super::font::colour::{Colours, Glyph as ColourGlyph};
 use super::font::{FaceRef, FontResources, PdfFont, Shape};
 use super::picture::{Pictures, Rect, clip_to, inline_rect};
 use super::places::{Painted, Places};
@@ -45,7 +45,7 @@ pub(super) struct Painter<'m, 't, 'c, 'b> {
     twins: HashMap<usize, FaceRef>,
     glyph_pictures: Vec<GlyphPicture>,
     glyph_picture_at: HashMap<(usize, u16), usize>,
-    pub colours: Forms,
+    pub colours: Colours,
     pub pictures: Pictures,
     pub pages: Vec<Page>,
     pub places: Places,
@@ -80,7 +80,6 @@ struct Glyphed {
     advance: f64,
     synthetic: (bool, bool),
     picture: Option<usize>,
-    colour: Option<usize>,
 }
 
 impl Glyphed {
@@ -91,7 +90,6 @@ impl Glyphed {
             advance,
             synthetic,
             picture: None,
-            colour: None,
         }
     }
 }
@@ -132,7 +130,6 @@ struct Glyph {
     x: f64,
     advance: f64,
     picture: Option<usize>,
-    colour: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -179,7 +176,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             twins: HashMap::new(),
             glyph_pictures: Vec::new(),
             glyph_picture_at: HashMap::new(),
-            colours: Forms::default(),
+            colours: Colours::default(),
             pictures: Pictures::new(*limits),
             pages: Vec::new(),
             places,
@@ -453,21 +450,32 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             return Ok((glyphed, ligated.is_some()));
         }
         let font = self.face(&face)?;
-        let cid = self.fonts.use_glyph(font, glyph, &text)?;
-        let mut glyphed = Glyphed::text(
-            PdfFont::Embedded(font),
-            cid,
-            advance * 1000.0,
-            (look.bold && !face.bold, look.italic && !face.italic),
-        );
-        if let Some(layers) = layers {
+        let width = advance * 1000.0;
+        let italic = look.italic && !face.italic;
+        let glyphed = if let Some(layers) = layers {
             let cap = self.content_cap();
-            let form =
-                self.colours
-                    .add(&mut self.writer, &self.fonts, (font, glyph), layers, cap)?;
-            glyphed.colour = Some(form);
-            glyphed.synthetic.0 = false;
-        }
+            let (font, code) = self.colours.use_glyph(
+                &mut self.writer,
+                &mut self.fonts,
+                ColourGlyph {
+                    face: font,
+                    glyph,
+                    width,
+                    layers,
+                },
+                &text,
+                cap,
+            )?;
+            Glyphed::text(font, code, width, (false, italic))
+        } else {
+            let cid = self.fonts.use_glyph(font, glyph, &text)?;
+            Glyphed::text(
+                PdfFont::Embedded(font),
+                cid,
+                width,
+                (look.bold && !face.bold, italic),
+            )
+        };
         Ok((glyphed, ligated.is_some()))
     }
 
@@ -604,19 +612,16 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     advance,
                     synthetic,
                     picture,
-                    colour,
                 } = glyphed;
                 let glyph = Glyph {
                     code,
                     x,
                     advance,
                     picture,
-                    colour,
                 };
                 match runs.last_mut() {
                     Some(run)
                         if open
-                            && colour.is_none()
                             && run.font == font
                             && std::ptr::eq(run.look, look)
                             && run.size == size
@@ -632,7 +637,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                         glyphs: vec![glyph],
                     }),
                 }
-                open = colour.is_none();
+                open = true;
             }
         }
         Ok(runs)
@@ -816,16 +821,14 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             write_number(out, state.scale * 100.0)?;
             out.extend_from_slice(b" Tz ");
         }
-        let first = &run.glyphs[0];
-        if first.colour.is_some() {
-            out.extend_from_slice(b"3 Tr ");
-        } else if state.stroke.is_some() != self.state.stroke.is_some() {
+        if state.stroke.is_some() != self.state.stroke.is_some() {
             out.extend_from_slice(if state.stroke.is_some() {
                 b"2 Tr "
             } else {
                 b"0 Tr "
             });
         }
+        let first = run.glyphs.first().map_or(0.0, |glyph| glyph.x);
         let shear = if run.synthetic.1 {
             SYNTHETIC_SHEAR
         } else {
@@ -837,7 +840,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             1.0
         };
         let y = height - baseline + look.rise;
-        for value in [1.0, 0.0, shear, vertical, first.x, y] {
+        for value in [1.0, 0.0, shear, vertical, first, y] {
             write_number(out, value)?;
             out.push(b' ');
         }
@@ -848,23 +851,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             run.size * state.scale,
             run.font.code_bytes(),
         )?;
-        if let Some(form) = first.colour {
-            out.extend_from_slice(b" TJ 0 Tr ET\n");
-            colour::draw(
-                out,
-                form,
-                [
-                    run.size * state.scale,
-                    0.0,
-                    shear * run.size,
-                    run.size,
-                    first.x,
-                    y,
-                ],
-            )?;
-        } else {
-            out.extend_from_slice(b" TJ ET\n");
-        }
+        out.extend_from_slice(b" TJ ET\n");
         self.state = state;
         for glyph in &run.glyphs {
             if let Some(at) = glyph.picture {

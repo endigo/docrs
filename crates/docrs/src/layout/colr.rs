@@ -41,7 +41,9 @@ impl Colr {
     fn parse(bases: &[u8], layers: &[u8], palette: Option<&[u8]>, glyphs: u32) -> Option<Self> {
         let palette = palette?;
         let layers = layers
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|record| {
                 let glyph = be16(record, 0)?;
                 let index = be16(record, 2)?;
@@ -59,7 +61,7 @@ impl Colr {
             .collect::<Option<Vec<_>>>()?;
         let mut previous = None;
         let mut parsed = Vec::with_capacity(bases.len() / 6);
-        for record in bases.chunks_exact(6) {
+        for record in bases.as_chunks::<6>().0 {
             let glyph = be16(record, 0)?;
             if u32::from(glyph) >= glyphs || previous.is_some_and(|prev| prev >= glyph) {
                 return None;

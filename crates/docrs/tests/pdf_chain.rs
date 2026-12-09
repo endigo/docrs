@@ -1121,6 +1121,21 @@ fn with_colr_layers(font: Vec<u8>, glyph: u16, layers: &[(u16, u16)], mixed: boo
     replaced(retagged(font, b"post", b"CPAL"), b"CPAL", &cpal)
 }
 
+fn colour_font<'a>(pdf: &'a Pdf, font: &str) -> &'a reader::Dict {
+    let page = pdf.pages().unwrap()[0];
+    let resources = pdf.page_attr(page, "Resources").unwrap().dict().unwrap();
+    let fonts = pdf.get(resources, "Font").dict().unwrap();
+    let font = pdf.get(fonts, font).dict().unwrap();
+    assert_eq!(pdf.name(font, "Subtype"), "Type3");
+    font
+}
+
+fn colour_commands(pdf: &Pdf, font: &reader::Dict) -> Vec<reader::Op> {
+    let procs = pdf.get(font, "CharProcs").dict().unwrap();
+    assert_eq!(procs.len(), 1);
+    tokenize_content(&pdf.stream_data(procs.values().next().unwrap()).unwrap()).unwrap()
+}
+
 #[test]
 fn colr_v0_uses_the_ordered_palette_zero_layers_alpha_and_the_run_colour_in_a_mixed_font() {
     let font = font(SANS);
@@ -1144,21 +1159,17 @@ fn colr_v0_uses_the_ordered_palette_zero_layers_alpha_and_the_run_colour_in_a_mi
         "aQa"
     );
     let pdf = Pdf::parse(&bytes).unwrap();
-    let page = pdf.pages().unwrap()[0];
-    let resources = pdf.page_attr(page, "Resources").unwrap().dict().unwrap();
-    let forms = pdf.get(resources, "XObject").dict().unwrap();
-    assert_eq!(forms.len(), 1);
-    let form = forms.values().next().unwrap();
-    let ops = tokenize_content(&pdf.stream_data(form).unwrap()).unwrap();
+    let font = colour_font(&pdf, &text[1].font);
+    let ops = colour_commands(&pdf, font);
     let paint: Vec<_> = ops
         .iter()
-        .filter(|op| matches!(op.operator.as_str(), "q" | "rg" | "gs" | "f" | "Q"))
+        .filter(|op| matches!(op.operator.as_str(), "q" | "rg" | "gs" | "Tj" | "Q"))
         .map(|op| op.operator.as_str())
         .collect();
     assert_eq!(
         paint,
         [
-            "q", "rg", "f", "Q", "q", "rg", "gs", "f", "Q", "q", "f", "Q"
+            "q", "rg", "Tj", "Q", "q", "rg", "gs", "Tj", "Q", "q", "Tj", "Q"
         ]
     );
     let colours: Vec<Vec<_>> = ops
@@ -1173,12 +1184,7 @@ fn colr_v0_uses_the_ordered_palette_zero_layers_alpha_and_the_run_colour_in_a_mi
         .collect();
     assert_eq!(colours, [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
     let states = pdf
-        .get(
-            pdf.get(pdf.resolve(form).dict().unwrap(), "Resources")
-                .dict()
-                .unwrap(),
-            "ExtGState",
-        )
+        .get(pdf.get(font, "Resources").dict().unwrap(), "ExtGState")
         .dict()
         .unwrap();
     let state = ops.iter().find(|op| op.operator == "gs").unwrap();
@@ -1190,22 +1196,18 @@ fn colr_v0_uses_the_ordered_palette_zero_layers_alpha_and_the_run_colour_in_a_mi
         .number()
         .unwrap();
     assert!((alpha - 128.0 / 255.0).abs() < 0.0005);
-    assert!(!ops.iter().any(|op| op.operator == "BT"));
+    let page = pdf.pages().unwrap()[0];
     let content = pdf.stream_data(pdf.get(page, "Contents")).unwrap();
     let page_ops = tokenize_content(&content).unwrap();
     let state: Vec<_> = page_ops
         .iter()
-        .filter(|op| matches!(op.operator.as_str(), "rg" | "Tr" | "Do"))
+        .filter(|op| matches!(op.operator.as_str(), "rg" | "Tf"))
         .collect();
     assert_eq!(
-        state[0].operands,
+        state[1].operands,
         [Value::Int(0), Value::Int(1), Value::Int(0)]
     );
-    assert_eq!(state[1].operator, "Tr");
-    assert_eq!(state[1].operands, [Value::Int(3)]);
-    assert_eq!(state[2].operator, "Tr");
-    assert_eq!(state[2].operands, [Value::Int(0)]);
-    assert_eq!(state[3].operator, "Do");
+    assert_eq!(state[2].operands[0], Value::Name(text[1].font.clone()));
 }
 
 #[test]
@@ -1234,9 +1236,8 @@ fn a_joined_ccmp_glyph_draws_its_colr_layers_and_copies_the_whole_cluster_once()
                 < 1e-3
         );
     }
-    let page = pdf.pages().unwrap()[0];
-    let ops = tokenize_content(&pdf.stream_data(pdf.get(page, "Contents")).unwrap()).unwrap();
-    assert_eq!(ops.iter().filter(|op| op.operator == "Do").count(), 1);
+    let ops = colour_commands(&pdf, colour_font(&pdf, &text[1].font));
+    assert_eq!(ops.iter().filter(|op| op.operator == "Tj").count(), 2);
 }
 
 fn replaced(mut font: Vec<u8>, tag: &[u8; 4], data: &[u8]) -> Vec<u8> {

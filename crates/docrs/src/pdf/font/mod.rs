@@ -1,3 +1,4 @@
+pub(super) mod colour;
 mod face;
 mod program;
 #[cfg(any(test, feature = "test-support"))]
@@ -43,6 +44,7 @@ impl FaceRef {
 pub(crate) enum PdfFont {
     Embedded(FaceRef),
     Shapes(usize),
+    Colour(usize),
     Named(usize),
 }
 
@@ -51,6 +53,7 @@ impl PdfFont {
         match self {
             PdfFont::Embedded(face) => face.resource_name(),
             PdfFont::Shapes(at) => format!("S{}", at + 1),
+            PdfFont::Colour(at) => format!("C{}", at + 1),
             PdfFont::Named(at) => format!("N{}", at + 1),
         }
     }
@@ -58,7 +61,7 @@ impl PdfFont {
     pub(crate) fn code_bytes(self) -> usize {
         match self {
             PdfFont::Embedded(_) => 2,
-            PdfFont::Shapes(_) | PdfFont::Named(_) => 1,
+            PdfFont::Shapes(_) | PdfFont::Colour(_) | PdfFont::Named(_) => 1,
         }
     }
 }
@@ -92,16 +95,9 @@ struct Resource {
 }
 
 impl FontResources {
-    pub(super) fn outline_source(
-        &self,
-        face: FaceRef,
-    ) -> (&[u8], u32, &crate::layout::variation::Variation) {
-        let face = &self.faces[face.0];
-        (
-            &self.files[face.file].data,
-            face.index,
-            &face.instance.variation,
-        )
+    fn bounds(&self, face: FaceRef) -> [f64; 4] {
+        let info = &self.faces[face.0].info;
+        info.bbox.map(|value| value * 1000.0 / info.units_per_em)
     }
 
     pub(crate) fn add_face(
@@ -208,9 +204,13 @@ impl FontResources {
                 cid
             }
         };
-        face.glyphs
+        let entry = face
+            .glyphs
             .entry(cid)
             .or_insert_with(|| (glyph, text.to_string()));
+        if entry.1.is_empty() {
+            entry.1.push_str(text);
+        }
         face.cids
             .entry(glyph)
             .or_default()

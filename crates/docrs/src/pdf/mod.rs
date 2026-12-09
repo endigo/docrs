@@ -2,7 +2,6 @@
 
 mod boxes;
 mod chain;
-mod colour;
 mod decorate;
 mod font;
 mod image;
@@ -630,10 +629,11 @@ fn paint(
     painter.close_page()?;
     let pages = painter.pages.len() as u32;
     let mut writer = painter.writer;
-    let fonts = painter
-        .fonts
-        .finish(&mut writer)?
+    let fonts = painter.fonts.finish(&mut writer)?;
+    let colours = painter.colours.finish(&mut writer, &fonts)?;
+    let fonts = fonts
         .into_iter()
+        .chain(colours)
         .fold(Dict::new(), |fonts, (name, font)| fonts.with(&name, font));
     let sizes: Vec<((f64, f64), Ref)> = painter
         .pages
@@ -641,10 +641,8 @@ fn paint(
         .map(|page| (page.size, page.contents))
         .collect();
     let mut resources = Dict::new().with("Font", fonts);
-    let mut xobjects = painter.pictures.resources().unwrap_or_default();
-    painter.colours.resources(&mut xobjects);
-    if !xobjects.is_empty() {
-        resources.set("XObject", xobjects);
+    if let Some(images) = painter.pictures.resources() {
+        resources.set("XObject", images);
     }
     let warnings = painter.pictures.tally.finish();
     report.notes.extend(painter.pictures.notes.finish());
