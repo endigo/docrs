@@ -386,6 +386,10 @@ struct FontArgs {
     /// cascade first. A .docx's contents page numbers ignore it.
     #[arg(long = "fallback", value_name = "KIND=FAMILY")]
     fallbacks: Vec<String>,
+    /// Lay out and draw FAMILY in TO, one of the fonts given (repeatable);
+    /// `Apple Color Emoji=Noto Emoji` draws emoji a font lacks in Noto Emoji.
+    #[arg(long = "alias", value_name = "FAMILY=TO")]
+    aliases: Vec<String>,
     /// Lay out Arial, Times New Roman, Times and Courier New in the
     /// Liberation fonts given, whose advances equal theirs.
     #[arg(long)]

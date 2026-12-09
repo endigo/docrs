@@ -13,6 +13,7 @@ pub(crate) mod ignorable;
 pub(crate) mod model;
 #[cfg(test)]
 mod note_tests;
+pub(crate) mod pictographic;
 pub(crate) mod strokes;
 pub(crate) mod symbols;
 pub(crate) mod variation;

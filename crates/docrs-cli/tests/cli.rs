@@ -1841,3 +1841,52 @@ fn zero_width_characters_no_font_maps_convert_to_pdf_without_warnings() {
         assert_eq!(json_of(&output)["pdf"]["warnings"], serde_json::json!([]));
     }
 }
+
+#[test]
+fn an_alias_to_a_supplied_emoji_font_draws_emoji_the_run_font_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let html = dir.path().join("emoji.html");
+    std::fs::write(
+        &html,
+        r#"<p><span style="font-family: 'Liberation Serif'">&#x2705; Fees were discussed &#x1F534;</span></p>"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        bin()
+            .args(["--json", "from-html"])
+            .arg(&html)
+            .arg("--reference")
+            .arg(repo("tests/fixtures/pdf/references/inter.docx"))
+            .arg("--out")
+            .arg(dir.path().join("emoji.pdf"))
+            .args(["--format", "pdf", "--strict", "--font"])
+            .arg(repo(
+                "tests/fixtures/fonts/liberation/LiberationSerif-Regular.ttf",
+            ))
+            .arg("--font")
+            .arg(repo(
+                "tests/fixtures/fonts/noto-emoji/NotoEmoji-Regular.ttf",
+            ))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let output = run(&["--alias", "Apple Color Emoji=Noto Emoji"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report = json_of(&output);
+    assert_eq!(report["pdf"]["warnings"], serde_json::json!([]));
+    assert!(
+        report["pdf"]["fonts"].as_array().unwrap().iter().any(|f| {
+            f["requested_family"] == "Liberation Serif"
+                && f["selected_family"] == "Noto Emoji"
+                && f["source"] == "symbols"
+        }),
+        "{report}"
+    );
+    let output = run(&[]);
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(json_of(&output)["error"]["reason"], "pdf_glyph_missing");
+    let output = run(&["--alias", "Apple Color Emoji"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json_of(&output)["error"]["reason"], "alias_invalid");
+}

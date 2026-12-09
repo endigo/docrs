@@ -29,6 +29,7 @@ const SERIF: &str = "liberation/LiberationSerif-Regular.ttf";
 const SANS: &str = "liberation/LiberationSans-Regular.ttf";
 const MONO: &str = "liberation/LiberationMono-Regular.ttf";
 const SOURCE_SANS: &str = "source-sans/SourceSans3-Regular.otf";
+const EMOJI: &str = "noto-emoji/NotoEmoji-Regular.ttf";
 
 fn set(files: Vec<Vec<u8>>, with: impl FnOnce(&mut FontSetBuilder)) -> FontSet {
     let mut builder = FontSet::builder();
@@ -473,6 +474,160 @@ fn a_declared_fallback_draws_a_common_symbol_only_after_words_cascade() {
     assert!(!built_in(&command.font));
     assert_eq!(codes(&report), [("pdf_glyph_missing", 1)]);
     assert!(report.warnings[0].message.contains("U+2318"));
+}
+
+const PROBE: &str = "Aa\u{2705}Bb\u{1F534}Cc\u{1F4B0}Dd\u{274C}Ee";
+const PROBED: [&str; 4] = ["\u{2705}", "\u{1F534}", "\u{1F4B0}", "\u{274C}"];
+const NOTO_EMOJI_ADVANCE: f64 = 2600.0 / 2048.0;
+
+fn aptos() -> Vec<u8> {
+    renamed(font(SANS), "Aptos")
+}
+
+fn emoji_aliased(mut files: Vec<Vec<u8>>) -> FontSet {
+    files.push(font(EMOJI));
+    set(files, |b| {
+        b.alias("Apple Color Emoji", "Noto Emoji");
+    })
+}
+
+#[test]
+fn an_emoji_the_run_lacks_is_drawn_and_measured_in_the_emoji_slot_by_alias_or_name() {
+    let document = html(&format!(
+        "{}{}",
+        para("Aptos", "AaBbCcDdEe"),
+        para("Aptos", PROBE)
+    ));
+    let named = set(
+        vec![aptos(), renamed(font(EMOJI), "Apple Color Emoji")],
+        |_| {},
+    );
+    for (fonts, slot) in [
+        (emoji_aliased(vec![aptos()]), "Noto Emoji"),
+        (named, "Apple Color Emoji"),
+    ] {
+        let mut strict = options(&fonts);
+        strict.strict = true;
+        let (_, report, drawn) = pdf(&document, &strict);
+        assert_eq!(codes(&report), []);
+        assert!(sources(&report).contains(&("Aptos".into(), Some(slot.into()), "symbols")));
+        let letter = drawn.iter().find(|g| g.text == "B").unwrap();
+        for emoji in PROBED {
+            let glyph = drawn.iter().find(|g| g.text == emoji).unwrap();
+            assert!(
+                !built_in(&glyph.font) && glyph.font != letter.font,
+                "{emoji}"
+            );
+        }
+        let (lines, _) = records_for(&document, &fonts, PDF);
+        assert!(lines[1].height > lines[0].height);
+        for target in [PDF, WORD] {
+            let (text, origins) = &breaks(&document, &fonts, target)[1];
+            let at = text.chars().position(|ch| ch == '\u{2705}').unwrap();
+            let advance = origins[at + 1] - origins[at];
+            assert!(
+                (advance - NOTO_EMOJI_ADVANCE * 11.0).abs() < 1e-3,
+                "{advance}"
+            );
+        }
+    }
+    let error = render(&document, &options(&set(vec![aptos()], |_| {}))).unwrap_err();
+    assert_eq!(error.reason(), "pdf_glyph_missing");
+    assert!(
+        error.message().contains("U+2705 (Aptos)"),
+        "{}",
+        error.message()
+    );
+}
+
+fn coloured(font: Vec<u8>, ch: char, version: u16) -> Vec<u8> {
+    let glyph = docrs::layout::Face::parse_file(&font)
+        .remove(0)
+        .glyph(ch)
+        .unwrap()
+        .to_be_bytes();
+    let colr: Vec<u8> = match version {
+        0 => [
+            &[0, 0, 0, 1, 0, 0, 0, 14, 0, 0, 0, 20, 0, 1][..],
+            &glyph,
+            &[0, 0, 0, 1],
+            &glyph,
+            &[0, 0],
+        ]
+        .concat(),
+        _ => [
+            &[0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 34][..],
+            &[0; 16],
+            &[0, 0, 0, 1],
+            &glyph,
+            &[0, 0, 0, 10, 2, 0, 0, 0x40, 0],
+        ]
+        .concat(),
+    };
+    replaced(retagged(font, b"gasp", b"COLR"), b"COLR", &colr)
+}
+
+fn replaced(mut font: Vec<u8>, tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let record = (0..tables)
+        .map(|n| 12 + 16 * n)
+        .find(|&at| &font[at..at + 4] == tag)
+        .unwrap();
+    font.resize(font.len().next_multiple_of(4), 0);
+    let offset = font.len() as u32;
+    font[record + 8..record + 12].copy_from_slice(&offset.to_be_bytes());
+    font[record + 12..record + 16].copy_from_slice(&(data.len() as u32).to_be_bytes());
+    font.extend(data);
+    font
+}
+
+#[test]
+fn a_colr_colour_glyph_is_drawn_by_the_emoji_slot_or_refused_and_never_blank() {
+    let document = html(&para("Colour Emoji", "\u{2705} \u{274C}"));
+    for version in [0, 1] {
+        let colour = coloured(renamed(font(EMOJI), "Colour Emoji"), '\u{2705}', version);
+        let alone = set(vec![colour.clone()], |_| {});
+        let error = render(&document, &options(&alone)).unwrap_err();
+        assert_eq!(error.reason(), "pdf_glyph_missing", "COLRv{version}");
+        assert!(
+            error.message().contains("U+2705 (Colour Emoji)"),
+            "{}",
+            error.message()
+        );
+        let mut strict = options(&emoji_aliased(vec![colour]));
+        strict.strict = true;
+        let (_, report, drawn) = pdf(&document, &strict);
+        assert_eq!(codes(&report), []);
+        let font_of = |text: &str| &drawn.iter().find(|g| g.text == text).unwrap().font;
+        assert_ne!(font_of("\u{2705}"), font_of("\u{274C}"), "COLRv{version}");
+        assert!(sources(&report).contains(&(
+            "Colour Emoji".into(),
+            Some("Noto Emoji".into()),
+            "symbols"
+        )));
+    }
+}
+
+#[test]
+fn a_letter_that_is_a_colr_glyph_takes_the_next_face_and_the_other_letters_still_draw() {
+    let document = html(&para("Liberation Sans", "aQa"));
+    for version in [0, 1] {
+        let colour = coloured(font(SANS), 'Q', version);
+        let error = render(&document, &options(&set(vec![colour.clone()], |_| {}))).unwrap_err();
+        assert_eq!(error.reason(), "pdf_glyph_missing", "COLRv{version}");
+        let fallback = set(vec![colour, font(INTER)], |b| {
+            b.fallback(FontKind::Sans, "Inter");
+        });
+        let (_, report, drawn) = pdf(&document, &options(&fallback));
+        assert_eq!(codes(&report), [("pdf_glyph_missing", 1)]);
+        assert!(
+            report.warnings[0]
+                .message
+                .contains("U+0051 (Liberation Sans, drawn in Inter)")
+        );
+        assert_ne!(drawn[0].font, drawn[1].font);
+        assert_eq!(drawn[0].font, drawn[2].font);
+    }
 }
 
 fn retagged(mut font: Vec<u8>, from: &[u8; 4], to: &[u8; 4]) -> Vec<u8> {

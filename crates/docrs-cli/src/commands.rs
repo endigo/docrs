@@ -620,6 +620,7 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 fonts: files.clone(),
                 font_dirs: font_dirs.clone(),
                 fallbacks: Vec::new(),
+                aliases: Vec::new(),
                 metric_aliases: false,
             })?;
             let value = json!({

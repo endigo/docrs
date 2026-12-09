@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 use super::gpos;
 use super::gsub::{self, Cluster, LIGATURE, Ligatures};
 use super::model::MathScripts;
+use super::pictographic::pictographic;
 use super::variation::{Fvar, Style, optical_label};
 use crate::error::{Error, Result};
 use crate::txn::Txn;
@@ -24,6 +25,7 @@ pub struct Face {
     east_asian: EastAsian,
     embeddable: bool,
     bitmaps: bool,
+    colour: Arc<[u16]>,
     units_per_em: f64,
     ascender: f64,
     descender: f64,
@@ -346,7 +348,16 @@ impl Face {
     }
 
     pub(crate) fn draws(&self, ch: char) -> bool {
-        self.embeddable() && !self.bitmaps && self.glyph(ch).is_some()
+        self.embeddable() && !self.bitmaps && self.outlined(ch)
+    }
+
+    pub(crate) fn colour_glyph(&self, ch: char) -> bool {
+        self.glyph(ch).is_some() && !self.outlined(ch)
+    }
+
+    fn outlined(&self, ch: char) -> bool {
+        self.glyph(ch)
+            .is_some_and(|glyph| self.colour.binary_search(&glyph).is_err())
     }
 
     #[cfg_attr(
@@ -647,6 +658,10 @@ impl Face {
             bitmaps: [b"sbix", b"CBDT"]
                 .into_iter()
                 .any(|tag| ttf.table(tag).is_some()),
+            colour: match ttf.table(b"COLR") {
+                Some(colr) => colour_glyphs(colr, budget)?,
+                None => Arc::new([]),
+            },
             units_per_em,
             ascender,
             descender,
@@ -673,6 +688,28 @@ impl Face {
             instance: None,
         })
     }
+}
+
+fn colour_glyphs(colr: &[u8], budget: &mut usize) -> Parsed<Arc<[u16]>> {
+    let base_glyphs = (be16(colr, 2).map(u32::from), be32(colr, 4));
+    let paint_list = be16(colr, 0)
+        .filter(|version| *version >= 1)
+        .and_then(|_| be32(colr, 14))
+        .filter(|at| *at != 0);
+    let paints = paint_list.map_or((None, None), |at| (be32(colr, at as usize), Some(at + 4)));
+    let mut glyphs = Vec::new();
+    for (count, at) in [base_glyphs, paints] {
+        let (Some(count), Some(at)) = (count, at) else {
+            continue;
+        };
+        let at = at as usize;
+        let count = (count as usize).min(colr.len().saturating_sub(at) / 6);
+        *budget = budget.checked_sub(count).ok_or(FontError::TooLarge)?;
+        glyphs.extend((0..count).filter_map(|n| be16(colr, at + 6 * n)));
+    }
+    glyphs.sort_unstable();
+    glyphs.dedup();
+    Ok(glyphs.into())
 }
 
 fn read_ligatures(
@@ -1391,6 +1428,7 @@ fn read_table(packed: &[u8]) -> Option<Table> {
             },
             embeddable: false,
             bitmaps: false,
+            colour: Arc::new([]),
             units_per_em,
             ascender,
             descender,
@@ -1774,9 +1812,11 @@ pub(crate) fn gothic_advance(ch: char) -> f64 {
     builtin()[at].advance(ch)
 }
 
+const EMOJI: &str = "apple color emoji";
+
 fn cascade(serif: bool) -> [&'static str; 4] {
     let text = if serif { "times new roman" } else { "arial" };
-    ["apple color emoji", text, "cambria math", "segoe ui symbol"]
+    [EMOJI, text, "cambria math", "segoe ui symbol"]
 }
 
 pub(crate) fn blank_in_symbol_font(ch: char) -> bool {
@@ -2161,10 +2201,12 @@ impl FontBook {
         ch: char,
     ) -> Option<(Arc<Face>, FaceSource)> {
         if !fallback_symbol(ch) {
-            return None;
+            let sets = self.cascade_slot(EMOJI);
+            let face = pictographic(ch).then(|| self.first_drawing(&sets, style, ch));
+            return face.flatten().map(|face| (face, FaceSource::Symbols));
         }
         for family in cascade(run.serif.unwrap_or(kind == FontKind::Serif)) {
-            let supplied: Vec<Slots> = self.direct(family).into_iter().collect();
+            let supplied = self.cascade_slot(family);
             if let Some(face) = self.first_drawing(&supplied, style, ch) {
                 return Some((face, FaceSource::Symbols));
             }
@@ -2184,6 +2226,15 @@ impl FontBook {
             }
         }
         None
+    }
+
+    fn cascade_slot(&self, family: &str) -> Vec<Slots> {
+        let aliased = || {
+            let alias = self.fonts.0.aliases.get(family)?;
+            self.supplied(&alias.to)
+        };
+        let alias = (family == EMOJI).then(aliased).flatten();
+        self.direct(family).into_iter().chain(alias).collect()
     }
 
     pub(crate) fn declared_drawing(

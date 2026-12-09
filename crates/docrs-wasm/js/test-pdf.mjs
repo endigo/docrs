@@ -842,3 +842,42 @@ test("zero-width characters no font maps draw nothing, in text and alone in a ce
   }
   fonts.free();
 });
+
+const EMOJI = fontFile("noto-emoji/NotoEmoji-Regular.ttf");
+
+const withColr = (font, glyphs) => {
+  const colr = [0, 0, 0, glyphs, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0];
+  for (let glyph = 1; glyph <= glyphs; glyph++) colr.push(0, glyph, 0, 0, 0, 0);
+  const offset = Math.ceil(font.length / 4) * 4;
+  const out = new Uint8Array(offset + colr.length);
+  out.set(font);
+  out.set(colr, offset);
+  const view = new DataView(out.buffer);
+  for (let record = 12; record < 12 + 16 * view.getUint16(4); record += 16) {
+    if (Buffer.from(out.subarray(record, record + 4)).toString("latin1") !== "gasp") continue;
+    out.set(Buffer.from("COLR", "latin1"), record);
+    view.setUint32(record + 8, offset);
+    view.setUint32(record + 12, colr.length);
+  }
+  return out;
+};
+
+test("an emoji the run's font lacks is drawn by an aliased emoji font, never blank from a COLR one (#309, #310)", () => {
+  const html = "<p>✅ Fees were discussed \u{1F534}</p>";
+  const families = [...new Set(lib.usedFonts({ html }).map((f) => f.family))];
+  const body = Object.fromEntries(families.map((f) => [f, "Liberation Serif"]));
+  const aliases = { ...body, "Apple Color Emoji": "Noto Emoji" };
+  const glyphMissing = (err) => err.reason === "pdf_glyph_missing" && err.message.includes("U+2705");
+  const plain = lib.loadFonts([SERIF, EMOJI], { aliases: body });
+  assert.throws(() => lib.fromHtml(html, { fonts: plain, pdf: true, docx: false }), glyphMissing);
+  const fonts = lib.loadFonts([SERIF, EMOJI], { aliases });
+  const raised = (report) => [...report.warnings, ...report.notes].map((w) => [w.code, w.message]);
+  const without = lib.fromHtml("<p> Fees were discussed </p>", { fonts, pdf: true, docx: false }).pdfReport;
+  const { pdf, pdfReport } = lib.fromHtml(html, { fonts, pdf: true, docx: false });
+  assert.ok(isPdf(pdf));
+  assert.deepEqual(raised(pdfReport), raised(without));
+  assert.ok(pdfReport.fonts.some((f) => f.selected_family === "Noto Emoji" && f.source === "symbols"));
+  const colour = lib.loadFonts([SERIF, withColr(EMOJI, 5)], { aliases });
+  assert.throws(() => lib.fromHtml(html, { fonts: colour, pdf: true, docx: false }), glyphMissing);
+  for (const set of [plain, fonts, colour]) set.free();
+});

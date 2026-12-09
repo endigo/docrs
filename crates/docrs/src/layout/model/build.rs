@@ -690,7 +690,9 @@ impl Builder<'_> {
             && unicode_symbol_font(asked)
             && !blank_in_symbol_font(drawn)
             && !fallback_symbol(drawn);
-        if !unsupplied_text && !face.lacks(face.shown_as(drawn)) {
+        let shown = face.shown_as(drawn);
+        let lacks = face.lacks(shown) || self.fonts.draws_pdf() && face.colour_glyph(shown);
+        if !unsupplied_text && !lacks {
             return None;
         }
         if let Some(known) = self.lacking_pens.get(&(pen.look, ch)) {

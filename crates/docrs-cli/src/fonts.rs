@@ -74,6 +74,10 @@ pub fn load(args: &FontArgs) -> Result<Loaded> {
     for (kind, family) in &fallbacks {
         builder.fallback(*kind, family);
     }
+    for arg in &args.aliases {
+        let (family, to) = alias_of(arg)?;
+        builder.alias(family, to);
+    }
     if args.metric_aliases {
         builder.metric_aliases();
     }
@@ -101,6 +105,18 @@ fn fallback_of(arg: &str) -> Result<(FontKind, &str)> {
     match family.trim() {
         "" => Err(bad_fallback(arg)),
         family => Ok((kind, family)),
+    }
+}
+
+fn alias_of(arg: &str) -> Result<(&str, &str)> {
+    match arg.split_once('=') {
+        Some((family, to)) if !family.trim().is_empty() && !to.trim().is_empty() => {
+            Ok((family, to))
+        }
+        _ => Err(Error::invalid_argument(
+            "alias_invalid",
+            format!("--alias {arg}: expected a family, then = and the family to draw it in"),
+        )),
     }
 }
 
