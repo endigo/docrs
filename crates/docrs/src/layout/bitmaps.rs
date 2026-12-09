@@ -13,6 +13,7 @@ pub(crate) struct Bitmaps {
     table: Table,
     strike: usize,
     ppem: u16,
+    count: u32,
     glyphs: Box<[u16]>,
 }
 
@@ -45,6 +46,7 @@ impl Bitmaps {
             table,
             strike,
             ppem,
+            count: glyphs,
             glyphs: Box::new([]),
         };
         *budget = budget
@@ -63,7 +65,7 @@ impl Bitmaps {
 
     pub(crate) fn picture<'a>(&self, ttf: &Ttf<'a>, glyph: u16) -> Option<Picture<'a>> {
         let (png, left, bottom, size) = match self.table {
-            Table::Sbix => sbix_glyph(ttf.table(b"sbix")?, self.strike, glyph, 1)?,
+            Table::Sbix => sbix_glyph(ttf.table(b"sbix")?, self.strike, self.count, glyph, 1)?,
             Table::Cbdt => {
                 cbdt_glyph(ttf.table(b"CBLC")?, ttf.table(b"CBDT")?, self.strike, glyph)?
             }
@@ -102,7 +104,16 @@ fn sbix_strike(sbix: &[u8], glyphs: u32) -> Option<(usize, u16)> {
         .min_by_key(|(_, ppem)| std::cmp::Reverse(*ppem))
 }
 
-fn sbix_glyph(sbix: &[u8], strike: usize, glyph: u16, dupes: u8) -> Option<Placed<'_>> {
+fn sbix_glyph(
+    sbix: &[u8],
+    strike: usize,
+    glyphs: u32,
+    glyph: u16,
+    dupes: u8,
+) -> Option<Placed<'_>> {
+    if u32::from(glyph) >= glyphs {
+        return None;
+    }
     let entry = strike + 4 + 4 * usize::from(glyph);
     let (from, to) = (be32(sbix, entry)? as usize, be32(sbix, entry + 4)? as usize);
     let data = sbix.get(strike.checked_add(from)?..strike.checked_add(to)?)?;
@@ -110,7 +121,7 @@ fn sbix_glyph(sbix: &[u8], strike: usize, glyph: u16, dupes: u8) -> Option<Place
     let graphic = data.get(8..)?;
     match data.get(4..8)? {
         b"png " => Some((graphic, i32::from(x), i32::from(y), None)),
-        b"dupe" if dupes > 0 => sbix_glyph(sbix, strike, be16(graphic, 0)?, dupes - 1),
+        b"dupe" if dupes > 0 => sbix_glyph(sbix, strike, glyphs, be16(graphic, 0)?, dupes - 1),
         _ => None,
     }
 }
@@ -129,12 +140,14 @@ fn cblc_strike(cblc: &[u8]) -> Option<(usize, u16)> {
 fn cbdt_glyph<'a>(cblc: &[u8], cbdt: &'a [u8], size: usize, glyph: u16) -> Option<Placed<'a>> {
     let array = be32(cblc, size)? as usize;
     let count = (be32(cblc, size + 8)? as usize).min(cblc.len() / 8);
-    let (sub, first) = (0..count).find_map(|n| {
-        let record = array.checked_add(8 * n)?;
-        let (first, last) = (be16(cblc, record)?, be16(cblc, record + 2)?);
-        let sub = array.checked_add(be32(cblc, record + 4)? as usize)?;
-        (first..=last).contains(&glyph).then_some((sub, first))
-    })?;
+    let record = |n: usize| array.checked_add(n.checked_mul(8)?);
+    let n = last_at_most(count, glyph, |n| be16(cblc, record(n)?))?;
+    let record = record(n)?;
+    let (first, last) = (be16(cblc, record)?, be16(cblc, record + 2)?);
+    if glyph > last {
+        return None;
+    }
+    let sub = array.checked_add(be32(cblc, record + 4)? as usize)?;
     let (index_format, image_format) = (be16(cblc, sub)?, be16(cblc, sub + 2)?);
     let image_data = be32(cblc, sub + 4)? as usize;
     let n = usize::from(glyph - first);
@@ -156,7 +169,8 @@ fn cbdt_glyph<'a>(cblc: &[u8], cbdt: &'a [u8], size: usize, glyph: u16) -> Optio
         }
         4 => {
             let pairs = (be32(cblc, sub + 8)? as usize).min(cblc.len() / 4);
-            let at = (0..pairs).find(|&p| be16(cblc, sub + 12 + 4 * p) == Some(glyph))?;
+            let at = last_at_most(pairs, glyph, |p| be16(cblc, sub + 12 + 4 * p))
+                .filter(|&p| be16(cblc, sub + 12 + 4 * p) == Some(glyph))?;
             let pair = sub + 12 + 4 * at;
             (
                 usize::from(be16(cblc, pair + 2)?),
@@ -167,7 +181,8 @@ fn cbdt_glyph<'a>(cblc: &[u8], cbdt: &'a [u8], size: usize, glyph: u16) -> Optio
         5 => {
             let size = be32(cblc, sub + 8)? as usize;
             let ids = (be32(cblc, sub + 20)? as usize).min(cblc.len() / 2);
-            let at = (0..ids).find(|&i| be16(cblc, sub + 24 + 2 * i) == Some(glyph))?;
+            let at = last_at_most(ids, glyph, |i| be16(cblc, sub + 24 + 2 * i))
+                .filter(|&i| be16(cblc, sub + 24 + 2 * i) == Some(glyph))?;
             let from = at.checked_mul(size)?;
             (from, from.checked_add(size)?, cblc.get(sub + 12..sub + 20))
         }
@@ -185,6 +200,19 @@ fn cbdt_glyph<'a>(cblc: &[u8], cbdt: &'a [u8], size: usize, glyph: u16) -> Optio
     let bottom = i32::from(metrics.bearing_y) - i32::from(metrics.height);
     let size = [u32::from(metrics.width), u32::from(metrics.height)];
     Some((png, i32::from(metrics.bearing_x), bottom, Some(size)))
+}
+
+fn last_at_most(count: usize, glyph: u16, key: impl Fn(usize) -> Option<u16>) -> Option<usize> {
+    let (mut low, mut high) = (0, count);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if key(mid)? <= glyph {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    low.checked_sub(1)
 }
 
 struct Metrics {
@@ -366,6 +394,51 @@ mod tests {
             ..
         } = pictures[0];
         assert_eq!([left, bottom, width, height], [0.02, -0.1, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn a_crafted_cblc_listing_every_glyph_id_is_searched_not_scanned_per_glyph() {
+        let (cblc, cbdt) = cblc_cbdt(100, 0, &[Some(png(100, 100))]);
+        let image = (cbdt.len() - 4) as u16;
+        let last = u16::MAX - 1;
+        let mut crafted = cblc[..8 + BITMAP_SIZE].to_vec();
+        crafted.extend([0, 0]);
+        crafted.extend(last.to_be_bytes());
+        crafted.extend(8u32.to_be_bytes());
+        crafted.extend([0, 4, 0, 17, 0, 0, 0, 4]);
+        crafted.extend(u32::from(u16::MAX).to_be_bytes());
+        for glyph in 0..=last {
+            crafted.extend(glyph.to_be_bytes());
+            crafted.extend([0, 0]);
+        }
+        crafted.extend(u16::MAX.to_be_bytes());
+        crafted.extend(image.to_be_bytes());
+        let started = std::time::Instant::now();
+        let (glyphs, _) = read(
+            &[(b"CBDT", &cbdt), (b"CBLC", &crafted)],
+            u32::from(u16::MAX),
+        )
+        .unwrap();
+        assert_eq!(glyphs, [last]);
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn an_sbix_dupe_of_a_glyph_past_the_count_is_not_a_bitmap() {
+        let strike = sbix(&[(
+            160,
+            &[
+                Some((0, 0, b"dupe", vec![0, 2])),
+                Some((0, 0, b"dupe", vec![0, 1])),
+                Some((0, 0, b"png ", png(160, 160))),
+            ],
+        )]);
+        assert_eq!(read(&[(b"sbix", &strike)], 2).unwrap().0, Vec::<u16>::new());
+        assert_eq!(read(&[(b"sbix", &strike)], 3).unwrap().0, [0, 2]);
     }
 
     #[test]
