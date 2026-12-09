@@ -10,7 +10,6 @@ mod sample;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 
 use super::limits::PdfLimits;
 use super::writer::{Dict, Object, Ref, Writer, count, name};
@@ -87,8 +86,11 @@ impl Image {
         }
     }
 
-    pub(crate) fn write(&self, writer: &mut Writer) -> Result<Ref> {
+    pub(crate) fn write(&self, writer: &mut Writer, interpolate: bool) -> Result<Ref> {
         let mut dict = self.xobject(&self.space)?;
+        if interpolate {
+            dict.set("Interpolate", true);
+        }
         if self.inverted {
             let decode: Vec<Object> = (0..self.space.components())
                 .flat_map(|_| [1.into(), 0.into()])
@@ -238,6 +240,7 @@ fn format(data: &[u8]) -> Format {
 #[derive(Default)]
 pub(crate) struct ImageResources {
     placed: BTreeMap<String, Result<Placed>>,
+    glyphs: Vec<Placed>,
     pixels: u64,
 }
 
@@ -259,37 +262,64 @@ impl ImageResources {
         data: &[u8],
         limits: &PdfLimits,
     ) -> Result<&Placed> {
-        let number = self.placed.len() + 1;
-        let placed = match self.placed.entry(part.to_string()) {
-            Entry::Occupied(placed) => placed.into_mut(),
-            Entry::Vacant(slot) => {
-                let budget = Budget {
-                    part,
-                    limits,
-                    used: self.pixels,
-                    claimed: Cell::new(0),
-                };
-                let placed = Image::read(data, &budget).and_then(|image| {
-                    Ok(Placed {
-                        name: format!("Im{number}"),
-                        xobject: image.write(writer)?,
-                        width: image.width,
-                        height: image.height,
-                        warnings: image.warnings,
-                        reduced_from: image.reduced_from,
-                    })
-                });
-                self.pixels = self.pixels.saturating_add(budget.claimed.get());
-                slot.insert(placed)
-            }
-        };
+        if !self.placed.contains_key(part) {
+            let placed = self.place(writer, part, data, limits, false);
+            self.placed.insert(part.to_string(), placed);
+        }
+        let placed = self
+            .placed
+            .get(part)
+            .ok_or_else(|| Error::internal("pdf_image_unplaced", "an image left no entry"))?;
         placed.as_ref().map_err(Error::repeated)
+    }
+
+    pub(crate) fn add_glyph(
+        &mut self,
+        writer: &mut Writer,
+        label: &str,
+        data: &[u8],
+        limits: &PdfLimits,
+    ) -> Result<String> {
+        let placed = self.place(writer, label, data, limits, true)?;
+        let name = placed.name.clone();
+        self.glyphs.push(placed);
+        Ok(name)
+    }
+
+    fn place(
+        &mut self,
+        writer: &mut Writer,
+        part: &str,
+        data: &[u8],
+        limits: &PdfLimits,
+        interpolate: bool,
+    ) -> Result<Placed> {
+        let number = self.placed.len() + self.glyphs.len() + 1;
+        let budget = Budget {
+            part,
+            limits,
+            used: self.pixels,
+            claimed: Cell::new(0),
+        };
+        let placed = Image::read(data, &budget).and_then(|image| {
+            Ok(Placed {
+                name: format!("Im{number}"),
+                xobject: image.write(writer, interpolate)?,
+                width: image.width,
+                height: image.height,
+                warnings: image.warnings,
+                reduced_from: image.reduced_from,
+            })
+        });
+        self.pixels = self.pixels.saturating_add(budget.claimed.get());
+        placed
     }
 
     pub(crate) fn resources(&self) -> Dict {
         self.placed
             .values()
             .flatten()
+            .chain(&self.glyphs)
             .fold(Dict::new(), |dict, placed| {
                 dict.with(&placed.name, placed.xobject)
             })

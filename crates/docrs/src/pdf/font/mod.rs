@@ -127,6 +127,11 @@ impl FontResources {
         Ok(face)
     }
 
+    pub(crate) fn add_blank_twin(&mut self, data: &[u8], index: u32) -> Result<FaceRef> {
+        let twin = program::blank_twin(data, index)?;
+        self.add_face(twin.into(), 0, None)
+    }
+
     fn file(&mut self, data: Arc<[u8]>) -> usize {
         let address = (Arc::as_ptr(&data) as *const u8 as usize, data.len());
         if let Some(file) = self.seen.get(&address) {

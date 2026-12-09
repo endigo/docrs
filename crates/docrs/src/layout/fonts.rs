@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::{Arc, OnceLock};
 
+use super::bitmaps::Bitmaps;
 use super::gpos;
 use super::gsub::{self, Cluster, LIGATURE, Ligatures};
 use super::model::MathScripts;
@@ -24,7 +25,8 @@ pub struct Face {
     serif: Option<bool>,
     east_asian: EastAsian,
     embeddable: bool,
-    bitmaps: bool,
+    outlines: bool,
+    bitmaps: Option<Arc<Bitmaps>>,
     colour: Arc<[u16]>,
     units_per_em: f64,
     ascender: f64,
@@ -348,7 +350,13 @@ impl Face {
     }
 
     pub(crate) fn draws(&self, ch: char) -> bool {
-        self.embeddable() && !self.bitmaps && self.outlined(ch)
+        self.embeddable() && (self.bitmap(ch).is_some() || self.outlines && self.outlined(ch))
+    }
+
+    pub(crate) fn bitmap(&self, ch: char) -> Option<(&Bitmaps, u16)> {
+        let bitmaps = self.bitmaps.as_deref()?;
+        let glyph = self.glyph(ch)?;
+        bitmaps.has(glyph).then_some((bitmaps, glyph))
     }
 
     pub(crate) fn colour_glyph(&self, ch: char) -> bool {
@@ -655,9 +663,8 @@ impl Face {
                 .and_then(|&style| panose_serif(style)),
             east_asian: EastAsian::read(os2, &mapping, family, ttf.table(b"CFF ").is_some()),
             embeddable: licence(ttf).0,
-            bitmaps: [b"sbix", b"CBDT"]
-                .into_iter()
-                .any(|tag| ttf.table(tag).is_some()),
+            outlines: ttf.table(b"glyf").is_some() || ttf.table(b"CFF ").is_some(),
+            bitmaps: Bitmaps::read(ttf, glyphs, budget)?.map(Arc::new),
             colour: match ttf.table(b"COLR") {
                 Some(colr) => colour_glyphs(colr, budget)?,
                 None => Arc::new([]),
@@ -930,8 +937,8 @@ fn read_face(data: &Arc<[u8]>, index: usize, budget: &mut usize) -> Parsed<Named
     let cff = ttf.table(b"CFF ").is_some();
     let unsupported = if ttf.table(b"CFF2").is_some() {
         Some("CFF2 fonts are not supported")
-    } else if ttf.table(b"glyf").is_none() && !cff {
-        Some("bitmap-only fonts are not supported")
+    } else if ttf.table(b"glyf").is_none() && !cff && !colour_bitmaps(&ttf) {
+        Some("bitmap-only fonts other than sbix or CBDT colour fonts are not supported")
     } else {
         None
     };
@@ -960,6 +967,10 @@ fn read_face(data: &Arc<[u8]>, index: usize, budget: &mut usize) -> Parsed<Named
         names: [full, postscript, word_family],
         unsupported,
     })
+}
+
+fn colour_bitmaps(ttf: &Ttf<'_>) -> bool {
+    ttf.table(b"sbix").is_some() || ttf.table(b"CBDT").is_some() && ttf.table(b"CBLC").is_some()
 }
 
 fn word_family(ttf: &Ttf<'_>, family: &str) -> Option<String> {
@@ -1429,7 +1440,8 @@ fn read_table(packed: &[u8]) -> Option<Table> {
                 _ => None,
             },
             embeddable: false,
-            bitmaps: false,
+            outlines: true,
+            bitmaps: None,
             colour: Arc::new([]),
             units_per_em,
             ascender,

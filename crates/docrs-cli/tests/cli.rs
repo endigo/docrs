@@ -1239,6 +1239,67 @@ fn fonts_lists_faces_and_the_directory_files_it_skips() {
     );
 }
 
+type Retag = (&'static [u8; 4], &'static [u8; 4]);
+
+fn retagged(font: &mut [u8], tags: &[Retag]) {
+    let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    for record in (12..12 + 16 * count).step_by(16) {
+        if let Some((_, to)) = tags
+            .iter()
+            .find(|(from, _)| font[record..record + 4] == from[..])
+        {
+            font[record..record + 4].copy_from_slice(*to);
+        }
+    }
+}
+
+#[test]
+fn an_sbix_or_cbdt_colour_font_is_listed_and_another_bitmap_only_one_refused() {
+    let emoji = std::fs::read(repo(
+        "tests/fixtures/fonts/noto-emoji/NotoEmoji-Regular.ttf",
+    ))
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cases: [(&str, &[Retag]); 3] = [
+        ("sbix.ttf", &[(b"glyf", b"glyx"), (b"gasp", b"sbix")]),
+        (
+            "cbdt.ttf",
+            &[(b"glyf", b"glyx"), (b"gasp", b"CBDT"), (b"post", b"CBLC")],
+        ),
+        (
+            "ebdt.ttf",
+            &[(b"glyf", b"glyx"), (b"gasp", b"EBDT"), (b"post", b"EBLC")],
+        ),
+    ];
+    for (name, tags) in cases {
+        let mut font = emoji.clone();
+        retagged(&mut font, tags);
+        std::fs::write(dir.path().join(name), font).unwrap();
+    }
+    let output = bin()
+        .args(["--json", "fonts", "--font-dir"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let report = json_of(&output);
+    let mut listed: Vec<_> = report["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| {
+            let path = std::path::Path::new(file["path"].as_str().unwrap());
+            path.file_name().unwrap().to_string_lossy().into_owned()
+        })
+        .collect();
+    listed.sort();
+    assert_eq!(listed, ["cbdt.ttf", "sbix.ttf"]);
+    assert_eq!(
+        skipped(&report, "skipped"),
+        [("ebdt.ttf".into(), "font_format_unsupported".into())]
+    );
+}
+
 #[test]
 fn a_supplied_font_measures_the_contents_numbers() {
     let dir = tempfile::tempdir().unwrap();

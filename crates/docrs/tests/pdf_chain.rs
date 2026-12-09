@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use docrs::anchor::BlockTarget;
 use docrs::clock::Timestamp;
-use docrs::layout::{FontKind, FontSet, FontSetBuilder, LayoutTarget};
+use docrs::layout::{FontKind, FontSet, FontSetBuilder, LayoutTarget, bitmap_tables};
 use docrs::markdown::{InputFormat, MarkdownOptions, insert_source_with};
 use docrs::pdf::{
     PdfLimits, PdfOptions, PdfReport, render, render_unchecked_for_tests, used_fonts,
@@ -81,7 +81,14 @@ fn pdf(document: &Document, options: &PdfOptions) -> (Vec<u8>, PdfReport, Vec<Gl
     let laid_out = records_for(document, &options.fonts, target);
     let mut placed = expected(&laid_out);
     for page in &mut placed {
-        page.retain(|g| !matches!(g.text.as_str(), "\u{FE0E}" | "\u{FE0F}"));
+        page.retain(|g| {
+            !g.text.chars().all(|ch| {
+                matches!(
+                    ch,
+                    '\u{200D}' | '\u{FE0E}' | '\u{FE0F}' | '\u{E0020}'..='\u{E007F}'
+                )
+            })
+        });
     }
     assert_same_positions("pdf", &drawn, &placed);
     (bytes, report, drawn.concat())
@@ -443,7 +450,8 @@ fn a_supplied_face_of_words_cascade_draws_the_common_symbols_a_face_lacks() {
 }
 
 #[test]
-fn a_supplied_cascade_face_of_colour_bitmaps_leaves_the_symbol_to_the_built_in_font() {
+fn a_supplied_cascade_face_draws_a_symbol_from_its_outline_and_one_with_neither_outline_nor_picture_leaves_it_to_the_built_in_font()
+ {
     let document = html(&para("Liberation Serif", "So \u{21D2} line"));
     let emoji = renamed(font(SOURCE_SANS), "Apple Color Emoji");
     let render = |emoji: Vec<u8>| {
@@ -458,9 +466,12 @@ fn a_supplied_cascade_face_of_colour_bitmaps_leaves_the_symbol_to_the_built_in_f
             .unwrap();
         (built_in(&implies.font), selected.unwrap())
     };
-    assert_eq!(render(emoji.clone()), (false, "Apple Color Emoji".into()));
+    let cascade = (false, "Apple Color Emoji".into());
+    assert_eq!(render(emoji.clone()), cascade);
+    let pictureless = retagged(emoji, b"GPOS", b"sbix");
+    assert_eq!(render(pictureless.clone()), cascade);
     assert_eq!(
-        render(retagged(emoji, b"GPOS", b"sbix")),
+        render(retagged(pictureless, b"CFF ", b"CFX ")),
         (true, "Cambria Math".into())
     );
 }
@@ -580,7 +591,7 @@ fn skin_tones_flag_letters_and_the_keycap_the_run_lacks_are_drawn_in_the_emoji_s
 }
 
 #[test]
-fn an_emoji_with_a_variation_selector_draws_with_no_warning_and_the_selector_takes_no_width() {
+fn an_emoji_with_a_variation_selector_draws_with_no_warning_copies_with_it_and_it_takes_no_width() {
     let text = "\u{2705}\u{FE0F}\u{26A0}\u{FE0F}";
     let document = html(&para("Aptos", &format!("Aa{text}Bb")));
     let fonts = emoji_aliased(vec![aptos()]);
@@ -592,7 +603,7 @@ fn an_emoji_with_a_variation_selector_draws_with_no_warning_and_the_selector_tak
         .into_iter()
         .map(|g| g.text.as_str())
         .collect();
-    assert_eq!(emoji, ["\u{2705}", "\u{26A0}"]);
+    assert_eq!(emoji, ["\u{2705}\u{FE0F}", "\u{26A0}\u{FE0F}"]);
     let (line, origins) = &breaks(&document, &fonts, PDF)[0];
     for (at, ch) in line.chars().enumerate().filter(|&(_, ch)| ch == '\u{FE0F}') {
         assert_eq!(origins[at + 1], origins[at], "{ch:?} at {at}");
@@ -600,7 +611,7 @@ fn an_emoji_with_a_variation_selector_draws_with_no_warning_and_the_selector_tak
 }
 
 #[test]
-fn a_zwj_sequence_still_warns_and_draws_its_parts() {
+fn a_zwj_sequence_still_warns_and_draws_its_parts_and_copies_whole() {
     let text = "\u{1F469}\u{200D}\u{1F4BB}";
     let document = html(&para("Aptos", &format!("Aa{text}Bb")));
     let (_, report, drawn) = pdf(&document, &options(&emoji_aliased(vec![aptos()])));
@@ -609,7 +620,184 @@ fn a_zwj_sequence_still_warns_and_draws_its_parts() {
         .into_iter()
         .map(|g| g.text.as_str())
         .collect();
-    assert_eq!(emoji, ["\u{1F469}", "\u{1F4BB}"]);
+    assert_eq!(emoji, ["\u{1F469}\u{200D}", "\u{1F4BB}"]);
+}
+
+const CHECK: char = '\u{2705}';
+const STRIKE: u16 = 32;
+
+fn logo() -> Vec<u8> {
+    std::fs::read(fixtures_root().join("pdf/images/logo.png")).unwrap()
+}
+
+fn glyph_count(font: &[u8]) -> usize {
+    let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let be = |at: usize, n: usize| font[at..at + n].iter().fold(0, |v, b| v << 8 | *b as usize);
+    let maxp = (0..tables)
+        .map(|n| 12 + 16 * n)
+        .find(|&at| &font[at..at + 4] == b"maxp")
+        .unwrap();
+    be(be(maxp + 8, 4) + 4, 2)
+}
+
+fn glyph_of(font: &[u8], ch: char) -> u16 {
+    docrs::layout::Face::parse_file(font)
+        .remove(0)
+        .glyph(ch)
+        .unwrap()
+}
+
+fn with_sbix(font: Vec<u8>, picture: Vec<u8>) -> Vec<u8> {
+    let target = glyph_of(&font, CHECK);
+    let glyphs: Vec<_> = (0..glyph_count(&font) as u16)
+        .map(|glyph| (glyph == target).then(|| (4, -8, b"png ", picture.clone())))
+        .collect();
+    let sbix = bitmap_tables::sbix(&[(STRIKE / 2, &[]), (STRIKE, &glyphs)]);
+    sorted(replaced(retagged(font, b"gasp", b"sbix"), b"sbix", &sbix))
+}
+
+fn sorted(mut font: Vec<u8>) -> Vec<u8> {
+    let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let mut records: Vec<Vec<u8>> = font[12..12 + 16 * tables]
+        .chunks(16)
+        .map(<[u8]>::to_vec)
+        .collect();
+    records.sort();
+    font[12..12 + 16 * tables].copy_from_slice(&records.concat());
+    font
+}
+
+fn with_cbdt(font: Vec<u8>, picture: Vec<u8>) -> Vec<u8> {
+    let (cblc, cbdt) =
+        bitmap_tables::cblc_cbdt(STRIKE as u8, glyph_of(&font, CHECK), &[Some(picture)]);
+    let font = retagged(retagged(font, b"gasp", b"CBDT"), b"post", b"CBLC");
+    let font = replaced(replaced(font, b"CBDT", &cbdt), b"CBLC", &cblc);
+    sorted(retagged(font, b"glyf", b"glyx"))
+}
+
+fn colour_emoji(font: Vec<u8>) -> FontSet {
+    let emoji = renamed(font, "Apple Color Emoji");
+    set(vec![aptos(), emoji], |_| {})
+}
+
+fn pictures(pdf: &Pdf) -> Vec<(String, [f64; 6])> {
+    let page = pdf.pages().unwrap()[0];
+    let content = pdf.stream_data(pdf.get(page, "Contents")).unwrap();
+    let mut matrix = [0.0; 6];
+    let mut out = Vec::new();
+    for op in reader::tokenize_content(&content).unwrap() {
+        match (op.operator.as_str(), op.operands.as_slice()) {
+            ("cm", numbers) => {
+                matrix = std::array::from_fn(|at| numbers[at].number().unwrap());
+            }
+            ("Do", [Value::Name(name)]) => out.push((name.clone(), matrix)),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn image_dicts(pdf: &Pdf) -> Vec<&reader::Dict> {
+    pdf.objects
+        .values()
+        .filter_map(|value| match value {
+            Value::Stream(dict, _) if dict.get("Subtype") == Some(&Value::Name("Image".into())) => {
+                Some(dict)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_bitmap_emoji_is_one_interpolated_masked_picture_at_its_strike_place_and_copies_as_text() {
+    let text = format!("Aa{CHECK}Bb{CHECK}\u{FE0F}Cc{CHECK}");
+    let document = html(&para("Aptos", &text));
+    let page_height = 792.0;
+    for (table, font, [left, bottom]) in [
+        ("sbix", with_sbix(font(EMOJI), logo()), [4.0, -8.0]),
+        ("CBDT", with_cbdt(font(EMOJI), logo()), [2.0, -10.0]),
+    ] {
+        let mut strict = options(&colour_emoji(font));
+        strict.strict = true;
+        let (bytes, report, drawn) = pdf(&document, &strict);
+        assert_eq!(codes(&report), [], "{table}");
+        let pdf = Pdf::parse(&bytes).unwrap();
+        let images = image_dicts(&pdf);
+        assert_eq!(images.len(), 2, "{table}: the picture and its mask, once");
+        let picture = images
+            .iter()
+            .find(|dict| dict.contains_key("SMask"))
+            .unwrap();
+        assert_eq!(
+            picture.get("Interpolate"),
+            Some(&Value::Bool(true)),
+            "{table}"
+        );
+        let copies: Vec<_> = drawn.iter().filter(|g| g.text.starts_with(CHECK)).collect();
+        let texts: Vec<&str> = copies.iter().map(|g| g.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["\u{2705}", "\u{2705}\u{FE0F}", "\u{2705}"],
+            "{table}"
+        );
+        let letter = drawn.iter().find(|g| g.text == "B").unwrap();
+        let twin = &copies[0].font;
+        assert!(!built_in(twin) && twin != &letter.font, "{table}");
+        assert!(copies.iter().all(|g| &g.font == twin), "{table}");
+        let drawn_pictures = pictures(&pdf);
+        assert_eq!(drawn_pictures.len(), 3, "{table}");
+        let em = 11.0 / f64::from(STRIKE);
+        for ((name, matrix), copy) in drawn_pictures.iter().zip(&copies) {
+            assert_eq!(name, &drawn_pictures[0].0, "{table}");
+            let want = [
+                48.0 * em,
+                0.0,
+                0.0,
+                32.0 * em,
+                copy.x + left * em,
+                page_height - copy.y + bottom * em,
+            ];
+            let close = matrix.iter().zip(want).all(|(m, w)| (m - w).abs() < 0.01);
+            assert!(close, "{table}: drawn at {matrix:?}, expected {want:?}");
+        }
+    }
+}
+
+#[test]
+fn a_glyph_picture_that_cannot_be_read_or_is_over_the_budget_refuses_and_a_cut_strike_draws_the_outline()
+ {
+    let document = html(&para("Aptos", &format!("Aa{CHECK}Bb")));
+    for font in [
+        with_sbix(font(EMOJI), bitmap_tables::png(32, 32)),
+        with_cbdt(font(EMOJI), bitmap_tables::png(32, 32)),
+    ] {
+        let error = render(&document, &options(&colour_emoji(font))).unwrap_err();
+        assert_eq!(error.reason(), "pdf_image_malformed", "{error}");
+    }
+    let mut tight = options(&colour_emoji(with_sbix(font(EMOJI), logo())));
+    tight.limits = PdfLimits::default();
+    tight.limits.max_document_pixels = 100;
+    let error = render(&document, &tight).unwrap_err();
+    assert_eq!(error.reason(), "max_document_pixels", "{error}");
+    let whole = with_sbix(font(EMOJI), logo());
+    let tables = usize::from(u16::from_be_bytes([whole[4], whole[5]]));
+    let record = (0..tables)
+        .map(|n| 12 + 16 * n)
+        .find(|&at| &whole[at..at + 4] == b"sbix")
+        .unwrap();
+    let length = u32::from_be_bytes(whole[record + 12..record + 16].try_into().unwrap());
+    for cut in [0, 8, 40, length / 2, length - 1] {
+        let mut cut_font = whole.clone();
+        cut_font[record + 12..record + 16].copy_from_slice(&cut.to_be_bytes());
+        let (bytes, _, drawn) = pdf(&document, &options(&colour_emoji(cut_font)));
+        assert!(
+            image_dicts(&Pdf::parse(&bytes).unwrap()).is_empty(),
+            "{cut}"
+        );
+        let check = drawn.iter().find(|g| g.text == CHECK.to_string()).unwrap();
+        assert!(!built_in(&check.font), "{cut}");
+    }
 }
 
 fn coloured(font: Vec<u8>, ch: char, version: u16) -> Vec<u8> {

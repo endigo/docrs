@@ -19,7 +19,7 @@ Tools under `tools/` generate the bundled font metrics and compare docrs' PDFs w
 - Synthetic bold adds 0.018 em per glyph (0.02 for fallback symbols); script sizes and shifts round to half points, with measured Arial shifts.
 - Variable fonts: weight 700/400 and ital/slnt select the instance; opsz stays at default; family names get the STAT optical label.
 - Metric aliases (Liberation) are verified equal except U+2010.
-- A face is East Asian when its `OS/2` claims a Japanese, Chinese or Korean code page (`ulCodePageRange1` bits 17–21), or it has no `OS/2` and maps Han, kana or Hangul. Colour-bitmap faces (`sbix`, `CBDT`) are not drawn by a PDF font program.
+- A face is East Asian when its `OS/2` claims a Japanese, Chinese or Korean code page (`ulCodePageRange1` bits 17–21), or it has no `OS/2` and maps Han, kana or Hangul. A colour-bitmap face (`sbix`, `CBDT`) draws a glyph's PNG from its largest strike, as Word for Mac does at every size, over the glyph drawn from a blank TrueType copy of the face that carries the copyable text.
 - A script moves by the OS/2 offset, but no further than keeps it within the full size's ascent or descent. Small capitals are measured (9 pt at 11 pt).
 - Characters a run sets in its `w:ascii` font take that slot; the rest take `w:hAnsi`, and an `w:hAnsi` character takes that font's line beside another `w:ascii` one. A theme or default font name is read as a direct name, but is a face of its own beside a direct run of the same name.
 - MS Gothic is a symbol font for the ballot boxes the converter sets in it and otherwise a Unicode sans face; a declared fallback draws its text when its program is missing.

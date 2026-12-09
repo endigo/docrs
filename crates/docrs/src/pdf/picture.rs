@@ -104,6 +104,10 @@ impl Pictures {
         (!dict.is_empty()).then_some(dict)
     }
 
+    pub(super) fn glyph(&mut self, writer: &mut Writer, label: &str, png: &[u8]) -> Result<String> {
+        self.images.add_glyph(writer, label, png, &self.limits)
+    }
+
     pub(super) fn draw(
         &mut self,
         writer: &mut Writer,

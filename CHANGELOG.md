@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Node packages
+
+- `pdfrs-wasm`'s `docrs_bg.wasm` is about 3.96 MB, within a size budget raised from 3,950,000 to 4,000,000 bytes for the colour emoji work: reading `sbix` and `CBDT` pictures and drawing their copyable text add about 16 KB (3,939,558 to 3,955,758 bytes).
+
+### Features
+
+- A PDF draws emoji from a colour emoji font of pictures: an `sbix` font such as Apple Color Emoji, or a `CBDT`/`CBLC` one such as the bitmap build of Noto Color Emoji. Each emoji is its PNG from the font's largest strike, as Word for Mac draws it at every size, one image with an alpha mask per glyph however often the document repeats it. It is placed at the pen position by the font's offsets and measured by the font's advances and line box: with Apple Color Emoji and Aptos 12 pt the emoji is 12 pt wide and its line 15.76 pt, as in Word. Under it, as in Word, the same characters are drawn invisibly in a blank copy of the font, so copying and searching return them; a zero-width joiner or variation selector after a character is copied with it. `loadFonts`, `FontSetBuilder::add` and `--font` no longer refuse such a font as bitmap-only (`font_format_unsupported`), and a document that needed it is no longer refused with `pdf_glyph_missing`. A glyph the strike has no picture for is drawn from the font's outline, if it has one. A picture that cannot be read refuses the PDF (`pdf_image_malformed`), and the pictures count toward the image pixel budgets. Sequences are still drawn as their parts, with `pdf_text_unsupported` ("emoji sequence").
+
 ## 1.2.5 (2026-12-09)
 
 A patch release: skin tones, flags and keycaps are drawn from a supplied emoji font, and an emoji followed by U+FE0F no longer warns.
