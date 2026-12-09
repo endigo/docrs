@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::bitmaps::Bitmaps;
 use super::ccmp::{self, Ccmp};
+use super::colr::Colr;
 use super::gpos;
 use super::gsub::{self, Cluster, JOINED, LIGATURE, Ligatures};
 use super::ignorable::unmapped;
@@ -30,6 +31,7 @@ pub struct Face {
     outlines: bool,
     bitmaps: Option<Arc<Bitmaps>>,
     colour: Arc<[u16]>,
+    colr: Option<Arc<Colr>>,
     units_per_em: f64,
     ascender: f64,
     descender: f64,
@@ -373,11 +375,19 @@ impl Face {
     pub(crate) fn draws_glyph(&self, glyph: u16) -> bool {
         self.embeddable()
             && (self.bitmaps().is_some_and(|b| b.has(glyph))
-                || self.outlines && self.colour.binary_search(&glyph).is_err())
+                || self.outlines && !self.undrawn_colour(glyph))
     }
 
     pub(crate) fn bitmaps(&self) -> Option<&Bitmaps> {
         self.bitmaps.as_deref()
+    }
+
+    fn undrawn_colour(&self, glyph: u16) -> bool {
+        self.colour.binary_search(&glyph).is_ok() && self.layers(glyph).is_none()
+    }
+
+    pub(crate) fn layers(&self, glyph: u16) -> Option<&[super::colr::Layer]> {
+        self.colr.as_ref().filter(|_| self.outlines)?.layers(glyph)
     }
 
     pub(crate) fn colour_glyph(&self, ch: char) -> bool {
@@ -386,7 +396,7 @@ impl Face {
 
     fn outlined(&self, ch: char) -> bool {
         self.glyph(ch)
-            .is_some_and(|glyph| self.colour.binary_search(&glyph).is_err())
+            .is_some_and(|glyph| !self.undrawn_colour(glyph))
     }
 
     #[cfg_attr(
@@ -694,6 +704,7 @@ impl Face {
                 Some(colr) => colour_glyphs(colr, budget)?,
                 None => Arc::new([]),
             },
+            colr: Colr::read(ttf, glyphs, budget)?.map(Arc::new),
             units_per_em,
             ascender,
             descender,
@@ -1494,6 +1505,7 @@ fn read_table(packed: &[u8]) -> Option<Table> {
             outlines: true,
             bitmaps: None,
             colour: Arc::new([]),
+            colr: None,
             units_per_em,
             ascender,
             descender,
