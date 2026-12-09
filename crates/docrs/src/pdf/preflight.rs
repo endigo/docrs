@@ -749,9 +749,8 @@ impl<'s, 'd> Scan<'s, 'd> {
     fn scripts(&mut self, text: &str) {
         let mut previous = None;
         for ch in text.chars() {
-            let lone_joiner = ch == '\u{200D}' && !previous.is_some_and(pictographic);
-            let emoji_selector = matches!(ch, '\u{FE0E}' | '\u{FE0F}')
-                && previous.is_some_and(extended_pictographic);
+            let lone_joiner = ch == '\u{200D}' && !previous.is_some_and(joins_emoji);
+            let emoji_selector = ch == '\u{FE0F}' && previous.is_some_and(extended_pictographic);
             if let Some(script) = unsupported_script(ch).filter(|_| !lone_joiner && !emoji_selector)
             {
                 self.note_once(TEXT, script);
@@ -1256,7 +1255,7 @@ pub(super) fn unsupported_image(content_type: &str, part: &str) -> Option<&'stat
     }
 }
 
-fn pictographic(ch: char) -> bool {
+fn joins_emoji(ch: char) -> bool {
     matches!(u32::from(ch), 0x2600..=0x27BF | 0xFE0F | 0x1F000..=0x1FAFF)
 }
 

@@ -2,12 +2,12 @@
 
 ## 1.2.5 (2026-12-09)
 
-A patch release: skin tones, flags and keycaps are drawn from a supplied emoji font, and an emoji followed by a variation selector no longer warns.
+A patch release: skin tones, flags and keycaps are drawn from a supplied emoji font, and an emoji followed by U+FE0F no longer warns.
 
 ### Fixes
 
 - A PDF draws a skin-tone modifier (U+1F3FB to U+1F3FF), a regional indicator letter of a flag (U+1F1E6 to U+1F1FF) or the keycap U+20E3 that the run's font and its family lack from the supplied emoji font, as it draws an emoji (1.2.4) and as Word for Mac does. `👍🏽`, `🇺🇸` and `1️⃣` were refused with `pdf_glyph_missing` although the emoji font maps every part; without an emoji font they still are. Each part is drawn as its own glyph, side by side, and the sequence still raises `pdf_text_unsupported` ("emoji sequence").
-- An emoji followed only by U+FE0F or U+FE0E, such as `✅️` or `⚠️`, no longer raises `pdf_text_unsupported` ("emoji sequence"), so `strict` no longer refuses it. The selector takes no width and draws nothing, as before. A U+FE0F after anything else, and zero-width-joiner, skin-tone, flag and keycap sequences, still raise it.
+- An emoji followed only by U+FE0F, such as `✅️` or `⚠️`, no longer raises `pdf_text_unsupported` ("emoji sequence"), so `strict` no longer refuses it. The selector takes no width and draws nothing, as before, and the emoji is drawn in the same font as without it, as in Word for Mac. A U+FE0F after anything else, and zero-width-joiner, skin-tone, flag and keycap sequences, still raise it.
 
 ## 1.2.4 (2026-12-09)
 
