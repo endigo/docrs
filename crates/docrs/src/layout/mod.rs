@@ -4,7 +4,7 @@ pub(crate) mod anchor;
 mod beside;
 pub(crate) mod bitmaps;
 mod ccmp;
-mod colr;
+pub(crate) mod colr;
 mod fields;
 pub(crate) mod flow;
 pub mod fonts;

@@ -2,6 +2,7 @@
 
 mod boxes;
 mod chain;
+mod colour;
 mod decorate;
 mod font;
 mod image;
@@ -640,8 +641,10 @@ fn paint(
         .map(|page| (page.size, page.contents))
         .collect();
     let mut resources = Dict::new().with("Font", fonts);
-    if let Some(images) = painter.pictures.resources() {
-        resources.set("XObject", images);
+    let mut xobjects = painter.pictures.resources().unwrap_or_default();
+    painter.colours.resources(&mut xobjects);
+    if !xobjects.is_empty() {
+        resources.set("XObject", xobjects);
     }
     let warnings = painter.pictures.tally.finish();
     report.notes.extend(painter.pictures.notes.finish());

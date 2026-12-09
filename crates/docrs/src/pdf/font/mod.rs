@@ -30,7 +30,7 @@ pub use crate::layout::variation::Style;
 
 pub(crate) type Cid = u16;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct FaceRef(usize);
 
 impl FaceRef {
@@ -92,6 +92,18 @@ struct Resource {
 }
 
 impl FontResources {
+    pub(super) fn outline_source(
+        &self,
+        face: FaceRef,
+    ) -> (&[u8], u32, &crate::layout::variation::Variation) {
+        let face = &self.faces[face.0];
+        (
+            &self.files[face.file].data,
+            face.index,
+            &face.instance.variation,
+        )
+    }
+
     pub(crate) fn add_face(
         &mut self,
         data: Arc<[u8]>,

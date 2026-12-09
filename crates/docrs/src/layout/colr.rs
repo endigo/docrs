@@ -65,14 +65,24 @@ impl Colr {
             let first = be16(record, 2)?;
             let count = be16(record, 4)?;
             if count != 0 && usize::from(first) + usize::from(count) <= layers.len() {
-                parsed.push(Base { glyph, first, count });
+                parsed.push(Base {
+                    glyph,
+                    first,
+                    count,
+                });
             }
         }
-        Some(Self { bases: parsed, layers })
+        Some(Self {
+            bases: parsed,
+            layers,
+        })
     }
 
     pub(super) fn layers(&self, glyph: u16) -> Option<&[Layer]> {
-        let base = &self.bases[self.bases.binary_search_by_key(&glyph, |base| base.glyph).ok()?];
+        let base = &self.bases[self
+            .bases
+            .binary_search_by_key(&glyph, |base| base.glyph)
+            .ok()?];
         let first = usize::from(base.first);
         Some(&self.layers[first..first + usize::from(base.count)])
     }
