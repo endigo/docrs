@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use super::gpos;
 use super::gsub::{self, Cluster, LIGATURE, Ligatures};
 use super::model::MathScripts;
-use super::pictographic::pictographic;
+use super::pictographic::emoji;
 use super::variation::{Fvar, Style, optical_label};
 use crate::error::{Error, Result};
 use crate::txn::Txn;
@@ -2204,7 +2204,7 @@ impl FontBook {
     ) -> Option<(Arc<Face>, FaceSource)> {
         if !fallback_symbol(ch) {
             let sets = self.cascade_slot(EMOJI);
-            let face = pictographic(ch).then(|| self.first_drawing(&sets, style, ch));
+            let face = emoji(ch).then(|| self.first_drawing(&sets, style, ch));
             return face.flatten().map(|face| (face, FaceSource::Symbols));
         }
         for family in cascade(run.serif.unwrap_or(kind == FontKind::Serif)) {

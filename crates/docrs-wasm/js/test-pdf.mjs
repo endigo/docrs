@@ -877,7 +877,32 @@ test("an emoji the run's font lacks is drawn by an aliased emoji font, never bla
   assert.ok(isPdf(pdf));
   assert.deepEqual(raised(pdfReport), raised(without));
   assert.ok(pdfReport.fonts.some((f) => f.selected_family === "Noto Emoji" && f.source === "symbols"));
-  const colour = lib.loadFonts([SERIF, withColr(EMOJI, 5)], { aliases });
+  const colour = lib.loadFonts([SERIF, withColr(EMOJI, 13)], { aliases });
   assert.throws(() => lib.fromHtml(html, { fonts: colour, pdf: true, docx: false }), glyphMissing);
   for (const set of [plain, fonts, colour]) set.free();
+});
+
+test("skin tones, flags and keycaps draw from the aliased emoji font, and an emoji with U+FE0F alone raises nothing (#312)", () => {
+  const families = [...new Set(lib.usedFonts({ html: "<p>a</p>" }).map((f) => f.family))];
+  const body = Object.fromEntries(families.map((f) => [f, "Liberation Serif"]));
+  const plain = lib.loadFonts([SERIF, EMOJI], { aliases: body });
+  const fonts = lib.loadFonts([SERIF, EMOJI], { aliases: { ...body, "Apple Color Emoji": "Noto Emoji" } });
+  const draw = (text) => lib.fromHtml(`<p>Fees ${text} discussed</p>`, { fonts, pdf: true, docx: false });
+  const raised = (report) => [...report.warnings, ...report.notes].map((w) => w.code).sort();
+  const without = raised(draw("").pdfReport);
+  for (const text of ["\u{1F44D}\u{1F3FD}", "\u{1F1FA}\u{1F1F8}", "1\u{FE0F}\u{20E3}", "\u{1F469}\u{200D}\u{1F4BB}"]) {
+    const { pdf, pdfReport } = draw(text);
+    assert.ok(isPdf(pdf), text);
+    const added = raised(pdfReport).filter((code) => !without.includes(code));
+    assert.deepEqual([...new Set(added)], ["pdf_text_unsupported"], text);
+    assert.throws(
+      () => lib.fromHtml(`<p>${text}</p>`, { fonts: plain, pdf: true, docx: false }),
+      (err) => err.reason === "pdf_glyph_missing",
+      text,
+    );
+  }
+  const { pdf, pdfReport } = draw("\u{2705}\u{FE0F} \u{26A0}\u{FE0F}");
+  assert.ok(isPdf(pdf));
+  assert.deepEqual(raised(pdfReport), without);
+  for (const set of [plain, fonts]) set.free();
 });

@@ -1188,8 +1188,12 @@ fn scripts_that_need_shaping_are_flagged() {
         ("\u{A960}", "CJK text"),
         ("\u{D7B0}", "CJK text"),
         ("\u{1F468}\u{200D}\u{1F469}", "emoji sequence"),
-        ("\u{2764}\u{FE0F}", "emoji sequence"),
+        ("\u{1F469}\u{200D}\u{1F4BB}", "emoji sequence"),
+        ("\u{2764}\u{FE0F}\u{200D}\u{1F525}", "emoji sequence"),
         ("\u{1F44D}\u{1F3FD}", "emoji sequence"),
+        ("\u{1F44D}\u{1F3FD}\u{FE0F}", "emoji sequence"),
+        ("\u{1F1FA}\u{1F1F8}", "emoji sequence"),
+        ("a\u{FE0F}", "emoji sequence"),
     ];
     for (text, subject) in cases {
         let document = docx(&para(&run(&format!("<w:t>{text}</w:t>"))), &[], &[]);
@@ -1207,6 +1211,23 @@ fn scripts_that_need_shaping_are_flagged() {
         &[],
     );
     assert!(subjects(&report(&latin), "pdf_text_unsupported").is_empty());
+}
+
+#[test]
+fn an_emoji_with_only_a_variation_selector_is_not_flagged_but_a_keycap_still_is() {
+    let selected = docx(
+        &para(&run(
+            "<w:t>\u{2705}\u{FE0F} \u{26A0}\u{FE0F} \u{2764}\u{FE0F} \u{26A0}\u{FE0E} \u{A9}\u{FE0F}</w:t>",
+        )),
+        &[],
+        &[],
+    );
+    assert!(subjects(&report(&selected), "pdf_text_unsupported").is_empty());
+    let keycap = docx(&para(&run("<w:t>1\u{FE0F}\u{20E3}</w:t>")), &[], &[]);
+    assert_eq!(
+        subjects(&report(&keycap), "pdf_text_unsupported"),
+        [("emoji sequence", 1), ("combining marks", 1)]
+    );
 }
 
 #[test]
