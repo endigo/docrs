@@ -1,8 +1,9 @@
 //! COLR version 0 solid layers and the default CPAL palette.
 
-use super::fonts::{FontError, Parsed, Ttf, be16, be32};
+use super::fonts::{FontError, Parsed, be16, be32};
 
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
 pub(crate) struct Layer {
     pub(crate) glyph: u16,
     pub(crate) colour: Option<[u8; 4]>,
@@ -22,10 +23,12 @@ struct Base {
 }
 
 impl Colr {
-    pub(super) fn read(ttf: &Ttf<'_>, glyphs: u32, budget: &mut usize) -> Parsed<Option<Self>> {
-        let (Some(colr), Some(cpal)) = (ttf.table(b"COLR"), ttf.table(b"CPAL")) else {
-            return Ok(None);
-        };
+    pub(super) fn read(
+        colr: &[u8],
+        cpal: &[u8],
+        glyphs: u32,
+        budget: &mut usize,
+    ) -> Parsed<Option<Self>> {
         let Some((bases, layers)) = records(colr) else {
             return Ok(None);
         };
@@ -104,10 +107,12 @@ fn records(colr: &[u8]) -> Option<(&[u8], &[u8])> {
     if base_at < header || layer_at < header {
         return None;
     }
-    Some((
-        colr.get(base_at..base_at.checked_add(bases * 6)?)?,
-        colr.get(layer_at..layer_at.checked_add(layers * 4)?)?,
-    ))
+    let base_end = base_at.checked_add(bases * 6)?;
+    let layer_end = layer_at.checked_add(layers * 4)?;
+    if base_at < layer_end && layer_at < base_end {
+        return None;
+    }
+    Some((colr.get(base_at..base_end)?, colr.get(layer_at..layer_end)?))
 }
 
 fn palette(cpal: &[u8]) -> Option<&[u8]> {
@@ -126,4 +131,44 @@ fn palette(cpal: &[u8]) -> Option<&[u8]> {
     }
     let records = cpal.get(at..at.checked_add(colours * 4)?)?;
     records.get(first * 4..(first + entries) * 4)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COLR: &[u8] = &[
+        0, 0, 0, 1, 0, 0, 0, 14, 0, 0, 0, 20, 0, 2, 0, 1, 0, 0, 0, 2, 0, 2, 0, 0, 0, 3, 255, 255,
+    ];
+    const CPAL: &[u8] = &[0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 14, 0, 0, 10, 20, 30, 40];
+
+    #[test]
+    fn truncated_colr_and_cpal_tables_do_not_panic_or_yield_partial_layers() {
+        for end in 0..COLR.len() {
+            assert!(
+                Colr::read(&COLR[..end], CPAL, 4, &mut 20)
+                    .unwrap()
+                    .is_none(),
+                "COLR {end}"
+            );
+        }
+        for end in 0..CPAL.len() {
+            assert!(
+                Colr::read(COLR, &CPAL[..end], 4, &mut 20)
+                    .unwrap()
+                    .is_none(),
+                "CPAL {end}"
+            );
+        }
+    }
+
+    #[test]
+    fn layer_records_cannot_bypass_the_face_parse_budget() {
+        assert!(matches!(
+            Colr::read(COLR, CPAL, 4, &mut 1),
+            Err(FontError::TooLarge)
+        ));
+        let colr = Colr::read(COLR, CPAL, 4, &mut 2).unwrap().unwrap();
+        assert_eq!(colr.layers(1).unwrap().len(), 2);
+    }
 }

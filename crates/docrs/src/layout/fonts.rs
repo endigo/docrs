@@ -704,7 +704,10 @@ impl Face {
                 Some(colr) => colour_glyphs(colr, budget)?,
                 None => Arc::new([]),
             },
-            colr: Colr::read(ttf, glyphs, budget)?.map(Arc::new),
+            colr: match (ttf.table(b"COLR"), ttf.table(b"CPAL")) {
+                (Some(colr), Some(cpal)) => Colr::read(colr, cpal, glyphs, budget)?.map(Arc::new),
+                _ => None,
+            },
             units_per_em,
             ascender,
             descender,

@@ -64,7 +64,9 @@ impl Forms {
                 .map_err(|_| outline_error(layer.glyph))?;
             pen.out.extend_from_slice(b"f Q\n");
             cap.check(pen.out.len())?;
-            pen.status.take().transpose()?;
+            if let Some(error) = pen.error {
+                return Err(error);
+            }
         }
         let bbox = if pen.bounds[0] <= pen.bounds[2] {
             pen.bounds
@@ -127,7 +129,7 @@ fn outline_error(glyph: u16) -> Error {
 struct Pen {
     out: Vec<u8>,
     cap: Cap,
-    status: Option<Result<()>>,
+    error: Option<Error>,
     bounds: [f64; 4],
     from: [f64; 2],
 }
@@ -137,7 +139,7 @@ impl Pen {
         Self {
             out: Vec::new(),
             cap,
-            status: None,
+            error: None,
             bounds: [
                 f64::INFINITY,
                 f64::INFINITY,
@@ -149,7 +151,7 @@ impl Pen {
     }
 
     fn path(&mut self, points: &[[f64; 2]], op: &[u8]) {
-        if self.status.is_some() {
+        if self.error.is_some() {
             return;
         }
         for &[x, y] in points {
@@ -162,7 +164,7 @@ impl Pen {
         if let Err(error) = write_numbers(&mut self.out, points.iter().flatten().copied())
             .and_then(|()| self.cap.check(self.out.len() + op.len()))
         {
-            self.status = Some(Err(error));
+            self.error = Some(error);
             return;
         }
         self.out.extend_from_slice(op);

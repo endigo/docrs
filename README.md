@@ -331,10 +331,11 @@ CFF2, WOFF and Type 1 are refused).
   "Noto Emoji")`, `aliases: { "Apple Color Emoji": "Noto Emoji" }` in Node.
   A monochrome emoji font draws, and so does a colour one of pictures (`sbix`
   such as Apple Color Emoji, or `CBDT`): each emoji is its picture from the
-  font's largest strike, over copyable text. A COLR colour font's colour
-  glyphs are not drawn (the next font draws them, or `pdf_glyph_missing`
-  refuses), and another bitmap-only font is refused
-  (`font_format_unsupported`).
+  font's largest strike, over copyable text. COLR version 0 glyphs draw as
+  vector layers from CPAL palette 0 with copyable text. Glyphs with only COLR
+  version 1 paint fall through to the next font or refuse with
+  `pdf_glyph_missing`. Other bitmap-only fonts refuse with
+  `font_format_unsupported`.
   A sequence (zero-width joiners, flags, keycaps, skin tones) that the
   font's GSUB `ccmp` joins is drawn and measured as one glyph; one it does
   not join is drawn in parts and raises `pdf_text_unsupported`.
