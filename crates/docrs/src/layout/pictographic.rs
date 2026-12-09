@@ -79,6 +79,19 @@ const EMOJI_DATA_15_1_EXTENDED_PICTOGRAPHIC: [(u32, u32); 78] = [
     (0x1FC00, 0x1FFFD),
 ];
 
+const EMOJI_DATA_15_1_EMOJI_MODIFIER: (u32, u32) = (0x1F3FB, 0x1F3FF);
+const PROP_LIST_15_1_REGIONAL_INDICATOR: (u32, u32) = (0x1F1E6, 0x1F1FF);
+const COMBINING_ENCLOSING_KEYCAP: u32 = 0x20E3;
+
+pub(crate) fn emoji(ch: char) -> bool {
+    let code = ch as u32;
+    let within = |(first, last): (u32, u32)| (first..=last).contains(&code);
+    pictographic(ch)
+        || within(EMOJI_DATA_15_1_EMOJI_MODIFIER)
+        || within(PROP_LIST_15_1_REGIONAL_INDICATOR)
+        || code == COMBINING_ENCLOSING_KEYCAP
+}
+
 pub(crate) fn pictographic(ch: char) -> bool {
     let code = ch as u32;
     EMOJI_DATA_15_1_EXTENDED_PICTOGRAPHIC
@@ -121,6 +134,33 @@ mod tests {
             '\u{1FFFE}',
         ] {
             assert!(!pictographic(ch), "U+{:04X}", ch as u32);
+        }
+    }
+
+    #[test]
+    fn the_emoji_set_adds_skin_tones_flag_letters_and_the_keycap_but_not_selectors_or_joiners() {
+        for ch in [
+            '\u{2705}',
+            '\u{1F3FB}',
+            '\u{1F3FF}',
+            '\u{1F1E6}',
+            '\u{1F1FF}',
+            '\u{20E3}',
+        ] {
+            assert!(emoji(ch), "U+{:04X}", ch as u32);
+        }
+        for ch in [
+            '1',
+            '\u{20E2}',
+            '\u{20E4}',
+            '\u{FE0E}',
+            '\u{FE0F}',
+            '\u{200D}',
+            '#',
+            '\u{E0067}',
+            '\u{E007F}',
+        ] {
+            assert!(!emoji(ch), "U+{:04X}", ch as u32);
         }
     }
 }

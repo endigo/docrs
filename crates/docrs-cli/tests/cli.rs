@@ -1890,3 +1890,54 @@ fn an_alias_to_a_supplied_emoji_font_draws_emoji_the_run_font_lacks() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(json_of(&output)["error"]["reason"], "alias_invalid");
 }
+
+#[test]
+fn an_aliased_emoji_font_draws_skin_tones_flags_and_keycaps_and_an_emoji_with_u_fe0f_passes_strict()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let run = |text: &str, args: &[&str]| {
+        let html = dir.path().join("emoji.html");
+        std::fs::write(
+            &html,
+            format!(r#"<p><span style="font-family: 'Liberation Serif'">Fees {text} discussed</span></p>"#),
+        )
+        .unwrap();
+        let output = bin()
+            .args(["--json", "from-html"])
+            .arg(&html)
+            .arg("--reference")
+            .arg(repo("tests/fixtures/pdf/references/inter.docx"))
+            .arg("--out")
+            .arg(dir.path().join("emoji.pdf"))
+            .args(["--format", "pdf", "--font"])
+            .arg(repo(
+                "tests/fixtures/fonts/liberation/LiberationSerif-Regular.ttf",
+            ))
+            .arg("--font")
+            .arg(repo(
+                "tests/fixtures/fonts/noto-emoji/NotoEmoji-Regular.ttf",
+            ))
+            .args(args)
+            .output()
+            .unwrap();
+        (output.status.code(), json_of(&output))
+    };
+    const ALIAS: [&str; 2] = ["--alias", "Apple Color Emoji=Noto Emoji"];
+    let (status, report) = run(
+        "\u{2705}\u{FE0F} \u{26A0}\u{FE0F}",
+        &[&ALIAS[..], &["--strict"]].concat(),
+    );
+    assert_eq!(status, Some(0), "{report}");
+    assert_eq!(report["pdf"]["warnings"], serde_json::json!([]));
+    let sequences = "\u{1F44D}\u{1F3FD} \u{1F1FA}\u{1F1F8} 1\u{FE0F}\u{20E3}";
+    let (status, report) = run(sequences, &ALIAS);
+    assert_eq!(status, Some(0), "{report}");
+    let warnings = report["pdf"]["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().all(|w| w["code"] == "pdf_text_unsupported"),
+        "{report}"
+    );
+    let (status, report) = run(sequences, &[]);
+    assert_eq!(status, Some(3));
+    assert_eq!(report["error"]["reason"], "pdf_glyph_missing");
+}

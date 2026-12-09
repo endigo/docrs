@@ -79,7 +79,11 @@ fn pdf(document: &Document, options: &PdfOptions) -> (Vec<u8>, PdfReport, Vec<Gl
         allow_unembedded: options.allow_unembedded,
     };
     let laid_out = records_for(document, &options.fonts, target);
-    assert_same_positions("pdf", &drawn, &expected(&laid_out));
+    let mut placed = expected(&laid_out);
+    for page in &mut placed {
+        page.retain(|g| !matches!(g.text.as_str(), "\u{FE0E}" | "\u{FE0F}"));
+    }
+    assert_same_positions("pdf", &drawn, &placed);
     (bytes, report, drawn.concat())
 }
 
@@ -538,6 +542,74 @@ fn an_emoji_the_run_lacks_is_drawn_and_measured_in_the_emoji_slot_by_alias_or_na
         "{}",
         error.message()
     );
+}
+
+fn emoji_glyphs<'a>(drawn: &'a [Glyph], text: &str) -> Vec<&'a Glyph> {
+    let letter = drawn.iter().find(|g| g.text == "B").unwrap();
+    let emoji: Vec<_> = drawn
+        .iter()
+        .filter(|g| g.font != letter.font && text.contains(g.text.as_str()))
+        .collect();
+    assert!(emoji.iter().all(|g| !built_in(&g.font)), "{text}");
+    emoji
+}
+
+#[test]
+fn skin_tones_flag_letters_and_the_keycap_the_run_lacks_are_drawn_in_the_emoji_slot() {
+    for (text, parts) in [
+        ("\u{1F44D}\u{1F3FD}", ["\u{1F44D}", "\u{1F3FD}"].as_slice()),
+        ("\u{1F1FA}\u{1F1F8}", &["\u{1F1FA}", "\u{1F1F8}"]),
+        ("1\u{FE0F}\u{20E3}", &["\u{20E3}"]),
+    ] {
+        let document = html(&para("Aptos", &format!("Aa{text}Bb")));
+        let (_, report, drawn) = pdf(&document, &options(&emoji_aliased(vec![aptos()])));
+        assert!(
+            codes(&report)
+                .iter()
+                .all(|&(code, _)| code == "pdf_text_unsupported"),
+            "{text}"
+        );
+        let emoji: Vec<_> = emoji_glyphs(&drawn, text)
+            .into_iter()
+            .map(|g| g.text.as_str())
+            .collect();
+        assert_eq!(emoji, parts, "{text}");
+        let error = render(&document, &options(&set(vec![aptos()], |_| {}))).unwrap_err();
+        assert_eq!(error.reason(), "pdf_glyph_missing", "{text}");
+    }
+}
+
+#[test]
+fn an_emoji_with_a_variation_selector_draws_with_no_warning_and_the_selector_takes_no_width() {
+    let text = "\u{2705}\u{FE0F}\u{26A0}\u{FE0F}";
+    let document = html(&para("Aptos", &format!("Aa{text}Bb")));
+    let fonts = emoji_aliased(vec![aptos()]);
+    let mut strict = options(&fonts);
+    strict.strict = true;
+    let (_, report, drawn) = pdf(&document, &strict);
+    assert_eq!(codes(&report), []);
+    let emoji: Vec<_> = emoji_glyphs(&drawn, text)
+        .into_iter()
+        .map(|g| g.text.as_str())
+        .collect();
+    assert_eq!(emoji, ["\u{2705}", "\u{26A0}"]);
+    let (line, origins) = &breaks(&document, &fonts, PDF)[0];
+    for (at, ch) in line.chars().enumerate().filter(|&(_, ch)| ch == '\u{FE0F}') {
+        assert_eq!(origins[at + 1], origins[at], "{ch:?} at {at}");
+    }
+}
+
+#[test]
+fn a_zwj_sequence_still_warns_and_draws_its_parts() {
+    let text = "\u{1F469}\u{200D}\u{1F4BB}";
+    let document = html(&para("Aptos", &format!("Aa{text}Bb")));
+    let (_, report, drawn) = pdf(&document, &options(&emoji_aliased(vec![aptos()])));
+    assert_eq!(codes(&report), [("pdf_text_unsupported", 1)]);
+    let emoji: Vec<_> = emoji_glyphs(&drawn, text)
+        .into_iter()
+        .map(|g| g.text.as_str())
+        .collect();
+    assert_eq!(emoji, ["\u{1F469}", "\u{1F4BB}"]);
 }
 
 fn coloured(font: Vec<u8>, ch: char, version: u16) -> Vec<u8> {

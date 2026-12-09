@@ -201,7 +201,8 @@ if one has it; a common symbol (check marks, crosses, arrows, geometric
 shapes and ballot boxes) by the face Word for Mac takes it from (an emoji
 font, Times New Roman or Arial, Cambria Math or Segoe UI Symbol) if supplied
 with outlines, else the built-in symbol font, measured in that face; an
-emoji by the emoji font alone: one supplied as Apple Color Emoji, or the
+emoji (skin-tone modifiers, flag letters and the keycap U+20E3 included)
+by the emoji font alone: one supplied as Apple Color Emoji, or the
 font that name is aliased to
 (`aliases: { "Apple Color Emoji": "Noto Emoji" }`), measured in it and
 listed in `report.fonts` with the source `symbols`; any other is refused

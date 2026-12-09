@@ -324,7 +324,8 @@ CFF2, WOFF and Type 1 are refused).
   `--metric-aliases` (Arial, Times New Roman, Times and Courier New in the
   Liberation fonts you give), `FontSet::builder().alias()` in Rust,
   `aliases` in Node.
-* **Emoji** a font lacks are drawn and measured, as by Word for Mac's emoji
+* **Emoji** a font lacks, skin-tone modifiers, flag letters and the keycap
+  U+20E3 included, are drawn and measured, as by Word for Mac's emoji
   font, in a font you supply as Apple Color Emoji or alias that name to:
   `--alias "Apple Color Emoji=Noto Emoji"`, `.alias("Apple Color Emoji",
   "Noto Emoji")`, `aliases: { "Apple Color Emoji": "Noto Emoji" }` in Node.

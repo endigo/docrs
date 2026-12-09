@@ -28,18 +28,19 @@ The PDF fixtures in `tests/fixtures/pdf` lay out and later draw with it. Install
 
 ## Noto Emoji
 
-- `noto-emoji/NotoEmoji-Regular.ttf`: Noto Emoji 3.002 (`Version 3.002`), the monochrome outline emoji font, instanced at weight 400 and subset to the space, U+2705, U+274C, U+1F4B0 and U+1F534 (2,980 bytes). The family name is kept: the licence reserves no font name. `crates/docrs/tests/pdf_chain.rs`, `crates/docrs-cli/tests/cli.rs` and `crates/docrs-wasm/js/test-pdf.mjs` supply it for Word for Mac's emoji font, and build COLR copies of it.
+- `noto-emoji/NotoEmoji-Regular.ttf`: Noto Emoji 3.002 (`Version 3.002`), the monochrome outline emoji font, instanced at weight 400 and subset to the space, U+20E3, U+26A0, U+2705, U+274C, U+1F1F8, U+1F1FA, U+1F3FD, U+1F44D, U+1F469, U+1F4B0, U+1F4BB and U+1F534 (5,316 bytes). The family name is kept: the licence reserves no font name. `crates/docrs/tests/pdf_chain.rs`, `crates/docrs-cli/tests/cli.rs` and `crates/docrs-wasm/js/test-pdf.mjs` supply it for Word for Mac's emoji font, and build COLR copies of it.
 - `noto-emoji/OFL.txt`: its licence, the SIL Open Font License 1.1, unmodified.
-- Source: https://github.com/google/fonts, `ofl/notoemoji/`, commit `8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5`, `NotoEmoji[wght].ttf` (git blob `c2c26ab612a88a8610ff9cfbb89299bf2aea6c7a`) and `OFL.txt`. Made with fontTools:
+- Source: https://github.com/google/fonts, `ofl/notoemoji/`, commit `8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5`, `NotoEmoji[wght].ttf` (git blob `c2c26ab612a88a8610ff9cfbb89299bf2aea6c7a`) and `OFL.txt`. Made with fontTools 4.60.2, with `SOURCE_DATE_EPOCH=0` so that the output is byte-reproducible:
 
 ```
+export SOURCE_DATE_EPOCH=0
 fonttools varLib.instancer 'NotoEmoji[wght].ttf' wght=400 --static -o NotoEmoji-400.ttf
-pyftsubset NotoEmoji-400.ttf --unicodes=U+0020,U+2705,U+274C,U+1F534,U+1F4B0 --layout-features= --no-hinting --name-IDs='*' --drop-tables+=STAT,vhea,vmtx --output-file=NotoEmoji-Regular.ttf
+pyftsubset NotoEmoji-400.ttf --unicodes=U+0020,U+20E3,U+26A0,U+2705,U+274C,U+1F1F8,U+1F1FA,U+1F3FD,U+1F44D,U+1F469,U+1F4B0,U+1F4BB,U+1F534 --layout-features= --no-hinting --name-IDs='*' --drop-tables+=STAT,vhea,vmtx --output-file=NotoEmoji-Regular.ttf
 ```
 
 | File | SHA-256 |
 | -- | -- |
-| `noto-emoji/NotoEmoji-Regular.ttf` | `3c315b0d298293d26325d425aa7a4e1f1790e696c716b5a237d2a46ef56ab74d` |
+| `noto-emoji/NotoEmoji-Regular.ttf` | `c2872d268583b2269918c2e842bcd4b801d408905343f72cc6a91c738602d017` |
 | `noto-emoji/OFL.txt` | `500bb1ccf43df7bbb522112f9133a52b16e1c35e809632f5d8609b179152de5b` |
 
 ## Zentarq Serif
