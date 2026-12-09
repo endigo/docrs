@@ -1,5 +1,3 @@
-//! COLR version 0 solid layers and the default CPAL palette.
-
 use super::fonts::{FontError, Parsed, be16, be32};
 
 #[derive(Debug, Clone, Copy)]

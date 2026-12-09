@@ -1,5 +1,3 @@
-//! COLR layer outlines in copyable PDF glyphs.
-
 use std::collections::HashMap;
 
 use super::shapes::{CODES_PER_FONT, write_type3};
