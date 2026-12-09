@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use docrs::anchor::BlockTarget;
 use docrs::clock::Timestamp;
-use docrs::layout::{FontKind, FontSet, FontSetBuilder, LayoutTarget, bitmap_tables};
+use docrs::layout::{FontKind, FontSet, FontSetBuilder, LayoutTarget, bitmap_tables, morx_tables};
 use docrs::markdown::{InputFormat, MarkdownOptions, insert_source_with};
 use docrs::pdf::{
     PdfLimits, PdfOptions, PdfReport, render, render_unchecked_for_tests, used_fonts,
@@ -1020,6 +1020,72 @@ fn a_face_without_the_rule_draws_the_parts_and_still_warns() {
             advance > NOTO_EMOJI_ADVANCE * 11.0 + 1.0,
             "{text}: {advance}"
         );
+    }
+}
+
+fn morx_emoji(joining: bool) -> FontSet {
+    let font = replaced(font(EMOJI), b"cmap", &cmap(&emoji_mapping()));
+    let face = docrs::layout::Face::parse_file(&font).remove(0);
+    let sequences: Vec<Vec<u16>> = JOINED
+        .iter()
+        .map(|text| text.chars().filter_map(|ch| face.glyph(ch)).collect())
+        .collect();
+    let mut unused = (1..glyph_count(&font) as u16)
+        .rev()
+        .filter(|glyph| !sequences.concat().contains(glyph));
+    let joined: [u16; 4] = std::array::from_fn(|_| unused.next().unwrap());
+    let rules: Vec<(&[u16], u16)> = sequences
+        .iter()
+        .zip(joined)
+        .map(|(sequence, glyph)| (&sequence[..], glyph))
+        .collect();
+    let pictures: Vec<_> = (0..glyph_count(&font) as u16)
+        .map(|glyph| joined.contains(&glyph).then(|| (0, 0, b"png ", logo())))
+        .collect();
+    let sbix = bitmap_tables::sbix(&[(STRIKE, &pictures)]);
+    let mut emoji = replaced(retagged(font, b"gasp", b"sbix"), b"sbix", &sbix);
+    if joining {
+        let morx = morx_tables::morx(&[], &rules);
+        emoji = replaced(retagged(emoji, b"GSUB", b"morx"), b"morx", &morx);
+    }
+    set(vec![aptos(), sorted(emoji)], |b| {
+        b.alias("Apple Color Emoji", "Noto Emoji");
+    })
+}
+
+#[test]
+fn a_morx_ligature_joins_an_emoji_sequence_into_one_picture_with_one_advance_and_no_warning() {
+    let fonts = morx_emoji(true);
+    for text in JOINED {
+        let document = html(&para("Aptos", &format!("Aa{text}Bb")));
+        let mut strict = options(&fonts);
+        strict.strict = true;
+        let (bytes, report) = render(&document, &strict).unwrap();
+        assert_eq!(codes(&report), [], "{text}");
+        let pdf = Pdf::parse(&bytes).unwrap();
+        assert_eq!(pictures(&pdf).len(), 1, "{text}");
+        assert_eq!(image_dicts(&pdf).len(), 2, "{text}");
+        let drawn = glyphs(&pdf).concat();
+        let emoji = emoji_glyphs(&drawn, text);
+        assert_eq!(emoji.len(), 1, "{text}: {emoji:?}");
+        assert_eq!(emoji[0].text, text);
+        let next = drawn.iter().find(|g| g.text == "B").unwrap();
+        let em = NOTO_EMOJI_ADVANCE * 11.0;
+        assert!((next.x - emoji[0].x - em).abs() < 1e-3, "{text}");
+        for target in [PDF, WORD] {
+            let advance = cluster_advance(&document, &fonts, target, text);
+            assert!((advance - em).abs() < 1e-3, "{text}: {advance}");
+        }
+    }
+    let unjoined = morx_emoji(false);
+    for text in JOINED {
+        let document = html(&para("Aptos", &format!("Aa{text}Bb")));
+        let (bytes, report) = render(&document, &options(&unjoined)).unwrap();
+        let unsupported = codes(&report)
+            .iter()
+            .any(|&(code, _)| code == "pdf_text_unsupported");
+        assert!(unsupported, "{text}");
+        assert!(pictures(&Pdf::parse(&bytes).unwrap()).is_empty(), "{text}");
     }
 }
 
