@@ -7,9 +7,10 @@ the body. No native binaries, no external converter, no office suite.
 
 For PDF, use [`pdfrs-wasm`](https://www.npmjs.com/package/pdfrs-wasm)
 (experimental): the same conversions, drawn as PDF. It draws emoji a font
-lacks from a monochrome emoji font aliased as Apple Color Emoji
-(`loadFonts(files, { aliases: { "Apple Color Emoji": "Noto Emoji" } })`); the
-colour glyphs of a COLR font are not drawn, and a bitmap-only font is refused.
+lacks from an emoji font aliased as Apple Color Emoji
+(`loadFonts(files, { aliases: { "Apple Color Emoji": "Noto Emoji" } })`),
+monochrome or of colour pictures (`sbix`, `CBDT`); the colour glyphs of a COLR
+font are not drawn, and another bitmap-only font is refused.
 
 ```js
 import { fromMarkdown } from "docrs-wasm";

@@ -882,6 +882,80 @@ test("an emoji the run's font lacks is drawn by an aliased emoji font, never bla
   for (const set of [plain, fonts, colour]) set.free();
 });
 
+const LOGO = readBytes(join(root, "tests", "fixtures", "pdf", "images", "logo.png"));
+
+const retabled = (font, replacements) => {
+  let out = Buffer.from(font);
+  for (const [from, to, data] of replacements) {
+    const offset = Math.ceil(out.length / 4) * 4;
+    if (data) out = Buffer.concat([out, Buffer.alloc(offset - out.length), data]);
+    const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+    for (let record = 12; record < 12 + 16 * view.getUint16(4); record += 16) {
+      if (out.toString("latin1", record, record + 4) !== from) continue;
+      out.write(to, record, "latin1");
+      if (data) {
+        view.setUint32(record + 8, offset);
+        view.setUint32(record + 12, data.length);
+      }
+    }
+  }
+  return new Uint8Array(out);
+};
+
+const glyphCount = (font) => {
+  const view = new DataView(font.buffer, font.byteOffset, font.byteLength);
+  for (let record = 12; record < 12 + 16 * view.getUint16(4); record += 16) {
+    if (Buffer.from(font.subarray(record, record + 4)).toString("latin1") === "maxp") {
+      return view.getUint16(view.getUint32(record + 8) + 4);
+    }
+  }
+  throw new Error("no maxp");
+};
+
+const be = (bits, ...values) => Buffer.concat(values.map((value) => {
+  const out = Buffer.alloc(bits / 8);
+  out[`writeUInt${bits}BE`](value);
+  return out;
+}));
+
+const withSbix = (font) => {
+  const glyphs = glyphCount(font);
+  const record = Buffer.concat([be(16, 0, 0), Buffer.from("png "), LOGO]);
+  const offsets = Array.from({ length: glyphs + 1 }, (_, n) => 4 + 4 * (glyphs + 1) + n * record.length);
+  const strike = Buffer.concat([be(16, 32, 72), be(32, ...offsets), ...Array(glyphs).fill(record)]);
+  return retabled(font, [["gasp", "sbix", Buffer.concat([be(16, 1, 1), be(32, 1, 12), strike])]]);
+};
+
+const withCbdt = (font) => {
+  const glyphs = glyphCount(font);
+  const image = Buffer.concat([Buffer.from([32, 48, 0, 26, 48]), be(32, LOGO.length), LOGO]);
+  const cbdt = Buffer.concat([be(16, 3, 0), ...Array(glyphs).fill(image)]);
+  const offsets = Array.from({ length: glyphs + 1 }, (_, n) => n * image.length);
+  const size = Buffer.concat([be(32, 56, 0, 1, 0), Buffer.alloc(24), be(16, 0, glyphs - 1), Buffer.from([32, 32, 32, 1])]);
+  const sub = Buffer.concat([be(16, 0, glyphs - 1), be(32, 8), be(16, 1, 17), be(32, 4), be(32, ...offsets)]);
+  const cblc = Buffer.concat([be(16, 3, 0), be(32, 1), size, sub]);
+  return retabled(font, [["gasp", "CBDT", cbdt], ["post", "CBLC", cblc], ["glyf", "glyx"]]);
+};
+
+test("an sbix or CBDT emoji font loads, and its emoji draw as an interpolated masked picture with copyable text", () => {
+  const families = [...new Set(lib.usedFonts({ html: "<p>a</p>" }).map((f) => f.family))];
+  const body = Object.fromEntries(families.map((f) => [f, "Liberation Serif"]));
+  const aliases = { ...body, "Apple Color Emoji": "Noto Emoji" };
+  const raised = (report) => [...report.warnings, ...report.notes].map((w) => w.code).sort();
+  for (const [table, emoji] of [["sbix", withSbix(EMOJI)], ["CBDT", withCbdt(EMOJI)]]) {
+    const fonts = lib.loadFonts([SERIF, emoji], { aliases });
+    const without = lib.fromHtml("<p>Fees discussed</p>", { fonts, pdf: true, docx: false }).pdfReport;
+    const { pdf, pdfReport } = lib.fromHtml("<p>Fees \u{2705}\u{FE0F} discussed \u{2705}</p>", { fonts, pdf: true, docx: false });
+    assert.ok(isPdf(pdf), table);
+    assert.deepEqual(raised(pdfReport), raised(without), table);
+    const text = Buffer.from(pdf).toString("latin1");
+    assert.equal(text.match(/\/Subtype \/Image/g)?.length, 2, `${table}: one picture and its mask`);
+    assert.match(text, /\/Interpolate true/, table);
+    assert.match(text, /\/SMask \d+ 0 R/, table);
+    fonts.free();
+  }
+});
+
 test("skin tones, flags and keycaps draw from the aliased emoji font, and an emoji with U+FE0F alone raises nothing (#312)", () => {
   const families = [...new Set(lib.usedFonts({ html: "<p>a</p>" }).map((f) => f.family))];
   const body = Object.fromEntries(families.map((f) => [f, "Liberation Serif"]));

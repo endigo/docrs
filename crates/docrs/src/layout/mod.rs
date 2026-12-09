@@ -2,6 +2,7 @@
 
 pub(crate) mod anchor;
 mod beside;
+pub(crate) mod bitmaps;
 mod fields;
 pub(crate) mod flow;
 pub mod fonts;
@@ -29,6 +30,10 @@ pub use frames::{
     DocumentRecord, ItemRecord, Margins, ObjectRecord, PageRecord, ParaRecord, StoryLine,
     StoryRecord, page_records,
 };
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use bitmaps::sample as bitmap_tables;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

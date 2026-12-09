@@ -329,9 +329,12 @@ CFF2, WOFF and Type 1 are refused).
   font, in a font you supply as Apple Color Emoji or alias that name to:
   `--alias "Apple Color Emoji=Noto Emoji"`, `.alias("Apple Color Emoji",
   "Noto Emoji")`, `aliases: { "Apple Color Emoji": "Noto Emoji" }` in Node.
-  A monochrome emoji font draws. A COLR colour font's colour glyphs are not
-  drawn (the next font draws them, or `pdf_glyph_missing` refuses), and a
-  bitmap-only font is refused (`font_format_unsupported`).
+  A monochrome emoji font draws, and so does a colour one of pictures (`sbix`
+  such as Apple Color Emoji, or `CBDT`): each emoji is its picture from the
+  font's largest strike, over copyable text. A COLR colour font's colour
+  glyphs are not drawn (the next font draws them, or `pdf_glyph_missing`
+  refuses), and another bitmap-only font is refused
+  (`font_format_unsupported`).
 * **Fallbacks** by kind (`--fallback sans=Inter`,
   `FontSetBuilder::fallback`) draw a family nothing else provides, and the
   characters a font lacks. For a common symbol above, Word for Mac's cascade
