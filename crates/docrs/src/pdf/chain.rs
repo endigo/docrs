@@ -10,8 +10,8 @@ use crate::layout::fonts::{
 };
 use crate::layout::ignorable::unmapped;
 use crate::layout::model::{
-    Appearance, Block, Model, NoteId, NoteKind, NoteNumbering, Para, Piece, Restart, RunFace,
-    read_as,
+    Appearance, Block, Ligature, Model, NoteId, NoteKind, NoteNumbering, Para, Piece, Restart,
+    RunFace, read_as,
 };
 use crate::layout::symbols::meaning;
 use crate::layout::variation::Style;
@@ -119,7 +119,10 @@ impl<'b> Chain<'b> {
     }
 
     pub(super) fn count_para(&mut self, model: &Model, para: &Para) {
-        each_char(para, &mut |g| self.count(model, g.look, g.ch, g.label));
+        each_char(para, &mut |g| match g.joined {
+            Some(glyph) => self.count_joined(model, g.look, g.ch, g.label, glyph),
+            None => self.count(model, g.look, g.ch, g.label),
+        });
         for piece in &para.pieces {
             if let Piece::NoteRef { note, look, .. } = piece {
                 self.count_mark(model, *note, *look);
@@ -156,14 +159,44 @@ impl<'b> Chain<'b> {
         }
     }
 
+    fn count_joined(&mut self, model: &Model, look: u32, ch: char, label: bool, glyph: u16) {
+        let look = &model.looks[look as usize];
+        if let Some(noted) = self
+            .joined(model, look, ch, label, glyph)
+            .and_then(|d| d.warning)
+        {
+            self.warnings[noted.at].count += 1;
+        }
+    }
+
+    fn joined(
+        &mut self,
+        model: &Model,
+        look: &Appearance,
+        ch: char,
+        label: bool,
+        glyph: u16,
+    ) -> Option<Drawn> {
+        let run = &model.faces[look.face(ch) as usize];
+        if run.source == FaceSource::Substitute || !run.face.draws_glyph(glyph) {
+            return self.drawn(model, look, ch, label);
+        }
+        let warning = self.own_face(run, ch);
+        Some(self.face(run.face.clone(), ch, ch.to_string(), warning))
+    }
+
     pub(super) fn paint(
         &mut self,
         model: &Model,
         look: &Appearance,
         ch: char,
         label: bool,
+        joined: Option<u16>,
     ) -> Option<Drawn> {
-        let drawn = self.drawn(model, look, ch, label);
+        let drawn = match joined {
+            Some(glyph) => self.joined(model, look, ch, label, glyph),
+            None => self.drawn(model, look, ch, label),
+        };
         if let Some(noted) = drawn.as_ref().and_then(|d| d.warning.as_ref()) {
             let warning = &mut self.warnings[noted.at];
             warning.painted += 1;
@@ -700,6 +733,7 @@ pub(super) struct Glyph {
     pub(super) ch: char,
     pub(super) label: bool,
     pub(super) sure: bool,
+    pub(super) joined: Option<u16>,
 }
 
 pub(super) fn blank(model: &Model, look: u32, ch: char) -> bool {
@@ -713,6 +747,7 @@ pub(super) fn each_char(para: &Para, f: &mut dyn FnMut(Glyph)) {
         ch,
         label,
         sure,
+        joined: None,
     };
     for piece in para.label.iter().flat_map(|label| &label.pieces) {
         if let Piece::Char { ch, look, .. } = piece {
@@ -721,6 +756,19 @@ pub(super) fn each_char(para: &Para, f: &mut dyn FnMut(Glyph)) {
     }
     for piece in &para.pieces {
         match piece {
+            Piece::Char {
+                ligature: Ligature::Tail,
+                ..
+            } => {}
+            Piece::Char {
+                ch,
+                look,
+                ligature: Ligature::Joined(joined),
+                ..
+            } => f(Glyph {
+                joined: Some(*joined),
+                ..glyph(look, *ch, false, true)
+            }),
             Piece::Char { ch, look, .. } => f(glyph(look, *ch, false, true)),
             Piece::SoftHyphen { look, .. } => f(glyph(look, '-', false, false)),
             Piece::Tab { look, .. } => {

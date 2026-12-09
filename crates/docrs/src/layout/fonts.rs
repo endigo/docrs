@@ -372,14 +372,12 @@ impl Face {
 
     pub(crate) fn draws_glyph(&self, glyph: u16) -> bool {
         self.embeddable()
-            && (self.bitmaps.as_deref().is_some_and(|b| b.has(glyph))
+            && (self.bitmaps().is_some_and(|b| b.has(glyph))
                 || self.outlines && self.colour.binary_search(&glyph).is_err())
     }
 
-    pub(crate) fn bitmap(&self, ch: char) -> Option<(&Bitmaps, u16)> {
-        let bitmaps = self.bitmaps.as_deref()?;
-        let glyph = self.glyph(ch)?;
-        bitmaps.has(glyph).then_some((bitmaps, glyph))
+    pub(crate) fn bitmaps(&self) -> Option<&Bitmaps> {
+        self.bitmaps.as_deref()
     }
 
     pub(crate) fn colour_glyph(&self, ch: char) -> bool {
@@ -725,7 +723,7 @@ impl Face {
     }
 }
 
-fn joined_glyph(key: u32) -> Option<u16> {
+pub(crate) fn joined_glyph(key: u32) -> Option<u16> {
     (JOINED..LIGATURE)
         .contains(&key)
         .then(|| (key - JOINED) as u16)

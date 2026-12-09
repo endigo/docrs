@@ -1307,12 +1307,7 @@ impl Builder<'_> {
             return None;
         }
         let glyph = face.joined(cluster)?;
-        let drawn = !self.fonts.draws_pdf()
-            || face.draws_glyph(glyph)
-                && cluster
-                    .iter()
-                    .all(|ch| face.draws(*ch) || unmapped(face, *ch));
-        drawn.then_some((measurer, look, glyph))
+        (!self.fonts.draws_pdf() || face.draws_glyph(glyph)).then_some((measurer, look, glyph))
     }
 
     fn push_joined(

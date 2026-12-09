@@ -967,6 +967,41 @@ fn a_ccmp_rule_joins_an_emoji_sequence_into_one_glyph_with_one_advance_and_no_wa
     }
 }
 
+fn joining_cbdt() -> FontSet {
+    let font = replaced(font(EMOJI), b"cmap", &cmap(&emoji_mapping()));
+    let font = replaced(font, b"GSUB", &emoji_gsub(&ccmp_lookups(), &[0, 1]));
+    let glyphs: Vec<_> = (2..=13).map(|_| Some(logo())).collect();
+    let (cblc, cbdt) = bitmap_tables::cblc_cbdt(STRIKE as u8, 2, &glyphs);
+    let font = retagged(retagged(font, b"gasp", b"CBDT"), b"post", b"CBLC");
+    let font = replaced(replaced(font, b"CBDT", &cbdt), b"CBLC", &cblc);
+    colour_emoji(sorted(retagged(font, b"glyf", b"glyx")))
+}
+
+#[test]
+fn a_bitmap_font_draws_a_joined_sequence_as_its_one_picture_though_its_parts_have_none() {
+    let fonts = joining_cbdt();
+    for text in JOINED {
+        let document = html(&para("Aptos", &format!("Aa{text}Bb")));
+        let mut strict = options(&fonts);
+        strict.strict = true;
+        let (bytes, report) = render(&document, &strict).unwrap();
+        assert_eq!(codes(&report), [], "{text}");
+        let pdf = Pdf::parse(&bytes).unwrap();
+        assert_eq!(pictures(&pdf).len(), 1, "{text}");
+        let drawn = glyphs(&pdf).concat();
+        let emoji = emoji_glyphs(&drawn, text);
+        assert_eq!(emoji.len(), 1, "{text}: {emoji:?}");
+        assert_eq!(emoji[0].text, text);
+        let next = drawn.iter().find(|g| g.text == "B").unwrap();
+        let em = NOTO_EMOJI_ADVANCE * 11.0;
+        assert!((next.x - emoji[0].x - em).abs() < 1e-3, "{text}");
+        for target in [PDF, WORD] {
+            let advance = cluster_advance(&document, &fonts, target, text);
+            assert!((advance - em).abs() < 1e-3, "{text}: {advance}");
+        }
+    }
+}
+
 #[test]
 fn a_face_without_the_rule_draws_the_parts_and_still_warns() {
     let fonts = mapping_more(false);
