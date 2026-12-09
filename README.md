@@ -320,9 +320,17 @@ CFF2, WOFF and Type 1 are refused).
   conversion's report `notes` and a PDF drawn in the altName say so
   (`font_alt_name_used`, `pdf_font_alt_name_used`); `--strict` refuses
   neither.
-* **Aliases** draw one family in another: `--metric-aliases` (Arial, Times
-  New Roman, Times and Courier New in the Liberation fonts you give),
-  `FontSet::builder().alias()` in Rust, `aliases` in Node.
+* **Aliases** draw one family in another: `--alias FAMILY=TO`,
+  `--metric-aliases` (Arial, Times New Roman, Times and Courier New in the
+  Liberation fonts you give), `FontSet::builder().alias()` in Rust,
+  `aliases` in Node.
+* **Emoji** a font lacks are drawn and measured, as by Word for Mac's emoji
+  font, in a font you supply as Apple Color Emoji or alias that name to:
+  `--alias "Apple Color Emoji=Noto Emoji"`, `.alias("Apple Color Emoji",
+  "Noto Emoji")`, `aliases: { "Apple Color Emoji": "Noto Emoji" }` in Node.
+  A monochrome emoji font draws. A COLR colour font's colour glyphs are not
+  drawn (the next font draws them, or `pdf_glyph_missing` refuses), and a
+  bitmap-only font is refused (`font_format_unsupported`).
 * **Fallbacks** by kind (`--fallback sans=Inter`,
   `FontSetBuilder::fallback`) draw a family nothing else provides, and the
   characters a font lacks. For a common symbol above, Word for Mac's cascade
@@ -347,7 +355,7 @@ CFF2, WOFF and Type 1 are refused).
 | `docrs pdf IN.docx --out OUT.pdf` | write the PDF, atomically; the output may not be the input |
 | `--format pdf` on `from-markdown`, `from-html`, `from-json` | write the converted document as PDF (default `docx`; the extension is never read) |
 | `--font FILE`, `--font-dir DIR` (repeatable) | fonts to use |
-| `--fallback KIND=FAMILY` (`serif`, `sans`, `mono`), `--metric-aliases` | substitutes, as above |
+| `--fallback KIND=FAMILY` (`serif`, `sans`, `mono`), `--alias FAMILY=TO`, `--metric-aliases` | substitutes, as above |
 | `--allow-unembedded` | reference fonts without a program by name |
 | `--strict` | refuse on any warning (with a conversion, on any conversion loss too) |
 | `--no-outline`, `--no-links` | no bookmarks pane; no links or destinations |

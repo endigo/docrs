@@ -1,10 +1,18 @@
 # Changelog
 
-## Unreleased
+## 1.2.4 (2026-12-09)
+
+A patch release: an emoji the run's font lacks is drawn from a supplied emoji font, and a colour (COLR) glyph is never drawn blank.
+
+### Fixes
+
+- A PDF draws an emoji (a Unicode Extended_Pictographic character such as U+2705, U+274C or U+1F534) that the run's font and its family lack from a supplied emoji font, as Word for Mac draws it from its emoji font. Supply the emoji font under the name Apple Color Emoji, or alias that name to it: `aliases: { "Apple Color Emoji": "Noto Emoji" }` in `loadFonts`, `FontSetBuilder::alias("Apple Color Emoji", "Noto Emoji")`, or `--alias "Apple Color Emoji=Noto Emoji"`. The emoji is measured in that font, in the PDF and, when the run's font is supplied, in a `.docx`'s contents page numbers; with another emoji font than Word's, the advances and line heights are that font's, not Word's. The PDF lists it in `report.fonts` with the source `symbols`, with no warning. Such a document was refused with `pdf_glyph_missing`, and without an emoji font it still is. A monochrome emoji font draws; a bitmap-only one is refused by `loadFonts` as before (`font_format_unsupported`).
+- A PDF no longer draws a blank for a character whose glyph is a colour glyph of a COLR font (version 0 or 1). That font counts as not drawing it: the next font draws it, or the document is refused with `pdf_glyph_missing`. Its other glyphs still draw. Colour glyphs are not drawn in colour.
 
 ### Command line
 
 - The prebuilt `docrs` binaries on the release page are built with link-time optimisation and one codegen unit, and are smaller: 21–26% on macOS and Linux (10.3 MB to 7.8 MB on Apple silicon), 8% on Windows. They behave the same. `cargo install docrs-cli` builds as before.
+- `--alias FAMILY=TO` (repeatable) lays out and draws a family in another font given, as `aliases` in `loadFonts` and `FontSetBuilder::alias` do: `--alias "Apple Color Emoji=Noto Emoji"` draws emoji a font lacks in Noto Emoji. A value without `=` is refused with `alias_invalid`.
 
 ## 1.2.3 (2026-12-08)
 

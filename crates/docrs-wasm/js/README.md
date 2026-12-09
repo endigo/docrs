@@ -6,7 +6,10 @@ numbering, page setup, headers, footers and branding; the Markdown supplies
 the body. No native binaries, no external converter, no office suite.
 
 For PDF, use [`pdfrs-wasm`](https://www.npmjs.com/package/pdfrs-wasm)
-(experimental): the same conversions, drawn as PDF.
+(experimental): the same conversions, drawn as PDF. It draws emoji a font
+lacks from a monochrome emoji font aliased as Apple Color Emoji
+(`loadFonts(files, { aliases: { "Apple Color Emoji": "Noto Emoji" } })`); the
+colour glyphs of a COLR font are not drawn, and a bitmap-only font is refused.
 
 ```js
 import { fromMarkdown } from "docrs-wasm";

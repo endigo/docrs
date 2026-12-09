@@ -26,6 +26,22 @@ The PDF fixtures in `tests/fixtures/pdf` lay out and later draw with it. Install
 - `source-sans/LICENSE.md`: its licence, the SIL Open Font License 1.1.
 - Source: https://github.com/adobe-fonts/source-sans, branch `release`, commit `87b37a2daaed80fcb8e8ccb0085c4d72ddade12e`, `OTF/SourceSans3-Regular.otf` and `LICENSE.md`. Both files are unmodified.
 
+## Noto Emoji
+
+- `noto-emoji/NotoEmoji-Regular.ttf`: Noto Emoji 3.002 (`Version 3.002`), the monochrome outline emoji font, instanced at weight 400 and subset to the space, U+2705, U+274C, U+1F4B0 and U+1F534 (2,980 bytes). The family name is kept: the licence reserves no font name. `crates/docrs/tests/pdf_chain.rs`, `crates/docrs-cli/tests/cli.rs` and `crates/docrs-wasm/js/test-pdf.mjs` supply it for Word for Mac's emoji font, and build COLR copies of it.
+- `noto-emoji/OFL.txt`: its licence, the SIL Open Font License 1.1, unmodified.
+- Source: https://github.com/google/fonts, `ofl/notoemoji/`, commit `8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5`, `NotoEmoji[wght].ttf` (git blob `c2c26ab612a88a8610ff9cfbb89299bf2aea6c7a`) and `OFL.txt`. Made with fontTools:
+
+```
+fonttools varLib.instancer 'NotoEmoji[wght].ttf' wght=400 --static -o NotoEmoji-400.ttf
+pyftsubset NotoEmoji-400.ttf --unicodes=U+0020,U+2705,U+274C,U+1F534,U+1F4B0 --layout-features= --no-hinting --name-IDs='*' --drop-tables+=STAT,vhea,vmtx --output-file=NotoEmoji-Regular.ttf
+```
+
+| File | SHA-256 |
+| -- | -- |
+| `noto-emoji/NotoEmoji-Regular.ttf` | `3c315b0d298293d26325d425aa7a4e1f1790e696c716b5a237d2a46ef56ab74d` |
+| `noto-emoji/OFL.txt` | `500bb1ccf43df7bbb522112f9133a52b16e1c35e809632f5d8609b179152de5b` |
+
 ## Zentarq Serif
 
 - `zentarq/ZentarqSerif-Italic.ttf` and `zentarq/ZentarqSerif-BoldItalic.ttf`: Liberation Serif 2.1.5 Italic and Bold Italic, subset to `a`-`z`, `A`-`F`, `H`, `I`, `R`, `0`-`3` and the space, with every name renamed to Zentarq Serif (the licence's Reserved Font Name asks a modified copy to be renamed) and the copyright notice kept. `crates/docrs/tests/layout.rs` supplies them as a family with italic faces alone, against `tests/fixtures/pdf/italic-only`.
