@@ -45,6 +45,25 @@ pub(super) fn ligature_rules(
     Ok(out)
 }
 
+pub(super) fn ligatures_of(
+    table: &[u8],
+    at: usize,
+    glyphs: u32,
+    budget: &mut usize,
+) -> Parsed<Vec<(Vec<u16>, u16)>> {
+    let rules = Rules {
+        lookup: 0,
+        features: 0,
+        glyphs,
+    };
+    let mut out = Vec::new();
+    read_subtable(table, at, rules, &mut out, budget)?;
+    Ok(out
+        .into_iter()
+        .map(|rule| (rule.glyphs, rule.ligature))
+        .collect())
+}
+
 #[derive(Clone, Copy)]
 struct Rules {
     lookup: u16,
@@ -108,7 +127,7 @@ fn read_subtable(
     Ok(())
 }
 
-fn covered(table: &[u8], at: usize, budget: &mut usize) -> Parsed<Vec<(usize, u16)>> {
+pub(super) fn covered(table: &[u8], at: usize, budget: &mut usize) -> Parsed<Vec<(usize, u16)>> {
     let count = usize::from(be16(table, at + 2).unwrap_or(0));
     charge(budget, count)?;
     let mut out = Vec::new();
@@ -140,6 +159,7 @@ fn covered(table: &[u8], at: usize, budget: &mut usize) -> Parsed<Vec<(usize, u1
 }
 
 pub(crate) const LIGATURE: u32 = 0x8000_0000;
+pub(crate) const JOINED: u32 = 0x4000_0000;
 
 pub(super) struct KeyRule {
     pub(super) lookup: u16,
@@ -506,6 +526,19 @@ pub(super) mod tests {
                 (1, DLIG, vec![3, 4], 12),
             ]
         );
+    }
+
+    #[test]
+    fn ccmp_lookups_are_not_read_as_ligatures() {
+        let gsub = table(
+            &[(b"DFLT", Some(&[0, 1]))],
+            &[(b"ccmp", &[0]), (b"liga", &[1])],
+            &[
+                (4, &[ligature_subtable(&[(1, &[(&[2], 10)])])]),
+                (4, &[ligature_subtable(&[(3, &[(&[4], 11)])])]),
+            ],
+        );
+        assert_eq!(rules(&gsub), [(1, LIGA, vec![3, 4], 11)]);
     }
 
     #[test]

@@ -12,7 +12,8 @@ use crate::layout::model::{
     diagonal, field_link, horizontal, linear_text, linearize, patterned, section_properties,
     story_references, wrap_of,
 };
-use crate::layout::pictographic::pictographic as extended_pictographic;
+use crate::layout::pictographic::emoji_cluster;
+use crate::layout::scripts::{RTL, unsupported};
 use crate::layout::{
     DECORATION_APPROXIMATED, FIELD_FORMAT_APPROXIMATED, FieldShown, Properties,
     UNMEASURED_PROPERTY, Unmeasured, field_lock_holds, field_locked, field_properties,
@@ -58,7 +59,6 @@ const FALLBACK: &str = "pdf_drawing_fallback_used";
 const NUMBER_FORMAT: &str = crate::layout::FIELD_FORMAT_APPROXIMATED;
 const NOTE_MISSING: &str = "pdf_note_reference_dropped";
 
-const RTL: &str = "right-to-left text";
 const TABLE_BORDER: &str = "table border";
 const DIAGONAL: &str = "diagonal cell border";
 const TABLE_SHADING: &str = "table shading";
@@ -72,6 +72,14 @@ const OBJECT_LINK: &str = "picture link";
 
 /// What a PDF of `document` would leave out or change. Reads only.
 pub fn preflight(document: &Document) -> Result<PdfReport> {
+    scan(document, false)
+}
+
+pub(super) fn preflight_before_layout(document: &Document) -> Result<PdfReport> {
+    scan(document, true)
+}
+
+fn scan(document: &Document, sequences_in_layout: bool) -> Result<PdfReport> {
     let txn = Txn::new(document);
     let main = document.package().main_part_name();
     let tree = txn.tree(main)?;
@@ -86,6 +94,7 @@ pub fn preflight(document: &Document) -> Result<PdfReport> {
         &compat,
     );
     let mut scan = Scan::new(&txn, formatting)?;
+    scan.sequences_in_layout = sequences_in_layout;
     scan.balances_byte_widths = compat.balance_byte_widths;
     scan.html_spacing = compat.html_spacing;
     scan.unmeasured = Unmeasured::read(tree, settings);
@@ -215,6 +224,7 @@ struct Scan<'s, 'd> {
     unmeasured: Unmeasured,
     balances_byte_widths: bool,
     html_spacing: bool,
+    sequences_in_layout: bool,
     part: Rc<str>,
     kind: &'static str,
     rels: HashMap<String, Relationship>,
@@ -247,6 +257,7 @@ impl<'s, 'd> Scan<'s, 'd> {
             unmeasured: Unmeasured::default(),
             balances_byte_widths: false,
             html_spacing: true,
+            sequences_in_layout: false,
             part: "".into(),
             kind: "body",
             rels: HashMap::new(),
@@ -738,7 +749,26 @@ impl<'s, 'd> Scan<'s, 'd> {
                 entry.ends_in_digit = last.is_ascii_digit();
             }
         }
-        self.scripts(text);
+        self.text_scripts(text);
+    }
+
+    fn text_scripts(&mut self, text: &str) {
+        if !self.sequences_in_layout {
+            return self.scripts(text);
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let mut previous = None;
+        let mut at = 0;
+        while at < chars.len() {
+            let cluster = emoji_cluster(&chars[at..]);
+            if cluster < 2
+                && let Some(script) = unsupported(previous, chars[at])
+            {
+                self.note_once(TEXT, script);
+            }
+            at += cluster.max(1);
+            previous = Some(chars[at - 1]);
+        }
     }
 
     fn equation(&mut self, linear: &str) {
@@ -749,10 +779,7 @@ impl<'s, 'd> Scan<'s, 'd> {
     fn scripts(&mut self, text: &str) {
         let mut previous = None;
         for ch in text.chars() {
-            let lone_joiner = ch == '\u{200D}' && !previous.is_some_and(joins_emoji);
-            let emoji_selector = ch == '\u{FE0F}' && previous.is_some_and(extended_pictographic);
-            if let Some(script) = unsupported_script(ch).filter(|_| !lone_joiner && !emoji_selector)
-            {
+            if let Some(script) = unsupported(previous, ch) {
                 self.note_once(TEXT, script);
             }
             previous = Some(ch);
@@ -1252,60 +1279,6 @@ pub(super) fn unsupported_image(content_type: &str, part: &str) -> Option<&'stat
         Some("WMF image")
     } else {
         None
-    }
-}
-
-fn joins_emoji(ch: char) -> bool {
-    matches!(u32::from(ch), 0x2600..=0x27BF | 0xFE0F | 0x1F000..=0x1FAFF)
-}
-
-fn unsupported_script(ch: char) -> Option<&'static str> {
-    match u32::from(ch) {
-        0x0300..=0x036F
-        | 0x0483..=0x0489
-        | 0x1AB0..=0x1AFF
-        | 0x1CD0..=0x1CFF
-        | 0x1DC0..=0x1DFF
-        | 0x20D0..=0x20FF
-        | 0xFE20..=0xFE2F
-        | 0x1D165..=0x1D169
-        | 0x1D16D..=0x1D172
-        | 0x1D17B..=0x1D182
-        | 0x1D185..=0x1D18B
-        | 0x1D1AA..=0x1D1AD
-        | 0x1D242..=0x1D244 => Some("combining marks"),
-        0x0590..=0x08FF
-        | 0x200F
-        | 0x202B
-        | 0x202E
-        | 0x2067
-        | 0xFB1D..=0xFDFF
-        | 0xFE70..=0xFEFC
-        | 0x10800..=0x10FFF
-        | 0x1E800..=0x1EFFF => Some(RTL),
-        0x0900..=0x0FFF
-        | 0x1000..=0x109F
-        | 0x1700..=0x18AF
-        | 0x1900..=0x1AAF
-        | 0x1B00..=0x1C4F
-        | 0xA800..=0xA8FF
-        | 0xA980..=0xAAFF
-        | 0xABC0..=0xABFF
-        | 0x11000..=0x11FFF => Some("complex script"),
-        0x1100..=0x11FF
-        | 0x2E80..=0x2FFF
-        | 0x3000..=0x9FFF
-        | 0xA000..=0xA4CF
-        | 0xA960..=0xA97F
-        | 0xAC00..=0xD7FF
-        | 0xF900..=0xFAFF
-        | 0xFE30..=0xFE4F
-        | 0xFF00..=0xFFEF
-        | 0x20000..=0x3FFFF => Some("CJK text"),
-        0x200D | 0xFE0F | 0x1F1E6..=0x1F1FF | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F => {
-            Some("emoji sequence")
-        }
-        _ => None,
     }
 }
 

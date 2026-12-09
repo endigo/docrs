@@ -14,7 +14,7 @@ use crate::layout::anchor::{Framed, Placer, is_furniture};
 use crate::layout::bitmaps::Bitmaps;
 use crate::layout::flow::{Line, PageStart, ParaBox, Point, RowSlice, Sink};
 use crate::layout::fonts::{Face, FontFile, Ttf};
-use crate::layout::gsub::LIGATURE;
+use crate::layout::gsub::{JOINED, LIGATURE};
 use crate::layout::mark_characters;
 use crate::layout::model::Table;
 use crate::layout::model::{
@@ -491,9 +491,15 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let Some(mark) = &marks[at] else {
             return Ok((Vec::new(), 1));
         };
-        let Ligature::Head(index) = mark.ligature else {
-            let glyphed = self.glyph(mark.look, mark.ch, mark.label, &mark.joined)?;
-            return Ok((vec![(glyphed, mark.x)], 1));
+        let key = match mark.ligature {
+            Ligature::Head(index) => LIGATURE + u32::from(index),
+            Ligature::Joined(glyph) => JOINED + u32::from(glyph),
+            _ => {
+                return Ok((
+                    vec![(self.glyph(mark.look, mark.ch, mark.label, &mark.joined)?, mark.x)],
+                    1,
+                ));
+            }
         };
         let tails: Vec<char> = marks[at + 1..]
             .iter()
@@ -506,7 +512,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let text: String = std::iter::once(mark.ch)
             .chain(tails.iter().copied())
             .collect();
-        let key = LIGATURE + u32::from(index);
         let ((head, ligated), _) =
             self.painted(mark.look, mark.ch, mark.label, Text::Ligature(key, &text))?;
         let mut out = vec![(head, mark.x)];
@@ -1037,7 +1042,10 @@ fn marks(
 ) -> Vec<Option<Mark>> {
     let (origins, label_origins) = line.origins(para);
     let mut leaders = line.leaders(para, model, left).into_iter().peekable();
-    let blank = |piece: &Piece| matches!(piece, Piece::Char { ch, look, .. } if chain::blank(model, *look, *ch));
+    let blank = |piece: &Piece| {
+        matches!(piece, Piece::Char { ch, look, ligature, .. }
+            if *ligature != Ligature::Tail && chain::blank(model, *look, *ch))
+    };
     let char_mark = |piece: &Piece, x: f64, label: bool| match piece {
         Piece::Char {
             ch, look, ligature, ..

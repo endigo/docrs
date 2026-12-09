@@ -800,6 +800,208 @@ fn a_glyph_picture_that_cannot_be_read_or_is_over_the_budget_refuses_and_a_cut_s
     }
 }
 
+const FAMILY: &str = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+const JOINED: [&str; 4] = [
+    FAMILY,
+    "\u{1F1F2}\u{1F1F3}",
+    "1\u{FE0F}\u{20E3}",
+    "\u{1F44D}\u{1F3FD}",
+];
+
+fn be(values: &[u16]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_be_bytes()).collect()
+}
+
+fn with_offsets(head: &[u16], children: &[Vec<u8>]) -> Vec<u8> {
+    let mut at = 2 * (head.len() + children.len());
+    let mut offsets = Vec::new();
+    for child in children {
+        offsets.push(at as u16);
+        at += child.len();
+    }
+    [be(head), be(&offsets), children.concat()].concat()
+}
+
+fn coverage(glyphs: &[u16]) -> Vec<u8> {
+    [be(&[1, glyphs.len() as u16]), be(glyphs)].concat()
+}
+
+fn emoji_gsub(lookups: &[(u16, Vec<u8>)], ccmp: &[u16]) -> Vec<u8> {
+    let scripts = [be(&[1]), b"DFLT".to_vec(), be(&[8, 4, 0, 0, 0xFFFF, 1, 0])].concat();
+    let features = [
+        be(&[1]),
+        b"ccmp".to_vec(),
+        be(&[8, 0, ccmp.len() as u16]),
+        be(ccmp),
+    ]
+    .concat();
+    let bodies: Vec<Vec<u8>> = lookups
+        .iter()
+        .map(|(kind, subtable)| [be(&[*kind, 0, 1, 8]), subtable.clone()].concat())
+        .collect();
+    let list = with_offsets(&[lookups.len() as u16], &bodies);
+    let at = |n: usize| 10 + n as u16;
+    let head = be(&[
+        1,
+        0,
+        at(0),
+        at(scripts.len()),
+        at(scripts.len() + features.len()),
+    ]);
+    [head, scripts, features, list].concat()
+}
+
+fn ccmp_lookups() -> Vec<(u16, Vec<u8>)> {
+    let (space, keycap, warning, check, cross, s, u, tone, thumb, woman, bag, laptop, red) =
+        (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13);
+    let ligatures: [(u16, &[u16], u16); 3] = [
+        (warning, &[keycap], red),
+        (thumb, &[tone], cross),
+        (woman, &[space, woman, space, laptop], bag),
+    ];
+    let cover = coverage(&ligatures.map(|(first, _, _)| first));
+    let sets: Vec<Vec<u8>> = ligatures
+        .iter()
+        .map(|(_, rest, glyph)| {
+            let body = [be(&[*glyph, rest.len() as u16 + 1]), be(rest)].concat();
+            with_offsets(&[1], &[body])
+        })
+        .collect();
+    let mut at = 6 + 2 * sets.len() + cover.len();
+    let mut head = be(&[1, (6 + 2 * sets.len()) as u16, sets.len() as u16]);
+    for set in &sets {
+        head.extend(be(&[at as u16]));
+        at += set.len();
+    }
+    let ligature = [head, cover, sets.concat()].concat();
+    let flags = [s, u];
+    let context = [
+        be(&[3, 2, 2, 18, 26]),
+        be(&[0, 2, 1, 3]),
+        coverage(&flags),
+        coverage(&flags),
+    ]
+    .concat();
+    let single = [be(&[2, 8, 1, check]), coverage(&[s])].concat();
+    let deletion = [be(&[1, 8, 1, 14]), coverage(&[u]), be(&[0])].concat();
+    vec![(4, ligature), (5, context), (1, single), (2, deletion)]
+}
+
+fn cmap(mapping: &[(u32, u16)]) -> Vec<u8> {
+    let mut mapping = mapping.to_vec();
+    mapping.sort();
+    let groups: Vec<u8> = mapping
+        .iter()
+        .flat_map(|&(code, glyph)| [code, code, u32::from(glyph)])
+        .flat_map(u32::to_be_bytes)
+        .collect();
+    let length = 16 + groups.len() as u32;
+    [
+        be(&[0, 1, 3, 10, 0, 12, 12, 0]),
+        length.to_be_bytes().to_vec(),
+        0u32.to_be_bytes().to_vec(),
+        (mapping.len() as u32).to_be_bytes().to_vec(),
+        groups,
+    ]
+    .concat()
+}
+
+fn emoji_mapping() -> Vec<(u32, u16)> {
+    let face = docrs::layout::Face::parse_file(&font(EMOJI)).remove(0);
+    let own = (0x20..0x1F600).filter_map(|code| {
+        let glyph = face.glyph(char::from_u32(code)?)?;
+        Some((code, glyph))
+    });
+    let glyph = |ch| face.glyph(ch).unwrap();
+    own.chain([
+        (0x200D, glyph(' ')),
+        (u32::from('1'), glyph('\u{26A0}')),
+        (0x2665, glyph('\u{2705}')),
+        (0x1F468, glyph('\u{1F469}')),
+        (0x1F467, glyph('\u{1F4BB}')),
+        (0x1F1F2, glyph('\u{1F1F8}')),
+        (0x1F1F3, glyph('\u{1F1FA}')),
+    ])
+    .collect()
+}
+
+fn mapping_more(joining: bool) -> FontSet {
+    let mut emoji = replaced(font(EMOJI), b"cmap", &cmap(&emoji_mapping()));
+    if joining {
+        emoji = replaced(emoji, b"GSUB", &emoji_gsub(&ccmp_lookups(), &[0, 1]));
+    }
+    set(vec![aptos(), emoji], |b| {
+        b.alias("Apple Color Emoji", "Noto Emoji");
+    })
+}
+
+fn cluster_advance(document: &Document, fonts: &FontSet, target: LayoutTarget, text: &str) -> f64 {
+    let (line, origins) = &breaks(document, fonts, target)[0];
+    let at = line
+        .find(text)
+        .map(|at| line[..at].chars().count())
+        .unwrap();
+    origins[at + text.chars().count()] - origins[at]
+}
+
+#[test]
+fn a_ccmp_rule_joins_an_emoji_sequence_into_one_glyph_with_one_advance_and_no_warning() {
+    let fonts = mapping_more(true);
+    for text in JOINED {
+        let document = html(&para("Aptos", &format!("Aa{text}Bb")));
+        let mut strict = options(&fonts);
+        strict.strict = true;
+        let (bytes, report) = render(&document, &strict).unwrap();
+        assert_eq!(codes(&report), [], "{text}");
+        let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+        let emoji = emoji_glyphs(&drawn, text);
+        assert_eq!(emoji.len(), 1, "{text}: {emoji:?}");
+        assert_eq!(emoji[0].text, text);
+        let next = drawn.iter().find(|g| g.text == "B").unwrap();
+        let em = NOTO_EMOJI_ADVANCE * 11.0;
+        assert!((next.x - emoji[0].x - em).abs() < 1e-3, "{text}");
+        for target in [PDF, WORD] {
+            let advance = cluster_advance(&document, &fonts, target, text);
+            assert!((advance - em).abs() < 1e-3, "{text}: {advance}");
+        }
+    }
+}
+
+#[test]
+fn a_face_without_the_rule_draws_the_parts_and_still_warns() {
+    let fonts = mapping_more(false);
+    for text in JOINED {
+        let document = html(&para("Aptos", &format!("Aa{text}Bb")));
+        let (bytes, report) = render(&document, &options(&fonts)).unwrap();
+        let unsupported = codes(&report)
+            .iter()
+            .any(|&(code, _)| code == "pdf_text_unsupported");
+        assert!(unsupported, "{text}");
+        let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+        let parts = drawn.iter().filter(|g| text.contains(g.text.as_str()));
+        assert!(parts.count() > 1, "{text}");
+        let advance = cluster_advance(&document, &fonts, PDF, text);
+        assert!(
+            advance > NOTO_EMOJI_ADVANCE * 11.0 + 1.0,
+            "{text}: {advance}"
+        );
+    }
+}
+
+#[test]
+fn an_emoji_the_emoji_font_maps_after_an_emoji_stays_in_it() {
+    let fonts = mapping_more(true);
+    let document = html(&para("Aptos", "Aa\u{2705}\u{2665}Bb \u{2665}"));
+    let (bytes, report) = render(&document, &options(&fonts)).unwrap();
+    assert_eq!(codes(&report), []);
+    let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+    let hearts: Vec<_> = drawn.iter().filter(|g| g.text == "\u{2665}").collect();
+    let check = drawn.iter().find(|g| g.text == "\u{2705}").unwrap();
+    let letter = drawn.iter().find(|g| g.text == "B").unwrap();
+    assert_eq!(hearts[0].font, check.font);
+    assert_eq!(hearts[1].font, letter.font);
+}
+
 fn coloured(font: Vec<u8>, ch: char, version: u16) -> Vec<u8> {
     let glyph = docrs::layout::Face::parse_file(&font)
         .remove(0)

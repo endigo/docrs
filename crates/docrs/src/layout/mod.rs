@@ -3,6 +3,7 @@
 pub(crate) mod anchor;
 mod beside;
 pub(crate) mod bitmaps;
+mod ccmp;
 mod fields;
 pub(crate) mod flow;
 pub mod fonts;
@@ -15,6 +16,7 @@ pub(crate) mod model;
 #[cfg(test)]
 mod note_tests;
 pub(crate) mod pictographic;
+pub(crate) mod scripts;
 pub(crate) mod strokes;
 pub(crate) mod symbols;
 pub(crate) mod variation;

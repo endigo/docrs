@@ -85,11 +85,63 @@ const COMBINING_ENCLOSING_KEYCAP: u32 = 0x20E3;
 
 pub(crate) fn emoji(ch: char) -> bool {
     let code = ch as u32;
-    let within = |(first, last): (u32, u32)| (first..=last).contains(&code);
     pictographic(ch)
-        || within(EMOJI_DATA_15_1_EMOJI_MODIFIER)
-        || within(PROP_LIST_15_1_REGIONAL_INDICATOR)
+        || within(EMOJI_DATA_15_1_EMOJI_MODIFIER, code)
+        || within(PROP_LIST_15_1_REGIONAL_INDICATOR, code)
         || code == COMBINING_ENCLOSING_KEYCAP
+}
+
+const ZERO_WIDTH_JOINER: char = '\u{200D}';
+const EMOJI_PRESENTATION: char = '\u{FE0F}';
+const TAGS: (u32, u32) = (0xE0020, 0xE007F);
+
+pub(crate) fn emoji_cluster(text: &[char]) -> usize {
+    let code = |at: usize| text.get(at).map(|ch| *ch as u32);
+    let regional = |at| code(at).is_some_and(|c| within(PROP_LIST_15_1_REGIONAL_INDICATOR, c));
+    if regional(0) && regional(1) {
+        return 2;
+    }
+    if text
+        .first()
+        .is_some_and(|ch| matches!(ch, '0'..='9' | '#' | '*'))
+    {
+        let selector = usize::from(text.get(1) == Some(&EMOJI_PRESENTATION));
+        return match code(1 + selector) {
+            Some(COMBINING_ENCLOSING_KEYCAP) => 2 + selector,
+            _ => 1,
+        };
+    }
+    let mut end = 0;
+    while let Some(element) = emoji_element(&text[end..]) {
+        end += element;
+        if text.get(end) != Some(&ZERO_WIDTH_JOINER) || emoji_element(&text[end + 1..]).is_none() {
+            break;
+        }
+        end += 1;
+    }
+    end
+}
+
+fn emoji_element(text: &[char]) -> Option<usize> {
+    let code = |at: usize| text.get(at).map(|ch| *ch as u32);
+    if !text.first().is_some_and(|ch| pictographic(*ch)) {
+        return None;
+    }
+    let mut end = 1;
+    if text.get(end) == Some(&EMOJI_PRESENTATION) {
+        end += 1;
+    }
+    if code(end).is_some_and(|c| within(EMOJI_DATA_15_1_EMOJI_MODIFIER, c)) {
+        end += 1;
+    }
+    while code(end).is_some_and(|c| within(TAGS, c)) {
+        end += 1;
+    }
+    Some(end)
+}
+
+fn within((first, last): (u32, u32), code: u32) -> bool {
+    (first..=last).contains(&code)
 }
 
 pub(crate) fn pictographic(ch: char) -> bool {
@@ -135,6 +187,34 @@ mod tests {
         ] {
             assert!(!pictographic(ch), "U+{:04X}", ch as u32);
         }
+    }
+
+    fn cluster(text: &str) -> usize {
+        emoji_cluster(&text.chars().collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn emoji_clusters_hold_joined_families_flags_keycaps_skin_tones_and_selectors() {
+        let whole = [
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{1F1F2}\u{1F1F3}",
+            "1\u{FE0F}\u{20E3}",
+            "#\u{20E3}",
+            "\u{1F44D}\u{1F3FD}",
+            "\u{2764}\u{FE0F}",
+            "\u{2764}\u{FE0F}\u{200D}\u{1F525}",
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+        ];
+        for text in whole {
+            assert_eq!(cluster(text), text.chars().count(), "{text:?}");
+        }
+        assert_eq!(cluster("\u{1F1F2}\u{1F1F3}\u{1F1FA}"), 2);
+        assert_eq!(cluster("\u{1F600}\u{200D}a"), 1);
+        assert_eq!(cluster("\u{1F600}\u{1F600}"), 1);
+        assert_eq!(cluster("1\u{FE0F}"), 1);
+        assert_eq!(cluster("\u{1F1F2}a"), 0);
+        assert_eq!(cluster("a\u{FE0F}"), 0);
+        assert_eq!(cluster("\u{1F3FD}"), 0);
     }
 
     #[test]

@@ -418,6 +418,7 @@ pub(crate) enum Ligature {
     #[default]
     None,
     Head(u16),
+    Joined(u16),
     Tail,
 }
 
