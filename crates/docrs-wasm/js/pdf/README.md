@@ -202,13 +202,15 @@ shapes and ballot boxes) by the face Word for Mac takes it from (an emoji
 font, Times New Roman or Arial, Cambria Math or Segoe UI Symbol) if supplied
 with outlines, else the built-in symbol font, measured in that face; an
 emoji by the emoji font alone: one supplied as Apple Color Emoji, or the
-font that name is aliased to (`aliases: { "Apple Color Emoji": "Noto Emoji" }`),
-measured in it and listed in `report.fonts` with the source `symbols`; any
-other is refused (`pdf_glyph_missing`). A monochrome emoji font draws. A
-COLR colour font's colour glyphs are not drawn: the next font draws them, or
-the PDF is refused. A bitmap-only emoji font is refused by `loadFonts`. For a common symbol, Word for Mac's
-cascade comes first; a declared fallback of the command line and library
-serves only the characters it does not model. Where Word draws a font's
+font that name is aliased to
+(`aliases: { "Apple Color Emoji": "Noto Emoji" }`), measured in it and
+listed in `report.fonts` with the source `symbols`; any other is refused
+(`pdf_glyph_missing`). A monochrome emoji font draws. A COLR colour font's
+colour glyphs are not drawn: the next font draws them, or the PDF is
+refused. A bitmap-only emoji font is refused by `loadFonts`. For a common
+symbol, Word for Mac's cascade comes first; a declared fallback of the
+command line and library serves only the characters it does not model.
+Where Word draws a font's
 missing-glyph box (Open Sans's arrows, squares and circles, Cambria Bold's
 ⇒), the PDF draws the symbol. A font whose licence
 forbids embedding counts as missing. An alias is reported as

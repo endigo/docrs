@@ -696,7 +696,9 @@ fn colour_glyphs(colr: &[u8], budget: &mut usize) -> Parsed<Arc<[u16]>> {
         .filter(|version| *version >= 1)
         .and_then(|_| be32(colr, 14))
         .filter(|at| *at != 0);
-    let paints = paint_list.map_or((None, None), |at| (be32(colr, at as usize), Some(at + 4)));
+    let paints = paint_list.map_or((None, None), |at| {
+        (be32(colr, at as usize), at.checked_add(4))
+    });
     let mut glyphs = Vec::new();
     for (count, at) in [base_glyphs, paints] {
         let (Some(count), Some(at)) = (count, at) else {
@@ -2317,6 +2319,15 @@ mod tests {
         assert_eq!(read(-100, 900), None);
         assert_eq!(read(-2000, 50), None);
         assert_eq!(read(300, 50), None);
+    }
+
+    #[test]
+    fn a_colrv1_base_glyph_list_offset_near_u32_max_reads_no_glyphs_instead_of_overflowing() {
+        let mut colr = vec![0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        colr.extend(0xFFFF_FFFC_u32.to_be_bytes());
+        colr.extend([0; 16]);
+        let mut budget = FILE_BUDGET;
+        assert!(colour_glyphs(&colr, &mut budget).unwrap().is_empty());
     }
 
     #[test]
