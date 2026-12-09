@@ -5,6 +5,7 @@
 ### Node packages
 
 - `pdfrs-wasm`'s `docrs_bg.wasm` is about 3.96 MB, within a size budget raised from 3,950,000 to 4,000,000 bytes for the colour emoji work: reading `sbix` and `CBDT` pictures and drawing their copyable text add about 16 KB (3,939,558 to 3,955,758 bytes).
+- `pdfrs-wasm`'s `docrs_bg.wasm` is within a size budget raised from 3,950,000 to 4,000,000 bytes for the colour emoji work (#314): reading a font's GSUB `ccmp` and joining emoji sequences add about 24 KB (3,939,558 to 3,963,054 bytes; `docrs-wasm` 3,870,439 to 3,899,758).
 
 ### Features
 
@@ -12,7 +13,7 @@
 
 ### Fixes
 
-- A PDF joins an emoji sequence into one glyph when the font drawing its emoji has a GSUB `ccmp` rule for it, as Word draws `👨‍👩‍👧`, `🇲🇳`, `1️⃣` and `👍🏽` as one picture each. Zero-width-joiner sequences, flags, keycaps, skin tones, tag flags and an emoji with U+FE0F are read, and the whole sequence goes to that font. The joined glyph is drawn once and measured with its own advance, in the PDF and, when the run's font is supplied, in a `.docx`'s contents page numbers. Its copied text keeps every character of the sequence. Such a sequence no longer raises `pdf_text_unsupported` ("emoji sequence", and "combining marks" for the keycap), so `strict` no longer refuses it. A sequence the font does not join is drawn in parts and still warns, as before. Single, multiple, ligature, contextual and chained contextual substitutions are read, in every format, through extension lookups; the Noto Color Emoji builds join every probed sequence. `preflight`, which reads no fonts, still lists every sequence.
+- A PDF joins an emoji sequence into one glyph when the font drawing its emoji has a GSUB `ccmp` rule for it, as Word draws `👨‍👩‍👧`, `🇲🇳`, `1️⃣` and `👍🏽` as one picture each. Zero-width-joiner sequences, flags, keycaps, skin tones, tag flags and an emoji with U+FE0F are read, and the whole sequence goes to that font. The joined glyph is drawn once and measured with its own advance, in the PDF and, when the run's font is supplied, in a `.docx`'s contents page numbers. Its copied text keeps every character of the sequence. Such a sequence no longer raises `pdf_text_unsupported` ("emoji sequence", and "combining marks" for the keycap), so `strict` no longer refuses it. A sequence the font does not join is drawn in parts and still warns, as before. The lookup types and formats the Noto Color Emoji builds use are read (single substitution format 2, multiple, ligature, contextual and chained contextual formats 2 and 3, through extension lookups), and those builds join every probed sequence. `preflight`, which reads no fonts, still lists every sequence.
 - After an emoji drawn from the emoji font, a following emoji that font draws is drawn from it too, as Word for Mac draws `☑️` after `❤️`, even where the run's font has it.
 
 ## 1.2.5 (2026-12-09)

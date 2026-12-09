@@ -49,7 +49,6 @@ type Records = Box<[(u16, u16)]>;
 
 #[derive(Debug, Clone)]
 enum Match {
-    Glyph(u16),
     Class(u16),
     Covered(Box<[u16]>),
 }
@@ -81,7 +80,6 @@ pub(super) fn read(
         pending.extend(subtables.iter().flat_map(Subtable::referenced));
         lookups.push((index, subtables.into()));
     }
-    lookups.sort_unstable_by_key(|(index, _)| *index);
     charge(budget, glyphs as usize)?;
     let glyphs = u16::try_from(glyphs).unwrap_or(u16::MAX);
     Ok(Some(Ccmp {
@@ -124,11 +122,14 @@ fn read_lookup(
         };
         let glyphs = Glyphs(glyphs);
         out.extend(match (kind, be16(table, at)) {
-            (SINGLE, Some(format)) => single(table, at, format, glyphs, budget)?,
+            (SINGLE, Some(2)) => single(table, at, glyphs, budget)?,
             (MULTIPLE, Some(1)) => multiple(table, at, glyphs, budget)?,
             (LIGATURE_SUBSTITUTION, Some(1)) => ligature(table, at, glyphs, budget)?,
-            (CONTEXT | CHAINED, Some(format)) => {
-                context(table, at, kind == CHAINED, format, budget)?.map(Subtable::Context)
+            (CONTEXT | CHAINED, Some(2)) => {
+                class_sets(table, at, kind == CHAINED, budget)?.map(Subtable::Context)
+            }
+            (CONTEXT | CHAINED, Some(3)) => {
+                covered_rule(table, at, kind == CHAINED, budget)?.map(Subtable::Context)
             }
             _ => None,
         });
@@ -145,30 +146,17 @@ impl Glyphs {
     }
 }
 
-fn single(
-    table: &[u8],
-    at: usize,
-    format: u16,
-    glyphs: Glyphs,
-    budget: &mut usize,
-) -> Parsed<Option<Subtable>> {
-    let Some(coverage) = offset(table, at, at + 2) else {
+fn single(table: &[u8], at: usize, glyphs: Glyphs, budget: &mut usize) -> Parsed<Option<Subtable>> {
+    let (Some(coverage), Some(count)) = (offset(table, at, at + 2), be16(table, at + 4)) else {
         return Ok(None);
     };
-    let substitute = |index: usize, glyph: u16| match format {
-        1 => be16(table, at + 4).map(|delta| glyph.wrapping_add(delta)),
-        2 => (index < usize::from(be16(table, at + 4)?))
-            .then(|| be16(table, at + 6 + 2 * index))
-            .flatten(),
-        _ => None,
-    };
-    let mut pairs: Vec<(u16, u16)> = covered(table, coverage, budget)?
+    let pairs = covered(table, coverage, budget)?
         .into_iter()
-        .filter_map(|(index, glyph)| Some((glyph, substitute(index, glyph)?)))
+        .filter(|(index, _)| *index < usize::from(count))
+        .filter_map(|(index, glyph)| Some((glyph, be16(table, at + 6 + 2 * index)?)))
         .filter(|(_, to)| glyphs.has(*to))
         .collect();
-    pairs.sort_unstable_by_key(|(glyph, _)| *glyph);
-    Ok(Some(Subtable::Single(pairs.into())))
+    Ok(Some(Subtable::Single(pairs)))
 }
 
 fn multiple(
@@ -195,7 +183,6 @@ fn multiple(
             .collect();
         out.extend(substitutes.map(|substitutes| (glyph, substitutes)));
     }
-    out.sort_by_key(|(glyph, _)| *glyph);
     Ok(Some(Subtable::Multiple(out.into())))
 }
 
@@ -205,39 +192,17 @@ fn ligature(
     glyphs: Glyphs,
     budget: &mut usize,
 ) -> Parsed<Option<Subtable>> {
-    let mut rules: Vec<LigatureRule> = ligatures_of(table, at, glyphs.0, budget)?
+    let rules = ligatures_of(table, at, glyphs.0, budget)?
         .into_iter()
         .map(|(sequence, ligature)| (sequence[0], sequence[1..].into(), ligature))
         .collect();
-    rules.sort_by_key(|(first, _, _)| *first);
-    Ok(Some(Subtable::Ligature(rules.into())))
+    Ok(Some(Subtable::Ligature(rules)))
 }
 
-fn context(
+fn class_sets(
     table: &[u8],
     at: usize,
     chained: bool,
-    format: u16,
-    budget: &mut usize,
-) -> Parsed<Option<Context>> {
-    match format {
-        1 | 2 => sets(table, at, chained, format == 2, budget),
-        3 => Ok(
-            covered_rule(table, at, chained, budget)?.map(|(first, rule)| Context {
-                first,
-                classes: Default::default(),
-                rules: Box::new([rule]),
-            }),
-        ),
-        _ => Ok(None),
-    }
-}
-
-fn sets(
-    table: &[u8],
-    at: usize,
-    chained: bool,
-    by_class: bool,
     budget: &mut usize,
 ) -> Parsed<Option<Context>> {
     let Some(coverage) = offset(table, at, at + 2) else {
@@ -246,73 +211,43 @@ fn sets(
     let first = covered(table, coverage, budget)?;
     let mut classes: [ClassDef; 3] = Default::default();
     let mut head = at + 4;
-    if by_class {
-        let sequences: &[usize] = if chained {
-            &[BACKTRACK, INPUT, LOOKAHEAD]
-        } else {
-            &[INPUT]
+    let sequences: &[usize] = if chained {
+        &[BACKTRACK, INPUT, LOOKAHEAD]
+    } else {
+        &[INPUT]
+    };
+    for sequence in sequences {
+        classes[*sequence] = match offset(table, at, head) {
+            Some(def) => class_def(table, def, budget)?,
+            None => Box::new([]),
         };
-        for sequence in sequences {
-            classes[*sequence] = match offset(table, at, head) {
-                Some(def) => class_def(table, def, budget)?,
-                None => Box::new([]),
-            };
-            head += 2;
-        }
+        head += 2;
     }
-    let count = usize::from(be16(table, head).unwrap_or(0));
-    charge(budget, count)?;
-    let mut by_index = vec![None; count];
-    for (index, glyph) in &first {
-        if let Some(slot) = by_index.get_mut(*index) {
-            *slot = Some(*glyph);
-        }
-    }
+    let count = be16(table, head).unwrap_or(0);
+    charge(budget, usize::from(count))?;
     let mut rules = Vec::new();
-    for (set_index, glyph) in by_index.into_iter().enumerate() {
-        let leading = match by_class {
-            true => Some(Match::Class(set_index as u16)),
-            false => glyph.map(Match::Glyph),
-        };
-        let (Some(leading), Some(set)) = (leading, offset(table, at, head + 2 + 2 * set_index))
-        else {
+    for class in 0..count {
+        let Some(set) = offset(table, at, head + 2 + 2 * usize::from(class)) else {
             continue;
         };
         for k in 0..usize::from(be16(table, set).unwrap_or(0)) {
             charge(budget, 1)?;
-            let Some(rule) = offset(table, set, set + 2 + 2 * k) else {
+            let Some(at) = offset(table, set, set + 2 + 2 * k) else {
                 continue;
             };
-            let item = |value| match by_class {
-                true => Match::Class(value),
-                false => Match::Glyph(value),
-            };
-            let read = listed_rule(table, rule, chained, item, budget)?;
-            if let Some(mut read) = read {
-                let input = std::mem::take(&mut read.sequences[INPUT]);
-                read.sequences[INPUT] = std::iter::once(leading.clone()).chain(input).collect();
-                rules.push(read);
+            let value = |at: usize, _: &mut usize| Ok(be16(table, at).map(Match::Class));
+            if let Some(mut rule) = rule(table, at, chained, true, value, budget)? {
+                let input = std::mem::take(&mut rule.sequences[INPUT]);
+                rule.sequences[INPUT] = std::iter::once(Match::Class(class)).chain(input).collect();
+                rules.push(rule);
             }
         }
     }
-    let mut first: Vec<u16> = first.into_iter().map(|(_, glyph)| glyph).collect();
-    first.sort_unstable();
     Ok(Some(Context {
-        first: first.into(),
+        first: first.into_iter().map(|(_, glyph)| glyph).collect(),
         classes,
         rules: rules.into(),
     }))
-}
-
-fn listed_rule(
-    table: &[u8],
-    at: usize,
-    chained: bool,
-    item: impl Fn(u16) -> Match,
-    budget: &mut usize,
-) -> Parsed<Option<Rule>> {
-    let value = |at: usize, _: &mut usize| Ok(be16(table, at).map(&item));
-    rule(table, at, chained, true, value, budget)
 }
 
 fn covered_rule(
@@ -320,25 +255,27 @@ fn covered_rule(
     at: usize,
     chained: bool,
     budget: &mut usize,
-) -> Parsed<Option<(Box<[u16]>, Rule)>> {
+) -> Parsed<Option<Context>> {
     let value = |field: usize, budget: &mut usize| {
         let Some(coverage) = offset(table, at, field) else {
             return Ok(None);
         };
-        let mut glyphs: Vec<u16> = covered(table, coverage, budget)?
-            .into_iter()
-            .map(|(_, glyph)| glyph)
-            .collect();
-        glyphs.sort_unstable();
-        Ok(Some(Match::Covered(glyphs.into())))
+        let glyphs = covered(table, coverage, budget)?;
+        Ok(Some(Match::Covered(
+            glyphs.into_iter().map(|(_, glyph)| glyph).collect(),
+        )))
     };
     let Some(rule) = rule(table, at + 2, chained, false, value, budget)? else {
         return Ok(None);
     };
-    Ok(match rule.sequences[INPUT].first() {
-        Some(Match::Covered(first)) => Some((first.clone(), rule)),
-        _ => None,
-    })
+    let Some(Match::Covered(first)) = rule.sequences[INPUT].first() else {
+        return Ok(None);
+    };
+    Ok(Some(Context {
+        first: first.clone(),
+        classes: Default::default(),
+        rules: Box::new([rule]),
+    }))
 }
 
 fn rule(
@@ -435,7 +372,6 @@ fn class_def(table: &[u8], at: usize, budget: &mut usize) -> Parsed<ClassDef> {
         }
         _ => {}
     }
-    ranges.sort_unstable();
     Ok(ranges.into())
 }
 
@@ -453,19 +389,17 @@ impl Subtable {
 }
 
 fn class_of(classes: &ClassDef, glyph: u16) -> u16 {
-    let at = classes.partition_point(|(start, _, _)| *start <= glyph);
-    match at.checked_sub(1).map(|at| classes[at]) {
-        Some((_, end, class)) if glyph <= end => class,
-        _ => 0,
-    }
+    classes
+        .iter()
+        .find(|(start, end, _)| (*start..=*end).contains(&glyph))
+        .map_or(0, |(_, _, class)| *class)
 }
 
 impl Match {
     fn holds(&self, classes: &ClassDef, glyph: u16) -> bool {
         match self {
-            Match::Glyph(wanted) => *wanted == glyph,
             Match::Class(class) => class_of(classes, glyph) == *class,
-            Match::Covered(set) => set.binary_search(&glyph).is_ok(),
+            Match::Covered(set) => set.contains(&glyph),
         }
     }
 }
@@ -493,10 +427,10 @@ impl Ccmp {
     }
 
     fn lookup(&self, index: u16) -> &[Subtable] {
-        match self.lookups.binary_search_by_key(&index, |(i, _)| *i) {
-            Ok(at) => &self.lookups[at].1,
-            Err(_) => &[],
-        }
+        self.lookups
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map_or(&[], |(_, subtables)| subtables)
     }
 }
 
@@ -526,22 +460,18 @@ impl Shaping<'_> {
         let glyph = *glyphs.get(at)?;
         match subtable {
             Subtable::Single(pairs) => {
-                let found = pairs.binary_search_by_key(&glyph, |(g, _)| *g).ok()?;
-                glyphs[at] = pairs[found].1;
+                glyphs[at] = pairs.iter().find(|(g, _)| *g == glyph)?.1;
                 Some(at + 1)
             }
             Subtable::Multiple(sequences) => {
-                let found = sequences.binary_search_by_key(&glyph, |(g, _)| *g).ok()?;
-                let substitutes = &sequences[found].1;
+                let (_, substitutes) = sequences.iter().find(|(g, _)| *g == glyph)?;
                 glyphs.splice(at..=at, substitutes.iter().copied());
                 Some(at + substitutes.len())
             }
             Subtable::Ligature(rules) => {
-                let from = rules.partition_point(|(first, _, _)| *first < glyph);
-                let (_, rest, ligature) = rules[from..]
-                    .iter()
-                    .take_while(|(first, _, _)| *first == glyph)
-                    .find(|(_, rest, _)| glyphs[at + 1..].starts_with(rest))?;
+                let (_, rest, ligature) = rules.iter().find(|(first, rest, _)| {
+                    *first == glyph && glyphs[at + 1..].starts_with(rest)
+                })?;
                 glyphs.splice(at..=at + rest.len(), [*ligature]);
                 Some(at + 1)
             }
@@ -556,7 +486,9 @@ impl Shaping<'_> {
         at: usize,
         depth: u8,
     ) -> Option<usize> {
-        context.first.binary_search(glyphs.get(at)?).ok()?;
+        if !context.first.contains(glyphs.get(at)?) {
+            return None;
+        }
         let rule = context
             .rules
             .iter()
@@ -704,13 +636,8 @@ mod tests {
         packed(&fields, &children)
     }
 
-    fn listed_context(
-        format: u16,
-        first: &[u16],
-        class_defs: &[Vec<u8>],
-        sets: &[&[Vec<u16>]],
-    ) -> Vec<u8> {
-        let mut fields = vec![Value(format), Child(0)];
+    fn class_context(first: &[u16], class_defs: &[Vec<u8>], sets: &[&[Vec<u16>]]) -> Vec<u8> {
+        let mut fields = vec![Value(2), Child(0)];
         let mut children = vec![coverage(first)];
         for def in class_defs {
             fields.push(Child(children.len()));
@@ -749,32 +676,8 @@ mod tests {
     fn emoji_gsub(format: u16) -> Vec<u8> {
         let flags = [M, N];
         let (chain, context) = match format {
-            1 => (
-                listed_context(
-                    1,
-                    &[SELECTOR],
-                    &[],
-                    &[&[vec![1, ONE, 1, 1, KEYCAP, 1, 0, DELETE]]],
-                ),
-                listed_context(
-                    1,
-                    &flags,
-                    &[],
-                    &[
-                        &[
-                            vec![2, 2, M, 0, UNKNOWN, 1, DELETE],
-                            vec![2, 2, N, 0, UNKNOWN, 1, DELETE],
-                        ],
-                        &[
-                            vec![2, 2, M, 0, UNKNOWN, 1, DELETE],
-                            vec![2, 2, N, 0, UNKNOWN, 1, DELETE],
-                        ],
-                    ],
-                ),
-            ),
             2 => (
-                listed_context(
-                    2,
+                class_context(
                     &[SELECTOR],
                     &[
                         classes(&[(ONE, ONE, 1)]),
@@ -783,8 +686,7 @@ mod tests {
                     ],
                     &[&[], &[vec![1, 1, 1, 1, 1, 1, 0, DELETE]]],
                 ),
-                listed_context(
-                    2,
+                class_context(
                     &flags,
                     &[classes(&[(M, N, 1)])],
                     &[&[], &[vec![2, 2, 1, 0, UNKNOWN, 1, DELETE]]],
@@ -822,7 +724,7 @@ mod tests {
 
     #[test]
     fn sequences_join_through_ligature_contextual_and_chained_lookups_of_each_format() {
-        for format in 1..=3 {
+        for format in 2..=3 {
             let ccmp = read_all(&emoji_gsub(format)).unwrap();
             let cases: [(&[u16], &[u16]); 9] = [
                 (&[MAN, JOINER, WOMAN, JOINER, GIRL], &[FAMILY]),
@@ -843,17 +745,21 @@ mod tests {
     }
 
     #[test]
-    fn a_single_substitution_by_delta_adds_to_the_glyph() {
+    fn formats_no_emoji_font_uses_are_skipped_not_misread() {
         let delta = packed(&[Value(1), Child(0), Value(14)], &[coverage(&[M, N])]);
+        let glyph_sets = packed(
+            &[Value(1), Child(0), Value(1), Child(1)],
+            &[
+                coverage(&[M]),
+                packed(&[Value(1), Child(0)], &[be(&[2, 1, N, 0, 0])]),
+            ],
+        );
         let gsub = table(
             &[(b"DFLT", Some(&[0]))],
-            &[(b"ccmp", &[0])],
-            &[(1, &[delta])],
+            &[(b"ccmp", &[0, 1])],
+            &[(1, &[delta]), (5, &[glyph_sets])],
         );
-        assert_eq!(
-            shaped(&read_all(&gsub).unwrap(), &[N, M, ONE]),
-            [N + 14, M + 14, ONE]
-        );
+        assert_eq!(shaped(&read_all(&gsub).unwrap(), &[M, N]), [M, N]);
     }
 
     #[test]
@@ -883,7 +789,10 @@ mod tests {
         let mut nested = vec![(0, 0); 9];
         nested.extend([(5, 0), (0, 9)]);
         let looping = covered_context(&[&[M]], &nested);
-        let overlong = packed(&[Value(1), Child(0), Value(0xFFFF)], &[coverage(&[M])]);
+        let overlong = packed(
+            &[Value(2), Child(0), Value(0), Value(0xFFFF)],
+            &[coverage(&[M])],
+        );
         let chained_overlong = packed(&[Value(3), Value(0xFFFF), Value(0xFFFF)], &[]);
         let gsub = table(
             &[(b"DFLT", Some(&[0]))],
