@@ -1245,6 +1245,7 @@ impl Builder<'_> {
                     look: pen.look,
                     positional: None,
                 });
+                after_emoji = None;
                 at += 1;
                 continue;
             }

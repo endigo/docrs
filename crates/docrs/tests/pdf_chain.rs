@@ -989,7 +989,7 @@ fn a_face_without_the_rule_draws_the_parts_and_still_warns() {
 }
 
 #[test]
-fn an_emoji_the_emoji_font_maps_after_an_emoji_stays_in_it() {
+fn an_emoji_the_emoji_font_maps_after_an_emoji_stays_in_it_but_not_after_a_space_or_tab() {
     let fonts = mapping_more(true);
     let document = html(&para("Aptos", "Aa\u{2705}\u{2665}Bb \u{2665}"));
     let (bytes, report) = render(&document, &options(&fonts)).unwrap();
@@ -1000,6 +1000,21 @@ fn an_emoji_the_emoji_font_maps_after_an_emoji_stays_in_it() {
     let letter = drawn.iter().find(|g| g.text == "B").unwrap();
     assert_eq!(hearts[0].font, check.font);
     assert_eq!(hearts[1].font, letter.font);
+
+    let tabbed = support::minimal_package_with(concat!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos"/></w:rPr><w:t xml:space="preserve">"#,
+        "A\u{2705}\t\u{2665}B",
+        "</w:t></w:r></w:p></w:body></w:document>",
+    ));
+    let document = Document::open_bytes(&tabbed, &Limits::default()).unwrap();
+    let (bytes, _) = render(&document, &options(&fonts)).unwrap();
+    let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+    let heart = drawn.iter().find(|g| g.text == "\u{2665}").unwrap();
+    let letter = drawn.iter().find(|g| g.text == "B").unwrap();
+    assert_eq!(
+        heart.font, letter.font,
+        "an emoji after a tab after an emoji"
+    );
 }
 
 fn coloured(font: Vec<u8>, ch: char, version: u16) -> Vec<u8> {

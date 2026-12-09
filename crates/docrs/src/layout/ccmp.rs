@@ -217,7 +217,7 @@ fn class_sets(
         &[INPUT]
     };
     for sequence in sequences {
-        classes[*sequence] = match offset(table, at, head) {
+        classes[*sequence] = match nullable(table, at, head) {
             Some(def) => class_def(table, def, budget)?,
             None => Box::new([]),
         };
@@ -227,12 +227,12 @@ fn class_sets(
     charge(budget, usize::from(count))?;
     let mut rules = Vec::new();
     for class in 0..count {
-        let Some(set) = offset(table, at, head + 2 + 2 * usize::from(class)) else {
+        let Some(set) = nullable(table, at, head + 2 + 2 * usize::from(class)) else {
             continue;
         };
         for k in 0..usize::from(be16(table, set).unwrap_or(0)) {
             charge(budget, 1)?;
-            let Some(at) = offset(table, set, set + 2 + 2 * k) else {
+            let Some(at) = nullable(table, set, set + 2 + 2 * k) else {
                 continue;
             };
             let value = |at: usize, _: &mut usize| Ok(be16(table, at).map(Match::Class));
@@ -248,6 +248,10 @@ fn class_sets(
         classes,
         rules: rules.into(),
     }))
+}
+
+fn nullable(table: &[u8], base: usize, at: usize) -> Option<usize> {
+    offset(table, base, at).filter(|to| *to != base)
 }
 
 fn covered_rule(
@@ -503,7 +507,7 @@ impl Shaping<'_> {
             self.apply(*lookup, glyphs, position, depth + 1);
             end = (end + glyphs.len()).saturating_sub(before);
         }
-        Some(end.max(at + 1))
+        Some(end.max(at))
     }
 }
 
@@ -640,11 +644,19 @@ mod tests {
         let mut fields = vec![Value(2), Child(0)];
         let mut children = vec![coverage(first)];
         for def in class_defs {
+            if def.is_empty() {
+                fields.push(Value(0));
+                continue;
+            }
             fields.push(Child(children.len()));
             children.push(def.clone());
         }
         fields.push(Value(sets.len() as u16));
         for rules in sets {
+            if rules.is_empty() {
+                fields.push(Value(0));
+                continue;
+            }
             fields.push(Child(children.len()));
             let mut set_fields = vec![Value(rules.len() as u16)];
             set_fields.extend((0..rules.len()).map(Child));
@@ -809,6 +821,49 @@ mod tests {
         let mut glyphs = vec![N, ONE];
         assert!(ccmp.substitute(&mut glyphs));
         assert_eq!(glyphs, [N, ONE]);
+    }
+
+    #[test]
+    fn null_class_sets_and_class_definitions_are_absent_not_read_from_the_subtable_start() {
+        for (kind, class_defs, rule) in [
+            (
+                5,
+                vec![classes(&[(SELECTOR, SELECTOR, 1)])],
+                vec![1, 1, 0, 0],
+            ),
+            (
+                6,
+                vec![vec![], classes(&[(SELECTOR, SELECTOR, 1)]), vec![]],
+                vec![0, 1, 0, 1, 0, 0],
+            ),
+        ] {
+            let context = class_context(&[SELECTOR], &class_defs, &[&[], &[rule]]);
+            let gsub = table(
+                &[(b"DFLT", Some(&[0]))],
+                &[(b"ccmp", &[1])],
+                &[(2, &[multiple(&[(SELECTOR, &[])])]), (kind, &[context])],
+            );
+            let ccmp = read_all(&gsub).unwrap();
+            let [Subtable::Context(read)] = ccmp.lookup(1) else {
+                panic!("type {kind}: {:?}", ccmp.lookup(1));
+            };
+            assert_eq!(read.rules.len(), 1, "type {kind}: {:?}", read.rules);
+            assert!(read.classes[BACKTRACK].is_empty() && read.classes[LOOKAHEAD].is_empty());
+            assert_eq!(shaped(&ccmp, &[ONE, SELECTOR, KEYCAP]), [ONE, KEYCAP]);
+        }
+    }
+
+    #[test]
+    fn a_contextual_deletion_does_not_skip_the_glyph_that_moves_into_its_place() {
+        let chain = covered_chain([&[&[THUMB]], &[&[TONE]], &[]], &[(0, 0)]);
+        let gsub = table(
+            &[(b"DFLT", Some(&[0]))],
+            &[(b"ccmp", &[1])],
+            &[(2, &[multiple(&[(TONE, &[])])]), (6, &[chain])],
+        );
+        let ccmp = read_all(&gsub).unwrap();
+        assert_eq!(shaped(&ccmp, &[THUMB, TONE, TONE, TONE]), [THUMB]);
+        assert_eq!(shaped(&ccmp, &[TONE, THUMB, TONE, M]), [TONE, THUMB, M]);
     }
 
     #[test]
