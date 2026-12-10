@@ -376,6 +376,7 @@ async function readCapped(response, cap, spent) {
   let bitmap;
   let held = 0;
   let reserved = 0;
+  let decided = false;
   const take = (chunk) => {
     size += chunk.byteLength;
     if (bitmap === undefined) {
@@ -393,10 +394,13 @@ async function readCapped(response, cap, spent) {
     held = now;
     checkSpent(cap, spent);
     file.add(chunk);
-    if (size === chunk.byteLength && expected > size && expected - size <= roomFor(cap, spent)) {
-      reserved = expected - size;
-      spent.reserved += reserved;
-      file.reserve(expected);
+    if (!decided && prefix.byteLength >= 4) {
+      decided = true;
+      if (expected > size && expected - size <= roomFor(cap, spent)) {
+        reserved = expected - size;
+        spent.reserved += reserved;
+        file.reserve(expected);
+      }
     }
   };
   try {

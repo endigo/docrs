@@ -1164,19 +1164,34 @@ test("declared content lengths reserve memory only within what the set may still
   await assert.rejects(loading);
   assert.ok(reserved <= declared + (8 << 20), `reserved ${reserved}`);
 
-  const chunked = async () => {
-    let at = 0;
-    const body = new ReadableStream({
-      pull(controller) {
-        if (at >= SERIF.length) return controller.close();
-        controller.enqueue(SERIF.slice(at, (at += 1000)));
-      },
-    });
-    return new Response(body, { headers: { "content-length": String(SERIF.length) } });
+  const split = (sizes) => {
+    const parts = [];
+    for (let at = 0, n = 0; at < SERIF.length; n += 1) {
+      const size = sizes[n % sizes.length];
+      parts.push(SERIF.slice(at, (at += size)));
+    }
+    return parts;
   };
-  const fonts = await lib.loadFontManifest([{ id: "m10-serif", family: "Liberation Serif", url: "https://fonts.example/serif.ttf" }], { fetch: chunked });
-  assert.equal(fonts.faces.length, 1);
-  fonts.free();
+  const patterns = {
+    "1,000-byte chunks": split([1000]),
+    "an empty first chunk": [new Uint8Array(0), ...split([1000])],
+    "several empty chunks, first and in between": [new Uint8Array(0), new Uint8Array(0), ...split([2, 0, 3, 0, 1000])],
+  };
+  for (const [name, parts] of Object.entries(patterns)) {
+    const chunked = async () => {
+      const queue = [...parts];
+      const body = new ReadableStream({
+        pull(controller) {
+          if (queue.length === 0) return controller.close();
+          controller.enqueue(queue.shift());
+        },
+      });
+      return new Response(body, { headers: { "content-length": String(SERIF.length) } });
+    };
+    const fonts = await lib.loadFontManifest([{ id: "m10-serif", family: "Liberation Serif", url: "https://fonts.example/serif.ttf" }], { fetch: chunked });
+    assert.equal(fonts.faces.length, 1, name);
+    fonts.free();
+  }
 });
 
 test("a font set larger than the high-water mark is not loaded again on every call", () => {
