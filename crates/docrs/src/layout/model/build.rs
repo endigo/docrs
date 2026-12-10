@@ -26,7 +26,10 @@ use crate::layout::fonts::{
     Face, FaceSource, FontKind, Kerning, Resolved, SYNTHETIC_BOLD_ADVANCE, blank_in_symbol_font,
     fallback_symbol, unicode_symbol_font, word_reads_as,
 };
+use crate::layout::gsub::JOINED;
 use crate::layout::ignorable::unmapped;
+use crate::layout::pictographic::{emoji, emoji_cluster};
+use crate::layout::scripts::{TEXT_UNSUPPORTED, unsupported};
 use crate::layout::variation::Style;
 use crate::units::TWIPS_PER_PT;
 use crate::wml::{M, OFFICE, R, VML, W, first_choice_children, w_attr, w_child};
@@ -630,11 +633,31 @@ impl Builder<'_> {
     }
 
     fn char_piece(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> Piece {
+        let (measurer, look) = self.char_pen(rpr, pen, ch, None);
+        self.piece(rpr, pen, ch, &measurer, look)
+    }
+
+    fn char_pen(
+        &mut self,
+        rpr: &RPr,
+        pen: &Pen,
+        ch: char,
+        after_emoji: Option<&(Measurer, u32)>,
+    ) -> (Measurer, u32) {
+        if let Some((measurer, look)) =
+            after_emoji.filter(|(measurer, _)| emoji(ch) && measurer.face(ch).draws(ch))
+        {
+            return (measurer.clone(), *look);
+        }
         let blank = unmapped(pen.measurer.face(ch), ch);
-        let (measurer, look) = match self.glyph_pen(rpr, pen, ch).filter(|_| !blank) {
+        match self.glyph_pen(rpr, pen, ch).filter(|_| !blank) {
             Some((measurer, look)) => (measurer, look),
             None => (pen.measurer.clone(), pen.look),
-        };
+        }
+    }
+
+    fn piece(&mut self, rpr: &RPr, pen: &Pen, ch: char, measurer: &Measurer, look: u32) -> Piece {
+        let blank = unmapped(pen.measurer.face(ch), ch);
         self.note_text_face(measurer.faces[usize::from(!is_ascii_slot(ch))]);
         Piece::Char {
             ch,
@@ -1111,29 +1134,7 @@ impl Builder<'_> {
                     }
                     for node in tree.children(child) {
                         if let NodeData::Text(text) = tree.data(*node) {
-                            for ch in text.chars() {
-                                if ch == '\t' {
-                                    para.pieces.push(Piece::Tab {
-                                        metric: pen.measurer.metric,
-                                        look: pen.look,
-                                        positional: None,
-                                    });
-                                    continue;
-                                }
-                                if let Some(left) = previous {
-                                    let kern = pen.measurer.kern(left, ch);
-                                    if let (true, Some(Piece::Char { width, .. })) =
-                                        (kern != 0.0, para.pieces.last_mut())
-                                    {
-                                        *width += kern;
-                                    }
-                                }
-                                let kern = previous.and(pen.measurer.kerning());
-                                previous = Some(ch);
-                                let piece = self.char_piece(&rpr, pen, ch);
-                                self.note_ligating(&piece, pen, para.pieces.len(), kern);
-                                para.pieces.push(piece);
-                            }
+                            self.text(&rpr, pen, text, para, &mut previous);
                         }
                     }
                 }
@@ -1221,6 +1222,142 @@ impl Builder<'_> {
                 "pict" | "object" => self.vml(tree, child, para),
                 _ => {}
             }
+        }
+    }
+
+    fn text(
+        &mut self,
+        rpr: &RPr,
+        pen: &Pen,
+        text: &str,
+        para: &mut Para,
+        previous: &mut Option<char>,
+    ) {
+        let chars: Vec<char> = text.chars().collect();
+        let mut after_emoji = None;
+        let mut single_until = 0;
+        let mut at = 0;
+        while at < chars.len() {
+            let ch = chars[at];
+            if ch == '\t' {
+                para.pieces.push(Piece::Tab {
+                    metric: pen.measurer.metric,
+                    look: pen.look,
+                    positional: None,
+                });
+                after_emoji = None;
+                at += 1;
+                continue;
+            }
+            let length = if at < single_until {
+                1
+            } else {
+                emoji_cluster(&chars[at..])
+            };
+            if length > 1 {
+                let cluster = &chars[at..at + length];
+                if let Some((measurer, look, glyph)) =
+                    self.joining_pen(rpr, pen, cluster, after_emoji.as_ref())
+                {
+                    self.push_joined(para, &measurer, look, cluster, glyph);
+                    after_emoji = self.emoji_font_pen(cluster, measurer, look);
+                    *previous = None;
+                    at += length;
+                    continue;
+                }
+                self.warn_unjoined(cluster);
+                single_until = at + length;
+            }
+            if let Some(left) = *previous {
+                let kern = pen.measurer.kern(left, ch);
+                if let (true, Some(Piece::Char { width, .. })) =
+                    (kern != 0.0, para.pieces.last_mut())
+                {
+                    *width += kern;
+                }
+            }
+            let kern = previous.and(pen.measurer.kerning());
+            *previous = Some(ch);
+            let (measurer, look) = self.char_pen(rpr, pen, ch, after_emoji.as_ref());
+            let piece = self.piece(rpr, pen, ch, &measurer, look);
+            if at >= single_until || emoji(ch) {
+                after_emoji = self.emoji_font_pen(&[ch], measurer, look);
+            }
+            self.note_ligating(&piece, pen, para.pieces.len(), kern);
+            para.pieces.push(piece);
+            at += 1;
+        }
+    }
+
+    fn joining_pen(
+        &mut self,
+        rpr: &RPr,
+        pen: &Pen,
+        cluster: &[char],
+        after_emoji: Option<&(Measurer, u32)>,
+    ) -> Option<(Measurer, u32, u16)> {
+        let first = *cluster.iter().find(|ch| emoji(**ch))?;
+        let (measurer, look) = self.char_pen(rpr, pen, first, after_emoji);
+        let face = measurer.face(first);
+        let run = &self.faces[measurer.faces[usize::from(!is_ascii_slot(first))] as usize];
+        let one_face = cluster
+            .iter()
+            .all(|ch| Arc::ptr_eq(measurer.face(*ch), face));
+        if !one_face || run.source == FaceSource::Substitute {
+            return None;
+        }
+        let glyph = face.joined(cluster)?;
+        (!self.fonts.draws_pdf() || face.draws_glyph(glyph)).then_some((measurer, look, glyph))
+    }
+
+    fn push_joined(
+        &mut self,
+        para: &mut Para,
+        measurer: &Measurer,
+        look: u32,
+        cluster: &[char],
+        glyph: u16,
+    ) {
+        let face = measurer.face(cluster[0]);
+        self.note_text_face(measurer.faces[usize::from(!is_ascii_slot(cluster[0]))]);
+        let width = measurer.joined_width(face, JOINED + u32::from(glyph));
+        for (k, ch) in cluster.iter().enumerate() {
+            para.pieces.push(Piece::Char {
+                ch: *ch,
+                width: if k == 0 { width } else { 0.0 },
+                metric: measurer.metric_of(*ch),
+                look,
+                hangs: false,
+                ligature: if k == 0 {
+                    Ligature::Joined(glyph)
+                } else {
+                    Ligature::Tail
+                },
+            });
+        }
+    }
+
+    fn emoji_font_pen(
+        &mut self,
+        cluster: &[char],
+        measurer: Measurer,
+        look: u32,
+    ) -> Option<(Measurer, u32)> {
+        let ch = *cluster.iter().find(|ch| emoji(**ch))?;
+        let font = self.fonts.emoji_drawing(measurer.style, ch)?;
+        Arc::ptr_eq(&font, measurer.face(ch)).then_some((measurer, look))
+    }
+
+    fn warn_unjoined(&mut self, cluster: &[char]) {
+        if !self.fonts.draws_pdf() {
+            return;
+        }
+        let mut previous = None;
+        for ch in cluster {
+            if let Some(subject) = unsupported(previous, *ch) {
+                self.warn(TEXT_UNSUPPORTED, subject);
+            }
+            previous = Some(*ch);
         }
     }
 
@@ -1430,6 +1567,10 @@ impl Measurer {
         source.map_or(0.0, |source| {
             face.kern_keys(left, right, source) * self.size * self.scale
         })
+    }
+
+    fn joined_width(&self, face: &Face, key: u32) -> f64 {
+        self.key_width(face, key) + self.spacing
     }
 
     pub(super) fn key_width(&self, face: &Face, key: u32) -> f64 {

@@ -528,7 +528,8 @@ impl Default for PdfOptions {
 const PRODUCER: &str = concat!("docrs ", env!("CARGO_PKG_VERSION"));
 
 /// The document as a PDF, with what it leaves out or changes. Runs
-/// [`preflight`] and [`PdfReport::check`] first, then decides how each
+/// [`preflight`] and [`PdfReport::check`] first (an emoji sequence is
+/// reported once laid out, unless its font joins it), then decides how each
 /// character is drawn: in the face that measured it (the document's
 /// embedded font, else one of `options.fonts`: the family's own, an alias,
 /// the declared fallback for its kind), a character the face lacks in the
@@ -543,7 +544,7 @@ const PRODUCER: &str = concat!("docrs ", env!("CARGO_PKG_VERSION"));
 /// reported. With `strict`, any warning refuses. Reads only; the document
 /// is unchanged.
 pub fn render(document: &Document, options: &PdfOptions) -> Result<(Vec<u8>, PdfReport)> {
-    let mut report = preflight(document)?;
+    let mut report = preflight::preflight_before_layout(document)?;
     report.check(options.strict)?;
     let (bytes, pages) = paint(document, options, None, &mut report)?;
     report.check(options.strict)?;

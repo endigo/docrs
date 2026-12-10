@@ -6,8 +6,10 @@ use std::io::Read;
 use std::sync::{Arc, OnceLock};
 
 use super::bitmaps::Bitmaps;
+use super::ccmp::{self, Ccmp};
 use super::gpos;
-use super::gsub::{self, Cluster, LIGATURE, Ligatures};
+use super::gsub::{self, Cluster, JOINED, LIGATURE, Ligatures};
+use super::ignorable::unmapped;
 use super::model::MathScripts;
 use super::pictographic::emoji;
 use super::variation::{Fvar, Style, optical_label};
@@ -41,6 +43,7 @@ pub struct Face {
     glyphs: Arc<[u16]>,
     kerning: [Arc<[KernPair]>; 2],
     ligatures: Option<Arc<Ligatures>>,
+    ccmp: Option<Arc<Ccmp>>,
     underline: Option<Stroke>,
     strikeout: Option<Stroke>,
     math: Option<MathScripts>,
@@ -334,8 +337,22 @@ impl Face {
             .is_some_and(|ligatures| ligatures.offers(features))
     }
 
+    pub(crate) fn joined(&self, text: &[char]) -> Option<u16> {
+        let ccmp = self.ccmp.as_ref()?;
+        let mut glyphs: Vec<u16> = text
+            .iter()
+            .filter(|ch| !unmapped(self, **ch))
+            .map(|ch| self.glyph(*ch))
+            .collect::<Option<_>>()?;
+        match (ccmp.substitute(&mut glyphs), &glyphs[..]) {
+            (true, [glyph]) => Some(*glyph),
+            _ => None,
+        }
+    }
+
     pub(crate) fn key_advance(&self, key: u32) -> f64 {
-        match self.ligatures.as_ref().and_then(|l| l.advance(key)) {
+        let joined = joined_glyph(key).and_then(|glyph| self.ccmp.as_ref()?.advance(glyph));
+        match joined.or_else(|| self.ligatures.as_ref()?.advance(key)) {
             Some(width) => f64::from(width) / self.units_per_em,
             None => char::from_u32(key).map_or(0.0, |ch| self.advance(ch)),
         }
@@ -346,17 +363,21 @@ impl Face {
         allow(dead_code, reason = "the PDF painter reads it")
     )]
     pub(crate) fn ligature_glyph(&self, key: u32) -> Option<u16> {
-        self.ligatures.as_ref()?.glyph(key)
+        joined_glyph(key).or_else(|| self.ligatures.as_ref()?.glyph(key))
     }
 
     pub(crate) fn draws(&self, ch: char) -> bool {
-        self.embeddable() && (self.bitmap(ch).is_some() || self.outlines && self.outlined(ch))
+        self.glyph(ch).is_some_and(|glyph| self.draws_glyph(glyph))
     }
 
-    pub(crate) fn bitmap(&self, ch: char) -> Option<(&Bitmaps, u16)> {
-        let bitmaps = self.bitmaps.as_deref()?;
-        let glyph = self.glyph(ch)?;
-        bitmaps.has(glyph).then_some((bitmaps, glyph))
+    pub(crate) fn draws_glyph(&self, glyph: u16) -> bool {
+        self.embeddable()
+            && (self.bitmaps().is_some_and(|b| b.has(glyph))
+                || self.outlines && self.colour.binary_search(&glyph).is_err())
+    }
+
+    pub(crate) fn bitmaps(&self) -> Option<&Bitmaps> {
+        self.bitmaps.as_deref()
     }
 
     pub(crate) fn colour_glyph(&self, ch: char) -> bool {
@@ -653,6 +674,10 @@ impl Face {
             .table(b"GSUB")
             .and_then(|table| read_ligatures(table, glyphs, &mapping, advance, budget));
         let kerning = kerning(ttf, &mapping, ligatures.as_deref(), budget)?;
+        let ccmp = ttf
+            .table(b"GSUB")
+            .filter(|_| maps_emoji_parts(&mapping))
+            .and_then(|table| read_ccmp(table, glyphs, advance, budget));
         Ok(Face {
             family: family.to_string(),
             bold,
@@ -682,6 +707,7 @@ impl Face {
             glyphs: mapping.iter().map(|(_, glyph)| *glyph).collect(),
             kerning,
             ligatures,
+            ccmp,
             underline: post.and_then(|post| {
                 Stroke::read(be16(post, 8), be16(post, 10), units_per_em, -0.5..=0.0)
             }),
@@ -695,6 +721,12 @@ impl Face {
             instance: None,
         })
     }
+}
+
+pub(crate) fn joined_glyph(key: u32) -> Option<u16> {
+    (JOINED..LIGATURE)
+        .contains(&key)
+        .then(|| (key - JOINED) as u16)
 }
 
 fn colour_glyphs(colr: &[u8], budget: &mut usize) -> Parsed<Arc<[u16]>> {
@@ -737,6 +769,25 @@ fn read_ligatures(
     let mut left = allowed;
     let read = gsub::ligature_rules(table, glyphs, &mut left)
         .and_then(|rules| gsub::by_code_point(rules, &kerned, MAX_LIGATURES, advance, &mut left));
+    *budget -= allowed - left;
+    read.ok().flatten().map(Arc::new)
+}
+
+fn maps_emoji_parts(mapping: &[(u32, u16)]) -> bool {
+    let pictographs = mapping.partition_point(|(c, _)| *c < 0x1F000);
+    let keycap = mapping.binary_search_by_key(&0x20E3, |(c, _)| *c).is_ok();
+    keycap || mapping.get(pictographs).is_some_and(|(c, _)| *c < 0x1FB00)
+}
+
+fn read_ccmp(
+    table: &[u8],
+    glyphs: u32,
+    advance: impl Fn(u16) -> u16,
+    budget: &mut usize,
+) -> Option<Arc<Ccmp>> {
+    let allowed = *budget / 2;
+    let mut left = allowed;
+    let read = ccmp::read(table, glyphs, advance, &mut left);
     *budget -= allowed - left;
     read.ok().flatten().map(Arc::new)
 }
@@ -1456,6 +1507,7 @@ fn read_table(packed: &[u8]) -> Option<Table> {
             glyphs: Arc::new([]),
             kerning: [mode_15, table],
             ligatures,
+            ccmp: None,
             underline: None,
             strikeout: None,
             math: None,
@@ -2215,8 +2267,7 @@ impl FontBook {
         ch: char,
     ) -> Option<(Arc<Face>, FaceSource)> {
         if !fallback_symbol(ch) {
-            let sets = self.cascade_slot(EMOJI);
-            let face = emoji(ch).then(|| self.first_drawing(&sets, style, ch));
+            let face = emoji(ch).then(|| self.emoji_drawing(style, ch));
             return face.flatten().map(|face| (face, FaceSource::Symbols));
         }
         for family in cascade(run.serif.unwrap_or(kind == FontKind::Serif)) {
@@ -2240,6 +2291,11 @@ impl FontBook {
             }
         }
         None
+    }
+
+    pub(crate) fn emoji_drawing(&mut self, style: Style, ch: char) -> Option<Arc<Face>> {
+        let sets = self.cascade_slot(EMOJI);
+        self.first_drawing(&sets, style, ch)
     }
 
     fn cascade_slot(&self, family: &str) -> Vec<Slots> {

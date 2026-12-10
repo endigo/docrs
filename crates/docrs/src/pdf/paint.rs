@@ -13,8 +13,8 @@ use super::{PdfLimits, check_page};
 use crate::layout::anchor::{Framed, Placer, is_furniture};
 use crate::layout::bitmaps::Bitmaps;
 use crate::layout::flow::{Line, PageStart, ParaBox, Point, RowSlice, Sink};
-use crate::layout::fonts::{Face, FontFile, Ttf};
-use crate::layout::gsub::LIGATURE;
+use crate::layout::fonts::{Face, FontFile, Ttf, joined_glyph};
+use crate::layout::gsub::{JOINED, LIGATURE};
 use crate::layout::mark_characters;
 use crate::layout::model::Table;
 use crate::layout::model::{
@@ -353,7 +353,11 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
     ) -> Result<((Glyphed, bool), Option<usize>)> {
         let model = self.model;
         let look = &model.looks[index as usize];
-        let drawn = match self.chain.paint(model, look, ch, label) {
+        let joined = match text {
+            Text::Ligature(key, _) => joined_glyph(key),
+            Text::Joined(_) => None,
+        };
+        let drawn = match self.chain.paint(model, look, ch, label, joined) {
             Some(drawn) => drawn,
             None => {
                 return Err(self.chain.refusal(model).unwrap_or_else(|| {
@@ -411,19 +415,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 return Ok((glyphed, false));
             }
         };
-        if let Some((bitmaps, glyph)) = face.bitmap(shown) {
-            let picture = self.glyph_picture(&face, bitmaps, glyph)?;
-            let twin = self.blank_twin(&face)?;
-            let cid = self.fonts.use_glyph(twin, glyph, &text.of(&drawn))?;
-            let advance = face.advance(shown) * 1000.0;
-            let glyphed = Glyphed {
-                picture: Some(picture),
-                ..Glyphed::text(PdfFont::Embedded(twin), cid, advance, (false, false))
-            };
-            return Ok((glyphed, false));
-        }
-        let font = self.face(&face)?;
-        let synthetic = (look.bold && !face.bold, look.italic && !face.italic);
         let ligated = match text {
             Text::Ligature(key, text) => face.ligature_glyph(key).map(|glyph| (key, text, glyph)),
             Text::Joined(_) => None,
@@ -436,6 +427,23 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 face.advance(shown),
             ),
         };
+        if let Some(bitmaps) = face.bitmaps().filter(|bitmaps| bitmaps.has(glyph)) {
+            let picture = self.glyph_picture(&face, bitmaps, glyph)?;
+            let twin = self.blank_twin(&face)?;
+            let cid = self.fonts.use_glyph(twin, glyph, &text)?;
+            let glyphed = Glyphed {
+                picture: Some(picture),
+                ..Glyphed::text(
+                    PdfFont::Embedded(twin),
+                    cid,
+                    advance * 1000.0,
+                    (false, false),
+                )
+            };
+            return Ok((glyphed, ligated.is_some()));
+        }
+        let font = self.face(&face)?;
+        let synthetic = (look.bold && !face.bold, look.italic && !face.italic);
         let cid = self.fonts.use_glyph(font, glyph, &text)?;
         let glyphed = Glyphed::text(PdfFont::Embedded(font), cid, advance * 1000.0, synthetic);
         Ok((glyphed, ligated.is_some()))
@@ -491,9 +499,18 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let Some(mark) = &marks[at] else {
             return Ok((Vec::new(), 1));
         };
-        let Ligature::Head(index) = mark.ligature else {
-            let glyphed = self.glyph(mark.look, mark.ch, mark.label, &mark.joined)?;
-            return Ok((vec![(glyphed, mark.x)], 1));
+        let key = match mark.ligature {
+            Ligature::Head(index) => LIGATURE + u32::from(index),
+            Ligature::Joined(glyph) => JOINED + u32::from(glyph),
+            _ => {
+                return Ok((
+                    vec![(
+                        self.glyph(mark.look, mark.ch, mark.label, &mark.joined)?,
+                        mark.x,
+                    )],
+                    1,
+                ));
+            }
         };
         let tails: Vec<char> = marks[at + 1..]
             .iter()
@@ -506,7 +523,6 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let text: String = std::iter::once(mark.ch)
             .chain(tails.iter().copied())
             .collect();
-        let key = LIGATURE + u32::from(index);
         let ((head, ligated), _) =
             self.painted(mark.look, mark.ch, mark.label, Text::Ligature(key, &text))?;
         let mut out = vec![(head, mark.x)];
@@ -1037,7 +1053,10 @@ fn marks(
 ) -> Vec<Option<Mark>> {
     let (origins, label_origins) = line.origins(para);
     let mut leaders = line.leaders(para, model, left).into_iter().peekable();
-    let blank = |piece: &Piece| matches!(piece, Piece::Char { ch, look, .. } if chain::blank(model, *look, *ch));
+    let blank = |piece: &Piece| {
+        matches!(piece, Piece::Char { ch, look, ligature, .. }
+            if *ligature != Ligature::Tail && chain::blank(model, *look, *ch))
+    };
     let char_mark = |piece: &Piece, x: f64, label: bool| match piece {
         Piece::Char {
             ch, look, ligature, ..
@@ -1068,7 +1087,11 @@ fn marks(
     for (at, (piece, x)) in pieces.iter().zip(&origins).enumerate() {
         match piece {
             Piece::SoftHyphen { .. } => {}
-            Piece::Char { ch, .. } if joiner(*ch) && matches!(out.last(), Some(Some(_))) => {
+            Piece::Char { ch, ligature, .. }
+                if joiner(*ch)
+                    && *ligature != Ligature::Tail
+                    && matches!(out.last(), Some(Some(_))) =>
+            {
                 if let Some(Some(mark)) = out.last_mut() {
                     mark.joined.push(*ch);
                 }

@@ -206,7 +206,10 @@ by the emoji font alone: one supplied as Apple Color Emoji, or the
 font that name is aliased to
 (`aliases: { "Apple Color Emoji": "Noto Emoji" }`), measured in it and
 listed in `report.fonts` with the source `symbols`; any other is refused
-(`pdf_glyph_missing`). A monochrome emoji font draws, and so does a colour
+(`pdf_glyph_missing`). An emoji sequence (zero-width joiners, flags,
+keycaps, skin tones) that the font's GSUB `ccmp` joins is drawn and measured
+as one glyph; one it does not join is drawn in parts and raises
+`pdf_text_unsupported`. A monochrome emoji font draws, and so does a colour
 one of pictures (`sbix` such as Apple Color Emoji, or `CBDT`): each emoji is
 its picture from the font's largest strike, over copyable text. A COLR colour
 font's colour glyphs are not drawn: the next font draws them, or the PDF is
