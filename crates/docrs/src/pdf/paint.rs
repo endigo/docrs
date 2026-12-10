@@ -430,11 +430,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 face.advance(shown),
             ),
         };
-        let layers = face.layers(glyph);
-        if let Some(bitmaps) = face
-            .bitmaps()
-            .filter(|bitmaps| layers.is_none() && bitmaps.has(glyph))
-        {
+        if let Some(bitmaps) = face.bitmaps().filter(|bitmaps| bitmaps.has(glyph)) {
             let picture = self.glyph_picture(&face, bitmaps, glyph)?;
             let twin = self.blank_twin(&face)?;
             let cid = self.fonts.use_glyph(twin, glyph, &text)?;
@@ -452,7 +448,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let font = self.face(&face)?;
         let width = advance * 1000.0;
         let italic = look.italic && !face.italic;
-        let glyphed = if let Some(layers) = layers {
+        let glyphed = if let Some(layers) = face.layers(glyph) {
             let cap = self.content_cap();
             let (font, code) = self.colours.use_glyph(
                 &mut self.writer,

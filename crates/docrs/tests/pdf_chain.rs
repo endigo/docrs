@@ -1079,7 +1079,8 @@ fn coloured(font: Vec<u8>, ch: char, version: u16) -> Vec<u8> {
     replaced(retagged(font, b"gasp", b"COLR"), b"COLR", &colr)
 }
 
-fn with_colr_layers(font: Vec<u8>, glyph: u16, layers: &[(u16, u16)], mixed: bool) -> Vec<u8> {
+fn with_colr_layers(font: Vec<u8>, glyph: u16, layers: &[(u16, u16)], paints: &[u16]) -> Vec<u8> {
+    let mixed = !paints.is_empty();
     let header = if mixed { 34 } else { 14 };
     let mut colr = be(&[
         u16::from(mixed),
@@ -1109,7 +1110,11 @@ fn with_colr_layers(font: Vec<u8>, glyph: u16, layers: &[(u16, u16)], mixed: boo
         colr.extend(be(&[layer, palette]));
     }
     if mixed {
-        colr.extend(be(&[0, 1, glyph, 0, 10]));
+        let count = paints.len() as u16;
+        colr.extend(be(&[0, count]));
+        for &glyph in paints {
+            colr.extend(be(&[glyph, 0, 4 + 6 * count]));
+        }
         colr.extend([2, 0, 0, 0x40, 0]);
     }
     let cpal = [
@@ -1117,8 +1122,8 @@ fn with_colr_layers(font: Vec<u8>, glyph: u16, layers: &[(u16, u16)], mixed: boo
         vec![9, 9, 9, 255, 0, 0, 255, 255, 255, 0, 0, 128, 0, 255, 0, 255],
     ]
     .concat();
-    let font = replaced(retagged(font, b"gasp", b"COLR"), b"COLR", &colr);
-    replaced(retagged(font, b"post", b"CPAL"), b"CPAL", &cpal)
+    let font = replaced(font, b"COLR", &colr);
+    sorted(replaced(retagged(font, b"post", b"CPAL"), b"CPAL", &cpal))
 }
 
 fn colour_font<'a>(pdf: &'a Pdf, font: &str) -> &'a reader::Dict {
@@ -1143,7 +1148,12 @@ fn colr_v0_uses_the_ordered_palette_zero_layers_alpha_and_the_run_colour_in_a_mi
     let glyph = |ch| face.glyph(ch).unwrap();
     let layers = [(glyph('D'), 0), (glyph('q'), 1), (glyph('x'), 0xFFFF)];
     let fonts = set(
-        vec![with_colr_layers(font, glyph('Q'), &layers, true)],
+        vec![with_colr_layers(
+            retagged(font, b"gasp", b"COLR"),
+            glyph('Q'),
+            &layers,
+            &[glyph('Q')],
+        )],
         |_| {},
     );
     let document = html(&para(
@@ -1211,10 +1221,84 @@ fn colr_v0_uses_the_ordered_palette_zero_layers_alpha_and_the_run_colour_in_a_mi
 }
 
 #[test]
+fn a_bitmap_picture_takes_precedence_over_colr_layers_on_the_same_glyph() {
+    let font = font(EMOJI);
+    let glyph = glyph_of(&font, CHECK);
+    let font = retagged(with_sbix(font, logo()), b"GSUB", b"COLR");
+    let hybrid = with_colr_layers(font, glyph, &[(glyph, 0)], &[]);
+    let document = html(&para("Aptos", &format!("A{CHECK}B")));
+    let (bytes, report, drawn) = pdf(&document, &options(&colour_emoji(hybrid)));
+    assert_eq!(codes(&report), []);
+    assert_eq!(drawn[1].text, CHECK.to_string());
+    let pdf = Pdf::parse(&bytes).unwrap();
+    assert_eq!(pictures(&pdf).len(), 1, "the glyph still draws its picture");
+}
+
+#[test]
+fn a_cff_glyph_used_as_a_colr_layer_first_keeps_tounicode_when_drawn_as_text() {
+    let font = font(SOURCE_SANS);
+    let base = glyph_of(&font, 'Q');
+    let layer = glyph_of(&font, 'a');
+    let font = retagged(font, b"DSIG", b"COLR");
+    let fonts = set(
+        vec![with_colr_layers(font, base, &[(layer, 0)], &[])],
+        |_| {},
+    );
+    let document = html(&para("Source Sans 3", "Qa"));
+    let (bytes, report) = render(&document, &options(&fonts)).unwrap();
+    assert_eq!(codes(&report), []);
+    let pdf = Pdf::parse(&bytes).unwrap();
+    let drawn = glyphs(&pdf).concat();
+    assert_eq!(
+        drawn.iter().map(|g| g.text.as_str()).collect::<Vec<_>>(),
+        ["Q", "a"]
+    );
+    let colour = colour_font(&pdf, &drawn[0].font);
+    let resources = pdf.get(colour, "Resources").dict().unwrap();
+    let fonts = pdf.get(resources, "Font").dict().unwrap();
+    assert!(fonts.contains_key(&drawn[1].font));
+}
+
+#[test]
+fn a_v1_only_colr_glyph_uses_fallback_even_when_the_face_has_v0_layers() {
+    let font = font(SANS);
+    let base = glyph_of(&font, 'Q');
+    let v1 = glyph_of(&font, 'R');
+    let layer = glyph_of(&font, 'D');
+    let font = retagged(font, b"gasp", b"COLR");
+    let font = with_colr_layers(font, base, &[(layer, 0)], &[base, v1]);
+    let fonts = set(vec![font, self::font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+    });
+    let document = html(&para("Liberation Sans", "aQRa"));
+    let (bytes, report, drawn) = pdf(&document, &options(&fonts));
+    assert_eq!(codes(&report), [("pdf_glyph_missing", 1)]);
+    assert!(
+        report.warnings[0]
+            .message
+            .contains("U+0052 (Liberation Sans, drawn in Inter)")
+    );
+    assert_ne!(drawn[2].font, drawn[0].font);
+    let pdf = Pdf::parse(&bytes).unwrap();
+    assert_eq!(
+        colour_commands(&pdf, colour_font(&pdf, &drawn[1].font))
+            .iter()
+            .filter(|op| op.operator == "Tj")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn a_joined_ccmp_glyph_draws_its_colr_layers_and_copies_the_whole_cluster_once() {
     let emoji = replaced(font(EMOJI), b"cmap", &cmap(&emoji_mapping()));
     let emoji = replaced(emoji, b"GSUB", &emoji_gsub(&ccmp_lookups(), &[0, 1]));
-    let emoji = with_colr_layers(emoji, 13, &[(4, 0), (5, 1)], false);
+    let emoji = with_colr_layers(
+        retagged(emoji, b"gasp", b"COLR"),
+        13,
+        &[(4, 0), (5, 1)],
+        &[],
+    );
     let fonts = set(vec![aptos(), emoji], |b| {
         b.alias("Apple Color Emoji", "Noto Emoji");
     });
