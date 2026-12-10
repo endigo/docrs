@@ -995,7 +995,8 @@ pub(super) struct Builder<'a> {
     pub fonts: &'a mut FontBook,
     pub metrics: Vec<Metric>,
     metric_index: HashMap<(u64, u64), u32>,
-    looks: HashMap<Appearance, u32>,
+    looks: Vec<Appearance>,
+    look_index: HashMap<Appearance, u32>,
     faces: Vec<RunFace>,
     font_names: HashMap<Option<FontRef>, build::FontName>,
     face_index: HashMap<(build::FontName, Style, usize), u32>,
@@ -1094,7 +1095,8 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         fonts,
         metrics: Vec::new(),
         metric_index: HashMap::new(),
-        looks: HashMap::new(),
+        looks: Vec::new(),
+        look_index: HashMap::new(),
         faces: Vec::new(),
         font_names: HashMap::new(),
         face_index: HashMap::new(),
@@ -1279,7 +1281,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         stories,
         even_and_odd: binding.even_and_odd,
         metrics: builder.metrics,
-        looks: in_order(builder.looks),
+        looks: builder.looks,
         faces: builder.faces,
         links: builder.links,
         objects: builder.objects,
@@ -1410,12 +1412,6 @@ impl Story {
     fn is_header(&self) -> bool {
         matches!(self.id, StoryId::Header(_))
     }
-}
-
-fn in_order<T>(indexed: HashMap<T, u32>) -> Vec<T> {
-    let mut items: Vec<(T, u32)> = indexed.into_iter().collect();
-    items.sort_by_key(|(_, index)| *index);
-    items.into_iter().map(|(item, _)| item).collect()
 }
 
 #[derive(Default)]

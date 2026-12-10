@@ -5084,6 +5084,32 @@ fn ballot_boxes_carry_their_own_font() {
     assert!(!from_html.part("word/styles.xml").contains("MS Gothic"));
 }
 
+#[test]
+fn emoji_ballot_box_stays_out_of_ms_gothic_run_while_plain_ballot_boxes_keep_it() {
+    let html = "<p>\u{2610} Plain</p><p>\u{2611}\u{FE0F} Done</p><p>\u{2764}\u{FE0F}\u{2611}\u{FE0F} Done</p>";
+    let out = export_html_from("emoji-ballot-box", synthetic(Synthetic::default()), html);
+    let runs = run_props_and_text(&out.body());
+    let has_gothic = |(rpr, _): &(String, String)| rpr.contains("MS Gothic");
+    assert_eq!(
+        runs.iter()
+            .filter(|r| has_gothic(r))
+            .map(|(_, t)| t.as_str())
+            .collect::<Vec<_>>(),
+        ["\u{2610}"]
+    );
+    assert!(
+        runs.iter()
+            .any(|(rpr, t)| !rpr.contains("MS Gothic") && t == "\u{2611}\u{FE0F} Done"),
+        "{runs:?}"
+    );
+    assert!(
+        runs.iter()
+            .any(|(rpr, t)| !rpr.contains("MS Gothic")
+                && t == "\u{2764}\u{FE0F}\u{2611}\u{FE0F} Done"),
+        "{runs:?}"
+    );
+}
+
 fn converted_with_a_field() -> Document {
     let filler = "Filler text that takes a full line of the page body here.\n\n".repeat(58);
     let source = format!("# Intro\n\nDear {{{{Client}}}},\n\n{filler}# Late\n\nEnd.\n");

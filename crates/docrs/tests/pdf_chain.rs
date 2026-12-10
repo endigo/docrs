@@ -591,36 +591,43 @@ fn skin_tones_flag_letters_and_the_keycap_the_run_lacks_are_drawn_in_the_emoji_s
 }
 
 #[test]
-fn an_emoji_with_a_variation_selector_draws_with_no_warning_copies_with_it_and_it_takes_no_width() {
-    let text = "\u{2705}\u{FE0F}\u{26A0}\u{FE0F}";
+fn an_emoji_variation_selector_is_absent_from_tounicode_and_takes_no_width() {
+    let text = "\u{2705}\u{FE0F}\u{26A0}\u{FE0E}";
     let document = html(&para("Aptos", &format!("Aa{text}Bb")));
     let fonts = emoji_aliased(vec![aptos()]);
     let mut strict = options(&fonts);
     strict.strict = true;
-    let (_, report, drawn) = pdf(&document, &strict);
+    let (bytes, report, drawn) = pdf(&document, &strict);
     assert_eq!(codes(&report), []);
-    let emoji: Vec<_> = emoji_glyphs(&drawn, text)
-        .into_iter()
-        .map(|g| g.text.as_str())
-        .collect();
-    assert_eq!(emoji, ["\u{2705}\u{FE0F}", "\u{26A0}\u{FE0F}"]);
+    let pdf = Pdf::parse(&bytes).unwrap();
+    let maps = page_fonts(&pdf, pdf.pages().unwrap()[0]);
+    assert!(
+        maps.values()
+            .flat_map(|font| font.texts.values())
+            .all(|text| !text.contains(['\u{FE0E}', '\u{FE0F}']))
+    );
+    let copied: String = drawn.iter().map(|g| g.text.as_str()).collect();
+    assert_eq!(copied, "Aa✅⚠Bb");
     let (line, origins) = &breaks(&document, &fonts, PDF)[0];
-    for (at, ch) in line.chars().enumerate().filter(|&(_, ch)| ch == '\u{FE0F}') {
+    for (at, ch) in line
+        .chars()
+        .enumerate()
+        .filter(|&(_, ch)| matches!(ch, '\u{FE0E}' | '\u{FE0F}'))
+    {
         assert_eq!(origins[at + 1], origins[at], "{ch:?} at {at}");
     }
 }
 
 #[test]
-fn a_zwj_sequence_still_warns_and_draws_its_parts_and_copies_whole() {
-    let text = "\u{1F469}\u{200D}\u{1F4BB}";
-    let document = html(&para("Aptos", &format!("Aa{text}Bb")));
-    let (_, report, drawn) = pdf(&document, &options(&emoji_aliased(vec![aptos()])));
+fn an_unjoined_zwj_keeps_its_preceding_glyph_in_pdfjs_copy() {
+    let text = "Aa👩‍💻Bb";
+    let document = html(&para("Aptos", text));
+    let (bytes, report, drawn) = pdf(&document, &options(&emoji_aliased(vec![aptos()])));
     assert_eq!(codes(&report), [("pdf_text_unsupported", 1)]);
-    let emoji: Vec<_> = emoji_glyphs(&drawn, text)
-        .into_iter()
-        .map(|g| g.text.as_str())
-        .collect();
-    assert_eq!(emoji, ["\u{1F469}\u{200D}", "\u{1F4BB}"]);
+    let copied = pdfjs_four_copy(&drawn);
+    assert_eq!(copied, text);
+    let pdf = Pdf::parse(&bytes).unwrap();
+    assert_eq!(actual_text_spans(&pdf), ["👩‍"]);
 }
 
 const CHECK: char = '\u{2705}';
@@ -736,11 +743,9 @@ fn a_bitmap_emoji_is_one_interpolated_masked_picture_at_its_strike_place_and_cop
         );
         let copies: Vec<_> = drawn.iter().filter(|g| g.text.starts_with(CHECK)).collect();
         let texts: Vec<&str> = copies.iter().map(|g| g.text.as_str()).collect();
-        assert_eq!(
-            texts,
-            ["\u{2705}", "\u{2705}\u{FE0F}", "\u{2705}"],
-            "{table}"
-        );
+        assert_eq!(texts, ["\u{2705}", "\u{2705}", "\u{2705}"], "{table}");
+        let joined: String = drawn.iter().map(|g| g.text.as_str()).collect();
+        assert_eq!(joined, text.replace('\u{FE0F}', ""), "{table}");
         let letter = drawn.iter().find(|g| g.text == "B").unwrap();
         let twin = &copies[0].font;
         assert!(!built_in(twin) && twin != &letter.font, "{table}");
@@ -945,7 +950,7 @@ fn cluster_advance(document: &Document, fonts: &FontSet, target: LayoutTarget, t
 }
 
 #[test]
-fn a_ccmp_rule_joins_an_emoji_sequence_into_one_glyph_with_one_advance_and_no_warning() {
+fn ccmp_zwj_skin_tone_flag_and_keycap_keep_each_copy_scalar_except_the_selector() {
     let fonts = mapping_more(true);
     for text in JOINED {
         let document = html(&para("Aptos", &format!("Aa{text}Bb")));
@@ -954,9 +959,10 @@ fn a_ccmp_rule_joins_an_emoji_sequence_into_one_glyph_with_one_advance_and_no_wa
         let (bytes, report) = render(&document, &strict).unwrap();
         assert_eq!(codes(&report), [], "{text}");
         let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
-        let emoji = emoji_glyphs(&drawn, text);
+        let copied = text.replace('\u{FE0F}', "");
+        let emoji = emoji_glyphs(&drawn, &copied);
         assert_eq!(emoji.len(), 1, "{text}: {emoji:?}");
-        assert_eq!(emoji[0].text, text);
+        assert_eq!(emoji[0].text, copied);
         let next = drawn.iter().find(|g| g.text == "B").unwrap();
         let em = NOTO_EMOJI_ADVANCE * 11.0;
         assert!((next.x - emoji[0].x - em).abs() < 1e-3, "{text}");
@@ -989,9 +995,10 @@ fn a_bitmap_font_draws_a_joined_sequence_as_its_one_picture_though_its_parts_hav
         let pdf = Pdf::parse(&bytes).unwrap();
         assert_eq!(pictures(&pdf).len(), 1, "{text}");
         let drawn = glyphs(&pdf).concat();
-        let emoji = emoji_glyphs(&drawn, text);
+        let copied = text.replace('\u{FE0F}', "");
+        let emoji = emoji_glyphs(&drawn, &copied);
         assert_eq!(emoji.len(), 1, "{text}: {emoji:?}");
-        assert_eq!(emoji[0].text, text);
+        assert_eq!(emoji[0].text, copied);
         let next = drawn.iter().find(|g| g.text == "B").unwrap();
         let em = NOTO_EMOJI_ADVANCE * 11.0;
         assert!((next.x - emoji[0].x - em).abs() < 1e-3, "{text}");
@@ -1013,7 +1020,9 @@ fn a_face_without_the_rule_draws_the_parts_and_still_warns() {
             .any(|&(code, _)| code == "pdf_text_unsupported");
         assert!(unsupported, "{text}");
         let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
-        let parts = drawn.iter().filter(|g| text.contains(g.text.as_str()));
+        let parts = drawn
+            .iter()
+            .filter(|g| text.contains(g.text.trim_end_matches('\0')));
         assert!(parts.count() > 1, "{text}");
         let advance = cluster_advance(&document, &fonts, PDF, text);
         assert!(
@@ -1066,9 +1075,10 @@ fn a_morx_ligature_joins_an_emoji_sequence_into_one_picture_with_one_advance_and
         assert_eq!(pictures(&pdf).len(), 1, "{text}");
         assert_eq!(image_dicts(&pdf).len(), 2, "{text}");
         let drawn = glyphs(&pdf).concat();
-        let emoji = emoji_glyphs(&drawn, text);
+        let copied = text.replace('\u{FE0F}', "");
+        let emoji = emoji_glyphs(&drawn, &copied);
         assert_eq!(emoji.len(), 1, "{text}: {emoji:?}");
-        assert_eq!(emoji[0].text, text);
+        assert_eq!(emoji[0].text, copied);
         let next = drawn.iter().find(|g| g.text == "B").unwrap();
         let em = NOTO_EMOJI_ADVANCE * 11.0;
         assert!((next.x - emoji[0].x - em).abs() < 1e-3, "{text}");
@@ -1377,16 +1387,22 @@ fn a_joined_ccmp_glyph_draws_its_colr_layers_and_copies_the_whole_cluster_once()
     let text = glyphs(&pdf).concat();
     assert_eq!(
         text.iter().map(|g| g.text.as_str()).collect::<Vec<_>>(),
-        ["A", "1️⃣", "B"]
+        ["A", "1\u{20E3}", "B"]
     );
     assert!((text[2].x - text[1].x - NOTO_EMOJI_ADVANCE * 11.0).abs() < 1e-3);
+    assert_eq!(actual_text_spans(&pdf), ["1️⃣"]);
     for target in [PDF, WORD] {
         assert!(
             (cluster_advance(&document, &fonts, target, "1️⃣") - NOTO_EMOJI_ADVANCE * 11.0).abs()
                 < 1e-3
         );
     }
-    let ops = colour_commands(&pdf, colour_font(&pdf, &text[1].font));
+    let procs = pdf
+        .get(colour_font(&pdf, &text[1].font), "CharProcs")
+        .dict()
+        .unwrap();
+    assert_eq!(procs.len(), 1);
+    let ops = tokenize_content(&pdf.stream_data(&procs["g0"]).unwrap()).unwrap();
     assert_eq!(ops.iter().filter(|op| op.operator == "Tj").count(), 2);
 }
 
@@ -2617,4 +2633,431 @@ fn a_visible_character_no_face_maps_still_refuses_beside_zero_width_ones() {
     let error = render(&document, &options(&fonts(&[SERIF]))).unwrap_err();
     assert_eq!(error.reason(), "pdf_glyph_missing");
     assert_eq!(error.message(), "no font draws U+2318 (Liberation Serif)");
+}
+
+fn actual_text_spans(pdf: &Pdf) -> Vec<String> {
+    let mut spans = Vec::new();
+    for page in pdf.pages().unwrap() {
+        let content = pdf.stream_data(pdf.get(page, "Contents")).unwrap();
+        let mut open = None;
+        for op in tokenize_content(&content).unwrap() {
+            match (op.operator.as_str(), op.operands.as_slice()) {
+                ("BDC", [Value::Name(tag), Value::Dict(dict)]) if tag == "Span" => {
+                    let Value::Str(bytes) = &dict["ActualText"] else {
+                        panic!("ActualText must be a string");
+                    };
+                    assert_eq!(&bytes[..2], &[0xFE, 0xFF]);
+                    let (units, remainder) = bytes[2..].as_chunks::<2>();
+                    assert!(remainder.is_empty());
+                    let utf16 = units.iter().copied().map(u16::from_be_bytes);
+                    let text = char::decode_utf16(utf16)
+                        .collect::<Result<String, _>>()
+                        .unwrap();
+                    assert!(open.replace((text, 0)).is_none());
+                }
+                ("TJ", _) => {
+                    if let Some((_, glyphs)) = &mut open {
+                        *glyphs += 1;
+                    }
+                }
+                ("EMC", _) => {
+                    let (text, glyphs) = open.take().expect("EMC must close a span");
+                    assert_eq!(glyphs, 1);
+                    spans.push(text);
+                }
+                ("ET", _) => assert!(open.is_none()),
+                _ => {}
+            }
+        }
+        assert!(open.is_none());
+    }
+    spans
+}
+
+#[test]
+fn actual_text_keeps_both_variation_selectors_and_the_full_joined_keycap() {
+    let document = html(&para("Aptos", "✅️ ⚠︎ 1️⃣"));
+    let (bytes, _) = render(&document, &options(&morx_emoji(true))).unwrap();
+    qpdf_check("actual-text.pdf", &bytes);
+    let pdf = Pdf::parse(&bytes).unwrap();
+    assert_eq!(actual_text_spans(&pdf), ["✅️", "⚠︎", "1️⃣"]);
+}
+
+#[test]
+fn emoji_followed_by_variation_selector_keeps_its_advance_and_following_space_position() {
+    let bitmap_fonts = morx_emoji(true);
+    let outline_fonts = emoji_aliased(vec![aptos()]);
+    for (fonts, text, copied, emoji) in [
+        (&bitmap_fonts, "1️⃣ Fees", "1⃣ Fees", "1⃣"),
+        (&outline_fonts, "⚠️ Review", "⚠ Review", "⚠"),
+    ] {
+        let document = html(&para("Aptos", text));
+        let mut strict = options(fonts);
+        strict.strict = true;
+        let (bytes, report) = render(&document, &strict).unwrap();
+        assert_eq!(codes(&report), [], "{text}");
+        let pdf = Pdf::parse(&bytes).unwrap();
+        let fonts = page_fonts(&pdf, pdf.pages().unwrap()[0]);
+        let drawn = glyphs(&pdf).concat();
+        let head = drawn.iter().find(|g| g.text == emoji).unwrap();
+        let space = drawn.iter().find(|g| g.text == " ").unwrap();
+        let font = &fonts[&head.font];
+        let cid = font
+            .texts
+            .iter()
+            .find(|(_, t)| t.as_str() == emoji)
+            .unwrap()
+            .0;
+        let advance = NOTO_EMOJI_ADVANCE * 1000.0;
+        assert!((font.widths[cid] - advance).abs() < 1.0, "{text}");
+        assert!((space.x - head.x - advance * 0.011).abs() < 1e-3, "{text}");
+        assert_eq!(space.y, head.y);
+        assert_eq!(
+            drawn.iter().map(|g| g.text.as_str()).collect::<String>(),
+            copied
+        );
+    }
+}
+
+const ENGLAND_TAGS: &str = "\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+
+fn pdfjs_four_copy(drawn: &[Glyph]) -> String {
+    drawn
+        .iter()
+        .filter(|g| !g.text.ends_with(['\u{200D}', '\u{E007F}']))
+        .map(|g| g.text.as_str())
+        .collect::<String>()
+        .replace('\0', "")
+}
+
+#[test]
+fn tag_flag_and_following_space_survive_pdfjs_four_format_mark_filter() {
+    let flag = format!("🏴{ENGLAND_TAGS}");
+    let text = format!("{flag} England won.");
+    let mut map = emoji_mapping();
+    map.push((0x1F3F4, glyph_of(&font(EMOJI), CHECK)));
+    let emoji = replaced(font(EMOJI), b"cmap", &cmap(&map));
+    let fonts = set(vec![aptos(), emoji], |builder| {
+        builder.alias("Apple Color Emoji", "Noto Emoji");
+    });
+    let (bytes, _, _) = pdf(&html(&para("Aptos", &text)), &options(&fonts));
+    let pdf = Pdf::parse(&bytes).unwrap();
+    let drawn = glyphs(&pdf).concat();
+    assert_eq!(pdfjs_four_copy(&drawn), text);
+    assert_eq!(drawn[0].text, "🏴");
+    assert_eq!(drawn[1].text, format!("{ENGLAND_TAGS} "));
+    assert!((drawn[1].x - drawn[0].x - NOTO_EMOJI_ADVANCE * 11.0).abs() < 1e-3);
+    assert!(drawn.iter().all(|g| g.y == drawn[0].y));
+    assert_eq!(actual_text_spans(&pdf), [flag.as_str(), " "]);
+
+    let document = html(&para("Aptos", &flag));
+    let (bytes, _) = render(&document, &options(&fonts)).unwrap();
+    let pdf = Pdf::parse(&bytes).unwrap();
+    assert_eq!(pdfjs_four_copy(&glyphs(&pdf).concat()), flag);
+    assert_eq!(actual_text_spans(&pdf), [flag.as_str(), ""]);
+}
+
+fn with_test_advances(font: Vec<u8>, overrides: &[(u16, f64)]) -> Vec<u8> {
+    let table = |tag: &[u8; 4]| {
+        let record = font[12..]
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .take(u16::from_be_bytes(font[4..6].try_into().unwrap()) as usize)
+            .find(|record| &record[..4] == tag)
+            .unwrap();
+        let start = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
+        let length = u32::from_be_bytes(record[12..16].try_into().unwrap()) as usize;
+        &font[start..start + length]
+    };
+    let upem = f64::from(u16::from_be_bytes(
+        table(b"head")[18..20].try_into().unwrap(),
+    ));
+    let mut hhea = table(b"hhea").to_vec();
+    let hmtx = table(b"hmtx");
+    let count = glyph_count(&font) as u16;
+    let long = u16::from_be_bytes(hhea[34..36].try_into().unwrap());
+    hhea[34..36].copy_from_slice(&count.to_be_bytes());
+    let advances: Vec<_> = (0..count)
+        .flat_map(|glyph| {
+            let at = usize::from(glyph.min(long - 1)) * 4;
+            let advance = overrides.iter().find(|&&(g, _)| g == glyph).map_or_else(
+                || u16::from_be_bytes(hmtx[at..at + 2].try_into().unwrap()),
+                |&(_, points)| (points * upem / 12.0).round() as u16,
+            );
+            let lsb = if glyph < long {
+                usize::from(glyph) * 4 + 2
+            } else {
+                usize::from(long) * 4 + usize::from(glyph - long) * 2
+            };
+            [
+                advance.to_be_bytes(),
+                hmtx[lsb..lsb + 2].try_into().unwrap(),
+            ]
+            .concat()
+        })
+        .collect();
+    replaced(replaced(font, b"hhea", &hhea), b"hmtx", &advances)
+}
+
+#[test]
+fn ballot_neighbours_match_word_widths_across_selectors_spaces_and_runs() {
+    let base = with_test_advances(
+        aptos(),
+        &[
+            ('A', 7.07),
+            ('B', 7.25),
+            (' ', 2.44),
+            ('D', 8.00),
+            ('o', 6.50),
+            ('n', 6.50),
+            ('e', 6.79),
+            ('P', 9.00),
+            ('Q', 9.67),
+            ('R', 9.67),
+        ]
+        .map(|(ch, size)| (glyph_of(&aptos(), ch), size)),
+    );
+    let face = docrs::layout::Face::parse_file(&base).remove(0);
+    let mut map: Vec<_> = "AB Done"
+        .chars()
+        .map(|ch| (ch as u32, face.glyph(ch).unwrap()))
+        .collect();
+    map.extend(
+        [('☑', 'P'), ('☐', 'Q'), ('☒', 'R')]
+            .map(|(box_ch, glyph)| (box_ch as u32, face.glyph(glyph).unwrap())),
+    );
+    let base = replaced(base, b"cmap", &cmap(&map));
+
+    let emoji = font(EMOJI);
+    let emoji = with_test_advances(
+        emoji.clone(),
+        &(2..glyph_count(&emoji) as u16)
+            .map(|glyph| (glyph, 12.0))
+            .collect::<Vec<_>>(),
+    );
+    let glyph = glyph_of(&emoji, CHECK);
+    let mut map: Vec<_> = emoji_mapping()
+        .into_iter()
+        .filter(|&(code, _)| !matches!(code, 0x2611 | 0x2764 | 0x1F600))
+        .collect();
+    map.extend([0x2611, 0x2764, 0x1F600].map(|code| (code, glyph)));
+    let emoji = replaced(emoji, b"cmap", &cmap(&map));
+    let emoji = replaced(emoji, b"GSUB", &emoji_gsub(&ccmp_lookups(), &[0, 1]));
+    let fonts = set(vec![base, emoji], |builder| {
+        builder.alias("Apple Color Emoji", "Noto Emoji");
+    });
+
+    let rows = [
+        ("❤️☑️ Done", 51.23),
+        ("A❤️☑️B", 35.32),
+        ("A😀❤️☑️B", 47.32),
+        ("A❤️☑️😀B", 50.32),
+        ("A❤️☑️ 😀B", 49.76),
+        ("A❤️☑️ B😀", 49.76),
+        ("A☑️😀B", 38.32),
+        ("A😀☑️B", 38.32),
+        ("☑️❤️ Done", 54.23),
+        ("❤️☑️❤️ Done", 66.23),
+        ("A❤️ ☑️😀B", 52.76),
+        ("A❤️☑😀B", 50.32),
+        ("A❤️☑️⚠️B", 50.32),
+        ("A⚠️☑️B", 35.32),
+        ("A😀❤️☑️👍🏽👨‍👩‍👧🇲🇳1️⃣B", 98.32),
+        ("A❤️|☑️|😀B", 50.32),
+        ("A❤️|^☑️|😀B", 50.32),
+        ("❤️☑️ Done", 51.23),
+        ("A❤️☑️😀B", 50.32),
+        ("A❤️☑️B", 35.32),
+        ("A❤️☑️☑️B", 44.32),
+        ("A❤️☑️❤️☑️B", 59.32),
+        ("A❤️☑️☑️❤️B", 62.32),
+        ("A❤️☑️\u{200D}☑️B", 47.32),
+        ("A❤️☑️", 28.07),
+        ("A❤️☑️☐☒B", 54.66),
+        ("❤️", 12.00),
+        ("^☑", 12.00),
+    ];
+    let mut xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#.to_string();
+    for (row, _) in rows {
+        xml.push_str("<w:p>");
+        for run in row.split('|') {
+            let (family, text) = run
+                .strip_prefix('^')
+                .map_or(("Aptos", run), |text| ("MS Gothic", text));
+            xml.push_str(&format!(
+                r#"<w:r><w:rPr><w:rFonts w:ascii="{family}" w:hAnsi="{family}" w:eastAsia="{family}" w:cs="{family}"/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#,
+            ));
+        }
+        xml.push_str("</w:p>");
+    }
+    xml.push_str("</w:body></w:document>");
+    let bytes = support::minimal_package_with(&xml);
+    let document = Document::open_bytes(&bytes, &Limits::default()).unwrap();
+    let lines = records_for(&document, &fonts, PDF).0;
+    assert_eq!(lines.len(), rows.len());
+    for (index, (line, (row, word))) in lines.iter().zip(rows).enumerate() {
+        let want = if index == 23 { word - 3.0 } else { word };
+        assert!(
+            (line.width - want).abs() < 0.025,
+            "row {} ({row}): {} vs {want}",
+            index + 1,
+            line.width
+        );
+    }
+}
+
+#[test]
+fn sticky_emoji_font_follows_words_neighbour_rule_for_ballot_box_and_keeps_explicit_ms_gothic() {
+    let check_glyph = glyph_of(&font(EMOJI), CHECK);
+    let mut emoji_map = emoji_mapping();
+    for code in [0x2611, 0x2764, 0x26A0, 0x1F600] {
+        if !emoji_map.iter().any(|&(c, _)| c == code) {
+            emoji_map.push((code, check_glyph));
+        }
+    }
+    let emoji = replaced(font(EMOJI), b"cmap", &cmap(&emoji_map));
+    let emoji = with_sbix(emoji, logo());
+    let text_with_ballot = {
+        let mut map = Vec::new();
+        let face = docrs::layout::Face::parse_file(&aptos()).remove(0);
+        for ch in [' ', 'A', 'B', 'D', 'o', 'n', 'e'] {
+            map.push((ch as u32, face.glyph(ch).unwrap()));
+        }
+        map.push((0x2611, face.glyph('D').unwrap()));
+        replaced(aptos(), b"cmap", &cmap(&map))
+    };
+    let fonts = set(vec![text_with_ballot, emoji.clone()], |b| {
+        b.alias("Apple Color Emoji", "Noto Emoji");
+    });
+
+    for (line, colour) in [
+        ("A\u{1F600}\u{2611}\u{FE0F}B", true),
+        ("A\u{2611}\u{FE0F}\u{1F600}B", true),
+        ("A\u{2764}\u{FE0F}\u{2611}\u{FE0F}\u{1F600}B", true),
+        ("A\u{2764}\u{FE0F}\u{2611}\u{FE0F}B", false),
+        ("A\u{26A0}\u{FE0F}\u{2611}\u{FE0F}B", false),
+        ("A\u{1F600}\u{2764}\u{FE0F}\u{2611}\u{FE0F}B", false),
+        ("A\u{2764}\u{FE0F}\u{2611}\u{FE0F} \u{1F600}B", false),
+        ("\u{2611}\u{FE0F} Done", false),
+    ] {
+        let document = html(&para("Aptos", line));
+        let mut strict = options(&fonts);
+        strict.strict = true;
+        let (bytes, report) = render(&document, &strict).unwrap();
+        assert_eq!(codes(&report), [], "{line}");
+        assert!(
+            !report
+                .fonts
+                .iter()
+                .any(|f| f.requested_family.eq_ignore_ascii_case("MS Gothic")),
+            "{line}: {:?}",
+            report.fonts
+        );
+        let pdf = Pdf::parse(&bytes).unwrap();
+        let drawn = glyphs(&pdf).concat();
+        let letter = drawn
+            .iter()
+            .find(|g| g.text == "A" || g.text == "D")
+            .unwrap();
+        let ballot = drawn.iter().find(|g| g.text == "\u{2611}").unwrap();
+        assert_eq!(
+            ballot.font != letter.font,
+            colour,
+            "{line}: expected colour={colour}, ballot={} letter={}",
+            ballot.font,
+            letter.font
+        );
+    }
+
+    let explicit_gothic = support::minimal_package_with(concat!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>"#,
+        r#"<w:r><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos"/></w:rPr><w:t>A&#x2764;&#xFE0F;</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:rFonts w:ascii="MS Gothic" w:eastAsia="MS Gothic" w:hAnsi="MS Gothic" w:cs="MS Gothic"/></w:rPr><w:t>&#x2611;&#xFE0F;</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos"/></w:rPr><w:t>&#x1F600;B</w:t></w:r>"#,
+        r#"</w:p></w:body></w:document>"#,
+    ));
+    let document = Document::open_bytes(&explicit_gothic, &Limits::default()).unwrap();
+    let mut strict = options(&fonts);
+    strict.strict = true;
+    let (bytes, report) = render(&document, &strict).unwrap();
+    assert_eq!(
+        codes(&report),
+        [],
+        "explicit MS Gothic box with FE0F warns nothing"
+    );
+    let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+    let ballot = drawn.iter().find(|g| g.text == "\u{2611}").unwrap();
+    assert!(
+        built_in(&ballot.font),
+        "explicit MS Gothic stays monochrome: {}",
+        ballot.font
+    );
+
+    let text_without_ballot = set(vec![aptos(), emoji], |b| {
+        b.alias("Apple Color Emoji", "Noto Emoji");
+    });
+    for line in [
+        "\u{2764}\u{FE0F}\u{2611}\u{FE0F} Done",
+        "\u{2764}\u{FE0F} \u{2611}\u{FE0F} Done",
+        "\u{2611}\u{FE0F} Done",
+    ] {
+        let document = html(&para("Aptos", line));
+        let mut strict = options(&text_without_ballot);
+        strict.strict = true;
+        let (bytes, report) = render(&document, &strict).unwrap();
+        assert_eq!(codes(&report), [], "missing ballot in text font: {line}");
+        let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+        let letter = drawn.iter().find(|g| g.text == "D").unwrap();
+        let ballot = drawn.iter().find(|g| g.text == "\u{2611}").unwrap();
+        assert_ne!(ballot.font, letter.font, "{line}: drawn in colour");
+    }
+}
+
+#[test]
+fn keycap_with_mapped_zero_width_selector_retries_ccmp_and_keeps_all_three_scalars_in_actual_text()
+{
+    let mut map = emoji_mapping();
+    let selector_glyph = glyph_of(&font(EMOJI), ' ');
+    map.push((0xFE0F, selector_glyph));
+    let ccmp_with_selector = replaced(font(EMOJI), b"cmap", &cmap(&map));
+    let ccmp_with_selector = replaced(
+        ccmp_with_selector,
+        b"GSUB",
+        &emoji_gsub(&ccmp_lookups(), &[0, 1]),
+    );
+    let fonts = set(vec![aptos(), ccmp_with_selector], |b| {
+        b.alias("Apple Color Emoji", "Noto Emoji");
+    });
+    let document = html(&para("Aptos", "1\u{FE0F}\u{20E3} Fees"));
+    let mut strict = options(&fonts);
+    strict.strict = true;
+    let (bytes, report) = render(&document, &strict).unwrap();
+    assert_eq!(
+        codes(&report),
+        [],
+        "mapped U+FE0F must not block ccmp keycap ligature"
+    );
+    let pdf = Pdf::parse(&bytes).unwrap();
+    let copied: String = glyphs(&pdf)
+        .concat()
+        .iter()
+        .map(|g| g.text.as_str())
+        .collect();
+    assert_eq!(copied, "1\u{20E3} Fees");
+    assert_eq!(actual_text_spans(&pdf), ["1️⃣"]);
+
+    let without_ccmp = replaced(font(EMOJI), b"cmap", &cmap(&map));
+    let unjoined_fonts = set(vec![aptos(), without_ccmp], |b| {
+        b.alias("Apple Color Emoji", "Noto Emoji");
+    });
+    let (_, unjoined_report) = render(&document, &options(&unjoined_fonts)).unwrap();
+    assert!(
+        unjoined_report
+            .warnings
+            .iter()
+            .any(|w| w.code == "pdf_text_unsupported" && w.subject == "combining marks"),
+        "unjoined keycap still warns: {:?}",
+        unjoined_report.warnings
+    );
 }

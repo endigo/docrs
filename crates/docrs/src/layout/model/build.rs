@@ -209,8 +209,11 @@ impl Builder<'_> {
     }
 
     fn intern(&mut self, look: Appearance) -> u32 {
-        let next = self.looks.len() as u32;
-        *self.looks.entry(look).or_insert(next)
+        *self.look_index.entry(look).or_insert_with(|| {
+            let index = self.looks.len() as u32;
+            self.looks.push(look);
+            index
+        })
     }
 
     fn appearance(&self, rpr: &RPr, measurer: &Measurer, link: Option<u32>) -> Appearance {
@@ -633,22 +636,11 @@ impl Builder<'_> {
     }
 
     fn char_piece(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> Piece {
-        let (measurer, look) = self.char_pen(rpr, pen, ch, None);
+        let (measurer, look) = self.char_pen(rpr, pen, ch);
         self.piece(rpr, pen, ch, &measurer, look)
     }
 
-    fn char_pen(
-        &mut self,
-        rpr: &RPr,
-        pen: &Pen,
-        ch: char,
-        after_emoji: Option<&(Measurer, u32)>,
-    ) -> (Measurer, u32) {
-        if let Some((measurer, look)) =
-            after_emoji.filter(|(measurer, _)| emoji(ch) && measurer.face(ch).draws(ch))
-        {
-            return (measurer.clone(), *look);
-        }
+    fn char_pen(&mut self, rpr: &RPr, pen: &Pen, ch: char) -> (Measurer, u32) {
         let blank = unmapped(pen.measurer.face(ch), ch);
         match self.glyph_pen(rpr, pen, ch).filter(|_| !blank) {
             Some((measurer, look)) => (measurer, look),
@@ -899,7 +891,8 @@ impl Builder<'_> {
         self.display = None;
         let outer = std::mem::take(&mut self.ligating);
         self.inline(tree, p, &para_rpr, &mut para, &mut fields);
-        let ligating = std::mem::replace(&mut self.ligating, outer);
+        let mut ligating = std::mem::replace(&mut self.ligating, outer);
+        self.promote_adjacent_emoji(&mut para.pieces, &mut ligating);
         ligate::ligate(&mut para.pieces, &ligating, &self.shapes);
         let spans: Vec<_> = para.fields.iter().map(|span| span.pieces.clone()).collect();
         for span in &mut para.fields {
@@ -1234,7 +1227,6 @@ impl Builder<'_> {
         previous: &mut Option<char>,
     ) {
         let chars: Vec<char> = text.chars().collect();
-        let mut after_emoji = None;
         let mut single_until = 0;
         let mut at = 0;
         while at < chars.len() {
@@ -1245,7 +1237,6 @@ impl Builder<'_> {
                     look: pen.look,
                     positional: None,
                 });
-                after_emoji = None;
                 at += 1;
                 continue;
             }
@@ -1256,11 +1247,8 @@ impl Builder<'_> {
             };
             if length > 1 {
                 let cluster = &chars[at..at + length];
-                if let Some((measurer, look, glyph)) =
-                    self.joining_pen(rpr, pen, cluster, after_emoji.as_ref())
-                {
+                if let Some((measurer, look, glyph)) = self.joining_pen(rpr, pen, cluster) {
                     self.push_joined(para, &measurer, look, cluster, glyph);
-                    after_emoji = self.emoji_font_pen(cluster, measurer, look);
                     *previous = None;
                     at += length;
                     continue;
@@ -1278,11 +1266,8 @@ impl Builder<'_> {
             }
             let kern = previous.and(pen.measurer.kerning());
             *previous = Some(ch);
-            let (measurer, look) = self.char_pen(rpr, pen, ch, after_emoji.as_ref());
+            let (measurer, look) = self.char_pen(rpr, pen, ch);
             let piece = self.piece(rpr, pen, ch, &measurer, look);
-            if at >= single_until || emoji(ch) {
-                after_emoji = self.emoji_font_pen(&[ch], measurer, look);
-            }
             self.note_ligating(&piece, pen, para.pieces.len(), kern);
             para.pieces.push(piece);
             at += 1;
@@ -1294,10 +1279,9 @@ impl Builder<'_> {
         rpr: &RPr,
         pen: &Pen,
         cluster: &[char],
-        after_emoji: Option<&(Measurer, u32)>,
     ) -> Option<(Measurer, u32, u16)> {
         let first = *cluster.iter().find(|ch| emoji(**ch))?;
-        let (measurer, look) = self.char_pen(rpr, pen, first, after_emoji);
+        let (measurer, look) = self.char_pen(rpr, pen, first);
         let face = measurer.face(first);
         let run = &self.faces[measurer.faces[usize::from(!is_ascii_slot(first))] as usize];
         let one_face = cluster
@@ -1337,15 +1321,153 @@ impl Builder<'_> {
         }
     }
 
-    fn emoji_font_pen(
-        &mut self,
-        cluster: &[char],
-        measurer: Measurer,
-        look: u32,
-    ) -> Option<(Measurer, u32)> {
-        let ch = *cluster.iter().find(|ch| emoji(**ch))?;
-        let font = self.fonts.emoji_drawing(measurer.style, ch)?;
-        Arc::ptr_eq(&font, measurer.face(ch)).then_some((measurer, look))
+    fn promote_adjacent_emoji(&mut self, pieces: &mut [Piece], ligating: &mut Vec<Ligating>) {
+        if !pieces
+            .iter()
+            .any(|piece| matches!(piece, Piece::Char { ch, .. } if emoji(*ch)))
+        {
+            return;
+        }
+        let mut clusters = Vec::new();
+        let mut at = 0;
+        while at < pieces.len() {
+            let start = at;
+            at += 1;
+            while matches!(
+                pieces.get(at),
+                Some(Piece::Char {
+                    ligature: Ligature::Tail,
+                    ..
+                })
+            ) {
+                at += 1;
+            }
+            if at == start + 1
+                && matches!(pieces[start], Piece::Char { ch, .. } if emoji(ch))
+                && matches!(
+                    pieces.get(at),
+                    Some(Piece::Char {
+                        ch: '\u{FE0E}' | '\u{FE0F}',
+                        ..
+                    })
+                )
+            {
+                at += 1;
+            }
+            let mut from_emoji_font = self.cluster_from_emoji_font(&pieces[start..at]);
+            let mut promoted = false;
+            if !from_emoji_font
+                && clusters.last().is_some_and(|&(_, left, _)| left)
+                && matches!(pieces[start - 1], Piece::Char { ch, .. } if emoji(ch))
+            {
+                promoted = self.promote_cluster(&mut pieces[start..at]);
+                from_emoji_font = promoted;
+            }
+            clusters.push((start..at, from_emoji_font, promoted));
+        }
+        let mut right = false;
+        for (range, from_emoji_font, promoted) in clusters.iter_mut().rev() {
+            if !*from_emoji_font && right {
+                *promoted = self.promote_cluster(&mut pieces[range.clone()]);
+                *from_emoji_font = *promoted;
+            }
+            right = *from_emoji_font;
+        }
+        if !ligating.is_empty() {
+            let mut promoted = clusters
+                .into_iter()
+                .filter(|&(_, _, promoted)| promoted)
+                .peekable();
+            ligating.retain(|entry| {
+                let at = entry.piece as usize;
+                while promoted.peek().is_some_and(|(range, _, _)| range.end <= at) {
+                    promoted.next();
+                }
+                !promoted
+                    .peek()
+                    .is_some_and(|(range, _, _)| range.contains(&at))
+            });
+        }
+    }
+
+    fn cluster_from_emoji_font(&mut self, cluster: &[Piece]) -> bool {
+        let Some(Piece::Char { ch, look, .. }) = cluster
+            .iter()
+            .find(|piece| matches!(piece, Piece::Char { ch, .. } if emoji(*ch)))
+        else {
+            return false;
+        };
+        let run = &self.faces[self.looks[*look as usize].face(*ch) as usize];
+        self.fonts
+            .emoji_drawing(Style::of(run.bold, run.italic), *ch)
+            .is_some_and(|face| Arc::ptr_eq(&face, &run.face))
+    }
+
+    fn promote_cluster(&mut self, cluster: &mut [Piece]) -> bool {
+        let [
+            Piece::Char {
+                ch,
+                width,
+                look,
+                metric,
+                ligature: Ligature::None,
+                ..
+            },
+            selector @ ..,
+        ] = cluster
+        else {
+            return false;
+        };
+        if !emoji(*ch) || matches!(selector, [Piece::Char { ch: '\u{FE0E}', .. }]) {
+            return false;
+        }
+        let old = &self.looks[*look as usize];
+        let run = &self.faces[old.face(*ch) as usize];
+        if unicode_symbol_font(&run.family) {
+            return false;
+        }
+        let style = Style::of(run.bold, run.italic);
+        let Some(face) = self.fonts.emoji_drawing(style, *ch) else {
+            return false;
+        };
+        let old = *old;
+        let font = FontName {
+            name: run.name.clone(),
+            family: run.family.clone(),
+            theme: run.theme,
+        };
+        let (height, ascent) = face.line_box();
+        let new_metric = self.metric(height * old.size, ascent * old.size);
+        let (drawn, size) = old.caps.apply(*ch, old.size);
+        let bold = if old.bold && !face.bold {
+            size * SYNTHETIC_BOLD_ADVANCE
+        } else {
+            0.0
+        };
+        let resolved = Resolved {
+            face,
+            source: FaceSource::Symbols,
+            style_missing: false,
+            restricted: false,
+        };
+        let face_index = self.run_face(font, style, &resolved);
+        self.note_text_face(face_index);
+        *width = resolved.face.advance(resolved.face.shown_as(drawn)) * size * old.scale
+            + old.spacing
+            + bold;
+        *metric = new_metric;
+        let new_look = self.intern(Appearance {
+            metric: new_metric,
+            ascii: face_index,
+            hansi: face_index,
+            ..old
+        });
+        *look = new_look;
+        if let [Piece::Char { metric, look, .. }] = selector {
+            *metric = new_metric;
+            *look = new_look;
+        }
+        true
     }
 
     fn warn_unjoined(&mut self, cluster: &[char]) {

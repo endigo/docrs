@@ -3972,10 +3972,18 @@ fn is_ballot_box(ch: char) -> bool {
 fn ballot_box_split(text: &str) -> impl Iterator<Item = (bool, &str)> {
     let mut rest = text;
     std::iter::from_fn(move || {
-        let boxes = is_ballot_box(rest.chars().next()?);
-        let end = rest
-            .find(|ch| is_ballot_box(ch) != boxes)
-            .unwrap_or(rest.len());
+        let mut chars = rest.chars();
+        let first = chars.next()?;
+        let plain_box = |ch: char, after: &str| is_ballot_box(ch) && !after.starts_with('\u{FE0F}');
+        let boxes = plain_box(first, chars.as_str());
+        let mut end = rest.len();
+        let mut iter = rest.char_indices();
+        while let Some((idx, ch)) = iter.next() {
+            if plain_box(ch, iter.as_str()) != boxes {
+                end = idx;
+                break;
+            }
+        }
         let (piece, tail) = rest.split_at(end);
         rest = tail;
         Some((boxes, piece))

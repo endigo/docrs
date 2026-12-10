@@ -90,8 +90,8 @@ struct Resource {
     info: Arc<FaceInfo>,
     instance: Instance,
     remapper: GlyphRemapper,
-    glyphs: BTreeMap<Cid, (u16, String)>,
-    cids: HashMap<u16, Vec<(String, Cid)>>,
+    glyphs: BTreeMap<Cid, (u16, String, bool)>,
+    cids: HashMap<(u16, bool), Vec<(String, Cid)>>,
 }
 
 impl FontResources {
@@ -175,6 +175,28 @@ impl FontResources {
     }
 
     pub(crate) fn use_glyph(&mut self, face: FaceRef, glyph: u16, text: &str) -> Result<Cid> {
+        self.use_glyph_with_width(face, glyph, text, false)
+    }
+
+    pub(crate) fn use_zero_width_glyph(
+        &mut self,
+        face: FaceRef,
+        glyph: u16,
+        text: &str,
+    ) -> Result<Option<Cid>> {
+        if self.faces[face.0].info.outlines == Outlines::Cff {
+            return Ok(None);
+        }
+        self.use_glyph_with_width(face, glyph, text, true).map(Some)
+    }
+
+    fn use_glyph_with_width(
+        &mut self,
+        face: FaceRef,
+        glyph: u16,
+        text: &str,
+        zero_width: bool,
+    ) -> Result<Cid> {
         let face = &mut self.faces[face.0];
         if glyph >= face.info.glyphs {
             return Err(Error::invalid_argument(
@@ -182,7 +204,8 @@ impl FontResources {
                 format!("{} has no glyph {glyph}", face.info.label),
             ));
         }
-        let known = face.cids.get(&glyph).and_then(|texts| {
+        let key = (glyph, zero_width);
+        let known = face.cids.get(&key).and_then(|texts| {
             texts
                 .iter()
                 .find(|(drawn, _)| drawn == text)
@@ -207,12 +230,12 @@ impl FontResources {
         let entry = face
             .glyphs
             .entry(cid)
-            .or_insert_with(|| (glyph, text.to_string()));
+            .or_insert_with(|| (glyph, text.to_string(), zero_width));
         if entry.1.is_empty() {
             entry.1.push_str(text);
         }
         face.cids
-            .entry(glyph)
+            .entry(key)
             .or_default()
             .push((text.to_string(), cid));
         Ok(cid)
@@ -317,7 +340,7 @@ impl Resource {
         let texts = self
             .glyphs
             .iter()
-            .map(|(cid, (_, text))| (*cid, text.as_str()));
+            .map(|(cid, (_, text, _))| (*cid, text.as_str()));
         writer.stream(to_unicode, Dict::new(), &to_unicode::cmap(texts, 2))?;
         let type0_name = if cff {
             format!("{base_font}-Identity-H")
@@ -368,7 +391,7 @@ impl Resource {
             hash.update(axis);
             hash.update(value.to_be_bytes());
         }
-        for (cid, (glyph, _)) in &self.glyphs {
+        for (cid, (glyph, _, _)) in &self.glyphs {
             hash.update(cid.to_be_bytes());
             hash.update(glyph.to_be_bytes());
         }
@@ -381,8 +404,12 @@ impl Resource {
     fn widths(&self, advances: &Advances) -> Vec<Object> {
         let mut out = Vec::new();
         let mut run: Option<(Cid, Vec<Object>)> = None;
-        for (cid, (glyph, _)) in &self.glyphs {
-            let width = Object::Real(advances.width(self.embedded(*glyph)));
+        for (cid, (glyph, _, zero_width)) in &self.glyphs {
+            let width = Object::Real(if *zero_width {
+                0.0
+            } else {
+                advances.width(self.embedded(*glyph))
+            });
             match &mut run {
                 Some((first, widths))
                     if usize::from(*first) + widths.len() == usize::from(*cid) =>
@@ -406,7 +433,7 @@ impl Resource {
     fn cid_to_gid(&self) -> Vec<u8> {
         let last = self.glyphs.keys().next_back().copied().unwrap_or(0);
         let mut map = vec![0; 2 * (usize::from(last) + 1)];
-        for (cid, (glyph, _)) in &self.glyphs {
+        for (cid, (glyph, _, _)) in &self.glyphs {
             let at = 2 * usize::from(*cid);
             map[at..at + 2].copy_from_slice(&self.embedded(*glyph).to_be_bytes());
         }
