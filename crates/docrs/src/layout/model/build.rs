@@ -28,7 +28,7 @@ use crate::layout::fonts::{
 };
 use crate::layout::gsub::JOINED;
 use crate::layout::ignorable::unmapped;
-use crate::layout::pictographic::{emoji, emoji_cluster};
+use crate::layout::pictographic::{emoji, emoji_cluster, emoji_presentation};
 use crate::layout::scripts::{TEXT_UNSUPPORTED, unsupported};
 use crate::layout::variation::Style;
 use crate::units::TWIPS_PER_PT;
@@ -642,10 +642,12 @@ impl Builder<'_> {
         rpr: &RPr,
         pen: &Pen,
         ch: char,
-        after_emoji: Option<&(Measurer, u32)>,
+        beside_emoji: Option<&(Measurer, u32)>,
     ) -> (Measurer, u32) {
-        if let Some((measurer, look)) =
-            after_emoji.filter(|(measurer, _)| emoji(ch) && measurer.face(ch).draws(ch))
+        let asked = &self.faces[pen.measurer.faces[usize::from(!is_ascii_slot(ch))] as usize];
+        if !unicode_symbol_font(&asked.family)
+            && let Some((measurer, look)) =
+                beside_emoji.filter(|(measurer, _)| emoji(ch) && measurer.face(ch).draws(ch))
         {
             return (measurer.clone(), *look);
         }
@@ -1256,8 +1258,11 @@ impl Builder<'_> {
             };
             if length > 1 {
                 let cluster = &chars[at..at + length];
+                let beside = after_emoji
+                    .clone()
+                    .or_else(|| self.next_emoji_pen(rpr, pen, chars.get(at + length).copied()));
                 if let Some((measurer, look, glyph)) =
-                    self.joining_pen(rpr, pen, cluster, after_emoji.as_ref())
+                    self.joining_pen(rpr, pen, cluster, beside.as_ref())
                 {
                     self.push_joined(para, &measurer, look, cluster, glyph);
                     after_emoji = self.emoji_font_pen(cluster, measurer, look);
@@ -1278,7 +1283,15 @@ impl Builder<'_> {
             }
             let kern = previous.and(pen.measurer.kerning());
             *previous = Some(ch);
-            let (measurer, look) = self.char_pen(rpr, pen, ch, after_emoji.as_ref());
+            let beside = after_emoji.clone().or_else(|| {
+                let next_at = if chars.get(at + 1) == Some(&'\u{FE0F}') {
+                    at + 2
+                } else {
+                    at + 1
+                };
+                self.next_emoji_pen(rpr, pen, chars.get(next_at).copied())
+            });
+            let (measurer, look) = self.char_pen(rpr, pen, ch, beside.as_ref());
             let piece = self.piece(rpr, pen, ch, &measurer, look);
             if at >= single_until || emoji(ch) {
                 after_emoji = self.emoji_font_pen(&[ch], measurer, look);
@@ -1343,9 +1356,20 @@ impl Builder<'_> {
         measurer: Measurer,
         look: u32,
     ) -> Option<(Measurer, u32)> {
-        let ch = *cluster.iter().find(|ch| emoji(**ch))?;
+        let ch = *cluster.first().filter(|ch| emoji_presentation(**ch))?;
         let font = self.fonts.emoji_drawing(measurer.style, ch)?;
         Arc::ptr_eq(&font, measurer.face(ch)).then_some((measurer, look))
+    }
+
+    fn next_emoji_pen(
+        &mut self,
+        rpr: &RPr,
+        pen: &Pen,
+        next: Option<char>,
+    ) -> Option<(Measurer, u32)> {
+        let ch = next.filter(|ch| emoji_presentation(*ch))?;
+        let (measurer, look) = self.char_pen(rpr, pen, ch, None);
+        self.emoji_font_pen(&[ch], measurer, look)
     }
 
     fn warn_unjoined(&mut self, cluster: &[char]) {

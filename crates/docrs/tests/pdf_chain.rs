@@ -2708,56 +2708,153 @@ fn emoji_followed_by_variation_selector_keeps_its_advance_and_following_space_po
 }
 
 #[test]
-fn html_ballot_box_with_variation_selector_draws_in_colour_after_an_emoji_and_stays_in_text_font_alone()
- {
+fn sticky_emoji_font_follows_words_neighbour_rule_for_ballot_box_and_keeps_explicit_ms_gothic() {
     let check_glyph = glyph_of(&font(EMOJI), CHECK);
     let mut emoji_map = emoji_mapping();
-    emoji_map.push((0x2611, check_glyph));
+    for code in [0x2611, 0x2764, 0x26A0, 0x1F600] {
+        if !emoji_map.iter().any(|&(c, _)| c == code) {
+            emoji_map.push((code, check_glyph));
+        }
+    }
     let emoji = replaced(font(EMOJI), b"cmap", &cmap(&emoji_map));
     let emoji = with_sbix(emoji, logo());
     let text_with_ballot = {
         let mut map = Vec::new();
         let face = docrs::layout::Face::parse_file(&aptos()).remove(0);
-        for ch in [' ', 'D', 'o', 'n', 'e'] {
+        for ch in [' ', 'A', 'B', 'D', 'o', 'n', 'e'] {
             map.push((ch as u32, face.glyph(ch).unwrap()));
         }
         map.push((0x2611, face.glyph('D').unwrap()));
         replaced(aptos(), b"cmap", &cmap(&map))
     };
-    let fonts = set(vec![text_with_ballot, emoji], |b| {
+    let fonts = set(vec![text_with_ballot, emoji.clone()], |b| {
         b.alias("Apple Color Emoji", "Noto Emoji");
     });
-    let body = format!(
-        "{}{}{}",
-        para("Aptos", "\u{2705}\u{2611}\u{FE0F} Done"),
-        para("Aptos", "\u{2705} \u{2611}\u{FE0F} Done"),
-        para("Aptos", "\u{2611}\u{FE0F} Done"),
-    );
-    let document = html(&body);
+
+    for (line, colour) in [
+        ("A\u{1F600}\u{2611}\u{FE0F}B", true),
+        ("A\u{2611}\u{FE0F}\u{1F600}B", true),
+        ("A\u{2764}\u{FE0F}\u{2611}\u{FE0F}\u{1F600}B", true),
+        ("A\u{2764}\u{FE0F}\u{2611}\u{FE0F}B", false),
+        ("A\u{26A0}\u{FE0F}\u{2611}\u{FE0F}B", false),
+        ("A\u{1F600}\u{2764}\u{FE0F}\u{2611}\u{FE0F}B", false),
+        ("A\u{2764}\u{FE0F}\u{2611}\u{FE0F} \u{1F600}B", false),
+        ("\u{2611}\u{FE0F} Done", false),
+    ] {
+        let document = html(&para("Aptos", line));
+        let mut strict = options(&fonts);
+        strict.strict = true;
+        let (bytes, report) = render(&document, &strict).unwrap();
+        assert_eq!(codes(&report), [], "{line}");
+        assert!(
+            !report
+                .fonts
+                .iter()
+                .any(|f| f.requested_family.eq_ignore_ascii_case("MS Gothic")),
+            "{line}: {:?}",
+            report.fonts
+        );
+        let pdf = Pdf::parse(&bytes).unwrap();
+        let drawn = glyphs(&pdf).concat();
+        let letter = drawn
+            .iter()
+            .find(|g| g.text == "A" || g.text == "D")
+            .unwrap();
+        let ballot = drawn.iter().find(|g| g.text == "\u{2611}").unwrap();
+        assert_eq!(
+            ballot.font != letter.font,
+            colour,
+            "{line}: expected colour={colour}, ballot={} letter={}",
+            ballot.font,
+            letter.font
+        );
+    }
+
+    let explicit_gothic = support::minimal_package_with(concat!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>"#,
+        r#"<w:r><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos"/></w:rPr><w:t>A&#x2764;&#xFE0F;</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:rFonts w:ascii="MS Gothic" w:eastAsia="MS Gothic" w:hAnsi="MS Gothic" w:cs="MS Gothic"/></w:rPr><w:t>&#x2611;&#xFE0F;</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos"/></w:rPr><w:t>&#x1F600;B</w:t></w:r>"#,
+        r#"</w:p></w:body></w:document>"#,
+    ));
+    let document = Document::open_bytes(&explicit_gothic, &Limits::default()).unwrap();
     let mut strict = options(&fonts);
     strict.strict = true;
     let (bytes, report) = render(&document, &strict).unwrap();
-    assert_eq!(codes(&report), [], "strict passes with no warnings");
-    assert!(
-        !report
-            .fonts
-            .iter()
-            .any(|f| f.requested_family.eq_ignore_ascii_case("MS Gothic")),
-        "emoji ballot box must not request MS Gothic: {:?}",
-        report.fonts
-    );
-    let pdf = Pdf::parse(&bytes).unwrap();
-    let drawn = glyphs(&pdf).concat();
-    let check = drawn.iter().find(|g| g.text == "\u{2705}").unwrap();
-    let letter = drawn.iter().find(|g| g.text == "D").unwrap();
-    let ballots: Vec<_> = drawn.iter().filter(|g| g.text == "\u{2611}").collect();
-    assert_eq!(ballots.len(), 3);
-    assert_eq!(ballots[0].font, check.font, "after emoji uses emoji font");
-    assert_eq!(ballots[1].font, letter.font, "after space uses text font");
-    assert_eq!(ballots[2].font, letter.font, "alone uses text font");
     assert_eq!(
-        pictures(&pdf).len(),
-        3,
-        "pictures for two checks and the ballot after check"
+        codes(&report),
+        [],
+        "explicit MS Gothic box with FE0F warns nothing"
+    );
+    let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+    let ballot = drawn.iter().find(|g| g.text == "\u{2611}").unwrap();
+    assert!(
+        built_in(&ballot.font),
+        "explicit MS Gothic stays monochrome: {}",
+        ballot.font
+    );
+
+    let text_without_ballot = set(vec![aptos(), emoji], |b| {
+        b.alias("Apple Color Emoji", "Noto Emoji");
+    });
+    for line in [
+        "\u{2764}\u{FE0F}\u{2611}\u{FE0F} Done",
+        "\u{2764}\u{FE0F} \u{2611}\u{FE0F} Done",
+        "\u{2611}\u{FE0F} Done",
+    ] {
+        let document = html(&para("Aptos", line));
+        let mut strict = options(&text_without_ballot);
+        strict.strict = true;
+        let (bytes, report) = render(&document, &strict).unwrap();
+        assert_eq!(codes(&report), [], "missing ballot in text font: {line}");
+        let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+        let letter = drawn.iter().find(|g| g.text == "D").unwrap();
+        let ballot = drawn.iter().find(|g| g.text == "\u{2611}").unwrap();
+        assert_ne!(ballot.font, letter.font, "{line}: drawn in colour");
+    }
+}
+
+#[test]
+fn keycap_with_mapped_zero_width_selector_retries_ccmp_and_keeps_all_three_scalars_in_copy_text() {
+    let mut map = emoji_mapping();
+    let selector_glyph = glyph_of(&font(EMOJI), ' ');
+    map.push((0xFE0F, selector_glyph));
+    let ccmp_with_selector = replaced(font(EMOJI), b"cmap", &cmap(&map));
+    let ccmp_with_selector = replaced(
+        ccmp_with_selector,
+        b"GSUB",
+        &emoji_gsub(&ccmp_lookups(), &[0, 1]),
+    );
+    let fonts = set(vec![aptos(), ccmp_with_selector], |b| {
+        b.alias("Apple Color Emoji", "Noto Emoji");
+    });
+    let document = html(&para("Aptos", "1\u{FE0F}\u{20E3} Fees"));
+    let mut strict = options(&fonts);
+    strict.strict = true;
+    let (bytes, report) = render(&document, &strict).unwrap();
+    assert_eq!(
+        codes(&report),
+        [],
+        "mapped U+FE0F must not block ccmp keycap ligature"
+    );
+    let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+    let copied: String = drawn.iter().map(|g| g.text.as_str()).collect();
+    assert_eq!(copied, "1\u{FE0F}\u{20E3} Fees");
+    let head = drawn.iter().find(|g| g.text == "1").unwrap();
+    let tail = drawn.iter().find(|g| g.text == "\u{FE0F}\u{20E3}").unwrap();
+    assert_eq!(head.font, tail.font);
+
+    let without_ccmp = replaced(font(EMOJI), b"cmap", &cmap(&map));
+    let unjoined_fonts = set(vec![aptos(), without_ccmp], |b| {
+        b.alias("Apple Color Emoji", "Noto Emoji");
+    });
+    let (_, unjoined_report) = render(&document, &options(&unjoined_fonts)).unwrap();
+    assert!(
+        unjoined_report
+            .warnings
+            .iter()
+            .any(|w| w.code == "pdf_text_unsupported" && w.subject == "combining marks"),
+        "unjoined keycap still warns: {:?}",
+        unjoined_report.warnings
     );
 }

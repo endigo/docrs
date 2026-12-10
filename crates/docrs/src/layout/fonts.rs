@@ -342,9 +342,17 @@ impl Face {
     }
 
     pub(crate) fn joined(&self, text: &[char]) -> Option<u16> {
+        self.join_glyphs(text, false).or_else(|| {
+            text.contains(&'\u{FE0F}')
+                .then(|| self.join_glyphs(text, true))
+                .flatten()
+        })
+    }
+
+    fn join_glyphs(&self, text: &[char], skip_selector: bool) -> Option<u16> {
         let mut glyphs: Vec<u16> = text
             .iter()
-            .filter(|ch| !unmapped(self, **ch))
+            .filter(|&&ch| !(skip_selector && ch == '\u{FE0F}') && !unmapped(self, ch))
             .map(|ch| self.glyph(*ch))
             .collect::<Option<_>>()?;
         let substituted = match (&self.ccmp, &self.morx) {
