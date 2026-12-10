@@ -80,6 +80,13 @@ struct Glyphed {
     advance: f64,
     synthetic: (bool, bool),
     picture: Option<usize>,
+    invisible: bool,
+}
+
+struct PaintedGlyph {
+    glyphs: Vec<Glyphed>,
+    ligated: bool,
+    warning: Option<usize>,
 }
 
 impl Glyphed {
@@ -90,6 +97,7 @@ impl Glyphed {
             advance,
             synthetic,
             picture: None,
+            invisible: false,
         }
     }
 }
@@ -130,6 +138,7 @@ struct Glyph {
     x: f64,
     advance: f64,
     picture: Option<usize>,
+    invisible: bool,
 }
 
 #[derive(Clone)]
@@ -326,25 +335,25 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(resource)
     }
 
-    fn glyph(&mut self, index: u32, ch: char, label: bool, joined: &str) -> Result<Glyphed> {
+    fn glyph(&mut self, index: u32, ch: char, label: bool, joined: &str) -> Result<Vec<Glyphed>> {
         let key = (index, ch, label);
         if let Some(last) = self
             .last_glyph
             .filter(|last| last.key == key && joined.is_empty())
         {
             self.chain.paint_again(last.warning);
-            return Ok(last.glyphed);
+            return Ok(vec![last.glyphed]);
         }
-        let ((glyphed, _), warning) = self.painted(index, ch, label, Text::Joined(joined))?;
-        if !joined.is_empty() {
-            return Ok(glyphed);
+        let painted = self.painted(index, ch, label, Text::Joined(joined))?;
+        if !joined.is_empty() || painted.glyphs.len() != 1 {
+            return Ok(painted.glyphs);
         }
         self.last_glyph = Some(LastGlyph {
             key,
-            warning,
-            glyphed,
+            warning: painted.warning,
+            glyphed: painted.glyphs[0],
         });
-        Ok(glyphed)
+        Ok(painted.glyphs)
     }
 
     fn painted(
@@ -353,7 +362,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         ch: char,
         label: bool,
         text: Text<'_>,
-    ) -> Result<((Glyphed, bool), Option<usize>)> {
+    ) -> Result<PaintedGlyph> {
         let model = self.model;
         let look = &model.looks[index as usize];
         let joined = match text {
@@ -372,7 +381,12 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             }
         };
         let warning = drawn.warning();
-        Ok((self.drawn_glyph(look, ch, drawn, text)?, warning))
+        let (glyphs, ligated) = self.drawn_glyph(look, ch, drawn, text)?;
+        Ok(PaintedGlyph {
+            glyphs,
+            ligated,
+            warning,
+        })
     }
 
     fn drawn_glyph(
@@ -381,7 +395,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         ch: char,
         drawn: Drawn,
         text: Text<'_>,
-    ) -> Result<(Glyphed, bool)> {
+    ) -> Result<(Vec<Glyphed>, bool)> {
         let (face, shown) = match drawn.draw {
             Draw::Face(ref face, shown) => (face.clone(), shown),
             Draw::StandIn => {
@@ -397,10 +411,16 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 (stand_in, shown)
             }
             Draw::Shape(shape) => {
-                let (font, code, advance) = self.fonts.use_shape(shape, &text.of(&drawn));
+                let full = text.of(&drawn);
+                let (head, tail) = split_selector(&full);
                 let bold = matches!(shape, Shape::Fallback { bold: true, .. });
-                let glyphed = Glyphed::text(font, u16::from(code), advance, (bold, false));
-                return Ok((glyphed, false));
+                let (font, code, advance) = self.fonts.use_shape(shape, head);
+                let mut out = vec![Glyphed::text(font, u16::from(code), advance, (bold, false))];
+                if let Some(tail) = tail {
+                    let (font, code, _) = self.fonts.use_shape(Shape::Zero, tail);
+                    out.push(Glyphed::text(font, u16::from(code), 0.0, (bold, false)));
+                }
+                return Ok((out, false));
             }
             Draw::Named(code) => {
                 let run = &self.model.faces[look.face(ch) as usize];
@@ -413,9 +433,19 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     .fonts
                     .named(&run.family, run.bold, run.italic, &run.face, program);
                 let advance = self.fonts.named_width(at, code);
-                let glyphed =
-                    Glyphed::text(PdfFont::Named(at), u16::from(code), advance, (false, false));
-                return Ok((glyphed, false));
+                let full = text.of(&drawn);
+                let (_, tail) = split_selector(&full);
+                let mut out = vec![Glyphed::text(
+                    PdfFont::Named(at),
+                    u16::from(code),
+                    advance,
+                    (false, false),
+                )];
+                if let Some(tail) = tail {
+                    let (font, code, _) = self.fonts.use_shape(Shape::Zero, tail);
+                    out.push(Glyphed::text(font, u16::from(code), 0.0, (false, false)));
+                }
+                return Ok((out, false));
             }
         };
         let ligated = match text {
@@ -430,11 +460,12 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 face.advance(shown),
             ),
         };
+        let (head, tail) = split_selector(&text);
         if let Some(bitmaps) = face.bitmaps().filter(|bitmaps| bitmaps.has(glyph)) {
             let picture = self.glyph_picture(&face, bitmaps, glyph)?;
             let twin = self.blank_twin(&face)?;
-            let cid = self.fonts.use_glyph(twin, glyph, &text)?;
-            let glyphed = Glyphed {
+            let cid = self.fonts.use_glyph(twin, glyph, head)?;
+            let mut out = vec![Glyphed {
                 picture: Some(picture),
                 ..Glyphed::text(
                     PdfFont::Embedded(twin),
@@ -442,15 +473,27 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     advance * 1000.0,
                     (false, false),
                 )
-            };
-            return Ok((glyphed, ligated.is_some()));
+            }];
+            if let Some(tail) = tail {
+                let cid = self
+                    .fonts
+                    .use_zero_width_glyph(twin, glyph, tail)?
+                    .expect("blank twin is TrueType");
+                out.push(Glyphed::text(
+                    PdfFont::Embedded(twin),
+                    cid,
+                    0.0,
+                    (false, false),
+                ));
+            }
+            return Ok((out, ligated.is_some()));
         }
         let font = self.face(&face)?;
         let width = advance * 1000.0;
         let italic = look.italic && !face.italic;
-        let glyphed = if let Some(layers) = face.layers(glyph) {
+        let out = if let Some(layers) = face.layers(glyph) {
             let cap = self.content_cap();
-            let (font, code) = self.colours.use_glyph(
+            let (colour_font, code) = self.colours.use_glyph(
                 &mut self.writer,
                 &mut self.fonts,
                 ColourGlyph {
@@ -459,20 +502,49 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     width,
                     layers,
                 },
-                &text,
+                head,
                 cap,
             )?;
-            Glyphed::text(font, code, width, (false, italic))
+            let mut out = vec![Glyphed::text(colour_font, code, width, (false, italic))];
+            if let Some(tail) = tail {
+                let (colour_font, code) = self.colours.use_zero_width(
+                    &mut self.writer,
+                    &mut self.fonts,
+                    font,
+                    tail,
+                    cap,
+                )?;
+                out.push(Glyphed::text(colour_font, code, 0.0, (false, italic)));
+            }
+            out
         } else {
-            let cid = self.fonts.use_glyph(font, glyph, &text)?;
-            Glyphed::text(
+            let synthetic = (look.bold && !face.bold, italic);
+            let cid = self.fonts.use_glyph(font, glyph, head)?;
+            let mut out = vec![Glyphed::text(
                 PdfFont::Embedded(font),
                 cid,
                 width,
-                (look.bold && !face.bold, italic),
-            )
+                synthetic,
+            )];
+            if let Some(tail) = tail {
+                if let Some(cid) = self.fonts.use_zero_width_glyph(font, glyph, tail)? {
+                    out.push(Glyphed {
+                        invisible: true,
+                        ..Glyphed::text(PdfFont::Embedded(font), cid, 0.0, synthetic)
+                    });
+                } else {
+                    let (shape_font, code, _) = self.fonts.use_shape(Shape::Zero, tail);
+                    out.push(Glyphed::text(
+                        shape_font,
+                        u16::from(code),
+                        0.0,
+                        (false, false),
+                    ));
+                }
+            }
+            out
         };
-        Ok((glyphed, ligated.is_some()))
+        Ok((out, ligated.is_some()))
     }
 
     fn blank_twin(&mut self, face: &Face) -> Result<FaceRef> {
@@ -525,17 +597,14 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let Some(mark) = &marks[at] else {
             return Ok((Vec::new(), 1));
         };
+        let look = &self.model.looks[mark.look as usize];
+        let em = look.size * look.scale / 1000.0;
         let key = match mark.ligature {
             Ligature::Head(index) => LIGATURE + u32::from(index),
             Ligature::Joined(glyph) => JOINED + u32::from(glyph),
             _ => {
-                return Ok((
-                    vec![(
-                        self.glyph(mark.look, mark.ch, mark.label, &mark.joined)?,
-                        mark.x,
-                    )],
-                    1,
-                ));
+                let items = self.glyph(mark.look, mark.ch, mark.label, &mark.joined)?;
+                return Ok((place_glyphs(items, mark.x, em), 1));
             }
         };
         let tails: Vec<char> = marks[at + 1..]
@@ -549,17 +618,19 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let text: String = std::iter::once(mark.ch)
             .chain(tails.iter().copied())
             .collect();
-        let ((head, ligated), _) =
-            self.painted(mark.look, mark.ch, mark.label, Text::Ligature(key, &text))?;
-        let mut out = vec![(head, mark.x)];
-        if !ligated {
-            let look = &self.model.looks[mark.look as usize];
-            let em = look.size * look.scale / 1000.0;
-            let mut x = mark.x + head.advance * em;
+        let painted = self.painted(mark.look, mark.ch, mark.label, Text::Ligature(key, &text))?;
+        let mut x = mark.x;
+        let mut out = Vec::with_capacity(painted.glyphs.len());
+        for item in painted.glyphs {
+            out.push((item, x));
+            x += item.advance * em;
+        }
+        if !painted.ligated {
             for ch in &tails {
-                let glyphed = self.glyph(mark.look, *ch, mark.label, "")?;
-                out.push((glyphed, x));
-                x += glyphed.advance * em;
+                for item in self.glyph(mark.look, *ch, mark.label, "")? {
+                    out.push((item, x));
+                    x += item.advance * em;
+                }
             }
         }
         Ok((out, 1 + tails.len()))
@@ -608,12 +679,14 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     advance,
                     synthetic,
                     picture,
+                    invisible,
                 } = glyphed;
                 let glyph = Glyph {
                     code,
                     x,
                     advance,
                     picture,
+                    invisible,
                 };
                 match runs.last_mut() {
                     Some(run)
@@ -841,13 +914,19 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             out.push(b' ');
         }
         out.extend_from_slice(b"Tm ");
-        tj(
+        let normal_tr: &[u8] = if state.stroke.is_some() {
+            b"2 Tr "
+        } else {
+            b"0 Tr "
+        };
+        draw_glyphs(
             out,
             &run.glyphs,
             run.size * state.scale,
             run.font.code_bytes(),
+            normal_tr,
         )?;
-        out.extend_from_slice(b" TJ ET\n");
+        out.extend_from_slice(b"ET\n");
         self.state = state;
         for glyph in &run.glyphs {
             if let Some(at) = glyph.picture {
@@ -898,9 +977,56 @@ impl Text<'_> {
 
 const MIN_SHIFT: f64 = 0.01;
 
-fn tj(out: &mut Vec<u8>, glyphs: &[Glyph], em: f64, bytes: usize) -> Result<()> {
-    out.push(b'[');
+fn split_selector(text: &str) -> (&str, Option<&str>) {
+    match text.find(['\u{FE0E}', '\u{FE0F}']) {
+        Some(at) if at > 0 => (&text[..at], Some(&text[at..])),
+        _ => (text, None),
+    }
+}
+
+fn place_glyphs(items: Vec<Glyphed>, mut x: f64, em: f64) -> Vec<(Glyphed, f64)> {
+    items
+        .into_iter()
+        .map(|item| {
+            let at = x;
+            x += item.advance * em;
+            (item, at)
+        })
+        .collect()
+}
+
+fn draw_glyphs(
+    out: &mut Vec<u8>,
+    glyphs: &[Glyph],
+    em: f64,
+    bytes: usize,
+    normal_tr: &[u8],
+) -> Result<()> {
     let mut pen = glyphs.first().map_or(0.0, |glyph| glyph.x);
+    let mut hidden = false;
+    let mut at = 0;
+    while at < glyphs.len() {
+        let invisible = glyphs[at].invisible;
+        let end = glyphs[at..]
+            .iter()
+            .position(|g| g.invisible != invisible)
+            .map_or(glyphs.len(), |n| at + n);
+        if invisible != hidden {
+            out.extend_from_slice(if invisible { b"3 Tr " } else { normal_tr });
+            hidden = invisible;
+        }
+        pen = tj(out, &glyphs[at..end], pen, em, bytes)?;
+        out.extend_from_slice(b" TJ ");
+        at = end;
+    }
+    if hidden {
+        out.extend_from_slice(normal_tr);
+    }
+    Ok(())
+}
+
+fn tj(out: &mut Vec<u8>, glyphs: &[Glyph], mut pen: f64, em: f64, bytes: usize) -> Result<f64> {
+    out.push(b'[');
     let mut codes = Vec::new();
     for glyph in glyphs {
         let shift = round((pen - glyph.x) * 1000.0 / em);
@@ -915,7 +1041,7 @@ fn tj(out: &mut Vec<u8>, glyphs: &[Glyph], em: f64, bytes: usize) -> Result<()> 
     }
     write_hex(out, &codes);
     out.push(b']');
-    Ok(())
+    Ok(pen)
 }
 
 fn bitmap_file(face: &Face) -> Result<&FontFile> {

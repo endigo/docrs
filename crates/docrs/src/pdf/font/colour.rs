@@ -11,7 +11,7 @@ use crate::{Error, Result};
 #[derive(Default)]
 pub(in crate::pdf) struct Colours {
     glyphs: Vec<Painted>,
-    known: HashMap<(FaceRef, u16), usize>,
+    known: HashMap<(FaceRef, u16, bool), usize>,
     codes: Vec<Code>,
     alpha: Dict,
 }
@@ -37,6 +37,29 @@ struct Code {
 }
 
 impl Colours {
+    pub(in crate::pdf) fn use_zero_width(
+        &mut self,
+        writer: &mut Writer,
+        fonts: &mut FontResources,
+        face: FaceRef,
+        text: &str,
+        cap: Cap,
+    ) -> Result<(PdfFont, u16)> {
+        self.use_glyph_inner(
+            writer,
+            fonts,
+            Glyph {
+                face,
+                glyph: 0,
+                width: 0.0,
+                layers: &[],
+            },
+            text,
+            true,
+            cap,
+        )
+    }
+
     pub(in crate::pdf) fn use_glyph(
         &mut self,
         writer: &mut Writer,
@@ -45,7 +68,19 @@ impl Colours {
         text: &str,
         cap: Cap,
     ) -> Result<(PdfFont, u16)> {
-        let key = (glyph.face, glyph.glyph);
+        self.use_glyph_inner(writer, fonts, glyph, text, false, cap)
+    }
+
+    fn use_glyph_inner(
+        &mut self,
+        writer: &mut Writer,
+        fonts: &mut FontResources,
+        glyph: Glyph<'_>,
+        text: &str,
+        zero_width: bool,
+        cap: Cap,
+    ) -> Result<(PdfFont, u16)> {
+        let key = (glyph.face, glyph.glyph, zero_width);
         let at = match self.known.get(&key) {
             Some(&at) => at,
             None => {

@@ -18,6 +18,7 @@ pub(crate) enum Shape {
     BallotCrossed,
     Unknown,
     Blank,
+    Zero,
     Fallback { ch: char, width: u32, bold: bool },
 }
 
@@ -54,6 +55,7 @@ impl Shape {
             Shape::BallotCrossed => "ballotx",
             Shape::Unknown => "unknown",
             Shape::Blank => "space",
+            Shape::Zero => "zero",
             Shape::Fallback { ch, width, bold } => {
                 let weight = if bold { ".bold" } else { "" };
                 return format!("uni{:04X}.{width}{weight}", ch as u32);
@@ -70,6 +72,7 @@ impl Shape {
             Shape::Ballot | Shape::BallotChecked | Shape::BallotCrossed => 1000.0,
             Shape::Unknown => 600.0,
             Shape::Blank => 500.0,
+            Shape::Zero => 0.0,
             Shape::Fallback { width, .. } => f64::from(width) / 1000.0,
         }
     }
@@ -121,7 +124,7 @@ impl Shape {
                 [75.0, 0.0, 525.0, 700.0],
                 ballot([75.0, 0.0, 525.0, 700.0], [125.0, 50.0, 475.0, 650.0]),
             ),
-            Shape::Blank => ([0.0; 4], Vec::new()),
+            Shape::Blank | Shape::Zero => ([0.0; 4], Vec::new()),
             Shape::Fallback { ch, .. } => {
                 let paths = match ch {
                     '\u{2610}'..='\u{2612}' => {
