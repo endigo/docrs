@@ -470,7 +470,7 @@ pub(crate) struct Shapes {
     codes: Vec<(Shape, String)>,
 }
 
-const CODES_PER_FONT: usize = 255;
+pub(super) const CODES_PER_FONT: usize = 255;
 
 impl Shapes {
     pub(crate) fn code(&mut self, shape: Shape, text: &str) -> (usize, u8) {
@@ -525,40 +525,52 @@ impl Shapes {
             .iter()
             .map(|(shape, _)| shape.width().into())
             .collect();
-        let to_unicode = writer.alloc()?;
         let texts = codes
             .iter()
             .enumerate()
             .map(|(at, (_, text))| (at as u16 + 1, text.as_str()));
-        writer.stream(to_unicode, Dict::new(), &to_unicode::cmap(texts, 1))?;
-        let font = writer.alloc()?;
-        writer.dict(
-            font,
-            Dict::new()
-                .with("Type", name("Font"))
-                .with("Subtype", name("Type3"))
-                .with("FontBBox", bbox.map(Object::from).to_vec())
-                .with(
-                    "FontMatrix",
-                    [0.001, 0.0, 0.0, 0.001, 0.0, 0.0]
-                        .map(Object::from)
-                        .to_vec(),
-                )
-                .with("CharProcs", procs)
-                .with(
-                    "Encoding",
-                    Dict::new()
-                        .with("Type", name("Encoding"))
-                        .with("Differences", differences),
-                )
-                .with("FirstChar", 1_i64)
-                .with("LastChar", codes.len() as i64)
-                .with("Widths", widths)
-                .with("ToUnicode", to_unicode)
-                .with("Resources", Dict::new()),
-        )?;
-        Ok(font)
+        write_type3(writer, bbox, procs, differences, widths, texts, Dict::new())
     }
+}
+
+pub(super) fn write_type3<'a>(
+    writer: &mut Writer,
+    bbox: [f64; 4],
+    procs: Dict,
+    differences: Vec<Object>,
+    widths: Vec<Object>,
+    texts: impl Iterator<Item = (u16, &'a str)>,
+    resources: Dict,
+) -> Result<Ref> {
+    let to_unicode = writer.alloc()?;
+    writer.stream(to_unicode, Dict::new(), &to_unicode::cmap(texts, 1))?;
+    let font = writer.alloc()?;
+    writer.dict(
+        font,
+        Dict::new()
+            .with("Type", name("Font"))
+            .with("Subtype", name("Type3"))
+            .with("FontBBox", bbox.map(Object::from).to_vec())
+            .with(
+                "FontMatrix",
+                [0.001, 0.0, 0.0, 0.001, 0.0, 0.0]
+                    .map(Object::from)
+                    .to_vec(),
+            )
+            .with("CharProcs", procs)
+            .with(
+                "Encoding",
+                Dict::new()
+                    .with("Type", name("Encoding"))
+                    .with("Differences", differences),
+            )
+            .with("FirstChar", 1_i64)
+            .with("LastChar", widths.len() as i64)
+            .with("Widths", widths)
+            .with("ToUnicode", to_unicode)
+            .with("Resources", resources),
+    )?;
+    Ok(font)
 }
 
 #[cfg(test)]

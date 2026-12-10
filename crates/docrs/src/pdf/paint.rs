@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::chain::{self, Chain, Draw, Drawn};
 use super::decorate::{self, Span};
+use super::font::colour::{Colours, Glyph as ColourGlyph};
 use super::font::{FaceRef, FontResources, PdfFont, Shape};
 use super::picture::{Pictures, Rect, clip_to, inline_rect};
 use super::places::{Painted, Places};
@@ -44,6 +45,7 @@ pub(super) struct Painter<'m, 't, 'c, 'b> {
     twins: HashMap<usize, FaceRef>,
     glyph_pictures: Vec<GlyphPicture>,
     glyph_picture_at: HashMap<(usize, u16), usize>,
+    pub colours: Colours,
     pub pictures: Pictures,
     pub pages: Vec<Page>,
     pub places: Places,
@@ -174,6 +176,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             twins: HashMap::new(),
             glyph_pictures: Vec::new(),
             glyph_picture_at: HashMap::new(),
+            colours: Colours::default(),
             pictures: Pictures::new(*limits),
             pages: Vec::new(),
             places,
@@ -443,9 +446,32 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             return Ok((glyphed, ligated.is_some()));
         }
         let font = self.face(&face)?;
-        let synthetic = (look.bold && !face.bold, look.italic && !face.italic);
-        let cid = self.fonts.use_glyph(font, glyph, &text)?;
-        let glyphed = Glyphed::text(PdfFont::Embedded(font), cid, advance * 1000.0, synthetic);
+        let width = advance * 1000.0;
+        let italic = look.italic && !face.italic;
+        let glyphed = if let Some(layers) = face.layers(glyph) {
+            let cap = self.content_cap();
+            let (font, code) = self.colours.use_glyph(
+                &mut self.writer,
+                &mut self.fonts,
+                ColourGlyph {
+                    face: font,
+                    glyph,
+                    width,
+                    layers,
+                },
+                &text,
+                cap,
+            )?;
+            Glyphed::text(font, code, width, (false, italic))
+        } else {
+            let cid = self.fonts.use_glyph(font, glyph, &text)?;
+            Glyphed::text(
+                PdfFont::Embedded(font),
+                cid,
+                width,
+                (look.bold && !face.bold, italic),
+            )
+        };
         Ok((glyphed, ligated.is_some()))
     }
 

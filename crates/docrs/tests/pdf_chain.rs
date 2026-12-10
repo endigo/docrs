@@ -16,7 +16,7 @@ use docrs::pdf::{
     PdfLimits, PdfOptions, PdfReport, render, render_unchecked_for_tests, used_fonts,
 };
 use docrs::{Document, Limits, Tolerance};
-use reader::{Pdf, Value, qpdf_check};
+use reader::{Pdf, Value, qpdf_check, tokenize_content};
 use support::{fixtures_root, font};
 use text::{Glyph, assert_same_positions, built_in, expected, glyphs, page_fonts, records_for};
 
@@ -1079,6 +1079,251 @@ fn coloured(font: Vec<u8>, ch: char, version: u16) -> Vec<u8> {
     replaced(retagged(font, b"gasp", b"COLR"), b"COLR", &colr)
 }
 
+fn with_colr_layers(font: Vec<u8>, glyph: u16, layers: &[(u16, u16)], paints: &[u16]) -> Vec<u8> {
+    let mixed = !paints.is_empty();
+    let header = if mixed { 34 } else { 14 };
+    let mut colr = be(&[
+        u16::from(mixed),
+        1,
+        0,
+        header,
+        0,
+        header + 6,
+        layers.len() as u16,
+    ]);
+    if mixed {
+        colr.extend(be(&[
+            0,
+            header + 6 + 4 * layers.len() as u16,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ]));
+    }
+    colr.extend(be(&[glyph, 0, layers.len() as u16]));
+    for &(layer, palette) in layers {
+        colr.extend(be(&[layer, palette]));
+    }
+    if mixed {
+        let count = paints.len() as u16;
+        colr.extend(be(&[0, count]));
+        for &glyph in paints {
+            colr.extend(be(&[glyph, 0, 4 + 6 * count]));
+        }
+        colr.extend([2, 0, 0, 0x40, 0]);
+    }
+    let cpal = [
+        be(&[0, 2, 2, 4, 0, 16, 1, 0]),
+        vec![9, 9, 9, 255, 0, 0, 255, 255, 255, 0, 0, 128, 0, 255, 0, 255],
+    ]
+    .concat();
+    let font = replaced(font, b"COLR", &colr);
+    sorted(replaced(retagged(font, b"post", b"CPAL"), b"CPAL", &cpal))
+}
+
+fn colour_font<'a>(pdf: &'a Pdf, font: &str) -> &'a reader::Dict {
+    let page = pdf.pages().unwrap()[0];
+    let resources = pdf.page_attr(page, "Resources").unwrap().dict().unwrap();
+    let fonts = pdf.get(resources, "Font").dict().unwrap();
+    let font = pdf.get(fonts, font).dict().unwrap();
+    assert_eq!(pdf.name(font, "Subtype"), "Type3");
+    font
+}
+
+fn colour_commands(pdf: &Pdf, font: &reader::Dict) -> Vec<reader::Op> {
+    let procs = pdf.get(font, "CharProcs").dict().unwrap();
+    assert_eq!(procs.len(), 1);
+    tokenize_content(&pdf.stream_data(procs.values().next().unwrap()).unwrap()).unwrap()
+}
+
+#[test]
+fn colr_v0_uses_the_ordered_palette_zero_layers_alpha_and_the_run_colour_in_a_mixed_font() {
+    let font = font(SANS);
+    let face = docrs::layout::Face::parse_file(&font).remove(0);
+    let glyph = |ch| face.glyph(ch).unwrap();
+    let layers = [(glyph('D'), 0), (glyph('q'), 1), (glyph('x'), 0xFFFF)];
+    let fonts = set(
+        vec![with_colr_layers(
+            retagged(font, b"gasp", b"COLR"),
+            glyph('Q'),
+            &layers,
+            &[glyph('Q')],
+        )],
+        |_| {},
+    );
+    let document = html(&para(
+        "Liberation Sans",
+        "a<span style=\"color:#00ff00\">Q</span>a",
+    ));
+    let mut strict = options(&fonts);
+    strict.strict = true;
+    let (bytes, report, text) = pdf(&document, &strict);
+    assert_eq!(codes(&report), []);
+    assert_eq!(
+        text.iter().map(|g| g.text.as_str()).collect::<String>(),
+        "aQa"
+    );
+    let pdf = Pdf::parse(&bytes).unwrap();
+    let font = colour_font(&pdf, &text[1].font);
+    let ops = colour_commands(&pdf, font);
+    let paint: Vec<_> = ops
+        .iter()
+        .filter(|op| matches!(op.operator.as_str(), "q" | "rg" | "gs" | "Tj" | "Q"))
+        .map(|op| op.operator.as_str())
+        .collect();
+    assert_eq!(
+        paint,
+        [
+            "q", "rg", "Tj", "Q", "q", "rg", "gs", "Tj", "Q", "q", "Tj", "Q"
+        ]
+    );
+    let colours: Vec<Vec<_>> = ops
+        .iter()
+        .filter(|op| op.operator == "rg")
+        .map(|op| {
+            op.operands
+                .iter()
+                .map(|value| value.number().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(colours, [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+    let states = pdf
+        .get(pdf.get(font, "Resources").dict().unwrap(), "ExtGState")
+        .dict()
+        .unwrap();
+    let state = ops.iter().find(|op| op.operator == "gs").unwrap();
+    let Value::Name(state) = &state.operands[0] else {
+        panic!("state name")
+    };
+    let alpha = pdf
+        .get(states[state].dict().unwrap(), "ca")
+        .number()
+        .unwrap();
+    assert!((alpha - 128.0 / 255.0).abs() < 0.0005);
+    let page = pdf.pages().unwrap()[0];
+    let content = pdf.stream_data(pdf.get(page, "Contents")).unwrap();
+    let page_ops = tokenize_content(&content).unwrap();
+    let state: Vec<_> = page_ops
+        .iter()
+        .filter(|op| matches!(op.operator.as_str(), "rg" | "Tf"))
+        .collect();
+    assert_eq!(
+        state[1].operands,
+        [Value::Int(0), Value::Int(1), Value::Int(0)]
+    );
+    assert_eq!(state[2].operands[0], Value::Name(text[1].font.clone()));
+}
+
+#[test]
+fn a_bitmap_picture_takes_precedence_over_colr_layers_on_the_same_glyph() {
+    let font = font(EMOJI);
+    let glyph = glyph_of(&font, CHECK);
+    let font = retagged(with_sbix(font, logo()), b"GSUB", b"COLR");
+    let hybrid = with_colr_layers(font, glyph, &[(glyph, 0)], &[]);
+    let document = html(&para("Aptos", &format!("A{CHECK}B")));
+    let (bytes, report, drawn) = pdf(&document, &options(&colour_emoji(hybrid)));
+    assert_eq!(codes(&report), []);
+    assert_eq!(drawn[1].text, CHECK.to_string());
+    let pdf = Pdf::parse(&bytes).unwrap();
+    assert_eq!(pictures(&pdf).len(), 1, "the glyph still draws its picture");
+}
+
+#[test]
+fn a_cff_glyph_used_as_a_colr_layer_first_keeps_tounicode_when_drawn_as_text() {
+    let font = font(SOURCE_SANS);
+    let base = glyph_of(&font, 'Q');
+    let layer = glyph_of(&font, 'a');
+    let font = retagged(font, b"DSIG", b"COLR");
+    let fonts = set(
+        vec![with_colr_layers(font, base, &[(layer, 0)], &[])],
+        |_| {},
+    );
+    let document = html(&para("Source Sans 3", "Qa"));
+    let (bytes, report) = render(&document, &options(&fonts)).unwrap();
+    assert_eq!(codes(&report), []);
+    let pdf = Pdf::parse(&bytes).unwrap();
+    let drawn = glyphs(&pdf).concat();
+    assert_eq!(
+        drawn.iter().map(|g| g.text.as_str()).collect::<Vec<_>>(),
+        ["Q", "a"]
+    );
+    let colour = colour_font(&pdf, &drawn[0].font);
+    let resources = pdf.get(colour, "Resources").dict().unwrap();
+    let fonts = pdf.get(resources, "Font").dict().unwrap();
+    assert!(fonts.contains_key(&drawn[1].font));
+}
+
+#[test]
+fn a_v1_only_colr_glyph_uses_fallback_even_when_the_face_has_v0_layers() {
+    let font = font(SANS);
+    let base = glyph_of(&font, 'Q');
+    let v1 = glyph_of(&font, 'R');
+    let layer = glyph_of(&font, 'D');
+    let font = retagged(font, b"gasp", b"COLR");
+    let font = with_colr_layers(font, base, &[(layer, 0)], &[base, v1]);
+    let fonts = set(vec![font, self::font(INTER)], |b| {
+        b.fallback(FontKind::Sans, "Inter");
+    });
+    let document = html(&para("Liberation Sans", "aQRa"));
+    let (bytes, report, drawn) = pdf(&document, &options(&fonts));
+    assert_eq!(codes(&report), [("pdf_glyph_missing", 1)]);
+    assert!(
+        report.warnings[0]
+            .message
+            .contains("U+0052 (Liberation Sans, drawn in Inter)")
+    );
+    assert_ne!(drawn[2].font, drawn[0].font);
+    let pdf = Pdf::parse(&bytes).unwrap();
+    assert_eq!(
+        colour_commands(&pdf, colour_font(&pdf, &drawn[1].font))
+            .iter()
+            .filter(|op| op.operator == "Tj")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_joined_ccmp_glyph_draws_its_colr_layers_and_copies_the_whole_cluster_once() {
+    let emoji = replaced(font(EMOJI), b"cmap", &cmap(&emoji_mapping()));
+    let emoji = replaced(emoji, b"GSUB", &emoji_gsub(&ccmp_lookups(), &[0, 1]));
+    let emoji = with_colr_layers(
+        retagged(emoji, b"gasp", b"COLR"),
+        13,
+        &[(4, 0), (5, 1)],
+        &[],
+    );
+    let fonts = set(vec![aptos(), emoji], |b| {
+        b.alias("Apple Color Emoji", "Noto Emoji");
+    });
+    let document = html(&para("Aptos", "A1️⃣B"));
+    let mut strict = options(&fonts);
+    strict.strict = true;
+    let (bytes, report) = render(&document, &strict).unwrap();
+    assert_eq!(codes(&report), []);
+    let pdf = Pdf::parse(&bytes).unwrap();
+    let text = glyphs(&pdf).concat();
+    assert_eq!(
+        text.iter().map(|g| g.text.as_str()).collect::<Vec<_>>(),
+        ["A", "1️⃣", "B"]
+    );
+    assert!((text[2].x - text[1].x - NOTO_EMOJI_ADVANCE * 11.0).abs() < 1e-3);
+    for target in [PDF, WORD] {
+        assert!(
+            (cluster_advance(&document, &fonts, target, "1️⃣") - NOTO_EMOJI_ADVANCE * 11.0).abs()
+                < 1e-3
+        );
+    }
+    let ops = colour_commands(&pdf, colour_font(&pdf, &text[1].font));
+    assert_eq!(ops.iter().filter(|op| op.operator == "Tj").count(), 2);
+}
+
 fn replaced(mut font: Vec<u8>, tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
     let record = (0..tables)
@@ -1094,7 +1339,7 @@ fn replaced(mut font: Vec<u8>, tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn a_colr_colour_glyph_is_drawn_by_the_emoji_slot_or_refused_and_never_blank() {
+fn a_v1_only_colr_glyph_or_a_v0_glyph_without_cpal_falls_back_or_refuses() {
     let document = html(&para("Colour Emoji", "\u{2705} \u{274C}"));
     for version in [0, 1] {
         let colour = coloured(renamed(font(EMOJI), "Colour Emoji"), '\u{2705}', version);

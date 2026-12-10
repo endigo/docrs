@@ -629,10 +629,11 @@ fn paint(
     painter.close_page()?;
     let pages = painter.pages.len() as u32;
     let mut writer = painter.writer;
-    let fonts = painter
-        .fonts
-        .finish(&mut writer)?
+    let fonts = painter.fonts.finish(&mut writer)?;
+    let colours = painter.colours.finish(&mut writer, &fonts)?;
+    let fonts = fonts
         .into_iter()
+        .chain(colours)
         .fold(Dict::new(), |fonts, (name, font)| fonts.with(&name, font));
     let sizes: Vec<((f64, f64), Ref)> = painter
         .pages
