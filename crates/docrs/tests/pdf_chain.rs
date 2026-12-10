@@ -1293,6 +1293,27 @@ fn a_font_whose_licence_forbids_embedding_is_missing_for_a_pdf() {
 }
 
 #[test]
+fn a_text_ligature_in_an_unembedded_font_counts_every_letter_it_paints() {
+    let compat = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#;
+    let restricted = set(vec![with_fs_type(&font(SOURCE_SANS), 0x0002)], |_| {});
+    let mut options = options(&restricted);
+    options.allow_unembedded = true;
+    let report = |value: &str| {
+        let body = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:rFonts w:ascii="Source Sans 3" w:hAnsi="Source Sans 3"/><w14:ligatures xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:val="{value}"/></w:rPr><w:t>office staff</w:t></w:r></w:p></w:body></w:document>"#
+        );
+        let package = support::package_with_settings(&body, compat);
+        let document = Document::open_bytes(&package, &Limits::default()).unwrap();
+        let (bytes, report) = render(&document, &options).unwrap();
+        let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
+        (codes(&report), drawn.len())
+    };
+    let (plain, letters) = report("none");
+    assert_eq!(plain, [("pdf_font_not_embedded", letters)]);
+    assert_eq!(report("standard"), (plain, letters));
+}
+
+#[test]
 fn allow_unembedded_references_a_font_by_name_with_layouts_widths() {
     let document = serif_paragraph();
     let restricted = set(vec![with_fs_type(&font(SERIF), 0x0002)], |_| {});

@@ -754,12 +754,24 @@ pub(super) fn each_char(para: &Para, f: &mut dyn FnMut(Glyph)) {
             f(glyph(look, *ch, true, true));
         }
     }
+    let mut in_joined = false;
     for piece in &para.pieces {
+        in_joined = match piece {
+            Piece::Char {
+                ligature: Ligature::Joined(_),
+                ..
+            } => true,
+            Piece::Char {
+                ligature: Ligature::Tail,
+                ..
+            } => in_joined,
+            _ => false,
+        };
         match piece {
             Piece::Char {
                 ligature: Ligature::Tail,
                 ..
-            } => {}
+            } if in_joined => {}
             Piece::Char {
                 ch,
                 look,
