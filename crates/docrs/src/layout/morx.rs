@@ -47,13 +47,16 @@ pub(super) fn read(
     advance: impl Fn(u16) -> u16,
     budget: &mut usize,
 ) -> Parsed<Option<Morx>> {
-    let (Some(2..), Some(chains)) = (be16(table, 0), be32(table, 4)) else {
+    let (Some(2 | 3), Some(chains)) = (be16(table, 0), be32(table, 4)) else {
         return Ok(None);
     };
+    if chains > MAX_CHAINS {
+        return Ok(None);
+    }
     let mut subtables = Vec::new();
     let mut kept = 0usize;
     let mut chain = 8usize;
-    for _ in 0..chains.min(MAX_CHAINS) {
+    for _ in 0..chains {
         let (Some(defaults), Some(length), Some(features), Some(count)) = (
             be32(table, chain),
             be32(table, chain + 4),
@@ -66,7 +69,10 @@ pub(super) fn read(
         let mut at = (features as usize)
             .saturating_mul(12)
             .saturating_add(chain + 16);
-        for _ in 0..count.min(MAX_SUBTABLES) {
+        if at > end || count > MAX_SUBTABLES {
+            return Ok(None);
+        }
+        for _ in 0..count {
             let (Some(length), Some(coverage), Some(flags)) =
                 (be32(table, at), be32(table, at + 4), be32(table, at + 8))
             else {
@@ -151,44 +157,47 @@ fn noncontextual(data: &[u8], glyphs: &mut [u16], count: usize, steps: &mut usiz
 }
 
 fn lookup(data: &[u8], at: usize, glyph: u16, count: usize) -> Option<u16> {
-    match be16(data, at)? {
-        0 if usize::from(glyph) < count => be16(data, at + 2 + 2 * usize::from(glyph)),
+    let table = data.get(at..)?;
+    match be16(table, 0)? {
+        0 if usize::from(glyph) < count => be16(table, 2 + 2 * usize::from(glyph)),
         format @ (2 | 4) => {
-            let segment = search(data, at, 6, glyph)?;
-            let first = be16(data, segment + 2)?;
-            let index = glyph.checked_sub(first)?;
-            let value = be16(data, segment + 4)?;
+            let segment = search(table, 6, glyph)?;
+            if be16(table, segment)? < glyph {
+                return None;
+            }
+            let index = glyph.checked_sub(be16(table, segment + 2)?)?;
+            let value = be16(table, segment + 4)?;
             if format == 2 {
                 return Some(value);
             }
-            be16(data, at + usize::from(value) + 2 * usize::from(index))
+            be16(table, usize::from(value) + 2 * usize::from(index))
         }
         6 => {
-            let single = search(data, at, 4, glyph)?;
-            (be16(data, single)? == glyph).then(|| be16(data, single + 2))?
+            let single = search(table, 4, glyph)?;
+            (be16(table, single)? == glyph).then(|| be16(table, single + 2))?
         }
         8 => {
-            let index = glyph.checked_sub(be16(data, at + 2)?)?;
-            (index < be16(data, at + 4)?).then(|| be16(data, at + 6 + 2 * usize::from(index)))?
+            let index = glyph.checked_sub(be16(table, 2)?)?;
+            (index < be16(table, 4)?).then(|| be16(table, 6 + 2 * usize::from(index)))?
         }
         _ => None,
     }
 }
 
-fn search(data: &[u8], at: usize, least: u16, glyph: u16) -> Option<usize> {
-    let unit = be16(data, at + 2).filter(|unit| *unit >= least)?;
-    let records = at + 12;
-    let record = |index: usize| records + index * usize::from(unit);
-    let (mut low, mut high) = (0, usize::from(be16(data, at + 4)?));
+fn search(table: &[u8], least: u16, glyph: u16) -> Option<usize> {
+    let unit = usize::from(be16(table, 2).filter(|unit| *unit >= least)?);
+    let count = usize::from(be16(table, 4)?);
+    let record = |index: usize| index.checked_mul(unit)?.checked_add(12);
+    let (mut low, mut high) = (0, count);
     while low < high {
         let middle = low + (high - low) / 2;
-        if be16(data, record(middle))? < glyph {
+        if be16(table, record(middle)?)? < glyph {
             low = middle + 1;
         } else {
             high = middle;
         }
     }
-    Some(record(low))
+    (low < count).then(|| record(low))?
 }
 
 struct Machine<'d> {
@@ -204,7 +213,7 @@ impl<'d> Machine<'d> {
     fn new(data: &'d [u8], count: usize) -> Option<Self> {
         Some(Self {
             data,
-            classes: be32(data, 0)?,
+            classes: be32(data, 0).filter(|classes| *classes >= 4)?,
             class_table: be32(data, 4)? as usize,
             states: be32(data, 8)? as usize,
             entries: be32(data, 12)? as usize,
@@ -242,9 +251,10 @@ impl<'d> Machine<'d> {
                 .checked_add(class as usize)?;
             let index = be16(self.data, self.states.checked_add(cell.checked_mul(2)?)?)?;
             let entry = self.entries.checked_add(usize::from(index) * entry_size)?;
+            let next = be16(self.data, entry)?;
             let flags = be16(self.data, entry + 2)?;
             act(glyphs, at, entry, flags)?;
-            state = usize::from(be16(self.data, entry)?);
+            state = usize::from(next);
             if at == glyphs.len() {
                 return Some(());
             }
@@ -320,7 +330,10 @@ impl<'d> Machine<'d> {
                 let offset = ((action & COMPONENT_OFFSET) << 2) as i32 >> 2;
                 let component = i64::from(*glyphs.get(position)?) + i64::from(offset);
                 let component = usize::try_from(component).ok()?;
-                ligature += usize::from(be16(self.data, components.checked_add(2 * component)?)?);
+                ligature += usize::from(be16(
+                    self.data,
+                    components.checked_add(component.checked_mul(2)?)?,
+                )?);
                 if action & (LAST | STORE) != 0 {
                     glyphs[position] = be16(self.data, ligatures.checked_add(2 * ligature)?)?;
                     while stack.len() > cursor + 1 {
@@ -566,7 +579,40 @@ mod tests {
             for end in 0..table.len() {
                 lookup(&table[..end], 0, 3, 4);
             }
+            assert_eq!(lookup(table, usize::MAX, 3, 4), None, "format {format}");
         }
+        assert_eq!(lookup(&tables[2], 0, 12, 4), None);
+        let followed = [tables[1].clone(), be(&[20, 0, 0])].concat();
+        assert_eq!(lookup(&followed, 0, 9, 16), None);
+        let unsorted = be(&[2, 6, 2, 0, 0, 0, 9, 5, 11, 3, 1, 13]);
+        assert_eq!(lookup(&unsorted, 0, 4, 16), None);
+    }
+
+    #[test]
+    fn a_glyph_no_class_table_holds_is_out_of_bounds() {
+        let table = emoji_morx();
+        let data = &table[ligature_subtable(&table) + 12..];
+        let machine = Machine::new(data, GLYPHS as usize).unwrap();
+        assert_eq!(machine.class(Some(&OTHER)), OUT_OF_BOUNDS);
+        assert_eq!(machine.class(Some(&M)), 4 + 5);
+        assert_eq!(machine.class(None), END_OF_TEXT);
+        assert_eq!(machine.class(Some(&DELETED)), DELETED_CLASS);
+    }
+
+    #[test]
+    fn unknown_versions_too_many_chains_or_subtables_and_too_few_classes_join_nothing() {
+        let table = emoji_morx();
+        let ligature = ligature_subtable(&table);
+        for version in [1u16, 4] {
+            let mut other = table.clone();
+            other[..2].copy_from_slice(&version.to_be_bytes());
+            assert!(read_all(&other).is_none(), "version {version}");
+        }
+        assert!(read_all(&patched(&table, 4, MAX_CHAINS + 1)).is_none());
+        assert!(read_all(&patched(&table, 20, MAX_SUBTABLES + 1)).is_none());
+        assert!(read_all(&patched(&table, 16, u32::MAX)).is_none());
+        let few = read_all(&patched(&table, ligature + 12, 3)).unwrap();
+        assert!(!few.substitute(&mut vec![M, N]));
     }
 
     #[test]
