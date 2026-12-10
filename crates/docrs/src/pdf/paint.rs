@@ -1060,7 +1060,6 @@ impl CopyPosition {
             if self.followed_by_space {
                 self.prefix = tags;
             } else {
-                // pdf.js skips format-only glyphs and removes NUL from clipboard text.
                 tags.push('\0');
                 tail = Some(tags);
             }
