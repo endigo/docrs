@@ -1020,7 +1020,9 @@ fn a_face_without_the_rule_draws_the_parts_and_still_warns() {
             .any(|&(code, _)| code == "pdf_text_unsupported");
         assert!(unsupported, "{text}");
         let drawn = glyphs(&Pdf::parse(&bytes).unwrap()).concat();
-        let parts = drawn.iter().filter(|g| text.contains(g.text.as_str()));
+        let parts = drawn
+            .iter()
+            .filter(|g| text.contains(g.text.trim_end_matches('\0')));
         assert!(parts.count() > 1, "{text}");
         let advance = cluster_advance(&document, &fonts, PDF, text);
         assert!(
