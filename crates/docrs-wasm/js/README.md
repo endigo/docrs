@@ -11,7 +11,11 @@ lacks from an emoji font aliased as Apple Color Emoji
 (`loadFonts(files, { aliases: { "Apple Color Emoji": "Noto Emoji" } })`),
 as monochrome glyphs, colour pictures (`sbix`, `CBDT`) or COLR version 0
 vector layers. Glyphs with only COLR version 1 paint fall through to the next
-font or trigger `pdf_glyph_missing`.
+font or trigger `pdf_glyph_missing`. `docrs-wasm` itself loads no fonts:
+font files, colour emoji fonts such as Apple Color Emoji (192 MB) included,
+load through `pdfrs-wasm`'s `loadFonts`, whose default budgets take them;
+with `limits: "serverless"`, pass it `bitmapBytes` to raise the budget for
+colour picture tables. Load the set once and reuse it across requests.
 
 ```js
 import { fromMarkdown } from "docrs-wasm";
