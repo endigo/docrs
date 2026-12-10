@@ -14,6 +14,7 @@ mod gpos;
 pub(crate) mod gsub;
 pub(crate) mod ignorable;
 pub(crate) mod model;
+mod morx;
 #[cfg(test)]
 mod note_tests;
 pub(crate) mod pictographic;
@@ -37,6 +38,10 @@ pub use frames::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use bitmaps::sample as bitmap_tables;
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use morx::sample as morx_tables;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

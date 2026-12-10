@@ -12,6 +12,7 @@ use super::gpos;
 use super::gsub::{self, Cluster, JOINED, LIGATURE, Ligatures};
 use super::ignorable::unmapped;
 use super::model::MathScripts;
+use super::morx::{self, Morx};
 use super::pictographic::emoji;
 use super::variation::{Fvar, Style, optical_label};
 use crate::error::{Error, Result};
@@ -46,6 +47,7 @@ pub struct Face {
     kerning: [Arc<[KernPair]>; 2],
     ligatures: Option<Arc<Ligatures>>,
     ccmp: Option<Arc<Ccmp>>,
+    morx: Option<Arc<Morx>>,
     underline: Option<Stroke>,
     strikeout: Option<Stroke>,
     math: Option<MathScripts>,
@@ -340,20 +342,27 @@ impl Face {
     }
 
     pub(crate) fn joined(&self, text: &[char]) -> Option<u16> {
-        let ccmp = self.ccmp.as_ref()?;
         let mut glyphs: Vec<u16> = text
             .iter()
             .filter(|ch| !unmapped(self, **ch))
             .map(|ch| self.glyph(*ch))
             .collect::<Option<_>>()?;
-        match (ccmp.substitute(&mut glyphs), &glyphs[..]) {
+        let substituted = match (&self.ccmp, &self.morx) {
+            (Some(ccmp), _) => ccmp.substitute(&mut glyphs),
+            (None, Some(morx)) => morx.substitute(&mut glyphs),
+            (None, None) => return None,
+        };
+        match (substituted, &glyphs[..]) {
             (true, [glyph]) => Some(*glyph),
             _ => None,
         }
     }
 
     pub(crate) fn key_advance(&self, key: u32) -> f64 {
-        let joined = joined_glyph(key).and_then(|glyph| self.ccmp.as_ref()?.advance(glyph));
+        let joined = joined_glyph(key).and_then(|glyph| match (&self.ccmp, &self.morx) {
+            (Some(ccmp), _) => ccmp.advance(glyph),
+            (None, morx) => morx.as_ref()?.advance(glyph),
+        });
         match joined.or_else(|| self.ligatures.as_ref()?.advance(key)) {
             Some(width) => f64::from(width) / self.units_per_em,
             None => char::from_u32(key).map_or(0.0, |ch| self.advance(ch)),
@@ -687,7 +696,11 @@ impl Face {
         let ccmp = ttf
             .table(b"GSUB")
             .filter(|_| maps_emoji_parts(&mapping))
-            .and_then(|table| read_ccmp(table, glyphs, advance, budget));
+            .and_then(|table| read_joins(table, glyphs, &advance, budget, ccmp::read));
+        let morx = ttf
+            .table(b"morx")
+            .filter(|_| ccmp.is_none() && maps_emoji_parts(&mapping))
+            .and_then(|table| read_joins(table, glyphs, &advance, budget, morx::read));
         Ok(Face {
             family: family.to_string(),
             bold,
@@ -722,6 +735,7 @@ impl Face {
             kerning,
             ligatures,
             ccmp,
+            morx,
             underline: post.and_then(|post| {
                 Stroke::read(be16(post, 8), be16(post, 10), units_per_em, -0.5..=0.0)
             }),
@@ -793,15 +807,16 @@ fn maps_emoji_parts(mapping: &[(u32, u16)]) -> bool {
     keycap || mapping.get(pictographs).is_some_and(|(c, _)| *c < 0x1FB00)
 }
 
-fn read_ccmp(
+fn read_joins<A: Fn(u16) -> u16, T>(
     table: &[u8],
     glyphs: u32,
-    advance: impl Fn(u16) -> u16,
+    advance: A,
     budget: &mut usize,
-) -> Option<Arc<Ccmp>> {
+    read: impl FnOnce(&[u8], u32, A, &mut usize) -> Parsed<Option<T>>,
+) -> Option<Arc<T>> {
     let allowed = *budget / 2;
     let mut left = allowed;
-    let read = ccmp::read(table, glyphs, advance, &mut left);
+    let read = read(table, glyphs, advance, &mut left);
     *budget -= allowed - left;
     read.ok().flatten().map(Arc::new)
 }
@@ -1523,6 +1538,7 @@ fn read_table(packed: &[u8]) -> Option<Table> {
             kerning: [mode_15, table],
             ligatures,
             ccmp: None,
+            morx: None,
             underline: None,
             strikeout: None,
             math: None,

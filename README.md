@@ -337,8 +337,8 @@ CFF2, WOFF and Type 1 are refused).
   `pdf_glyph_missing`. Other bitmap-only fonts refuse with
   `font_format_unsupported`.
   A sequence (zero-width joiners, flags, keycaps, skin tones) that the
-  font's GSUB `ccmp` joins is drawn and measured as one glyph; one it does
-  not join is drawn in parts and raises `pdf_text_unsupported`.
+  font's GSUB `ccmp` or, as in Apple Color Emoji, its `morx` ligatures join
+  is drawn and measured as one glyph; one it does not join is drawn in parts and raises `pdf_text_unsupported`.
 * **Fallbacks** by kind (`--fallback sans=Inter`,
   `FontSetBuilder::fallback`) draw a family nothing else provides, and the
   characters a font lacks. For a common symbol above, Word for Mac's cascade
