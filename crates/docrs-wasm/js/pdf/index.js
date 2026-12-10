@@ -3,6 +3,7 @@ import runtime from "./runtime.js";
 const HIGH_WATER = 128 << 20;
 
 const GLUE = [
+  "fontBitmapBytes",
   "fontLimits",
   "freeFonts",
   "fromHtml",
@@ -19,7 +20,7 @@ const GLUE = [
   "version",
 ];
 
-const { guarded, onInstance, instanceOf, wasm } = runtime(GLUE, { highWater: HIGH_WATER });
+const { guarded, onInstance, instanceOf, wasm } = runtime(GLUE, { highWater: (used) => HIGH_WATER + (used.fontBytes ?? 0) });
 
 function fontless(name, ...at) {
   const inner = guarded(name);
@@ -46,13 +47,18 @@ const tooLarge = (limit, allowed, observed) =>
   });
 
 const profiles = new Map();
-function fontLimits(name) {
+function fontLimits(name, bitmapBytes) {
   if (name !== undefined && name !== null && typeof name !== "string") {
     throw invalid("invalid_options", 'limits must be "default" or "serverless"');
   }
   const key = name ?? "default";
   if (!profiles.has(key)) profiles.set(key, onInstance((used) => used.glue.fontLimits(key)));
-  return profiles.get(key);
+  const limits = profiles.get(key);
+  if (bitmapBytes === undefined || bitmapBytes === null) return limits;
+  if (!(Number.isSafeInteger(bitmapBytes) && bitmapBytes >= 1 && bitmapBytes <= limits.maxBitmapBytes)) {
+    throw invalid("invalid_options", `bitmapBytes must be a whole number of bytes from 1 to ${limits.maxBitmapBytes}`);
+  }
+  return { ...limits, bitmapBytes };
 }
 
 function checkSet(sizes, limits) {
@@ -64,12 +70,22 @@ function checkSet(sizes, limits) {
 
 const isCollection = (head) => head[0] === 0x74 && head[1] === 0x74 && head[2] === 0x63 && head[3] === 0x66;
 
-function sizesOf(files) {
-  const sizes = { faces: files.length, largest: 0, collection: 0, bytes: 0 };
+const bitmapTableBytes = (file) => onInstance((used) => used.glue.fontBitmapBytes(file));
+
+const measured = (files) =>
+  files.map((file) => ({ bytes: file.byteLength, collection: isCollection(file), bitmap: bitmapTableBytes(file) ?? 0 }));
+
+function sizesOf(files, bitmapAllowance) {
+  const sizes = { faces: files.length, largest: 0, collection: 0, bytes: 0, all: 0 };
+  let left = bitmapAllowance;
   for (const file of files) {
-    const kind = isCollection(file) ? "collection" : "largest";
-    sizes[kind] = Math.max(sizes[kind], file.byteLength);
-    sizes.bytes += file.byteLength;
+    const exempt = file.bitmap <= left ? file.bitmap : 0;
+    left -= exempt;
+    const held = file.bytes - exempt;
+    const kind = file.collection ? "collection" : "largest";
+    sizes[kind] = Math.max(sizes[kind], held);
+    sizes.bytes += held;
+    sizes.all += file.bytes;
   }
   return sizes;
 }
@@ -91,18 +107,34 @@ const handles = new WeakMap();
 
 const idsOf = (used) => (used.fontIds ??= new WeakMap());
 
+function register(used, files, options) {
+  const registered = used.glue.registerFonts(files, options);
+  const bytes = files.reduce((sum, file) => sum + file.byteLength, 0);
+  (used.fontSets ??= new Map()).set(registered.id, bytes);
+  used.fontBytes = (used.fontBytes ?? 0) + bytes;
+  return registered;
+}
+
+function unregister(used, id) {
+  used.glue.freeFonts(id);
+  used.fontBytes -= used.fontSets?.get(id) ?? 0;
+  used.fontSets?.delete(id);
+}
+
 const collected = new FinalizationRegistry(({ ledger, tally }) => {
   release(tally);
-  instanceOf(ledger.generation)?.glue.freeFonts(ledger.id);
+  const holding = instanceOf(ledger.generation);
+  if (holding !== null) unregister(holding, ledger.id);
 });
 
 class FontSet {
-  constructor(files, options, faces, sizes, used, id) {
+  constructor(files, options, faces, measures, used, id) {
     this.faces = Object.freeze(faces.map(Object.freeze));
-    const tally = { bytes: sizes.bytes, released: false };
-    const state = { files, options, sizes: { ...sizes, faces: faces.length }, ledger: { generation: used.generation, id }, tally };
+    const bytes = files.reduce((sum, file) => sum + file.byteLength, 0);
+    const tally = { bytes, released: false };
+    const state = { files, options, measures, faces: faces.length, ledger: { generation: used.generation, id }, tally };
     alive.sets += 1;
-    alive.bytes += sizes.bytes;
+    alive.bytes += bytes;
     handles.set(this, state);
     idsOf(used).set(this, id);
     collected.register(this, { ledger: state.ledger, tally }, state);
@@ -118,12 +150,12 @@ class FontSet {
     const holding = instanceOf(state.ledger.generation);
     if (holding !== null) {
       idsOf(holding).delete(this);
-      onInstance((used) => used.glue.freeFonts(state.ledger.id));
+      onInstance((used) => unregister(used, state.ledger.id));
     }
   }
 }
 
-function fontsIn(used, fonts, limits) {
+function fontsIn(used, fonts, profile) {
   const state = handles.get(fonts);
   if (state === undefined) {
     throw invalid("invalid_options", "fonts must be a font set from loadFonts or loadFontManifest");
@@ -131,10 +163,13 @@ function fontsIn(used, fonts, limits) {
   if (state.files === null) {
     throw invalid("pdf_font_handle_disposed", "fonts: this font set was freed");
   }
-  if (limits !== null) checkSet(state.sizes, limits);
+  if (profile === undefined || typeof profile === "string") {
+    const limits = fontLimits(profile, state.options?.bitmapBytes);
+    checkSet({ ...sizesOf(state.measures, limits.bitmapBytes), faces: state.faces }, limits);
+  }
   let id = idsOf(used).get(fonts);
   if (id === undefined) {
-    id = used.glue.registerFonts(state.files, state.options).id;
+    id = register(used, state.files, state.options).id;
     idsOf(used).set(fonts, id);
     Object.assign(state.ledger, { generation: used.generation, id });
   }
@@ -146,9 +181,7 @@ function converting(name) {
     onInstance((used) => {
       const fonts = options?.fonts;
       if (fonts === undefined || fonts === null) return used.glue[name](source, options, ...rest);
-      const profile = options.limits ?? undefined;
-      const limits = profile === undefined || typeof profile === "string" ? fontLimits(profile) : null;
-      return used.glue[name](source, { ...options, fonts: fontsIn(used, fonts, limits) }, ...rest);
+      return used.glue[name](source, { ...options, fonts: fontsIn(used, fonts, options.limits ?? undefined) }, ...rest);
     });
   Object.defineProperty(call, "name", { value: name });
   return call;
@@ -163,22 +196,23 @@ function fontSet(files, options, { owned = false, accept } = {}) {
     }
     kept.aliases = { ...aliases };
   }
-  const limits = fontLimits(kept?.limits);
-  const sizes = sizesOf(files);
+  const limits = fontLimits(kept?.limits, kept?.bitmapBytes);
+  const measures = measured(files);
+  const sizes = sizesOf(measures, limits.bitmapBytes);
   checkSet(sizes, limits);
   checkHandles(limits);
-  const room = limits.sets * limits.setBytes;
-  if (alive.bytes + sizes.bytes > room) throw tooLarge("max_font_live_bytes", room, alive.bytes + sizes.bytes);
+  const room = limits.sets * (limits.setBytes + limits.bitmapBytes);
+  if (alive.bytes + sizes.all > room) throw tooLarge("max_font_live_bytes", room, alive.bytes + sizes.all);
   const copies = owned ? files : files.map((file) => new Uint8Array(file));
   return onInstance((used) => {
-    const { id, faces, perFile } = used.glue.registerFonts(copies, kept);
+    const { id, faces, perFile } = register(used, copies, kept);
     try {
       accept?.(faces, perFile);
     } catch (error) {
-      used.glue.freeFonts(id);
+      unregister(used, id);
       throw error;
     }
-    return new FontSet(copies, kept, faces, sizes, used, id);
+    return new FontSet(copies, kept, faces, measures, used, id);
   });
 }
 
@@ -232,7 +266,7 @@ const named = (entry, error) =>
     style: entry.style,
   });
 
-const MANIFEST_OPTIONS = ["fetch", "signal", "timeoutMs", "maxBytes", "limits", "aliases", "cache"];
+const MANIFEST_OPTIONS = ["fetch", "signal", "timeoutMs", "maxBytes", "limits", "bitmapBytes", "aliases", "cache"];
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 function entryOf(entry, at) {
@@ -260,27 +294,54 @@ function entryOf(entry, at) {
   return read;
 }
 
-function checkFile(cap, head, size) {
-  if (isCollection(head)) {
-    if (size > cap.collection) throw tooLarge("max_font_collection_bytes", cap.collection, size);
-  } else if (size > cap.file) throw tooLarge("max_font_file_bytes", cap.file, size);
+const DIRECTORY_BYTES = 1 << 20;
+
+function checkFile(cap, head, size, bitmap) {
+  const held = size - Math.min(bitmap ?? cap.bitmap, cap.bitmap);
+  const [limit, allowed] = isCollection(head) ? ["max_font_collection_bytes", cap.collection] : ["max_font_file_bytes", cap.file];
+  if (held > allowed) throw tooLarge(limit, allowed, held);
+  if (size > cap.most) throw tooLarge(limit, cap.most, size);
+}
+
+function checkSpent(cap, spent) {
+  if (spent.held > cap.set) throw tooLarge("max_font_set_bytes", cap.set, spent.held);
+  const most = Math.min(cap.most, cap.set + cap.bitmap);
+  if (spent.bytes > most) throw tooLarge("max_font_set_bytes", most, spent.bytes);
+}
+
+function joined(chunks, size) {
+  if (chunks.length === 1) return chunks[0];
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return bytes;
 }
 
 async function readCapped(response, cap, spent) {
   const declared = Number(response.headers?.get?.("content-length"));
-  if (declared > Math.max(cap.file, cap.collection)) throw tooLarge("max_font_file_bytes", cap.file, declared);
+  if (declared > Math.min(Math.max(cap.file, cap.collection) + cap.bitmap, cap.most)) throw tooLarge("max_font_file_bytes", cap.file, declared);
   const chunks = [];
-  const head = [];
   let size = 0;
+  let prefix = new Uint8Array(0);
+  let bitmap;
+  let held = 0;
   const take = (chunk) => {
-    const known = head.length === 4;
-    for (let at = 0; head.length < 4 && at < chunk.byteLength; at += 1) head.push(chunk[at]);
     size += chunk.byteLength;
-    spent.bytes += chunk.byteLength;
-    if (!known && head.length === 4 && Number.isFinite(declared)) checkFile(cap, head, declared);
-    checkFile(cap, head, size);
-    if (spent.bytes > cap.set) throw tooLarge("max_font_set_bytes", cap.set, spent.bytes);
     chunks.push(chunk);
+    if (bitmap === undefined) {
+      prefix = joined([prefix, chunk].filter((part) => part.byteLength > 0), prefix.byteLength + chunk.byteLength);
+      bitmap = bitmapTableBytes(prefix) ?? (prefix.byteLength >= DIRECTORY_BYTES ? 0 : undefined);
+    }
+    const length = Number.isFinite(declared) ? Math.max(size, declared) : size;
+    if (prefix.byteLength >= 4) checkFile(cap, prefix, length, bitmap);
+    const now = Math.max(0, size - Math.min(bitmap ?? cap.bitmap, cap.bitmap));
+    spent.bytes += chunk.byteLength;
+    spent.held += now - held;
+    held = now;
+    checkSpent(cap, spent);
   };
   if (response.body?.getReader) {
     const reader = response.body.getReader();
@@ -292,14 +353,7 @@ async function readCapped(response, cap, spent) {
   } else {
     take(new Uint8Array(await response.arrayBuffer()));
   }
-  if (chunks.length === 1) return chunks[0];
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  return bytes;
+  return joined(chunks, size);
 }
 
 function abortable(promise, signal) {
@@ -340,13 +394,15 @@ async function filesOf(entries, { fetching, signal, timeoutMs, cap, cache }) {
   const forward = () => controller.abort(signal.reason);
   if (signal?.aborted) forward();
   signal?.addEventListener("abort", forward, { once: true });
-  const spent = { bytes: 0 };
+  const spent = { bytes: 0, held: 0 };
   const one = async (entry) => {
     const known = entry.data ?? recall(cache, entry.id);
     if (known === undefined) return fetchFont(entry, fetching, controller.signal, cap, spent);
+    const bitmap = bitmapTableBytes(known) ?? 0;
+    checkFile(cap, known, known.byteLength, bitmap);
     spent.bytes += known.byteLength;
-    checkFile(cap, known.subarray(0, 4), known.byteLength);
-    if (spent.bytes > cap.set) throw tooLarge("max_font_set_bytes", cap.set, spent.bytes);
+    spent.held += known.byteLength - Math.min(bitmap, cap.bitmap);
+    checkSpent(cap, spent);
     return entry.data === undefined ? known : new Uint8Array(known);
   };
   try {
@@ -391,7 +447,7 @@ async function loadFontManifest(entries, options = {}) {
   for (const key of Object.keys(options ?? {})) {
     if (!MANIFEST_OPTIONS.includes(key)) throw invalid("invalid_options", `unknown option ${JSON.stringify(key)}`);
   }
-  const { fetch: fetching = globalThis.fetch, signal, timeoutMs = 30_000, maxBytes, limits, aliases, cache } = options ?? {};
+  const { fetch: fetching = globalThis.fetch, signal, timeoutMs = 30_000, maxBytes, limits, bitmapBytes, aliases, cache } = options ?? {};
   const read = entries.map(entryOf);
   if (!(Number.isFinite(timeoutMs) && timeoutMs > 0 && timeoutMs <= MAX_TIMEOUT_MS)) {
     throw invalid("invalid_options", `timeoutMs must be a number of milliseconds from 1 to ${MAX_TIMEOUT_MS}`);
@@ -401,9 +457,15 @@ async function loadFontManifest(entries, options = {}) {
   }
   const store = cache === undefined || cache === null ? undefined : caches.get(cache);
   if (cache != null && store === undefined) throw invalid("invalid_options", "cache must come from createFontCache");
-  const budget = fontLimits(limits);
+  const budget = fontLimits(limits, bitmapBytes);
   const most = (bytes) => Math.min(bytes, maxBytes ?? Infinity);
-  const cap = { file: most(budget.fileBytes), collection: most(budget.collectionBytes), set: most(budget.setBytes) };
+  const cap = {
+    file: most(budget.fileBytes),
+    collection: most(budget.collectionBytes),
+    set: most(budget.setBytes),
+    bitmap: budget.bitmapBytes,
+    most: maxBytes ?? Infinity,
+  };
   const wanted = [];
   const ids = new Set();
   for (const entry of read) {
@@ -415,7 +477,7 @@ async function loadFontManifest(entries, options = {}) {
   const files = await filesOf(wanted, { fetching, signal, timeoutMs, cap, cache: store });
   let fonts;
   try {
-    fonts = fontSet(files, { limits, aliases }, { owned: true, accept: (faces, perFile) => checkFaces(wanted, faces, perFile) });
+    fonts = fontSet(files, { limits, bitmapBytes, aliases }, { owned: true, accept: (faces, perFile) => checkFaces(wanted, faces, perFile) });
   } catch (error) {
     throw Number.isInteger(error.file) ? named(wanted[error.file], error) : error;
   }

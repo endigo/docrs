@@ -572,6 +572,12 @@ export interface FontFace {
 export interface FontOptions {
   /** Budgets the set is loaded under; every call checks it against its own `limits` too. */
   limits?: "default" | "serverless";
+  /**
+   * Bytes of colour bitmap tables (`sbix`, `CBDT`) the set holds outside the file, collection and set
+   * budgets, from 1 to 268435456: default, the profile's (256 MiB, or 0 with `"serverless"`). The set
+   * keeps it, so a call's `limits` checks the set with it.
+   */
+  bitmapBytes?: number;
   /** Family a document names to a family of this set to measure it with. */
   aliases?: Record<string, string>;
 }
@@ -626,7 +632,11 @@ export interface FontManifestOptions extends FontOptions {
   cache?: FontCache;
 }
 
-/** Load font files as one set; one file that cannot be read refuses them all (experimental). */
+/**
+ * Load font files as one set; one file that cannot be read refuses them all (experimental). Load a set
+ * once and pass it to every call that needs it: each load copies the files, and an emoji font can be
+ * 200 MB. A set loaded per request should be freed when the request ends.
+ */
 export function loadFonts(files: Uint8Array[], options?: FontOptions): FontSet;
 
 /**
@@ -689,11 +699,16 @@ pub(crate) mod tests {
 
     pub(crate) fn inter() -> LoadedFonts {
         let file = font(INTER);
-        let sizes = [fonts::FileSize::of(&file, file.len() as u64)];
+        let sizes = [fonts::FileSize::of(&file)];
         let options = FontOptions::default();
-        load([file].into_iter(), &sizes, &options, &FontLimits::DEFAULT)
-            .unwrap()
-            .0
+        load(
+            [file].into_iter().map(std::sync::Arc::from),
+            &sizes,
+            &options,
+            &FontLimits::DEFAULT,
+        )
+        .unwrap()
+        .0
     }
 
     pub(crate) fn options(pdf: Option<PdfChoice>) -> Options {

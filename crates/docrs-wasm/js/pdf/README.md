@@ -78,6 +78,13 @@ const { docx, report } = fromHtml(html, { reference, toc: true, fonts: brand, li
 brand.free(); // when the tenant's fonts change
 ```
 
+Load a set once and pass it to every conversion that needs it, across
+requests: a conversion with a set it already holds copies nothing, while each
+load copies every file twice (once for the set, once into WebAssembly
+memory), and an emoji font such as Apple Color Emoji is 192 MB. A set loaded
+for one request should be freed when the request ends: one left to garbage
+collection holds its two copies until then.
+
 `loadFonts` reads TTF, OTF, TTC and OTC files, variable fonts included
 (measured at weight 400, or 700 for bold, as a PDF embeds them). CFF2, WOFF
 and Type 1 are refused. `aliases` (`{ Arial: "Inter" }`, an option of both
@@ -103,7 +110,8 @@ instances: a reset frees no room.
 | one collection | 48 MiB | 12 MiB |
 | faces in a set | 64 | 24 |
 | live sets | 64 | 8 |
-| bytes of all live sets | 4 GiB | 128 MiB |
+| colour bitmap tables in a set (`bitmapBytes`) | 256 MiB | 0 |
+| bytes of all live sets | 20 GiB | 128 MiB |
 
 A face is a font file's length, or, for a face of a collection (`.ttc`,
 `.otc`), the bytes it reads: its table directory and each table it lists,
@@ -113,6 +121,28 @@ handle keeps a copy, and the instance keeps one that all its faces read
 from (two for a moment while it is registered). So its length counts in
 full towards the set and the live sets, and `max_font_collection_bytes`
 caps it by its length before it is read.
+
+A colour emoji font of pictures is mostly its `sbix` or `CBDT` table (with
+`CBLC`): Apple Color Emoji is 192 MB, a single face of it cut to the 160 px
+strike Word draws is 81 MB. Those tables are left out of the face, collection
+and set budgets while all of the set's together fit `bitmapBytes`, taken file
+by file in order; a file whose tables do not fit counts in full. So the
+default budgets load Apple Color Emoji. `serverless` leaves nothing out; pass
+`bitmapBytes` (a whole number from 1 to 268,435,456) to raise it for one set:
+
+```js
+const fonts = loadFonts([aptos, appleColorEmoji], { limits: "serverless", bitmapBytes: 200 << 20 });
+fromHtml(html, { fonts, pdf: true, limits: "serverless" }); // checked with the set's bitmapBytes
+```
+
+The set keeps its `bitmapBytes`, and every call checks the set with it. A set
+loaded without it is checked with the call's profile, so a `serverless` call
+refuses an emoji font loaded under the default budgets. The bytes of all live
+sets are capped at the live sets times the set budget plus `bitmapBytes`.
+`loadFontManifest` takes `bitmapBytes` too, and reads a file's table
+directory as it arrives. A set's files count toward the 128 MiB at which the
+package replaces its instance only once, so a set larger than that is not
+loaded again on every call.
 
 `loadFontManifest(entries, options?)` builds a set from entries `{ id,
 family, bold?, italic?, url | data }`. Each entry's file must hold its

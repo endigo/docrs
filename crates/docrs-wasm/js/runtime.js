@@ -19,7 +19,7 @@ const glue = vm.compileFunction(
   { filename: glueFile },
 );
 
-export default function runtime(names, { highWater = Infinity } = {}) {
+export default function runtime(names, { highWater = () => Infinity } = {}) {
   const expected = [...names].sort();
 
   const unexpected = (what) =>
@@ -97,7 +97,7 @@ export default function runtime(names, { highWater = Infinity } = {}) {
       }
       throw error;
     } finally {
-      if (current === used && !used.poisoned && used.wasm.memory.buffer.byteLength > highWater) current = null;
+      if (current === used && !used.poisoned && used.wasm.memory.buffer.byteLength > highWater(used)) current = null;
     }
   }
 

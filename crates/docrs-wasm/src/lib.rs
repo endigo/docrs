@@ -1800,9 +1800,9 @@ mod tests {
             .unwrap()
         };
         let inter = fonts::tests::font("inter/Inter[opsz,wght].ttf");
-        let sizes = [fonts::FileSize::of(&inter, inter.len() as u64)];
+        let sizes = [fonts::FileSize::of(&inter)];
         let (loaded, _) = fonts::load(
-            [inter].into_iter(),
+            [inter].into_iter().map(std::sync::Arc::from),
             &sizes,
             &FontOptions::default(),
             &FontLimits::DEFAULT,

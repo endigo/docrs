@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import timers from "node:timers/promises";
@@ -736,6 +736,7 @@ test("the typings compile against a consumer", tsc, () =>
     ["es2022", "dom"],
     `import { createFontCache, fromHtml, fromJson, fromMarkdown, fromTiptap, inspectReference, loadFontManifest, loadFonts, markdownStyles, toPdf, usedFonts, type FontSet, type FromMarkdownOptions, type FromMarkdownPdfResult, type FromMarkdownResult, type PdfConversionOptions, type PdfOutput, type PdfReport, type ToPdfResult, type UsedFont } from "pdfrs-wasm";
 const fonts: FontSet = loadFonts([new Uint8Array(4)], { limits: "serverless", aliases: { Brand: "Inter" } });
+loadFonts([new Uint8Array(4)], { limits: "serverless", bitmapBytes: 200 << 20 });
 const family: string = fonts.faces[0].family;
 const plain: FromMarkdownResult = fromMarkdown("# A", { fonts, toc: true });
 fromHtml("<p>x</p>", { fonts });
@@ -980,3 +981,107 @@ test("skin tones, flags and keycaps draw from the aliased emoji font, and an emo
   assert.deepEqual(raised(pdfReport), without);
   for (const set of [plain, fonts]) set.free();
 });
+
+const grown = (font, extra) => {
+  const out = new Uint8Array(font.length + extra);
+  out.set(font);
+  const view = new DataView(out.buffer);
+  for (let record = 12; record < 12 + 16 * view.getUint16(4); record += 16) {
+    if (view.getUint32(record + 8) + view.getUint32(record + 12) === font.length) {
+      view.setUint32(record + 12, view.getUint32(record + 12) + extra);
+    }
+  }
+  return out;
+};
+const padded = (font, length) => {
+  const out = new Uint8Array(length);
+  out.set(font);
+  return out;
+};
+const emojiAliases = () => {
+  const families = [...new Set(lib.usedFonts({ html: "<p>a</p>" }).map((f) => f.family))];
+  return { ...Object.fromEntries(families.map((f) => [f, "Liberation Serif"])), "Apple Color Emoji": "Noto Emoji" };
+};
+const pictures = (fonts, options = {}) => {
+  const { pdf } = lib.fromHtml("<p>Fees \u{2705} discussed</p>", { fonts, pdf: true, docx: false, ...options });
+  return Buffer.from(pdf).toString("latin1").match(/\/Subtype \/Image/g)?.length;
+};
+
+test("a colour bitmap font over the file or collection budget loads under default, and a plain font that size still refuses", () => {
+  const aliases = emojiAliases();
+  const face = grown(withSbix(EMOJI), 33 << 20);
+  assert.ok(face.length > 32 << 20);
+  const single = lib.loadFonts([SERIF, face], { aliases });
+  assert.equal(pictures(single), 2);
+  single.free();
+  assert.throws(
+    () => lib.loadFonts([padded(EMOJI, face.length)]),
+    (err) => limited("max_font_file_bytes")(err) && err.limit.allowed === 32 << 20 && err.limit.observed === face.length,
+  );
+  const both = collection(grown(withSbix(EMOJI), 49 << 20), 2, 0);
+  assert.ok(both.length > 48 << 20);
+  const collected = lib.loadFonts([SERIF, both], { aliases });
+  assert.equal(pictures(collected), 2);
+  collected.free();
+  const plain = padded(collection(EMOJI, 2, 0), both.length);
+  assert.throws(
+    () => lib.loadFonts([plain]),
+    (err) => limited("max_font_collection_bytes")(err) && err.limit.allowed === 48 << 20 && err.limit.observed === both.length,
+  );
+});
+
+test("serverless refuses a colour bitmap font unless it is loaded with bitmapBytes, a whole number up to the default's", async () => {
+  const aliases = emojiAliases();
+  const colour = grown(withSbix(EMOJI), 9 << 20);
+  const serverless = { limits: "serverless", aliases };
+  assert.throws(() => lib.loadFonts([SERIF, colour], serverless), limited("max_font_file_bytes"));
+  const raised = lib.loadFonts([SERIF, colour], { ...serverless, bitmapBytes: 10 << 20 });
+  assert.equal(pictures(raised, { limits: "serverless" }), 2);
+  raised.free();
+  const unraised = lib.loadFonts([SERIF, colour], { aliases });
+  assert.throws(() => pictures(unraised, { limits: "serverless" }), limited("max_font_file_bytes"));
+  unraised.free();
+  const invalidOptions = (err) => err.reason === "invalid_options" && /bitmapBytes/.test(err.message);
+  for (const bitmapBytes of [0, -1, 1.5, "1", Number.NaN, (256 << 20) + 1]) {
+    assert.throws(() => lib.loadFonts([SERIF], { limits: "serverless", bitmapBytes }), invalidOptions, String(bitmapBytes));
+    await assert.rejects(lib.loadFontManifest([], { bitmapBytes }), invalidOptions, String(bitmapBytes));
+  }
+  lib.loadFonts([SERIF], { limits: "serverless", bitmapBytes: 256 << 20 }).free();
+  const url = "https://fonts.example/emoji.ttf";
+  const emoji = { id: "m8-emoji", family: "Noto Emoji", url };
+  const declared = server({ [url]: colour }, { headers: { "content-length": String(colour.length) } });
+  await assert.rejects(lib.loadFontManifest([emoji], { fetch: declared.fetch, limits: "serverless" }), limited("max_font_file_bytes"));
+  for (const fetch of [declared.fetch, server({ [url]: colour }).fetch]) {
+    const fetched = await lib.loadFontManifest([emoji], { fetch, limits: "serverless", bitmapBytes: 10 << 20 });
+    fetched.free();
+  }
+  await assert.rejects(
+    lib.loadFontManifest([emoji], { fetch: declared.fetch, bitmapBytes: 10 << 20, maxBytes: colour.length - 1 }),
+    (err) => limited("max_font_file_bytes")(err) && err.limit.allowed === colour.length - 1,
+  );
+  const known = await lib.loadFontManifest([{ id: "m8-data", family: "Noto Emoji", data: colour }], { limits: "serverless", bitmapBytes: 10 << 20 });
+  known.free();
+});
+
+test("a font set larger than the high-water mark is not loaded again on every call", () => {
+  const fonts = lib.loadFonts([SERIF, grown(withSbix(EMOJI), 129 << 20)], { aliases: emojiAliases() });
+  const instance = wasmOf(lib);
+  for (let call = 0; call < 3; call++) assert.equal(pictures(fonts), 2);
+  assert.equal(wasmOf(lib), instance);
+  fonts.free();
+  assert.notEqual(wasmOf(lib), instance, "freeing it leaves the instance past the mark, which is replaced");
+});
+
+const probe = process.env.DOCRS_EMOJI_PROBE;
+
+test(
+  "the colour emoji probe drawn through the package equals the command line's PDF",
+  { skip: probe ? false : "set DOCRS_EMOJI_PROBE to a folder of emoji.docx, cli.pdf and fonts/ in the command line's order" },
+  () => {
+    const files = readdirSync(join(probe, "fonts")).sort().map((name) => readBytes(join(probe, "fonts", name)));
+    const fonts = lib.loadFonts(files);
+    const { pdf } = lib.toPdf(readBytes(join(probe, "emoji.docx")), { fonts });
+    assert.equal(Buffer.compare(pdf, readBytes(join(probe, "cli.pdf"))), 0);
+    fonts.free();
+  },
+);
