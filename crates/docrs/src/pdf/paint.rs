@@ -66,14 +66,13 @@ pub(super) struct Painter<'m, 't, 'c, 'b> {
     last_glyph: Option<LastGlyph>,
 }
 
-#[derive(Clone, Copy)]
 struct LastGlyph {
     key: (u32, char, bool),
     warning: Option<usize>,
     glyphed: Glyphed,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Glyphed {
     font: PdfFont,
     code: u16,
@@ -81,6 +80,7 @@ struct Glyphed {
     synthetic: (bool, bool),
     picture: Option<usize>,
     invisible: bool,
+    actual: Option<String>,
 }
 
 struct PaintedGlyph {
@@ -98,6 +98,7 @@ impl Glyphed {
             synthetic,
             picture: None,
             invisible: false,
+            actual: None,
         }
     }
 }
@@ -139,6 +140,7 @@ struct Glyph {
     advance: f64,
     picture: Option<usize>,
     invisible: bool,
+    actual: Option<String>,
 }
 
 #[derive(Clone)]
@@ -335,41 +337,38 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         Ok(resource)
     }
 
-    fn glyph(&mut self, index: u32, ch: char, label: bool, joined: &str) -> Result<Vec<Glyphed>> {
-        let key = (index, ch, label);
-        if let Some(last) = self
-            .last_glyph
-            .filter(|last| last.key == key && joined.is_empty())
-        {
+    fn glyph(&mut self, mark: &Mark, copy: &mut CopyPosition) -> Result<Vec<Glyphed>> {
+        let key = (mark.look, mark.ch, mark.label);
+        let cacheable = mark.joined.is_empty() && copy.prefix.is_empty();
+        if cacheable && let Some(last) = self.last_glyph.as_ref().filter(|last| last.key == key) {
             self.chain.paint_again(last.warning);
-            return Ok(vec![last.glyphed]);
+            return Ok(vec![last.glyphed.clone()]);
         }
-        let painted = self.painted(index, ch, label, Text::Joined(joined))?;
-        if !joined.is_empty() || painted.glyphs.len() != 1 {
-            return Ok(painted.glyphs);
+        let painted = self.painted(mark, Text::Joined(&mark.joined), copy)?;
+        if cacheable && painted.glyphs.len() == 1 && painted.glyphs[0].actual.is_none() {
+            self.last_glyph = Some(LastGlyph {
+                key,
+                warning: painted.warning,
+                glyphed: painted.glyphs[0].clone(),
+            });
         }
-        self.last_glyph = Some(LastGlyph {
-            key,
-            warning: painted.warning,
-            glyphed: painted.glyphs[0],
-        });
         Ok(painted.glyphs)
     }
 
     fn painted(
         &mut self,
-        index: u32,
-        ch: char,
-        label: bool,
+        mark: &Mark,
         text: Text<'_>,
+        copy: &mut CopyPosition,
     ) -> Result<PaintedGlyph> {
         let model = self.model;
-        let look = &model.looks[index as usize];
+        let look = &model.looks[mark.look as usize];
+        let ch = mark.ch;
         let joined = match text {
             Text::Ligature(key, _) => joined_glyph(key),
             Text::Joined(_) => None,
         };
-        let drawn = match self.chain.paint(model, look, ch, label, joined) {
+        let drawn = match self.chain.paint(model, look, ch, mark.label, joined) {
             Some(drawn) => drawn,
             None => {
                 return Err(self.chain.refusal(model).unwrap_or_else(|| {
@@ -381,7 +380,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             }
         };
         let warning = drawn.warning();
-        let (glyphs, ligated) = self.drawn_glyph(look, ch, drawn, text)?;
+        let (glyphs, ligated) = self.drawn_glyph(look, ch, drawn, text, copy)?;
         Ok(PaintedGlyph {
             glyphs,
             ligated,
@@ -395,7 +394,9 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         ch: char,
         drawn: Drawn,
         text: Text<'_>,
+        copy: &mut CopyPosition,
     ) -> Result<(Vec<Glyphed>, bool)> {
+        let tagged_space = ch == ' ' && !copy.prefix.is_empty();
         let (face, shown) = match drawn.draw {
             Draw::Face(ref face, shown) => (face.clone(), shown),
             Draw::StandIn => {
@@ -411,14 +412,15 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 (stand_in, shown)
             }
             Draw::Shape(shape) => {
-                let full = text.of(&drawn);
-                let (head, tail) = split_selector(&full);
+                let copy = copy.text(text.of(&drawn));
                 let bold = matches!(shape, Shape::Fallback { bold: true, .. });
-                let (font, code, advance) = self.fonts.use_shape(shape, head);
-                let mut out = vec![Glyphed::text(font, u16::from(code), advance, (bold, false))];
-                if let Some(tail) = tail {
-                    let (font, code, _) = self.fonts.use_shape(Shape::Zero, tail);
-                    out.push(Glyphed::text(font, u16::from(code), 0.0, (bold, false)));
+                let (font, code, advance) = self.fonts.use_shape(shape, &copy.head);
+                let mut out = vec![Glyphed {
+                    actual: copy.actual,
+                    ..Glyphed::text(font, u16::from(code), advance, (bold, false))
+                }];
+                if let Some(tail) = copy.tail {
+                    out.push(self.zero_shape(&tail));
                 }
                 return Ok((out, false));
             }
@@ -433,17 +435,16 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     .fonts
                     .named(&run.family, run.bold, run.italic, &run.face, program);
                 let advance = self.fonts.named_width(at, code);
-                let full = text.of(&drawn);
-                let (_, tail) = split_selector(&full);
-                let mut out = vec![Glyphed::text(
-                    PdfFont::Named(at),
-                    u16::from(code),
-                    advance,
-                    (false, false),
-                )];
-                if let Some(tail) = tail {
-                    let (font, code, _) = self.fonts.use_shape(Shape::Zero, tail);
-                    out.push(Glyphed::text(font, u16::from(code), 0.0, (false, false)));
+                let copy = copy.text(text.of(&drawn));
+                if tagged_space {
+                    return Ok((vec![self.tagged_space(copy, advance)], false));
+                }
+                let mut out = vec![Glyphed {
+                    actual: copy.actual,
+                    ..Glyphed::text(PdfFont::Named(at), u16::from(code), advance, (false, false))
+                }];
+                if let Some(tail) = copy.tail {
+                    out.push(self.zero_shape(&tail));
                 }
                 return Ok((out, false));
             }
@@ -460,13 +461,18 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                 face.advance(shown),
             ),
         };
-        let (head, tail) = split_selector(&text);
+        let copy = copy.text(text);
+        let width = advance * 1000.0;
+        if tagged_space {
+            return Ok((vec![self.tagged_space(copy, width)], false));
+        }
         if let Some(bitmaps) = face.bitmaps().filter(|bitmaps| bitmaps.has(glyph)) {
             let picture = self.glyph_picture(&face, bitmaps, glyph)?;
             let twin = self.blank_twin(&face)?;
-            let cid = self.fonts.use_glyph(twin, glyph, head)?;
+            let cid = self.fonts.use_glyph(twin, glyph, &copy.head)?;
             let mut out = vec![Glyphed {
                 picture: Some(picture),
+                actual: copy.actual,
                 ..Glyphed::text(
                     PdfFont::Embedded(twin),
                     cid,
@@ -474,22 +480,12 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     (false, false),
                 )
             }];
-            if let Some(tail) = tail {
-                let cid = self
-                    .fonts
-                    .use_zero_width_glyph(twin, glyph, tail)?
-                    .expect("blank twin is TrueType");
-                out.push(Glyphed::text(
-                    PdfFont::Embedded(twin),
-                    cid,
-                    0.0,
-                    (false, false),
-                ));
+            if let Some(tail) = copy.tail {
+                out.push(self.zero_glyph(twin, glyph, &tail, (false, false), false)?);
             }
             return Ok((out, ligated.is_some()));
         }
         let font = self.face(&face)?;
-        let width = advance * 1000.0;
         let italic = look.italic && !face.italic;
         let out = if let Some(layers) = face.layers(glyph) {
             let cap = self.content_cap();
@@ -502,16 +498,19 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     width,
                     layers,
                 },
-                head,
+                &copy.head,
                 cap,
             )?;
-            let mut out = vec![Glyphed::text(colour_font, code, width, (false, italic))];
-            if let Some(tail) = tail {
+            let mut out = vec![Glyphed {
+                actual: copy.actual,
+                ..Glyphed::text(colour_font, code, width, (false, italic))
+            }];
+            if let Some(tail) = copy.tail {
                 let (colour_font, code) = self.colours.use_zero_width(
                     &mut self.writer,
                     &mut self.fonts,
                     font,
-                    tail,
+                    &tail,
                     cap,
                 )?;
                 out.push(Glyphed::text(colour_font, code, 0.0, (false, italic)));
@@ -519,32 +518,49 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             out
         } else {
             let synthetic = (look.bold && !face.bold, italic);
-            let cid = self.fonts.use_glyph(font, glyph, head)?;
-            let mut out = vec![Glyphed::text(
-                PdfFont::Embedded(font),
-                cid,
-                width,
-                synthetic,
-            )];
-            if let Some(tail) = tail {
-                if let Some(cid) = self.fonts.use_zero_width_glyph(font, glyph, tail)? {
-                    out.push(Glyphed {
-                        invisible: true,
-                        ..Glyphed::text(PdfFont::Embedded(font), cid, 0.0, synthetic)
-                    });
-                } else {
-                    let (shape_font, code, _) = self.fonts.use_shape(Shape::Zero, tail);
-                    out.push(Glyphed::text(
-                        shape_font,
-                        u16::from(code),
-                        0.0,
-                        (false, false),
-                    ));
-                }
+            let cid = self.fonts.use_glyph(font, glyph, &copy.head)?;
+            let mut out = vec![Glyphed {
+                actual: copy.actual,
+                ..Glyphed::text(PdfFont::Embedded(font), cid, width, synthetic)
+            }];
+            if let Some(tail) = copy.tail {
+                out.push(self.zero_glyph(font, glyph, &tail, synthetic, true)?);
             }
             out
         };
         Ok((out, ligated.is_some()))
+    }
+
+    fn tagged_space(&mut self, copy: CopyText<'_>, width: f64) -> Glyphed {
+        let (font, code, advance) = self
+            .fonts
+            .use_shape(Shape::Space(width.round() as u32), &copy.head);
+        Glyphed {
+            actual: copy.actual,
+            ..Glyphed::text(font, u16::from(code), advance, (false, false))
+        }
+    }
+
+    fn zero_shape(&mut self, text: &str) -> Glyphed {
+        let (font, code, _) = self.fonts.use_shape(Shape::Zero, text);
+        Glyphed::text(font, u16::from(code), 0.0, (false, false))
+    }
+
+    fn zero_glyph(
+        &mut self,
+        font: FaceRef,
+        glyph: u16,
+        text: &str,
+        synthetic: (bool, bool),
+        invisible: bool,
+    ) -> Result<Glyphed> {
+        Ok(match self.fonts.use_zero_width_glyph(font, glyph, text)? {
+            Some(cid) => Glyphed {
+                invisible,
+                ..Glyphed::text(PdfFont::Embedded(font), cid, 0.0, synthetic)
+            },
+            None => self.zero_shape(text),
+        })
     }
 
     fn blank_twin(&mut self, face: &Face) -> Result<FaceRef> {
@@ -593,6 +609,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         &mut self,
         marks: &[Option<Mark>],
         at: usize,
+        copy: &mut CopyPosition,
     ) -> Result<(Vec<(Glyphed, f64)>, usize)> {
         let Some(mark) = &marks[at] else {
             return Ok((Vec::new(), 1));
@@ -603,7 +620,8 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
             Ligature::Head(index) => LIGATURE + u32::from(index),
             Ligature::Joined(glyph) => JOINED + u32::from(glyph),
             _ => {
-                let items = self.glyph(mark.look, mark.ch, mark.label, &mark.joined)?;
+                copy.followed_by_space = marks.get(at + 1).is_some_and(space_mark);
+                let items = self.glyph(mark, copy)?;
                 return Ok((place_glyphs(items, mark.x, em), 1));
             }
         };
@@ -618,18 +636,26 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let text: String = std::iter::once(mark.ch)
             .chain(tails.iter().copied())
             .collect();
-        let painted = self.painted(mark.look, mark.ch, mark.label, Text::Ligature(key, &text))?;
+        copy.followed_by_space = marks.get(at + 1 + tails.len()).is_some_and(space_mark);
+        let painted = self.painted(mark, Text::Ligature(key, &text), copy)?;
         let mut x = mark.x;
         let mut out = Vec::with_capacity(painted.glyphs.len());
         for item in painted.glyphs {
+            let advance = item.advance * em;
             out.push((item, x));
-            x += item.advance * em;
+            x += advance;
         }
         if !painted.ligated {
-            for ch in &tails {
-                for item in self.glyph(mark.look, *ch, mark.label, "")? {
+            for &ch in &tails {
+                let tail = Mark {
+                    ch,
+                    joined: String::new(),
+                    ..mark.clone()
+                };
+                for item in self.glyph(&tail, copy)? {
+                    let advance = item.advance * em;
                     out.push((item, x));
-                    x += item.advance * em;
+                    x += advance;
                 }
             }
         }
@@ -662,8 +688,9 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         let mut runs: Vec<Run<'m>> = Vec::new();
         let mut open = false;
         let mut at = 0;
+        let mut copy = CopyPosition::default();
         while at < marks.len() {
-            let (glyphs, taken) = self.glyphs(marks, at)?;
+            let (glyphs, taken) = self.glyphs(marks, at, &mut copy)?;
             let mark = &marks[at];
             at += taken;
             let Some(Mark { ch, look, .. }) = *mark else {
@@ -680,6 +707,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     synthetic,
                     picture,
                     invisible,
+                    actual,
                 } = glyphed;
                 let glyph = Glyph {
                     code,
@@ -687,6 +715,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     advance,
                     picture,
                     invisible,
+                    actual,
                 };
                 match runs.last_mut() {
                     Some(run)
@@ -977,10 +1006,54 @@ impl Text<'_> {
 
 const MIN_SHIFT: f64 = 0.01;
 
-fn split_selector(text: &str) -> (&str, Option<&str>) {
-    match text.find(['\u{FE0E}', '\u{FE0F}']) {
-        Some(at) if at > 0 => (&text[..at], Some(&text[at..])),
-        _ => (text, None),
+fn space_mark(mark: &Option<Mark>) -> bool {
+    matches!(
+        mark,
+        Some(Mark {
+            ch: ' ',
+            ligature: Ligature::None,
+            ..
+        })
+    )
+}
+
+#[derive(Default)]
+struct CopyPosition {
+    prefix: String,
+    followed_by_space: bool,
+}
+
+struct CopyText<'a> {
+    head: Cow<'a, str>,
+    tail: Option<String>,
+    actual: Option<String>,
+}
+
+impl CopyPosition {
+    fn text<'a>(&mut self, original: Cow<'a, str>) -> CopyText<'a> {
+        let selector = |ch| matches!(ch, '\u{FE0E}' | '\u{FE0F}');
+        let changed = original.contains(selector) || !self.prefix.is_empty();
+        let mut head = if changed {
+            let mut mapped = std::mem::take(&mut self.prefix);
+            mapped.extend(original.chars().filter(|ch| !selector(*ch)));
+            Cow::Owned(mapped)
+        } else {
+            original.clone()
+        };
+        let mut tail = None;
+        if original.ends_with('\u{E007F}')
+            && let Some(at) = head.find(|ch| matches!(ch, '\u{E0020}'..='\u{E007F}'))
+            && at > 0
+        {
+            let tags = head.to_mut().split_off(at);
+            if self.followed_by_space {
+                self.prefix = tags;
+            } else {
+                tail = Some(tags);
+            }
+        }
+        let actual = (changed || !self.prefix.is_empty()).then(|| original.into_owned());
+        CopyText { head, tail, actual }
     }
 }
 
@@ -1007,16 +1080,31 @@ fn draw_glyphs(
     let mut at = 0;
     while at < glyphs.len() {
         let invisible = glyphs[at].invisible;
-        let end = glyphs[at..]
-            .iter()
-            .position(|g| g.invisible != invisible)
-            .map_or(glyphs.len(), |n| at + n);
+        let actual = glyphs[at].actual.as_deref();
+        let end = if actual.is_some() {
+            at + 1
+        } else {
+            glyphs[at + 1..]
+                .iter()
+                .position(|g| g.invisible != invisible || g.actual.is_some())
+                .map_or(glyphs.len(), |n| at + 1 + n)
+        };
         if invisible != hidden {
             out.extend_from_slice(if invisible { b"3 Tr " } else { normal_tr });
             hidden = invisible;
         }
+        if let Some(actual) = actual {
+            let mut utf16 = vec![0xFE, 0xFF];
+            utf16.extend(actual.encode_utf16().flat_map(u16::to_be_bytes));
+            out.extend_from_slice(b"/Span <</ActualText ");
+            write_hex(out, &utf16);
+            out.extend_from_slice(b">> BDC ");
+        }
         pen = tj(out, &glyphs[at..end], pen, em, bytes)?;
         out.extend_from_slice(b" TJ ");
+        if actual.is_some() {
+            out.extend_from_slice(b"EMC ");
+        }
         at = end;
     }
     if hidden {
@@ -1031,15 +1119,19 @@ fn tj(out: &mut Vec<u8>, glyphs: &[Glyph], mut pen: f64, em: f64, bytes: usize) 
     for glyph in glyphs {
         let shift = round((pen - glyph.x) * 1000.0 / em);
         if shift.abs() >= MIN_SHIFT {
-            write_hex(out, &codes);
-            codes.clear();
+            if !codes.is_empty() {
+                write_hex(out, &codes);
+                codes.clear();
+            }
             write_number(out, shift)?;
             pen -= shift * em / 1000.0;
         }
         codes.extend_from_slice(&glyph.code.to_be_bytes()[2 - bytes..]);
         pen += round(glyph.advance) * em / 1000.0;
     }
-    write_hex(out, &codes);
+    if !codes.is_empty() {
+        write_hex(out, &codes);
+    }
     out.push(b']');
     Ok(pen)
 }
