@@ -105,17 +105,20 @@ fn lists(tables: &[Table], tag: &[u8; 4]) -> bool {
     tables.iter().any(|table| &table.tag == tag)
 }
 
-fn candidates(tables: &[Table]) -> impl Iterator<Item = &Table> {
-    tables
-        .iter()
-        .filter(|table| &table.tag == b"sbix" || &table.tag == b"CBDT" && lists(tables, b"CBLC"))
+fn candidate(table: &Table, tables: &[Table]) -> bool {
+    &table.tag == b"sbix" || &table.tag == b"CBDT" && lists(tables, b"CBLC")
 }
 
 pub fn listed(at: impl Fn(usize, usize) -> Option<Vec<u8>>) -> Option<u64> {
     let ranges: BTreeSet<Range> = directory(&at)?
         .faces
         .iter()
-        .flat_map(|tables| candidates(tables).map(|table| table.range))
+        .flat_map(|tables| {
+            tables
+                .iter()
+                .filter(|table| candidate(table, tables))
+                .map(|table| table.range)
+        })
         .collect();
     Some(covered(&ranges))
 }
@@ -124,30 +127,34 @@ pub fn exempt(length: u64, at: impl Fn(usize, usize) -> Option<Vec<u8>>) -> Bitm
     let Some(Directory { headers, faces }) = directory(&at) else {
         return Bitmaps::default();
     };
-    let valid: Vec<BTreeSet<Range>> = faces
+    let valid: Vec<Vec<bool>> = faces
         .iter()
         .map(|tables| {
-            candidates(tables)
-                .filter(|table| {
-                    headers
-                        .iter()
-                        .all(|header| table.range.overlap(*header) == 0)
+            tables
+                .iter()
+                .map(|table| {
+                    candidate(table, tables)
+                        && headers
+                            .iter()
+                            .all(|header| table.range.overlap(*header) == 0)
+                        && well_formed(table, tables, length, &at)
                 })
-                .filter(|table| well_formed(table, tables, length, &at))
-                .map(|table| table.range)
                 .collect()
         })
         .collect();
-    let bitmaps: BTreeSet<Range> = valid.iter().flatten().copied().collect();
-    let ordinary: Vec<Range> = faces
-        .iter()
-        .zip(&valid)
-        .flat_map(|(tables, valid)| {
-            tables
-                .iter()
-                .filter(|table| !valid.contains(&table.range) || !is_bitmap(&table.tag))
-                .map(|table| table.range)
-        })
+    let records = || {
+        faces
+            .iter()
+            .zip(&valid)
+            .flat_map(|(tables, valid)| tables.iter().zip(valid))
+    };
+    let bitmaps: BTreeSet<Range> = records()
+        .filter(|(_, valid)| **valid)
+        .map(|(table, _)| table.range)
+        .collect();
+    let ordinary: Vec<Range> = records()
+        .filter(|(_, valid)| !**valid)
+        .map(|(table, _)| table.range)
         .chain(headers.iter().copied())
         .map(|range| Range {
             start: range.start.min(length),
@@ -155,7 +162,13 @@ pub fn exempt(length: u64, at: impl Fn(usize, usize) -> Option<Vec<u8>>) -> Bitm
         })
         .collect();
     let sole = sole(&bitmaps, &ordinary);
-    let within = |ranges: &BTreeSet<Range>| -> u64 {
+    let within = |(tables, valid): (&Vec<Table>, &Vec<bool>)| -> u64 {
+        let ranges: BTreeSet<Range> = tables
+            .iter()
+            .zip(valid)
+            .filter(|(_, valid)| **valid)
+            .map(|(table, _)| table.range)
+            .collect();
         ranges
             .iter()
             .map(|range| sole.iter().map(|part| range.overlap(*part)).sum::<u64>())
@@ -163,12 +176,8 @@ pub fn exempt(length: u64, at: impl Fn(usize, usize) -> Option<Vec<u8>>) -> Bitm
     };
     Bitmaps {
         total: sole.iter().map(|part| part.len()).sum(),
-        fewest_in_a_face: valid.iter().map(within).min().unwrap_or(0),
+        fewest_in_a_face: faces.iter().zip(&valid).map(within).min().unwrap_or(0),
     }
-}
-
-fn is_bitmap(tag: &[u8; 4]) -> bool {
-    tag == b"sbix" || tag == b"CBDT"
 }
 
 fn covered(ranges: &BTreeSet<Range>) -> u64 {
@@ -339,6 +348,22 @@ mod tests {
             &[(100, &CBDT), (400, &CBLC)],
         );
         assert_eq!(exempt_of(&pair), 300);
+    }
+
+    #[test]
+    fn an_ill_formed_bitmap_record_over_a_well_formed_table_leaves_nothing_out() {
+        let file = sfnt(
+            &[(b"sbix", 100, 300), (b"CBDT", 100, 300)],
+            500,
+            &[(100, &SBIX)],
+        );
+        assert_eq!(exempt_of(&file), 0);
+        let twice = sfnt(
+            &[(b"sbix", 100, 300), (b"sbix", 100, 300)],
+            500,
+            &[(100, &SBIX)],
+        );
+        assert_eq!(exempt_of(&twice), 300);
     }
 
     #[test]

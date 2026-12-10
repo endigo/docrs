@@ -303,11 +303,14 @@ function checkFile(cap, head, size, bitmap) {
   if (size > cap.most) throw tooLarge(limit, cap.most, size);
 }
 
+const setMost = (cap) => Math.min(cap.most, cap.set + cap.bitmap);
+
 function checkSpent(cap, spent) {
   if (spent.held > cap.set) throw tooLarge("max_font_set_bytes", cap.set, spent.held);
-  const most = Math.min(cap.most, cap.set + cap.bitmap);
-  if (spent.bytes > most) throw tooLarge("max_font_set_bytes", most, spent.bytes);
+  if (spent.bytes > setMost(cap)) throw tooLarge("max_font_set_bytes", setMost(cap), spent.bytes);
 }
+
+const roomFor = (cap, spent) => setMost(cap) - spent.bytes - spent.reserved;
 
 function joined(chunks, size) {
   if (chunks.length === 1) return chunks[0];
@@ -320,13 +323,34 @@ function joined(chunks, size) {
   return bytes;
 }
 
-function received(length) {
+function growing(most) {
+  let buffer = new Uint8Array(0);
+  let size = 0;
+  return (part) => {
+    if (size === 0) buffer = part;
+    else {
+      if (size + part.byteLength > buffer.byteLength) {
+        const grown = new Uint8Array(Math.min(most, Math.max(2 * buffer.byteLength, size + part.byteLength)));
+        grown.set(buffer.subarray(0, size));
+        buffer = grown;
+      }
+      buffer.set(part, size);
+    }
+    size += part.byteLength;
+    return buffer.subarray(0, size);
+  };
+}
+
+function received() {
   let whole = null;
   const chunks = [];
   let size = 0;
   return {
+    reserve(length) {
+      whole = new Uint8Array(length);
+      whole.set(joined(chunks.splice(0), size));
+    },
     add(chunk) {
-      if (size === 0 && Number.isSafeInteger(length) && chunk.byteLength < length) whole = new Uint8Array(length);
       if (whole !== null && size + chunk.byteLength > whole.byteLength) {
         chunks.push(whole.subarray(0, size));
         whole = null;
@@ -335,7 +359,6 @@ function received(length) {
       else whole.set(chunk, size);
       size += chunk.byteLength;
     },
-    start: (most) => (whole === null ? null : whole.subarray(0, Math.min(size, most))),
     bytes: () => (whole === null ? joined(chunks, size) : size === whole.byteLength ? whole : whole.slice(0, size)),
   };
 }
@@ -345,38 +368,52 @@ async function readCapped(response, cap, spent) {
   if (declared > cap.most) throw tooLarge("max_font_file_bytes", cap.most, declared);
   if (declared > Math.max(cap.file, cap.collection) + cap.bitmap) throw tooLarge("max_font_file_bytes", cap.file, declared);
   const streamed = Boolean(response.body?.getReader);
-  const file = received(streamed ? declared : NaN);
+  const expected = streamed && Number.isSafeInteger(declared) ? declared : 0;
+  const file = received();
+  const grow = growing(DIRECTORY_BYTES);
   let size = 0;
   let prefix = new Uint8Array(0);
   let bitmap;
   let held = 0;
+  let reserved = 0;
   const take = (chunk) => {
     size += chunk.byteLength;
-    file.add(chunk);
     if (bitmap === undefined) {
-      const part = chunk.subarray(0, DIRECTORY_BYTES - prefix.byteLength);
-      prefix = file.start(DIRECTORY_BYTES) ?? (prefix.byteLength === 0 ? part : joined([prefix, part], prefix.byteLength + part.byteLength));
+      prefix = grow(chunk.subarray(0, DIRECTORY_BYTES - prefix.byteLength));
       bitmap = bitmapTableBytes(prefix, false) ?? (prefix.byteLength >= DIRECTORY_BYTES ? 0 : undefined);
     }
     const length = Number.isFinite(declared) ? Math.max(size, declared) : size;
     if (prefix.byteLength >= 4) checkFile(cap, prefix, length, bitmap);
     const now = Math.max(0, size - Math.min(bitmap ?? cap.bitmap, cap.bitmap));
+    const used = Math.min(reserved, chunk.byteLength);
+    reserved -= used;
+    spent.reserved -= used;
     spent.bytes += chunk.byteLength;
     spent.held += now - held;
     held = now;
     checkSpent(cap, spent);
-  };
-  if (streamed) {
-    const reader = response.body.getReader();
-    try {
-      for (let read = await reader.read(); !read.done; read = await reader.read()) take(read.value);
-    } finally {
-      reader.cancel().catch(() => {});
+    file.add(chunk);
+    if (size === chunk.byteLength && expected > size && expected - size <= roomFor(cap, spent)) {
+      reserved = expected - size;
+      spent.reserved += reserved;
+      file.reserve(expected);
     }
-  } else {
-    take(new Uint8Array(await response.arrayBuffer()));
+  };
+  try {
+    if (streamed) {
+      const reader = response.body.getReader();
+      try {
+        for (let read = await reader.read(); !read.done; read = await reader.read()) take(read.value);
+      } finally {
+        reader.cancel().catch(() => {});
+      }
+    } else {
+      take(new Uint8Array(await response.arrayBuffer()));
+    }
+    return file.bytes();
+  } finally {
+    spent.reserved -= reserved;
   }
-  return file.bytes();
 }
 
 function abortable(promise, signal) {
@@ -417,7 +454,7 @@ async function filesOf(entries, { fetching, signal, timeoutMs, cap, cache }) {
   const forward = () => controller.abort(signal.reason);
   if (signal?.aborted) forward();
   signal?.addEventListener("abort", forward, { once: true });
-  const spent = { bytes: 0, held: 0 };
+  const spent = { bytes: 0, held: 0, reserved: 0 };
   const one = async (entry) => {
     const known = entry.data ?? recall(cache, entry.id);
     if (known === undefined) return fetchFont(entry, fetching, controller.signal, cap, spent);

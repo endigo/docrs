@@ -1130,6 +1130,55 @@ test("a small font claiming more bitmap bytes than it holds does not let a manif
   );
 });
 
+test("declared content lengths reserve memory only within what the set may still receive", async () => {
+  const count = 32;
+  const declared = 300 << 20;
+  let delivered = 0;
+  let allDelivered;
+  const started = new Promise((resolve) => (allDelivered = resolve));
+  let release;
+  const released = new Promise((resolve) => (release = resolve));
+  const fetch = async () => {
+    let sent = false;
+    const body = new ReadableStream({
+      async pull(controller) {
+        if (sent) {
+          await released;
+          return controller.close();
+        }
+        sent = true;
+        controller.enqueue(Uint8Array.from([0x74, 0x74, 0x63, 0x66, 0, 1, 0, 0]));
+        if ((delivered += 1) === count) allDelivered();
+      },
+    });
+    return new Response(body, { headers: { "content-length": String(declared) } });
+  };
+  const before = process.memoryUsage().arrayBuffers;
+  const entries = Array.from({ length: count }, (_, n) => ({ id: `m10-${n}`, family: "Emoji", url: `https://fonts.example/${n}.ttc` }));
+  const loading = lib.loadFontManifest(entries, { fetch });
+  loading.catch(() => {});
+  await started;
+  await new Promise((resolve) => setImmediate(resolve));
+  const reserved = process.memoryUsage().arrayBuffers - before;
+  release();
+  await assert.rejects(loading);
+  assert.ok(reserved <= declared + (8 << 20), `reserved ${reserved}`);
+
+  const chunked = async () => {
+    let at = 0;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (at >= SERIF.length) return controller.close();
+        controller.enqueue(SERIF.slice(at, (at += 1000)));
+      },
+    });
+    return new Response(body, { headers: { "content-length": String(SERIF.length) } });
+  };
+  const fonts = await lib.loadFontManifest([{ id: "m10-serif", family: "Liberation Serif", url: "https://fonts.example/serif.ttf" }], { fetch: chunked });
+  assert.equal(fonts.faces.length, 1);
+  fonts.free();
+});
+
 test("a font set larger than the high-water mark is not loaded again on every call", () => {
   const fonts = lib.loadFonts([SERIF, grown(withSbix(EMOJI), 129 << 20)], { aliases: emojiAliases() });
   const instance = wasmOf(lib);
