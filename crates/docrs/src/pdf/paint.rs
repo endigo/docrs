@@ -101,6 +101,14 @@ impl Glyphed {
             actual: None,
         }
     }
+
+    fn copy_tail(font: PdfFont, code: u16, synthetic: (bool, bool), invisible: bool) -> Glyphed {
+        Glyphed {
+            invisible,
+            actual: Some(String::new()),
+            ..Self::text(font, code, 0.0, synthetic)
+        }
+    }
 }
 
 struct GlyphPicture {
@@ -513,7 +521,12 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
                     &tail,
                     cap,
                 )?;
-                out.push(Glyphed::text(colour_font, code, 0.0, (false, italic)));
+                out.push(Glyphed::copy_tail(
+                    colour_font,
+                    code,
+                    (false, italic),
+                    false,
+                ));
             }
             out
         } else {
@@ -543,7 +556,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
 
     fn zero_shape(&mut self, text: &str) -> Glyphed {
         let (font, code, _) = self.fonts.use_shape(Shape::Zero, text);
-        Glyphed::text(font, u16::from(code), 0.0, (false, false))
+        Glyphed::copy_tail(font, u16::from(code), (false, false), false)
     }
 
     fn zero_glyph(
@@ -555,10 +568,7 @@ impl<'m, 't, 'c, 'b> Painter<'m, 't, 'c, 'b> {
         invisible: bool,
     ) -> Result<Glyphed> {
         Ok(match self.fonts.use_zero_width_glyph(font, glyph, text)? {
-            Some(cid) => Glyphed {
-                invisible,
-                ..Glyphed::text(PdfFont::Embedded(font), cid, 0.0, synthetic)
-            },
+            Some(cid) => Glyphed::copy_tail(PdfFont::Embedded(font), cid, synthetic, invisible),
             None => self.zero_shape(text),
         })
     }
@@ -1032,7 +1042,7 @@ struct CopyText<'a> {
 impl CopyPosition {
     fn text<'a>(&mut self, original: Cow<'a, str>) -> CopyText<'a> {
         let selector = |ch| matches!(ch, '\u{FE0E}' | '\u{FE0F}');
-        let changed = original.contains(selector) || !self.prefix.is_empty();
+        let mut changed = original.contains(selector) || !self.prefix.is_empty();
         let mut head = if changed {
             let mut mapped = std::mem::take(&mut self.prefix);
             mapped.extend(original.chars().filter(|ch| !selector(*ch)));
@@ -1041,18 +1051,24 @@ impl CopyPosition {
             original.clone()
         };
         let mut tail = None;
-        if original.ends_with('\u{E007F}')
+        if head.ends_with('\u{E007F}')
             && let Some(at) = head.find(|ch| matches!(ch, '\u{E0020}'..='\u{E007F}'))
             && at > 0
         {
-            let tags = head.to_mut().split_off(at);
+            let mut tags = head.to_mut().split_off(at);
+            changed = true;
             if self.followed_by_space {
                 self.prefix = tags;
             } else {
+                // pdf.js skips format-only glyphs and removes NUL from clipboard text.
+                tags.push('\0');
                 tail = Some(tags);
             }
+        } else if head.ends_with('\u{200D}') {
+            changed = true;
+            head.to_mut().push('\0');
         }
-        let actual = (changed || !self.prefix.is_empty()).then(|| original.into_owned());
+        let actual = changed.then(|| original.into_owned());
         CopyText { head, tail, actual }
     }
 }

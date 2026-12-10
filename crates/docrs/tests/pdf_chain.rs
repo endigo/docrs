@@ -619,16 +619,15 @@ fn an_emoji_variation_selector_is_absent_from_tounicode_and_takes_no_width() {
 }
 
 #[test]
-fn a_zwj_sequence_still_warns_and_draws_its_parts_and_copies_whole() {
-    let text = "\u{1F469}\u{200D}\u{1F4BB}";
-    let document = html(&para("Aptos", &format!("Aa{text}Bb")));
-    let (_, report, drawn) = pdf(&document, &options(&emoji_aliased(vec![aptos()])));
+fn an_unjoined_zwj_keeps_its_preceding_glyph_in_pdfjs_copy() {
+    let text = "Aa👩‍💻Bb";
+    let document = html(&para("Aptos", text));
+    let (bytes, report, drawn) = pdf(&document, &options(&emoji_aliased(vec![aptos()])));
     assert_eq!(codes(&report), [("pdf_text_unsupported", 1)]);
-    let emoji: Vec<_> = emoji_glyphs(&drawn, text)
-        .into_iter()
-        .map(|g| g.text.as_str())
-        .collect();
-    assert_eq!(emoji, ["\u{1F469}\u{200D}", "\u{1F4BB}"]);
+    let copied = pdfjs_four_copy(&drawn);
+    assert_eq!(copied, text);
+    let pdf = Pdf::parse(&bytes).unwrap();
+    assert_eq!(actual_text_spans(&pdf), ["👩‍"]);
 }
 
 const CHECK: char = '\u{2705}';
@@ -2646,9 +2645,9 @@ fn actual_text_spans(pdf: &Pdf) -> Vec<String> {
                         panic!("ActualText must be a string");
                     };
                     assert_eq!(&bytes[..2], &[0xFE, 0xFF]);
-                    let utf16 = bytes[2..]
-                        .chunks_exact(2)
-                        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]));
+                    let (units, remainder) = bytes[2..].as_chunks::<2>();
+                    assert!(remainder.is_empty());
+                    let utf16 = units.iter().copied().map(u16::from_be_bytes);
                     let text = char::decode_utf16(utf16)
                         .collect::<Result<String, _>>()
                         .unwrap();
@@ -2720,6 +2719,15 @@ fn emoji_followed_by_variation_selector_keeps_its_advance_and_following_space_po
 
 const ENGLAND_TAGS: &str = "\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
 
+fn pdfjs_four_copy(drawn: &[Glyph]) -> String {
+    drawn
+        .iter()
+        .filter(|g| !g.text.ends_with(['\u{200D}', '\u{E007F}']))
+        .map(|g| g.text.as_str())
+        .collect::<String>()
+        .replace('\0', "")
+}
+
 #[test]
 fn tag_flag_and_following_space_survive_pdfjs_four_format_mark_filter() {
     let flag = format!("🏴{ENGLAND_TAGS}");
@@ -2733,23 +2741,26 @@ fn tag_flag_and_following_space_survive_pdfjs_four_format_mark_filter() {
     let (bytes, _, _) = pdf(&html(&para("Aptos", &text)), &options(&fonts));
     let pdf = Pdf::parse(&bytes).unwrap();
     let drawn = glyphs(&pdf).concat();
-    let copied: String = drawn
-        .iter()
-        .filter(|g| !g.text.ends_with('\u{E007F}'))
-        .map(|g| g.text.as_str())
-        .collect();
-    assert_eq!(copied, text);
+    assert_eq!(pdfjs_four_copy(&drawn), text);
     assert_eq!(drawn[0].text, "🏴");
     assert_eq!(drawn[1].text, format!("{ENGLAND_TAGS} "));
     assert!((drawn[1].x - drawn[0].x - NOTO_EMOJI_ADVANCE * 11.0).abs() < 1e-3);
     assert!(drawn.iter().all(|g| g.y == drawn[0].y));
-    assert_eq!(actual_text_spans(&pdf), [flag, " ".into()]);
+    assert_eq!(actual_text_spans(&pdf), [flag.as_str(), " "]);
+
+    let document = html(&para("Aptos", &flag));
+    let (bytes, _) = render(&document, &options(&fonts)).unwrap();
+    let pdf = Pdf::parse(&bytes).unwrap();
+    assert_eq!(pdfjs_four_copy(&glyphs(&pdf).concat()), flag);
+    assert_eq!(actual_text_spans(&pdf), [flag.as_str(), ""]);
 }
 
 fn with_test_advances(font: Vec<u8>, overrides: &[(u16, f64)]) -> Vec<u8> {
     let table = |tag: &[u8; 4]| {
         let record = font[12..]
-            .chunks_exact(16)
+            .as_chunks::<16>()
+            .0
+            .iter()
             .take(u16::from_be_bytes(font[4..6].try_into().unwrap()) as usize)
             .find(|record| &record[..4] == tag)
             .unwrap();
