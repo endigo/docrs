@@ -1,4 +1,6 @@
 #[cfg(feature = "pdf")]
+mod bitmaps;
+#[cfg(feature = "pdf")]
 mod fonts;
 #[cfg(feature = "pdf")]
 mod pdf;

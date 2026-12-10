@@ -126,9 +126,13 @@ A colour emoji font of pictures is mostly its `sbix` or `CBDT` table (with
 `CBLC`): Apple Color Emoji is 192 MB, a single face of it cut to the 160 px
 strike Word draws is 81 MB. Those tables are left out of the face, collection
 and set budgets while all of the set's together fit `bitmapBytes`, taken file
-by file in order; a file whose tables do not fit counts in full. So the
+by file in order; a file whose tables do not fit counts in full. Only
+well-formed tables inside the file are left out (an `sbix` with its version
+and strikes, a `CBDT` with a `CBLC` beside it), and only bytes no other table
+lists: a table each face of a collection lists counts once. So the
 default budgets load Apple Color Emoji. `serverless` leaves nothing out; pass
-`bitmapBytes` (a whole number from 1 to 268,435,456) to raise it for one set:
+`bitmapBytes` (a whole number from 1 to 268,435,456; leave it out for the
+profile's) to raise it for one set:
 
 ```js
 const fonts = loadFonts([aptos, appleColorEmoji], { limits: "serverless", bitmapBytes: 200 << 20 });

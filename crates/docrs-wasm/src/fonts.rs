@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use docrs::Error;
@@ -8,7 +8,7 @@ use docrs::layout::{FontInfo, FontSet};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
-use crate::{js_error, profile, set_fields, to_js};
+use crate::{bitmaps, js_error, profile, set_fields, to_js};
 
 #[derive(Debug, Clone, Copy)]
 pub struct FontLimits {
@@ -84,8 +84,6 @@ impl FontLimits {
 
 pub const MAX_BITMAP_BYTES: u64 = 256 << 20;
 
-const MAX_COLLECTION_FACES: usize = 64;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileSize {
     pub bytes: u64,
@@ -98,12 +96,12 @@ pub struct FileSize {
 impl FileSize {
     pub fn read(bytes: u64, at: impl Fn(usize, usize) -> Option<Vec<u8>>) -> FileSize {
         let collection = at(0, 4).is_some_and(|head| head == b"ttcf");
-        let (bitmap, face_bitmap) = bitmap_tables(at).unwrap_or_default();
+        let bitmaps = bitmaps::exempt(bytes, at);
         FileSize {
             bytes,
             collection,
-            bitmap,
-            face_bitmap,
+            bitmap: bitmaps.total,
+            face_bitmap: bitmaps.fewest_in_a_face,
             face: if collection { 0 } else { bytes },
         }
     }
@@ -116,40 +114,6 @@ impl FileSize {
             Some(file.get(offset..offset.checked_add(length)?)?.to_vec())
         })
     }
-}
-
-fn bitmap_tables(at: impl Fn(usize, usize) -> Option<Vec<u8>>) -> Option<(u64, u64)> {
-    let be = |bytes: &[u8], from: usize, width: usize| {
-        bytes[from..from + width]
-            .iter()
-            .fold(0_usize, |value, byte| value << 8 | usize::from(*byte))
-    };
-    let head = at(0, 12)?;
-    let faces = if head.starts_with(b"ttcf") {
-        let count = be(&head, 8, 4).min(MAX_COLLECTION_FACES);
-        let offsets = at(12, 4 * count)?;
-        (0..count).map(|face| be(&offsets, 4 * face, 4)).collect()
-    } else {
-        vec![0]
-    };
-    let mut tables = BTreeSet::new();
-    let mut fewest = u64::MAX;
-    for face in faces {
-        let count = be(&at(face, 12)?, 4, 2);
-        let records = at(face.checked_add(12)?, 16 * count)?;
-        let records = records.as_chunks::<16>().0;
-        let lists = |tag: &[u8]| records.iter().any(|record| &record[..4] == tag);
-        let colour = |tag: &[u8]| tag == b"sbix" || tag == b"CBDT" && lists(b"CBLC");
-        let own: BTreeSet<_> = records
-            .iter()
-            .filter(|record| colour(&record[..4]))
-            .map(|record| (be(record, 8, 4), be(record, 12, 4) as u64))
-            .collect();
-        fewest = fewest.min(own.iter().map(|(_, length)| length).sum());
-        tables.extend(own);
-    }
-    let total = tables.iter().map(|(_, length)| length).sum();
-    Some((total, fewest.min(total)))
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -421,11 +385,16 @@ pub fn font_limits(limits: Option<String>) -> Result<JsValue, JsValue> {
     })))
 }
 
-/// The bytes of `file`'s colour bitmap tables, or `undefined` while a table
-/// directory lies past its end, as in the start of a download.
+/// The bytes of `file`'s colour bitmap tables that the budgets leave out, for
+/// a `whole` file; else the most a download's table directories claim, or
+/// `undefined` while a directory lies past its end.
 #[wasm_bindgen(js_name = fontBitmapBytes, skip_typescript)]
-pub fn font_bitmap_bytes(file: &js_sys::Uint8Array) -> Option<f64> {
-    bitmap_tables(reader(file)).map(|(bytes, _)| bytes as f64)
+pub fn font_bitmap_bytes(file: &js_sys::Uint8Array, whole: bool) -> Option<f64> {
+    if whole {
+        Some(bitmaps::exempt(u64::from(file.length()), reader(file)).total as f64)
+    } else {
+        bitmaps::listed(reader(file)).map(|bytes| bytes as f64)
+    }
 }
 
 /// Release the set registered as `id`; whether it was registered.
@@ -465,7 +434,7 @@ pub(crate) mod tests {
         sized(bytes, false)
     }
 
-    fn collection(ttf: &[u8], faces: usize, padding: usize) -> Vec<u8> {
+    pub(crate) fn collection(ttf: &[u8], faces: usize, padding: usize) -> Vec<u8> {
         let tables = usize::from(u16::from_be_bytes([ttf[4], ttf[5]]));
         let directory = 12 + 16 * tables;
         let header = 12 + 4 * faces;
@@ -649,7 +618,7 @@ pub(crate) mod tests {
         assert_eq!(err.reason(), "max_font_collection_bytes");
     }
 
-    fn with_tables(ttf: &[u8], added: &[(&[u8; 4], usize)]) -> Vec<u8> {
+    fn with_tables(ttf: &[u8], added: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
         let tables = usize::from(u16::from_be_bytes([ttf[4], ttf[5]]));
         let count = tables + added.len();
         let shift = 12 + 16 * count;
@@ -662,27 +631,39 @@ pub(crate) mod tests {
             })
             .collect();
         let mut end = shift + ttf.len();
-        for (tag, length) in added {
+        for (tag, table) in added {
             let mut record = [0; 16];
             record[..4].copy_from_slice(*tag);
             record[8..12].copy_from_slice(&(end as u32).to_be_bytes());
-            record[12..].copy_from_slice(&(*length as u32).to_be_bytes());
+            record[12..].copy_from_slice(&(table.len() as u32).to_be_bytes());
             records.push(record);
-            end += length;
+            end += table.len();
         }
         records.sort();
         let mut out = ttf[..12].to_vec();
         out[4..6].copy_from_slice(&(count as u16).to_be_bytes());
         out.extend(records.concat());
         out.extend_from_slice(ttf);
-        out.resize(end, 0);
+        for (_, table) in added {
+            out.extend_from_slice(table);
+        }
         out
     }
+
+    pub(crate) fn table(head: &[u8], length: usize) -> Vec<u8> {
+        let mut table = head.to_vec();
+        table.resize(length, 0);
+        table
+    }
+
+    pub(crate) const SBIX: [u8; 16] = [0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 12, 0, 160, 0, 72];
+    pub(crate) const CBDT: [u8; 4] = [0, 3, 0, 0];
+    pub(crate) const CBLC: [u8; 8] = [0, 3, 0, 0, 0, 0, 0, 1];
 
     fn sbix(length: usize) -> Vec<u8> {
         with_tables(
             &font("liberation/LiberationSerif-Regular.ttf"),
-            &[(b"sbix", length)],
+            &[(b"sbix", table(&SBIX, length))],
         )
     }
 
@@ -722,14 +703,23 @@ pub(crate) mod tests {
         assert_eq!(err.reason(), "max_font_file_bytes");
         let cbdt = with_tables(
             &font("liberation/LiberationSerif-Regular.ttf"),
-            &[(b"CBDT", 33 << 20), (b"CBLC", 16)],
+            &[
+                (b"CBDT", table(&CBDT, 33 << 20)),
+                (b"CBLC", table(&CBLC, 56)),
+            ],
         );
         assert!(load_all(vec![cbdt], None).is_ok());
         let lone = with_tables(
             &font("liberation/LiberationSerif-Regular.ttf"),
-            &[(b"CBDT", 33 << 20)],
+            &[(b"CBDT", table(&CBDT, 33 << 20))],
         );
         let (err, _) = load_all(vec![lone], None).unwrap_err();
+        assert_eq!(err.reason(), "max_font_file_bytes");
+        let zeros = with_tables(
+            &font("liberation/LiberationSerif-Regular.ttf"),
+            &[(b"sbix", vec![0; 33 << 20])],
+        );
+        let (err, _) = load_all(vec![zeros], None).unwrap_err();
         assert_eq!(err.reason(), "max_font_file_bytes");
     }
 
@@ -780,20 +770,6 @@ pub(crate) mod tests {
         )
         .unwrap_err();
         assert_eq!(err.reason(), "max_font_file_bytes");
-    }
-
-    #[test]
-    fn bitmap_tables_are_unknown_until_every_directory_is_read() {
-        let colour = collection(&sbix(1 << 10), 2, 0);
-        let directories = 12 + 8 + 2 * (12 + 16 * usize::from(colour[12 + 8 + 5]));
-        let prefix = |length: usize| {
-            let start = &colour[..length];
-            bitmap_tables(|offset, wanted| {
-                Some(start.get(offset..offset.checked_add(wanted)?)?.to_vec())
-            })
-        };
-        assert_eq!(prefix(directories - 1), None);
-        assert_eq!(prefix(directories), Some((1 << 10, 1 << 10)));
     }
 
     #[test]

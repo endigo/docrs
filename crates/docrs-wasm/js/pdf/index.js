@@ -54,7 +54,7 @@ function fontLimits(name, bitmapBytes) {
   const key = name ?? "default";
   if (!profiles.has(key)) profiles.set(key, onInstance((used) => used.glue.fontLimits(key)));
   const limits = profiles.get(key);
-  if (bitmapBytes === undefined || bitmapBytes === null) return limits;
+  if (bitmapBytes === undefined) return limits;
   if (!(Number.isSafeInteger(bitmapBytes) && bitmapBytes >= 1 && bitmapBytes <= limits.maxBitmapBytes)) {
     throw invalid("invalid_options", `bitmapBytes must be a whole number of bytes from 1 to ${limits.maxBitmapBytes}`);
   }
@@ -70,10 +70,10 @@ function checkSet(sizes, limits) {
 
 const isCollection = (head) => head[0] === 0x74 && head[1] === 0x74 && head[2] === 0x63 && head[3] === 0x66;
 
-const bitmapTableBytes = (file) => onInstance((used) => used.glue.fontBitmapBytes(file));
+const bitmapTableBytes = (file, whole) => onInstance((used) => used.glue.fontBitmapBytes(file, whole));
 
 const measured = (files) =>
-  files.map((file) => ({ bytes: file.byteLength, collection: isCollection(file), bitmap: bitmapTableBytes(file) ?? 0 }));
+  files.map((file) => ({ bytes: file.byteLength, collection: isCollection(file), bitmap: bitmapTableBytes(file, true) }));
 
 function sizesOf(files, bitmapAllowance) {
   const sizes = { faces: files.length, largest: 0, collection: 0, bytes: 0, all: 0 };
@@ -81,7 +81,7 @@ function sizesOf(files, bitmapAllowance) {
   for (const file of files) {
     const exempt = file.bitmap <= left ? file.bitmap : 0;
     left -= exempt;
-    const held = file.bytes - exempt;
+    const held = Math.max(0, file.bytes - exempt);
     const kind = file.collection ? "collection" : "largest";
     sizes[kind] = Math.max(sizes[kind], held);
     sizes.bytes += held;
@@ -297,7 +297,7 @@ function entryOf(entry, at) {
 const DIRECTORY_BYTES = 1 << 20;
 
 function checkFile(cap, head, size, bitmap) {
-  const held = size - Math.min(bitmap ?? cap.bitmap, cap.bitmap);
+  const held = Math.max(0, size - Math.min(bitmap ?? cap.bitmap, cap.bitmap));
   const [limit, allowed] = isCollection(head) ? ["max_font_collection_bytes", cap.collection] : ["max_font_file_bytes", cap.file];
   if (held > allowed) throw tooLarge(limit, allowed, held);
   if (size > cap.most) throw tooLarge(limit, cap.most, size);
@@ -320,20 +320,43 @@ function joined(chunks, size) {
   return bytes;
 }
 
+function received(length) {
+  let whole = null;
+  const chunks = [];
+  let size = 0;
+  return {
+    add(chunk) {
+      if (size === 0 && Number.isSafeInteger(length) && chunk.byteLength < length) whole = new Uint8Array(length);
+      if (whole !== null && size + chunk.byteLength > whole.byteLength) {
+        chunks.push(whole.subarray(0, size));
+        whole = null;
+      }
+      if (whole === null) chunks.push(chunk);
+      else whole.set(chunk, size);
+      size += chunk.byteLength;
+    },
+    start: (most) => (whole === null ? null : whole.subarray(0, Math.min(size, most))),
+    bytes: () => (whole === null ? joined(chunks, size) : size === whole.byteLength ? whole : whole.slice(0, size)),
+  };
+}
+
 async function readCapped(response, cap, spent) {
   const declared = Number(response.headers?.get?.("content-length"));
-  if (declared > Math.min(Math.max(cap.file, cap.collection) + cap.bitmap, cap.most)) throw tooLarge("max_font_file_bytes", cap.file, declared);
-  const chunks = [];
+  if (declared > cap.most) throw tooLarge("max_font_file_bytes", cap.most, declared);
+  if (declared > Math.max(cap.file, cap.collection) + cap.bitmap) throw tooLarge("max_font_file_bytes", cap.file, declared);
+  const streamed = Boolean(response.body?.getReader);
+  const file = received(streamed ? declared : NaN);
   let size = 0;
   let prefix = new Uint8Array(0);
   let bitmap;
   let held = 0;
   const take = (chunk) => {
     size += chunk.byteLength;
-    chunks.push(chunk);
+    file.add(chunk);
     if (bitmap === undefined) {
-      prefix = joined([prefix, chunk].filter((part) => part.byteLength > 0), prefix.byteLength + chunk.byteLength);
-      bitmap = bitmapTableBytes(prefix) ?? (prefix.byteLength >= DIRECTORY_BYTES ? 0 : undefined);
+      const part = chunk.subarray(0, DIRECTORY_BYTES - prefix.byteLength);
+      prefix = file.start(DIRECTORY_BYTES) ?? (prefix.byteLength === 0 ? part : joined([prefix, part], prefix.byteLength + part.byteLength));
+      bitmap = bitmapTableBytes(prefix, false) ?? (prefix.byteLength >= DIRECTORY_BYTES ? 0 : undefined);
     }
     const length = Number.isFinite(declared) ? Math.max(size, declared) : size;
     if (prefix.byteLength >= 4) checkFile(cap, prefix, length, bitmap);
@@ -343,7 +366,7 @@ async function readCapped(response, cap, spent) {
     held = now;
     checkSpent(cap, spent);
   };
-  if (response.body?.getReader) {
+  if (streamed) {
     const reader = response.body.getReader();
     try {
       for (let read = await reader.read(); !read.done; read = await reader.read()) take(read.value);
@@ -353,7 +376,7 @@ async function readCapped(response, cap, spent) {
   } else {
     take(new Uint8Array(await response.arrayBuffer()));
   }
-  return joined(chunks, size);
+  return file.bytes();
 }
 
 function abortable(promise, signal) {
@@ -398,10 +421,10 @@ async function filesOf(entries, { fetching, signal, timeoutMs, cap, cache }) {
   const one = async (entry) => {
     const known = entry.data ?? recall(cache, entry.id);
     if (known === undefined) return fetchFont(entry, fetching, controller.signal, cap, spent);
-    const bitmap = bitmapTableBytes(known) ?? 0;
+    const bitmap = bitmapTableBytes(known, true);
     checkFile(cap, known, known.byteLength, bitmap);
     spent.bytes += known.byteLength;
-    spent.held += known.byteLength - Math.min(bitmap, cap.bitmap);
+    spent.held += Math.max(0, known.byteLength - Math.min(bitmap, cap.bitmap));
     checkSpent(cap, spent);
     return entry.data === undefined ? known : new Uint8Array(known);
   };

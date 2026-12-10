@@ -1042,7 +1042,7 @@ test("serverless refuses a colour bitmap font unless it is loaded with bitmapByt
   assert.throws(() => pictures(unraised, { limits: "serverless" }), limited("max_font_file_bytes"));
   unraised.free();
   const invalidOptions = (err) => err.reason === "invalid_options" && /bitmapBytes/.test(err.message);
-  for (const bitmapBytes of [0, -1, 1.5, "1", Number.NaN, (256 << 20) + 1]) {
+  for (const bitmapBytes of [null, 0, -1, 1.5, "1", Number.NaN, (256 << 20) + 1]) {
     assert.throws(() => lib.loadFonts([SERIF], { limits: "serverless", bitmapBytes }), invalidOptions, String(bitmapBytes));
     await assert.rejects(lib.loadFontManifest([], { bitmapBytes }), invalidOptions, String(bitmapBytes));
   }
@@ -1059,8 +1059,75 @@ test("serverless refuses a colour bitmap font unless it is loaded with bitmapByt
     lib.loadFontManifest([emoji], { fetch: declared.fetch, bitmapBytes: 10 << 20, maxBytes: colour.length - 1 }),
     (err) => limited("max_font_file_bytes")(err) && err.limit.allowed === colour.length - 1,
   );
+  const longer = server({ [url]: colour }, { headers: { "content-length": "16000000" } });
+  await assert.rejects(
+    lib.loadFontManifest([emoji], { fetch: longer.fetch, limits: "serverless", bitmapBytes: 10 << 20, maxBytes: 15_000_000 }),
+    (err) => limited("max_font_file_bytes")(err) && err.limit.allowed === 15_000_000 && err.limit.observed === 16_000_000,
+  );
   const known = await lib.loadFontManifest([{ id: "m8-data", family: "Noto Emoji", data: colour }], { limits: "serverless", bitmapBytes: 10 << 20 });
   known.free();
+});
+
+const recorded = (font, records, length) => {
+  const view = new DataView(font.buffer, font.byteOffset, font.byteLength);
+  const tables = view.getUint16(4);
+  const shift = 16 * records.length;
+  const out = new Uint8Array(Math.max(length, font.length + shift));
+  out.set(font.subarray(0, 12 + 16 * tables));
+  out.set(font.subarray(12 + 16 * tables), 12 + 16 * tables + shift);
+  const write = new DataView(out.buffer);
+  write.setUint16(4, tables + records.length);
+  for (let table = 0; table < tables; table += 1) write.setUint32(12 + 16 * table + 8, view.getUint32(12 + 16 * table + 8) + shift);
+  records.forEach(([tag, offset, size], at) => {
+    const record = 12 + 16 * (tables + at);
+    out.set(Buffer.from(tag, "latin1"), record);
+    write.setUint32(record + 8, offset);
+    write.setUint32(record + 12, size);
+  });
+  return out;
+};
+
+test("bitmap records over the directory, overlapping, past the end or malformed leave nothing out of the budgets", () => {
+  const MiB = 1 << 20;
+  const over = (err) => limited("max_font_file_bytes")(err) && err.limit.allowed === 32 * MiB && err.limit.observed === 40 * MiB;
+  const cases = {
+    whole: [["sbix", 0, 40 * MiB]],
+    staggered: [0, 1, 2, 3].map((at) => ["sbix", at, 10 * MiB]),
+    "past the end": [["sbix", 40 * MiB + 1000, 40 * MiB]],
+    "CBDT past the end": [["CBDT", 40 * MiB + 1000, 40 * MiB], ["CBLC", 0, 0]],
+    "lone CBDT": [["CBDT", MiB, 39 * MiB]],
+    "zero-filled sbix": [["sbix", MiB, 39 * MiB]],
+  };
+  for (const [name, records] of Object.entries(cases)) {
+    const hostile = recorded(SERIF, records, 40 * MiB);
+    assert.throws(() => lib.loadFonts([hostile]), over, name);
+  }
+  const whole = recorded(SERIF, cases.whole, 40 * MiB);
+  assert.throws(() => lib.loadFonts(Array(6).fill(whole)), over);
+});
+
+test("a small font claiming more bitmap bytes than it holds does not let a manifest fetch past the set budget", async () => {
+  const claiming = recorded(SERIF, [["sbix", 0, 256 << 20]], 0);
+  const plain = padded(SERIF, 30 << 20);
+  const urls = [1, 2, 3].map((n) => `https://fonts.example/plain-${n}.ttf`);
+  const chunked = async () => {
+    let at = 0;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (at >= plain.length) return controller.close();
+        controller.enqueue(plain.slice(at, (at += 1 << 20)));
+      },
+    });
+    return new Response(body);
+  };
+  const entries = [
+    { id: "m9-claim", family: "Liberation Serif", data: claiming },
+    ...urls.map((url, n) => ({ id: `m9-${n}`, family: "Liberation Serif", url })),
+  ];
+  await assert.rejects(
+    lib.loadFontManifest(entries, { fetch: chunked }),
+    (err) => limited("max_font_set_bytes")(err) && err.limit.allowed === 64 << 20 && err.limit.observed <= 66 << 20,
+  );
 });
 
 test("a font set larger than the high-water mark is not loaded again on every call", () => {
