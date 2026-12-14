@@ -132,7 +132,9 @@ docrs from-markdown examples/markdown/memo.md --reference examples/markdown/lett
   (or Table Header) and Table Contents styles where it defines them, else
   the paragraph styles its own sample tables write their text in (header
   and body rows apart: roles `table_header` and `table_contents`), with
-  the hand formatting those cells share lifted onto them. A look goes
+  the hand formatting those cells share lifted onto them (and, for a
+  Table Heading or Table Contents the sample cells do not wear, the
+  alignment and spacing of the style they do wear). A look goes
   only into a style that table cells alone use: where another role
   resolves to the cells' style, or the template writes other text in it,
   the cells get a style of their own based on it and the shared style

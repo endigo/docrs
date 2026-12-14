@@ -804,9 +804,9 @@ impl Resolver {
                 }
             }
             if let Some(id) = style.style_id.as_deref()
-                && let Some((from, to)) = self.cell_paragraph_look(txn.tree(&part)?, role, id)
+                && let Some(worn) = self.cell_paragraph_look(txn.tree(&part)?, role, id)
             {
-                reparagraph(txn, &part, id, &from, &to)?;
+                reparagraph(txn, &part, id, &worn)?;
             }
             if let (true, Some(id)) = (role.falls_back_to_default(), style.style_id.as_deref())
                 && let Some(spacing) = self.body_role_spacing(txn.tree(&part)?, role, &style)
@@ -891,21 +891,19 @@ impl Resolver {
         })
     }
 
-    fn cell_paragraph_look(
-        &self,
-        tree: &XmlTree,
-        role: Role,
-        id: &str,
-    ) -> Option<(ParaLook, ParaLook)> {
+    fn cell_paragraph_look(&self, tree: &XmlTree, role: Role, id: &str) -> Option<ParaLook> {
         let sample = self.sample.as_ref()?;
         let direct = sample.cell_paras.get(&role)?;
         let worn = sample.cell_style(role).filter(|worn| *worn != id)?;
         if self.overrides.contains_key(&role) || !self.cell_only(tree, role, id) {
             return None;
         }
-        let from = para_look(tree, style_by_id(tree, id), &DirectPara::default());
-        let to = para_look(tree, Some(style_by_id(tree, worn)?), direct);
-        (from != to).then_some((from, to))
+        let styled = para_look(tree, &style_pprs(tree, Some(style_by_id(tree, worn)?)));
+        let mut look = direct.clone();
+        for (value, styled) in look.iter_mut().zip(styled) {
+            *value = value.take().or(styled);
+        }
+        Some(look)
     }
 
     fn named(&self, tree: &XmlTree, role: Role, names: &[String]) -> Option<NodeId> {
@@ -1033,7 +1031,7 @@ impl Default for Spacing {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct SetSpacing {
     before: Option<String>,
     after: Option<String>,
@@ -1063,13 +1061,6 @@ impl SetSpacing {
         if let Some(auto) = w_attr(tree, spacing, "afterAutospacing") {
             self.after_auto = crate::styles::on_off(auto);
         }
-    }
-
-    fn under(mut self, direct: &SetSpacing) -> SetSpacing {
-        self.before = direct.before.clone().or(self.before);
-        self.after = direct.after.clone().or(self.after);
-        self.line = direct.line.clone().or(self.line);
-        self
     }
 
     fn without_autospacing(mut self) -> SetSpacing {
@@ -1138,110 +1129,112 @@ fn set_spacing(styles: &XmlTree, style: Option<NodeId>) -> SetSpacing {
     spacing
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct DirectPara {
-    jc: Option<String>,
-    spacing: SetSpacing,
-    contextual: Option<bool>,
-}
+const PARA_LOOK: [(&str, &str); 5] = [
+    ("spacing", "before"),
+    ("spacing", "after"),
+    ("spacing", "line"),
+    ("jc", "val"),
+    ("contextualSpacing", "val"),
+];
 
-#[derive(Debug, PartialEq, Eq)]
-struct ParaLook {
-    jc: String,
-    spacing: Spacing,
-    contextual: bool,
-}
+type ParaLook = [Option<String>; 5];
 
-fn alignment(tree: &XmlTree, ppr: NodeId) -> Option<String> {
-    let jc = w_attr(tree, w_child(tree, ppr, "jc")?, "val")?;
-    Some(
-        match jc {
+fn para_value(tree: &XmlTree, ppr: NodeId, element: &str, attr: &str) -> Option<String> {
+    let node = w_child(tree, ppr, element)?;
+    let value = w_attr(tree, node, attr);
+    Some(match element {
+        "contextualSpacing" => value.is_none_or(crate::styles::on_off).to_string(),
+        "jc" => match value? {
             "start" => "left",
             "end" => "right",
             other => other,
         }
         .to_string(),
-    )
+        _ if attr == "line" => {
+            format!(
+                "{} {}",
+                value?,
+                w_attr(tree, node, "lineRule").unwrap_or("auto")
+            )
+        }
+        _ => value?.to_string(),
+    })
 }
 
-fn contextual_spacing(tree: &XmlTree, ppr: NodeId) -> Option<bool> {
-    let node = w_child(tree, ppr, "contextualSpacing")?;
-    Some(w_attr(tree, node, "val").is_none_or(crate::styles::on_off))
+fn para_look(tree: &XmlTree, pprs: &[NodeId]) -> ParaLook {
+    PARA_LOOK.map(|(element, attr)| {
+        pprs.iter()
+            .find_map(|ppr| para_value(tree, *ppr, element, attr))
+    })
 }
 
-fn direct_para(tree: &XmlTree, p: NodeId) -> DirectPara {
-    let Some(ppr) = w_child(tree, p, "pPr") else {
-        return DirectPara::default();
-    };
-    let mut spacing = SetSpacing::default();
-    spacing.apply(tree, w_child(tree, ppr, "spacing"));
-    DirectPara {
-        jc: alignment(tree, ppr),
-        spacing,
-        contextual: contextual_spacing(tree, ppr),
-    }
-}
-
-fn para_look(styles: &XmlTree, style: Option<NodeId>, direct: &DirectPara) -> ParaLook {
-    let layers: Vec<NodeId> = style_chain(styles, style)
+fn style_pprs(styles: &XmlTree, style: Option<NodeId>) -> Vec<NodeId> {
+    style_chain(styles, style)
         .into_iter()
         .filter_map(|node| w_child(styles, node, "pPr"))
-        .chain(
-            w_child(styles, styles.root(), "docDefaults")
-                .and_then(|d| w_child(styles, d, "pPrDefault"))
-                .and_then(|d| w_child(styles, d, "pPr")),
-        )
-        .collect();
-    ParaLook {
-        jc: direct
-            .jc
-            .clone()
-            .or_else(|| layers.iter().find_map(|ppr| alignment(styles, *ppr)))
-            .unwrap_or_else(|| "left".to_string()),
-        spacing: set_spacing(styles, style)
-            .under(&direct.spacing)
-            .over(&Spacing::default()),
-        contextual: direct
-            .contextual
-            .or_else(|| {
-                layers
-                    .iter()
-                    .find_map(|ppr| contextual_spacing(styles, *ppr))
-            })
-            .unwrap_or(false),
-    }
+        .collect()
 }
 
-fn reparagraph(
-    txn: &mut Txn<'_>,
-    part: &str,
-    id: &str,
-    from: &ParaLook,
-    to: &ParaLook,
-) -> Result<()> {
-    if from.spacing != to.spacing {
-        respace(txn, part, id, &to.spacing)?;
-    }
+fn reparagraph(txn: &mut Txn<'_>, part: &str, id: &str, worn: &ParaLook) -> Result<()> {
     let tree = txn.tree_mut(part)?;
     let Some(style) = style_by_id(tree, id) else {
         return Ok(());
     };
-    let ppr = crate::oxml::get_or_add(tree, style, "pPr", crate::authoring::STYLE_SEQ)?;
-    let on_off = if to.contextual { "1" } else { "0" };
-    for (local, value, differs) in [
-        ("jc", to.jc.as_str(), from.jc != to.jc),
-        (
-            "contextualSpacing",
-            on_off,
-            from.contextual != to.contextual,
-        ),
-    ] {
-        if differs {
-            let node = crate::oxml::get_or_add(tree, ppr, local, crate::oxml::PPR_SEQ)?;
-            crate::oxml::set_w(tree, node, "val", value)?;
+    let chain = style_chain(tree, Some(style));
+    let inherited = para_look(tree, &style_pprs(tree, chain.get(1).copied()));
+    let named = para_look(tree, &style_pprs(tree, Some(style)));
+    for (index, (element, attr)) in PARA_LOOK.into_iter().enumerate() {
+        if named[index] == worn[index] {
+            continue;
         }
+        let value = match (&worn[index], &inherited[index]) {
+            (Some(value), _) => Some(value.as_str()),
+            (None, None) => None,
+            (None, Some(_)) => Some(match (element, attr) {
+                ("spacing", "line") => "240 auto",
+                ("jc", _) => "left",
+                ("contextualSpacing", _) => "false",
+                _ => "0",
+            }),
+        };
+        set_para_value(tree, style, element, attr, value)?;
     }
     Ok(())
+}
+
+fn set_para_value(
+    tree: &mut XmlTree,
+    style: NodeId,
+    element: &str,
+    attr: &str,
+    value: Option<&str>,
+) -> Result<()> {
+    let Some(value) = value else {
+        let Some(node) = w_child(tree, style, "pPr").and_then(|p| w_child(tree, p, element)) else {
+            return Ok(());
+        };
+        tree.remove_attr(node, Some(W), attr);
+        if attr == "line" {
+            tree.remove_attr(node, Some(W), "lineRule");
+        }
+        let empty = tree.element(node).is_none_or(|e| e.attrs.is_empty());
+        if empty || element != "spacing" {
+            crate::authoring::remove(tree, node)?;
+        }
+        return Ok(());
+    };
+    let ppr = crate::oxml::get_or_add(tree, style, "pPr", crate::authoring::STYLE_SEQ)?;
+    let node = crate::oxml::get_or_add(tree, ppr, element, crate::oxml::PPR_SEQ)?;
+    match (element, value.split_once(' ')) {
+        ("spacing", Some((line, rule))) => {
+            crate::oxml::set_w(tree, node, "line", line)?;
+            crate::oxml::set_w(tree, node, "lineRule", rule)
+        }
+        ("contextualSpacing", _) => {
+            crate::oxml::set_w(tree, node, attr, if value == "true" { "1" } else { "0" })
+        }
+        _ => crate::oxml::set_w(tree, node, attr, value),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1454,7 +1447,7 @@ pub(crate) struct Sample {
     table: Option<Lifted>,
     table_look: Vec<(String, bool)>,
     cells: BTreeMap<Role, CellSample>,
-    cell_paras: BTreeMap<Role, DirectPara>,
+    cell_paras: BTreeMap<Role, ParaLook>,
     story_styles: BTreeSet<String>,
     body_withheld: bool,
 }
@@ -2031,7 +2024,7 @@ struct SampleTable {
 struct CellText {
     style: Option<String>,
     look: String,
-    para: DirectPara,
+    para: ParaLook,
     chars: usize,
 }
 
@@ -2124,9 +2117,13 @@ fn cell_text(
         .and_then(|r| w_child(tree, r, "rPr"))
         .and_then(|r| look_rpr(tree, r, skip))
         .unwrap_or_default();
-    let para = first_paragraph
-        .map(|p| direct_para(tree, p))
-        .unwrap_or_default();
+    let para = para_look(
+        tree,
+        &first_paragraph
+            .and_then(|p| w_child(tree, p, "pPr"))
+            .into_iter()
+            .collect::<Vec<_>>(),
+    );
     Some(CellText {
         style,
         look,
