@@ -2147,6 +2147,22 @@ fn text_fills(bytes: &[u8]) -> Vec<(String, [f64; 3])> {
     out
 }
 
+fn without_theme_colours(mut document: Document) -> Document {
+    let staged = {
+        let mut txn = Txn::new(&document);
+        let main = document.package().main_part_name().to_string();
+        let tree = txn.tree_mut(&main).unwrap();
+        for node in tree.descendants(tree.root()).collect::<Vec<_>>() {
+            if tree.is(node, W_NS, "color") {
+                tree.remove_attr(node, Some(W_NS), "themeColor");
+            }
+        }
+        txn.finish().unwrap()
+    };
+    document.commit_for_tests(staged).unwrap();
+    document
+}
+
 #[test]
 fn a_header_look_lifted_from_cells_leaves_list_items_black() {
     let mut builder = FontSet::builder();
@@ -2158,29 +2174,31 @@ fn a_header_look_lifted_from_cells_leaves_list_items_black() {
     let html = "<ul><li><p>First point</p></li></ul>\
         <table><tbody><tr><th><p>Item</p></th><th><p>Detail</p></th></tr>\
         <tr><td><p>One</p></td><td><p>Row</p></td></tr></tbody></table>";
+    let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.002);
+    let rgb = |hex: u32| [16, 8, 0].map(|shift| f64::from((hex >> shift) & 0xFF) / 255.0);
+    let (typed_yellow, theme_accent2) = (rgb(0xF1C400), rgb(0xC0504D));
     for template in [
         "cell-look-shared-style.docx",
         "cell-look-unused-table-heading.docx",
     ] {
-        let mut document = open(&fixtures_root().join("markdown/templates").join(template));
-        let options = MarkdownOptions::default();
-        insert_source_with(&mut document, html, InputFormat::Html, &options, &fonts).unwrap();
-        let mut options = PdfOptions::default();
-        options.fonts = fonts.clone();
-        let fills = text_fills(&render(&document, &options).unwrap().0);
-        let fill_of = |text: &str| {
-            let run = fills.iter().find(|(run, _)| run.contains(text));
-            run.unwrap_or_else(|| panic!("{template}: {text} in {fills:?}"))
-                .1
-        };
-        let yellow = [0xF1, 0xC4, 0x00].map(|channel| f64::from(channel) / 255.0);
-        let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.002);
-        assert!(
-            close(fill_of("First point"), [0.0; 3]),
-            "{template}: {fills:?}"
-        );
-        assert!(close(fill_of("Item"), yellow), "{template}: {fills:?}");
-        assert!(close(fill_of("Detail"), yellow), "{template}: {fills:?}");
-        assert!(!close(fill_of("Row"), yellow), "{template}: {fills:?}");
+        let template = || open(&fixtures_root().join("markdown/templates").join(template));
+        for (mut document, header) in [
+            (template(), theme_accent2),
+            (without_theme_colours(template()), typed_yellow),
+        ] {
+            let options = MarkdownOptions::default();
+            insert_source_with(&mut document, html, InputFormat::Html, &options, &fonts).unwrap();
+            let mut options = PdfOptions::default();
+            options.fonts = fonts.clone();
+            let fills = text_fills(&render(&document, &options).unwrap().0);
+            let fill_of = |text: &str| {
+                let run = fills.iter().find(|(run, _)| run.contains(text));
+                run.unwrap_or_else(|| panic!("{text} in {fills:?}")).1
+            };
+            assert!(close(fill_of("First point"), [0.0; 3]), "{fills:?}");
+            assert!(close(fill_of("Item"), header), "{fills:?}");
+            assert!(close(fill_of("Detail"), header), "{fills:?}");
+            assert!(!close(fill_of("Row"), header), "{fills:?}");
+        }
     }
 }

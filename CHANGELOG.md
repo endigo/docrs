@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- A look lifted from a template's sample table cells no longer changes a style that anything else uses (#325). A template with no list styles, whose sample header cells were Compact paragraphs with a colour typed on their runs, exported every list item in that colour: `compact` and `table_header` both resolved to Compact, and the header look was written into its definition. A cell look now goes only into a style that table cells alone use: one no other role resolves to (by its name, a style map or a heading's outline level) and that the template writes no other text in (body, lists, headers, footers, footnotes, endnotes). Otherwise the cells get a style of their own, based on the style the sample cells wear, with the look ("Table Heading" or "Table Contents"; "Template Table Heading" when that name is taken), and the shared style stays as defined. A table style's header-row colour could not carry it: Word for Mac draws a header cell in its paragraph style's own colour over the table style's. The result does not depend on which role a document reaches first.
+- A Table Heading (or Table Header) style the template defines is the header cells' style even when its sample header cells wear another style, and Table Contents likewise for body cells (#326). The sample cells' look is lifted into it. 0.3.15 passed such a Table Heading over for the style the sample cells wore, which sent the header look into a style lists share. A Table Heading that sets its own alignment or weight keeps them, so header cells show those again.
+- A header-cell colour lifted from the sample is no longer overwritten on the header runs by the table style's header-row colour.
+- A heading, body or list look is not lifted into a style that a style map also sends another role to; the style keeps its definition, and `inspectReference` leaves that look out of `lifted`.
+- A style the template writes footnotes or endnotes in counts as used outside table cells.
+
 ## 1.3.0 (2026-12-10)
 
 Colour emoji fonts in the PDF, as Word for Mac draws them.
