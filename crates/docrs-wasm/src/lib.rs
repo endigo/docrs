@@ -556,7 +556,7 @@ export interface ReferenceInspection {
       look: Record<string, boolean>;
       /** The paragraph style the sample tables' header and body cells write most of their text in, when it is not the default. */
       cell_styles: { header: string | null; body: string | null };
-      /** The hand formatting those cells share, which their paragraph styles take; null when they show none. */
+      /** The hand formatting those cells share, which the `table_header` and `table_contents` role styles take (see `roles`: a style of the cells' own when theirs is shared with other text); null when they show none. */
       cell_text: { header: RunLook | null; body: RunLook | null };
     };
   };

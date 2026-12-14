@@ -2112,3 +2112,122 @@ fn a_ligature_is_drawn_once_and_reads_back_as_its_letters() {
     assert_eq!(ligated.iter().filter(|text| *text == "ff").count(), 2);
     assert_eq!(ligated.len(), plain.len() - 2);
 }
+
+fn text_fills(bytes: &[u8]) -> Vec<(String, [f64; 3])> {
+    let pdf = Pdf::parse(bytes).unwrap();
+    let page = pdf.pages().unwrap()[0];
+    let fonts = page_fonts(&pdf, page);
+    let content = pdf.stream_data(pdf.get(page, "Contents")).unwrap();
+    let (mut font, mut fill) = (None, [0.0; 3]);
+    let mut out: Vec<(String, [f64; 3])> = Vec::new();
+    for op in tokenize_content(&content).unwrap() {
+        match (op.operator.as_str(), op.operands.first()) {
+            ("rg", _) => fill = [0, 1, 2].map(|at| op.operands[at].number().unwrap()),
+            ("Tf", Some(Value::Name(name))) => font = Some(&fonts[name]),
+            ("TJ", Some(Value::Array(items))) => {
+                let font = font.unwrap();
+                let text: String = items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Value::Str(bytes) => Some(bytes.chunks(font.bytes)),
+                        _ => None,
+                    })
+                    .flatten()
+                    .map(|code| code.iter().fold(0, |c, b| c << 8 | u16::from(*b)))
+                    .map(|code| font.texts[&code].as_str())
+                    .collect();
+                match out.last_mut() {
+                    Some((run, colour)) if *colour == fill => run.push_str(&text),
+                    _ => out.push((text, fill)),
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn without_theme_colours(mut document: Document) -> Document {
+    let staged = {
+        let mut txn = Txn::new(&document);
+        let main = document.package().main_part_name().to_string();
+        let tree = txn.tree_mut(&main).unwrap();
+        for node in tree.descendants(tree.root()).collect::<Vec<_>>() {
+            if tree.is(node, W_NS, "color") {
+                tree.remove_attr(node, Some(W_NS), "themeColor");
+            }
+        }
+        txn.finish().unwrap()
+    };
+    document.commit_for_tests(staged).unwrap();
+    document
+}
+
+#[test]
+fn a_header_row_the_table_style_bolds_stays_bold_beside_a_bold_table_heading() {
+    let styles = "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+        <w:style w:type=\"paragraph\" w:styleId=\"Compact\"><w:name w:val=\"Compact\"/><w:basedOn w:val=\"Normal\"/></w:style>\
+        <w:style w:type=\"paragraph\" w:styleId=\"TableHeading\"><w:name w:val=\"Table Heading\"/><w:basedOn w:val=\"Compact\"/>\
+        <w:rPr><w:b/></w:rPr></w:style>\
+        <w:style w:type=\"table\" w:styleId=\"BoldHead\"><w:name w:val=\"Bold Head\"/>\
+        <w:tblStylePr w:type=\"firstRow\"><w:rPr><w:b/><w:bCs/></w:rPr></w:tblStylePr></w:style>";
+    let cell = "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/></w:tcPr>\
+        <w:p><w:pPr><w:pStyle w:val=\"Compact\"/></w:pPr><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>";
+    let body = format!(
+        "<w:tbl><w:tblPr><w:tblStyle w:val=\"BoldHead\"/><w:tblW w:w=\"0\" w:type=\"auto\"/>\
+         <w:tblLook w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"1\" w:noVBand=\"1\"/></w:tblPr>\
+         <w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>\
+         <w:tr>{cell}{cell}</w:tr><w:tr>{cell}{cell}</w:tr></w:tbl><w:sectPr>{LETTER}</w:sectPr>"
+    );
+    let mut document = package(&body, &[("styles", "styles", "styles", styles)]);
+    let html = "<table><tbody><tr><th><p>Item</p></th><th><p>Detail</p></th></tr>\
+        <tr><td><p>One</p></td><td><p>Row</p></td></tr></tbody></table>";
+    let options = MarkdownOptions::default();
+    insert_source_with(&mut document, html, InputFormat::Html, &options, &fonts()).unwrap();
+    let err = render(&document, &PdfOptions::default()).unwrap_err();
+    let missing = &err.details().unwrap().missing_fonts;
+    assert!(
+        missing.iter().any(|font| font.bold) && missing.iter().any(|font| !font.bold),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn a_header_look_lifted_from_cells_leaves_list_items_black() {
+    let mut builder = FontSet::builder();
+    builder.add(font(LIBERATION)).unwrap();
+    for kind in [FontKind::Serif, FontKind::Sans, FontKind::Mono] {
+        builder.fallback(kind, "Liberation Serif");
+    }
+    let fonts = builder.build();
+    let html = "<ul><li><p>First point</p></li></ul>\
+        <table><tbody><tr><th><p>Item</p></th><th><p>Detail</p></th></tr>\
+        <tr><td><p>One</p></td><td><p>Row</p></td></tr></tbody></table>";
+    let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.002);
+    let rgb = |hex: u32| [16, 8, 0].map(|shift| f64::from((hex >> shift) & 0xFF) / 255.0);
+    let (typed_yellow, theme_accent2) = (rgb(0xF1C400), rgb(0xC0504D));
+    for template in [
+        "cell-look-shared-style.docx",
+        "cell-look-unused-table-heading.docx",
+    ] {
+        let template = || open(&fixtures_root().join("markdown/templates").join(template));
+        for (mut document, header) in [
+            (template(), theme_accent2),
+            (without_theme_colours(template()), typed_yellow),
+        ] {
+            let options = MarkdownOptions::default();
+            insert_source_with(&mut document, html, InputFormat::Html, &options, &fonts).unwrap();
+            let mut options = PdfOptions::default();
+            options.fonts = fonts.clone();
+            let fills = text_fills(&render(&document, &options).unwrap().0);
+            let fill_of = |text: &str| {
+                let run = fills.iter().find(|(run, _)| run.contains(text));
+                run.unwrap_or_else(|| panic!("{text} in {fills:?}")).1
+            };
+            assert!(close(fill_of("First point"), [0.0; 3]), "{fills:?}");
+            assert!(close(fill_of("Item"), header), "{fills:?}");
+            assert!(close(fill_of("Detail"), header), "{fills:?}");
+            assert!(!close(fill_of("Row"), header), "{fills:?}");
+        }
+    }
+}

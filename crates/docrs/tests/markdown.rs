@@ -2643,6 +2643,7 @@ struct Synthetic<'a> {
     numbering: &'a str,
     cover_height: Option<i64>,
     footer: Option<&'a str>,
+    footnotes: Option<&'a str>,
     normal: Option<&'a str>,
     background: &'a str,
 }
@@ -2659,6 +2660,7 @@ fn synthetic(template: Synthetic<'_>) -> Document {
         <Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>\
         <Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>\
         <Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>\
+        <Override PartName=\"/word/footnotes.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml\"/>\
         <Override PartName=\"/word/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>\
         </Types>";
     let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -2703,6 +2705,10 @@ fn synthetic(template: Synthetic<'_>) -> Document {
         section += "<w:footerReference w:type=\"default\" r:id=\"rId5\"/>";
         members.push(("word/footer1.xml".into(), story("ftr", footer)));
         members.push(("word/_rels/footer1.xml.rels".into(), picture_rels.clone()));
+    }
+    if let Some(footnotes) = template.footnotes {
+        doc_rels += &rel("rId7", "footnotes", "footnotes.xml");
+        members.push(("word/footnotes.xml".into(), story("footnotes", footnotes)));
     }
     if template.cover_height.is_some() || template.footer.is_some() {
         members.push(("word/media/cover.png".into(), png_150dpi()));
@@ -4558,6 +4564,42 @@ fn an_unused_list_style_takes_the_sample_lists_font_and_size() {
 }
 
 #[test]
+fn a_list_style_another_role_is_mapped_to_keeps_its_definition() {
+    let list_paragraph = "<w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\"><w:name w:val=\"List Paragraph\"/>\
+        <w:basedOn w:val=\"Normal\"/><w:rPr><w:rFonts w:ascii=\"Georgia\" w:hAnsi=\"Georgia\"/><w:sz w:val=\"24\"/></w:rPr></w:style>";
+    let styles = format!(
+        "{list_paragraph}{}",
+        list_style("ListNumber", "List Number", 2)
+    );
+    let body = list_item("ListParagraph", 2, "A numbered step in the template.");
+    let export = |name: &str, options: &MarkdownOptions| {
+        let template = synthetic(Synthetic {
+            styles: &styles,
+            body: &body,
+            numbering: BULLET_AND_DECIMAL_NUMBERING,
+            ..Synthetic::default()
+        });
+        export_with(
+            name,
+            "1. A step\n2. Another step\n",
+            Some(template),
+            options,
+        )
+    };
+    let lifted = export("119-list-look-lifted", &MarkdownOptions::default());
+    assert!(style_rpr(&lifted, "ListNumber").contains("Georgia"));
+    let mut shared = MarkdownOptions::default();
+    shared
+        .style_map
+        .insert(Role::Definition, "List Number".into());
+    let kept = export("119-list-look-kept-out", &shared);
+    assert_eq!(
+        style_rpr(&kept, "ListNumber"),
+        "<w:rPr><w:rFonts w:asciiTheme=\"minorHAnsi\" w:hAnsiTheme=\"minorHAnsi\"/></w:rPr>"
+    );
+}
+
+#[test]
 fn an_unused_heading_on_the_theme_font_follows_the_levels_in_use() {
     let template = || fixture_template("theme-default-list-bullet-and-heading-4.docx");
     let out = export_html_from("98-theme-default-heading-4", template(), LISTS_HTML);
@@ -4810,7 +4852,7 @@ fn table_cells_take_the_templates_own_table_text_styles() {
 }
 
 #[test]
-fn a_table_heading_no_sample_header_is_in_is_passed_over() {
+fn a_table_heading_no_sample_header_is_in_takes_their_look_and_alignment() {
     let styles = "<w:style w:type=\"paragraph\" w:styleId=\"Compact\"><w:name w:val=\"Compact\"/><w:basedOn w:val=\"Normal\"/>\
         <w:pPr><w:spacing w:before=\"36\" w:after=\"36\"/></w:pPr></w:style>\
         <w:style w:type=\"paragraph\" w:styleId=\"TableContents\"><w:name w:val=\"Table Contents\"/><w:basedOn w:val=\"Normal\"/></w:style>\
@@ -4850,30 +4892,856 @@ fn a_table_heading_no_sample_header_is_in_is_passed_over() {
         }),
         TABLE_TEXT_HTML,
     );
-    assert_eq!(out.report.styles["table_contents"].name, "Compact");
+    assert_eq!(out.report.styles["table_contents"].name, "Table Contents");
     let header = &out.report.styles["table_header"];
-    assert_eq!(header.name, "Template Table Heading");
-    assert!(header.created);
-    let id = header.style_id.as_deref().unwrap();
-    let created = style_of(&out, id);
-    assert!(
-        created.contains("<w:basedOn w:val=\"Compact\"/>"),
-        "{created}"
-    );
-    assert!(
-        created.contains(white) && !created.contains("<w:jc"),
-        "{created}"
-    );
     assert_eq!(
-        count(&header_row(&out).0, &format!("<w:pStyle w:val=\"{id}\"/>")),
-        2
+        (header.name.as_str(), header.created),
+        ("Table Heading", false)
+    );
+    let heading = style_of(&out, "TableHeading");
+    assert!(
+        !heading.contains("<w:jc") && heading.contains("<w:b/><w:color w:val=\"FFFFFF\"/>"),
+        "{heading}"
+    );
+    let contents = style_of(&out, "TableContents");
+    assert!(
+        contents.contains("<w:spacing w:before=\"36\" w:after=\"36\"/>"),
+        "{contents}"
     );
     assert!(!out.body().contains("<w:jc"));
+    assert!(!style_of(&out, "Compact").contains("FFFFFF"));
+    assert_eq!(
+        count(&header_row(&out).0, "<w:pStyle w:val=\"TableHeading\"/>"),
+        2
+    );
     let table = style_of(
         &out,
         out.report.styles["table"].style_id.as_deref().unwrap(),
     );
     assert!(table.contains(&format!("{navy}</w:tcPr>")), "{table}");
+}
+
+const LIST_AND_TABLE_HTML: &str = "<h2>Review notes</h2>\
+    <p>An ordinary body paragraph with enough words to count as the prose of a document.</p>\
+    <ul><li><p>First point</p></li><li><p>Second point</p></li></ul>\
+    <table><tbody><tr><th><p>Item</p></th><th><p>Detail</p></th></tr>\
+    <tr><td><p>One</p></td><td><p>The first row</p></td></tr>\
+    <tr><td><p>Two</p></td><td><p>The second row</p></td></tr></tbody></table>";
+
+const TABLE_THEN_LIST_HTML: &str = "<table><tbody><tr><th><p>Item</p></th><th><p>Detail</p></th></tr>\
+    <tr><td><p>One</p></td><td><p>The first row</p></td></tr></tbody></table>\
+    <ul><li><p>First point</p></li><li><p>Second point</p></li></ul>";
+
+const YELLOW: &str = "<w:color w:val=\"F1C400\" w:themeColor=\"accent2\"/>";
+
+fn paragraph_style(body: &str, text: &str) -> String {
+    let at = body
+        .find(&format!(">{text}</w:t>"))
+        .unwrap_or_else(|| panic!("no paragraph reading {text}"));
+    let paragraph = &body[body[..at].rfind("<w:p>").unwrap()..at];
+    let key = "<w:pStyle w:val=\"";
+    let start = paragraph
+        .find(key)
+        .map_or(paragraph.len(), |s| s + key.len());
+    paragraph[start..].split('"').next().unwrap().to_string()
+}
+
+fn assert_lists_black_and_headers_yellow(out: &Export, header_style: &str) {
+    let compact = style_of(out, "Compact");
+    assert!(
+        compact.contains("<w:color w:val=\"000000\"/>") && !compact.contains("F1C400"),
+        "{compact}"
+    );
+    let heading = style_of(out, header_style);
+    assert!(
+        heading.contains("<w:basedOn w:val=\"Compact\"/>") && heading.contains(YELLOW),
+        "{heading}"
+    );
+    let body = out.body();
+    for (text, style) in [
+        ("First point", "Compact"),
+        ("Second point", "Compact"),
+        ("Item", header_style),
+        ("Detail", header_style),
+        ("One", "TableContents"),
+    ] {
+        assert_eq!(paragraph_style(&body, text), style, "{text}");
+    }
+    assert!(!body.contains("<w:color "), "{body}");
+    assert_eq!(out.report.styles["compact"].name, "Compact");
+}
+
+fn role_style(template: &Document, role: Role) -> Option<docrs::markdown::RoleStyle> {
+    role_styles(template, &Default::default())
+        .unwrap()
+        .into_iter()
+        .find(|(r, _)| *r == role)
+        .and_then(|(_, style)| style)
+}
+
+#[test]
+fn a_header_look_stays_out_of_a_style_the_lists_use() {
+    let template = || fixture_template("cell-look-shared-style.docx");
+    let out = export_html_from(
+        "111-cell-look-shared-style",
+        template(),
+        LIST_AND_TABLE_HTML,
+    );
+    assert_lists_black_and_headers_yellow(&out, "TableHeading");
+    let header = &out.report.styles["table_header"];
+    assert_eq!(
+        (header.name.as_str(), header.created),
+        ("Table Heading", true)
+    );
+    assert_eq!(out.report.created_styles, ["Table Heading"]);
+    assert_eq!(
+        role_style(&template(), Role::Compact).unwrap().name,
+        "Compact"
+    );
+    assert_eq!(role_style(&template(), Role::TableHeader), None);
+    let inspection = inspect_default(&template());
+    assert_eq!(inspection["roles"]["compact"]["name"], "Compact");
+    assert_eq!(inspection["roles"]["table_header"]["name"], "Table Heading");
+    assert_eq!(inspection["roles"]["table_header"]["created"], true);
+    let table = &inspection["lifted"]["table"];
+    assert_eq!(table["cell_styles"]["header"], "Compact");
+    assert_eq!(table["cell_text"]["header"]["color"], "F1C400");
+}
+
+#[test]
+fn a_table_heading_the_sample_header_cells_do_not_wear_is_the_header_style() {
+    let template = || fixture_template("cell-look-unused-table-heading.docx");
+    let out = export_html_from(
+        "112-cell-look-unused-table-heading",
+        template(),
+        LIST_AND_TABLE_HTML,
+    );
+    assert_lists_black_and_headers_yellow(&out, "TableHeading");
+    let header = &out.report.styles["table_header"];
+    assert_eq!(
+        (header.name.as_str(), header.created),
+        ("Table Heading", false)
+    );
+    assert!(out.report.created_styles.is_empty());
+    assert_eq!(
+        role_style(&template(), Role::TableHeader).unwrap().name,
+        "Table Heading"
+    );
+    let inspection = inspect_default(&template());
+    assert_eq!(inspection["roles"]["table_header"]["name"], "Table Heading");
+    assert_eq!(inspection["roles"]["table_header"]["created"], false);
+    assert_eq!(inspection["created_styles"], serde_json::json!([]));
+}
+
+#[test]
+fn cell_looks_resolve_alike_whichever_role_comes_first() {
+    for fixture in [
+        "cell-look-shared-style.docx",
+        "cell-look-unused-table-heading.docx",
+    ] {
+        let list_first = export_html_from(
+            "113-list-first",
+            fixture_template(fixture),
+            LIST_AND_TABLE_HTML,
+        );
+        let table_first = export_html_from(
+            "113-table-first",
+            fixture_template(fixture),
+            TABLE_THEN_LIST_HTML,
+        );
+        for role in ["compact", "table_contents", "table_header"] {
+            assert_eq!(
+                list_first.report.styles[role], table_first.report.styles[role],
+                "{fixture}: {role}"
+            );
+        }
+        for id in ["Compact", "TableContents", "TableHeading"] {
+            assert_eq!(
+                style_of(&list_first, id),
+                style_of(&table_first, id),
+                "{fixture}: {id}"
+            );
+        }
+        assert_lists_black_and_headers_yellow(&table_first, "TableHeading");
+    }
+}
+
+#[test]
+fn a_cell_look_stays_out_of_a_style_the_template_writes_notes_or_text_in() {
+    let styles = "<w:style w:type=\"paragraph\" w:styleId=\"CellHead\"><w:name w:val=\"Cell Head\"/><w:basedOn w:val=\"Normal\"/></w:style>";
+    let cell = |text: &str, r_pr: &str| {
+        format!(
+            "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/></w:tcPr>{}</w:tc>",
+            styled_paragraph("CellHead", text, r_pr)
+        )
+    };
+    let red = "<w:rPr><w:color w:val=\"C00000\"/></w:rPr>";
+    let rows = [
+        format!("<w:tr>{}{}</w:tr>", cell("Head", red), cell("Head", red)),
+        row(&["Cell", "Cell"], "", ""),
+    ];
+    let export = |name: &str, text: &str, footnotes: Option<&str>| {
+        let body = format!("{}{text}", sample_table(None, &rows));
+        let template = synthetic(Synthetic {
+            styles,
+            body: &body,
+            footnotes,
+            ..Synthetic::default()
+        });
+        export_html_from(name, template, TABLE_TEXT_HTML)
+    };
+    let cells_only = export("114-cell-only-style", "", None);
+    assert_eq!(cells_only.report.styles["table_header"].name, "Cell Head");
+    assert!(style_of(&cells_only, "CellHead").contains("C00000"));
+    let line = styled_paragraph("CellHead", "A line of text in the cells' style", "");
+    let note = format!("<w:footnote w:id=\"2\">{line}</w:footnote>");
+    for (name, out) in [
+        ("text", export("114-cell-style-in-text", &line, None)),
+        (
+            "a footnote",
+            export("114-cell-style-in-note", "", Some(&note)),
+        ),
+    ] {
+        let header = &out.report.styles["table_header"];
+        assert_eq!(
+            (header.name.as_str(), header.created),
+            ("Table Heading", true),
+            "{name}"
+        );
+        assert!(!style_of(&out, "CellHead").contains("C00000"), "{name}");
+        let created = style_of(&out, "TableHeading");
+        assert!(
+            created.contains("<w:basedOn w:val=\"CellHead\"/>") && created.contains("C00000"),
+            "{name}: {created}"
+        );
+    }
+}
+
+fn table_with_header_cells(style: &str, r_pr: &str) -> String {
+    let cell = format!(
+        "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/></w:tcPr>{}</w:tc>",
+        styled_paragraph(style, "Head", r_pr)
+    );
+    sample_table(
+        None,
+        &[
+            format!("<w:tr>{cell}{cell}</w:tr>"),
+            row(&["Cell", "Cell"], "", ""),
+        ],
+    )
+}
+
+#[test]
+fn a_table_header_the_sample_cells_wear_beats_a_table_heading_also_defined() {
+    let styles = "<w:style w:type=\"paragraph\" w:styleId=\"TableHeading\"><w:name w:val=\"Table Heading\"/><w:basedOn w:val=\"Normal\"/></w:style>\
+        <w:style w:type=\"paragraph\" w:styleId=\"TableHeader\"><w:name w:val=\"Table Header\"/><w:basedOn w:val=\"Normal\"/>\
+        <w:rPr><w:b/><w:color w:val=\"00AA00\"/></w:rPr></w:style>";
+    for (name, typed) in [("plain", ""), ("typed", "<w:rPr><w:i/></w:rPr>")] {
+        let template = || {
+            synthetic(Synthetic {
+                styles,
+                body: &table_with_header_cells("TableHeader", typed),
+                ..Synthetic::default()
+            })
+        };
+        let out = export_html_from("116-both-header-styles", template(), TABLE_TEXT_HTML);
+        assert_eq!(
+            out.report.styles["table_header"].name, "Table Header",
+            "{name}"
+        );
+        assert_eq!(
+            count(&header_row(&out).0, "<w:pStyle w:val=\"TableHeader\"/>"),
+            2,
+            "{name}"
+        );
+        let worn = style_of(&out, "TableHeader");
+        assert!(
+            worn.contains("<w:color w:val=\"00AA00\"/>"),
+            "{name}: {worn}"
+        );
+        assert_eq!(worn.contains("<w:i/>"), !typed.is_empty(), "{name}: {worn}");
+        assert!(
+            !style_of(&out, "TableHeading").contains("<w:rPr>"),
+            "{name}"
+        );
+        assert_eq!(
+            role_style(&template(), Role::TableHeader).unwrap().name,
+            "Table Header",
+            "{name}"
+        );
+    }
+}
+
+const CENTRED_TABLE_HEADING: &str = "<w:style w:type=\"paragraph\" w:styleId=\"TableHeading\"><w:name w:val=\"Table Heading\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:jc w:val=\"center\"/></w:pPr></w:style>";
+const SPACED_COMPACT: &str = "<w:style w:type=\"paragraph\" w:styleId=\"Compact\"><w:name w:val=\"Compact\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:before=\"36\" w:after=\"36\"/></w:pPr></w:style>";
+
+#[derive(Clone, Copy)]
+struct SampleCells<'a> {
+    style: &'a str,
+    p_pr: &'a str,
+    r_pr: &'a str,
+}
+
+fn sample_cells_row(cells: &[(&SampleCells<'_>, &str)]) -> String {
+    let cells: String = cells
+        .iter()
+        .map(|(cell, text)| {
+            let style = match cell.style {
+                "" => String::new(),
+                style => format!("<w:pStyle w:val=\"{style}\"/>"),
+            };
+            format!(
+                "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/></w:tcPr><w:p><w:pPr>{style}{}</w:pPr>\
+                 <w:r><w:rPr>{}</w:rPr><w:t>{text}</w:t></w:r></w:p></w:tc>",
+                cell.p_pr, cell.r_pr
+            )
+        })
+        .collect();
+    format!("<w:tr>{cells}</w:tr>")
+}
+
+fn export_with_sample_cells(
+    name: &str,
+    template: Synthetic<'_>,
+    head: SampleCells<'_>,
+    body: SampleCells<'_>,
+) -> Export {
+    let table = sample_table(
+        None,
+        &[
+            sample_cells_row(&[(&head, "Head"), (&head, "Head")]),
+            sample_cells_row(&[(&body, "Cell"), (&body, "Cell")]),
+        ],
+    );
+    let template = synthetic(Synthetic {
+        body: &table,
+        ..template
+    });
+    export_html_from(name, template, TABLE_TEXT_HTML)
+}
+
+fn header_style(out: &Export) -> (String, String) {
+    let header = &out.report.styles["table_header"];
+    let id = header.style_id.clone().unwrap_or_default();
+    (header.name.clone(), style_of(out, &id))
+}
+
+const BOLD: &str = "<w:b/>";
+const PLAIN_CELLS: SampleCells<'static> = SampleCells {
+    style: "",
+    p_pr: "",
+    r_pr: "",
+};
+
+#[test]
+fn a_centred_table_heading_leaves_unstyled_sample_headers_left_aligned() {
+    for p_pr in ["", "<w:jc w:val=\"left\"/>"] {
+        let out = export_with_sample_cells(
+            "120-unstyled-header-cells",
+            Synthetic {
+                styles: CENTRED_TABLE_HEADING,
+                ..Synthetic::default()
+            },
+            SampleCells {
+                p_pr,
+                r_pr: BOLD,
+                ..PLAIN_CELLS
+            },
+            PLAIN_CELLS,
+        );
+        let (name, style) = header_style(&out);
+        assert_eq!(name, "Table Heading");
+        assert!(!style.contains("center") && style.contains(BOLD), "{style}");
+        assert!(
+            !out.part("word/styles.xml")
+                .contains("<w:jc w:val=\"center\"/>")
+        );
+    }
+}
+
+#[test]
+fn a_table_heading_other_text_wears_is_passed_over_when_its_alignment_differs() {
+    let styles = format!("{SPACED_COMPACT}{CENTRED_TABLE_HEADING}");
+    let footer = styled_paragraph("TableHeading", "Centred footer label", "");
+    let out = export_with_sample_cells(
+        "121-table-heading-in-footer",
+        Synthetic {
+            styles: &styles,
+            footer: Some(&footer),
+            ..Synthetic::default()
+        },
+        SampleCells {
+            style: "Compact",
+            ..PLAIN_CELLS
+        },
+        PLAIN_CELLS,
+    );
+    let (name, style) = header_style(&out);
+    assert_eq!(name, "Compact");
+    assert!(!style.contains("<w:jc"), "{style}");
+    assert!(style_of(&out, "TableHeading").contains("<w:jc w:val=\"center\"/>"));
+}
+
+#[test]
+fn a_table_heading_based_on_table_contents_does_not_pass_the_body_look_to_headers() {
+    let styles = format!(
+        "{SPACED_COMPACT}<w:style w:type=\"paragraph\" w:styleId=\"TableContents\"><w:name w:val=\"Table Contents\"/><w:basedOn w:val=\"Normal\"/></w:style>\
+         <w:style w:type=\"paragraph\" w:styleId=\"TableHeading\"><w:name w:val=\"Table Heading\"/><w:basedOn w:val=\"TableContents\"/></w:style>"
+    );
+    let out = export_with_sample_cells(
+        "122-heading-based-on-contents",
+        Synthetic {
+            styles: &styles,
+            ..Synthetic::default()
+        },
+        SampleCells {
+            style: "Compact",
+            r_pr: BOLD,
+            ..PLAIN_CELLS
+        },
+        SampleCells {
+            style: "Compact",
+            r_pr: "<w:color w:val=\"C00000\"/><w:sz w:val=\"16\"/>",
+            ..PLAIN_CELLS
+        },
+    );
+    assert!(style_of(&out, "TableContents").contains("C00000"));
+    let (name, style) = header_style(&out);
+    assert_eq!(name, "Template Table Heading");
+    assert!(
+        style.contains("<w:basedOn w:val=\"Compact\"/>") && style.contains(BOLD),
+        "{style}"
+    );
+}
+
+#[test]
+fn a_direct_alignment_reaches_table_contents_only_when_every_sample_cell_has_it() {
+    let styles = "<w:style w:type=\"paragraph\" w:styleId=\"Compact\"><w:name w:val=\"Compact\"/><w:basedOn w:val=\"Normal\"/></w:style>\
+        <w:style w:type=\"paragraph\" w:styleId=\"TableContents\"><w:name w:val=\"Table Contents\"/><w:basedOn w:val=\"Normal\"/></w:style>";
+    let left = SampleCells {
+        style: "Compact",
+        ..PLAIN_CELLS
+    };
+    let right = SampleCells {
+        p_pr: "<w:jc w:val=\"right\"/>",
+        ..left
+    };
+    for (name, first, aligned) in [
+        ("figures column", &left, false),
+        ("every cell", &right, true),
+    ] {
+        let table = sample_table(
+            None,
+            &[
+                sample_cells_row(&[(&left, "Asset"), (&left, "Balance")]),
+                sample_cells_row(&[(first, "Cash"), (&right, "$250,000.00")]),
+            ],
+        );
+        let template = synthetic(Synthetic {
+            styles,
+            body: &table,
+            ..Synthetic::default()
+        });
+        let out = export_html_from("123-right-aligned-figures", template, TABLE_TEXT_HTML);
+        assert_eq!(
+            out.report.styles["table_contents"].name, "Table Contents",
+            "{name}"
+        );
+        assert_eq!(
+            style_of(&out, "TableContents").contains("<w:jc w:val=\"right\"/>"),
+            aligned,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_table_heading_that_inherits_spacing_the_sample_lacks_is_passed_over() {
+    let styles = "<w:style w:type=\"paragraph\" w:styleId=\"Compact\"><w:name w:val=\"Compact\"/><w:basedOn w:val=\"Normal\"/></w:style>\
+        <w:style w:type=\"paragraph\" w:styleId=\"Base\"><w:name w:val=\"Base\"/><w:basedOn w:val=\"Normal\"/>\
+        <w:pPr><w:spacing w:after=\"60\" w:line=\"300\" w:lineRule=\"auto\"/></w:pPr></w:style>\
+        <w:style w:type=\"paragraph\" w:styleId=\"TableHeading\"><w:name w:val=\"Table Heading\"/><w:basedOn w:val=\"Base\"/></w:style>";
+    let compact = SampleCells {
+        style: "Compact",
+        ..PLAIN_CELLS
+    };
+    let out = export_with_sample_cells(
+        "124-inherited-spacing",
+        Synthetic {
+            styles,
+            ppr_default: "<w:spacing w:after=\"200\" w:line=\"276\" w:lineRule=\"auto\"/>",
+            ..Synthetic::default()
+        },
+        SampleCells {
+            r_pr: BOLD,
+            ..compact
+        },
+        compact,
+    );
+    assert!(!style_of(&out, "TableHeading").contains("<w:pPr>"));
+    let (name, style) = header_style(&out);
+    assert_eq!(name, "Template Table Heading");
+    assert!(
+        style.contains("<w:basedOn w:val=\"Compact\"/>") && !style.contains("<w:spacing"),
+        "{style}"
+    );
+}
+
+#[test]
+fn a_table_heading_a_footer_style_is_based_on_keeps_its_definition() {
+    let styles = format!(
+        "{SPACED_COMPACT}{CENTRED_TABLE_HEADING}<w:style w:type=\"paragraph\" w:styleId=\"FooterLabel\">\
+         <w:name w:val=\"Footer Label\"/><w:basedOn w:val=\"TableHeading\"/></w:style>"
+    );
+    let footer = styled_paragraph("FooterLabel", "Centred footer label", "");
+    let compact = SampleCells {
+        style: "Compact",
+        ..PLAIN_CELLS
+    };
+    let out = export_with_sample_cells(
+        "125-footer-style-based-on-heading",
+        Synthetic {
+            styles: &styles,
+            footer: Some(&footer),
+            ..Synthetic::default()
+        },
+        SampleCells {
+            r_pr: "<w:b/><w:color w:val=\"C00000\"/>",
+            ..compact
+        },
+        compact,
+    );
+    let kept = style_of(&out, "TableHeading");
+    assert!(
+        kept.contains("<w:jc w:val=\"center\"/>") && !kept.contains("C00000"),
+        "{kept}"
+    );
+    let (name, style) = header_style(&out);
+    assert_eq!(name, "Template Table Heading");
+    assert!(style.contains("C00000"), "{style}");
+}
+
+#[test]
+fn thousands_of_styles_based_on_the_cells_style_are_checked_once() {
+    let derived: String = (0..3000)
+        .map(|n| {
+            format!(
+                "<w:style w:type=\"paragraph\" w:styleId=\"Derived{n}\"><w:name w:val=\"Derived {n}\"/><w:basedOn w:val=\"Compact\"/></w:style>"
+            )
+        })
+        .collect();
+    let styles = format!("{SPACED_COMPACT}{derived}");
+    let red = SampleCells {
+        style: "Compact",
+        r_pr: "<w:color w:val=\"C00000\"/>",
+        ..PLAIN_CELLS
+    };
+    let table = sample_table(
+        None,
+        &[
+            sample_cells_row(&[(&red, "Head"), (&red, "Head")]),
+            sample_cells_row(&[(&PLAIN_CELLS, "Cell"), (&PLAIN_CELLS, "Cell")]),
+        ],
+    );
+    let template = synthetic(Synthetic {
+        styles: &styles,
+        body: &format!(
+            "<w:p><w:r><w:t>An ordinary paragraph of prose in the default style, long enough to count as body.</w:t></w:r></w:p>{table}"
+        ),
+        ..Synthetic::default()
+    });
+    let started = std::time::Instant::now();
+    let out = export_html_from("126-many-derived-styles", template, LIST_AND_TABLE_HTML);
+    let took = started.elapsed();
+    let (name, style) = header_style(&out);
+    assert_eq!(name, "Compact");
+    assert!(style.contains("C00000"), "{style}");
+    assert!(
+        out.report
+            .created_styles
+            .iter()
+            .all(|name| name != "Table Heading")
+    );
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
+#[test]
+fn a_long_chain_of_styles_listed_child_first_is_walked_a_bounded_number_of_times() {
+    let chain: String = (0..10_000)
+        .map(|n| {
+            let parent = match n {
+                9_999 => "Compact".to_string(),
+                n => format!("Chained{}", n + 1),
+            };
+            format!(
+                "<w:style w:type=\"paragraph\" w:styleId=\"Chained{n}\"><w:name w:val=\"Chained {n}\"/><w:basedOn w:val=\"{parent}\"/></w:style>"
+            )
+        })
+        .collect();
+    let styles = format!("{chain}{SPACED_COMPACT}");
+    let red = SampleCells {
+        style: "Compact",
+        r_pr: "<w:color w:val=\"C00000\"/>",
+        ..PLAIN_CELLS
+    };
+    let table = sample_table(
+        None,
+        &[
+            sample_cells_row(&[(&red, "Head"), (&red, "Head")]),
+            sample_cells_row(&[(&PLAIN_CELLS, "Cell"), (&PLAIN_CELLS, "Cell")]),
+        ],
+    );
+    let export = |name: &str, worn: &str| {
+        let text = styled_paragraph(worn, "A paragraph in a style based on the cells' style", "");
+        let template = synthetic(Synthetic {
+            styles: &styles,
+            body: &format!(
+                "<w:p><w:r><w:t>An ordinary paragraph of prose in the default style, long enough to count as body.</w:t></w:r></w:p>{text}{table}"
+            ),
+            ..Synthetic::default()
+        });
+        export_html_from(name, template, LIST_AND_TABLE_HTML)
+    };
+    let started = std::time::Instant::now();
+    let near = export("128-chained-styles-near", "Chained9990");
+    let took = started.elapsed();
+    let (name, style) = header_style(&near);
+    assert_eq!(name, "Table Heading");
+    assert!(
+        style.contains("<w:basedOn w:val=\"Compact\"/>") && style.contains("C00000"),
+        "{style}"
+    );
+    assert!(!style_of(&near, "Compact").contains("C00000"));
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
+#[test]
+fn a_bold_table_heading_keeps_its_look_when_the_template_has_no_sample_table() {
+    let styles = "<w:style w:type=\"paragraph\" w:styleId=\"TableHeading\"><w:name w:val=\"Table Heading\"/><w:basedOn w:val=\"Normal\"/>\
+        <w:pPr><w:jc w:val=\"center\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"1F4E79\"/><w:sz w:val=\"28\"/></w:rPr></w:style>";
+    let template = || {
+        synthetic(Synthetic {
+            styles,
+            body: "<w:p><w:r><w:t>An ordinary paragraph of prose in the default style, long enough to count as body.</w:t></w:r></w:p>",
+            ..Synthetic::default()
+        })
+    };
+    let before = {
+        let styles = part_xml(&template(), "word/styles.xml");
+        let at = styles.find("w:styleId=\"TableHeading\"").unwrap();
+        styles[at..at + styles[at..].find("</w:style>").unwrap()].to_string()
+    };
+    let out = export_html_from(
+        "129-bold-heading-no-sample-table",
+        template(),
+        TABLE_TEXT_HTML,
+    );
+    assert_eq!(out.report.styles["table_header"].name, "Table Heading");
+    assert_eq!(style_of(&out, "TableHeading"), before);
+    assert_eq!(
+        count(&header_row(&out).0, "<w:pStyle w:val=\"TableHeading\"/>"),
+        2
+    );
+}
+
+const BOLD_FIRST_ROW_TABLE: &str = "<w:style w:type=\"table\" w:styleId=\"BoldHead\"><w:name w:val=\"Bold Head\"/>\
+    <w:tblStylePr w:type=\"firstRow\"><w:rPr><w:b/><w:bCs/></w:rPr></w:tblStylePr></w:style>";
+
+#[test]
+fn a_bold_table_heading_is_passed_over_where_the_table_style_bolds_the_header_row() {
+    let heading = |r_pr: &str| {
+        format!(
+            "{SPACED_COMPACT}<w:style w:type=\"paragraph\" w:styleId=\"TableHeading\"><w:name w:val=\"Table Heading\"/>\
+             <w:basedOn w:val=\"Compact\"/><w:rPr>{r_pr}</w:rPr></w:style>"
+        )
+    };
+    let compact = SampleCells {
+        style: "Compact",
+        ..PLAIN_CELLS
+    };
+    let export = |styles: &str, table_style: Option<&str>| {
+        let table = sample_table(
+            table_style,
+            &[
+                sample_cells_row(&[(&compact, "Head"), (&compact, "Head")]),
+                sample_cells_row(&[(&compact, "Cell"), (&compact, "Cell")]),
+            ],
+        );
+        let template = synthetic(Synthetic {
+            styles,
+            body: &table,
+            ..Synthetic::default()
+        });
+        export_html_from("127-bold-table-heading", template, TABLE_TEXT_HTML)
+    };
+    for (toggle, flips) in [
+        ("<w:b/>", true),
+        ("<w:b w:val=\"0\"/>", false),
+        ("<w:i/>", false),
+    ] {
+        let styles = format!("{}{BOLD_FIRST_ROW_TABLE}", heading(toggle));
+        let out = export(&styles, Some("BoldHead"));
+        let expected = if flips { "Compact" } else { "Table Heading" };
+        assert_eq!(out.report.styles["table_header"].name, expected, "{toggle}");
+        assert!(style_of(&out, "TableHeading").contains(toggle), "{toggle}");
+    }
+    let plain = "<w:style w:type=\"table\" w:styleId=\"PlainHead\"><w:name w:val=\"Plain Head\"/></w:style>";
+    let out = export(&format!("{}{plain}", heading("<w:b/>")), Some("PlainHead"));
+    assert_eq!(out.report.styles["table_header"].name, "Table Heading");
+}
+
+#[test]
+fn a_style_no_other_role_resolves_to_takes_the_cells_look() {
+    let styles = "<w:style w:type=\"paragraph\" w:styleId=\"Compact\"><w:name w:val=\"Compact\"/><w:basedOn w:val=\"Normal\"/>\
+        <w:rPr><w:color w:val=\"000000\"/></w:rPr></w:style>";
+    let prose = "<w:p><w:r><w:t>An ordinary paragraph of prose in the default style, long enough to count as body.</w:t></w:r></w:p>";
+    let body = format!(
+        "{prose}{}",
+        table_with_header_cells("Compact", "<w:rPr><w:color w:val=\"C00000\"/></w:rPr>")
+    );
+    let template = || {
+        synthetic(Synthetic {
+            styles,
+            body: &body,
+            ..Synthetic::default()
+        })
+    };
+    assert_eq!(
+        role_style(&template(), Role::Compact).unwrap().name,
+        "Normal"
+    );
+    assert_eq!(
+        role_style(&template(), Role::TableHeader).unwrap().name,
+        "Compact"
+    );
+    let strict = MarkdownOptions {
+        style_policy: StylePolicy::Strict,
+        style_map: [
+            (Role::Table, "Normal Table".to_string()),
+            (Role::TableContents, "Normal".to_string()),
+        ]
+        .into(),
+        ..MarkdownOptions::default()
+    };
+    let exports = [
+        export_html_from(
+            "117-unused-compact-list-first",
+            template(),
+            LIST_AND_TABLE_HTML,
+        ),
+        export_html_from(
+            "117-unused-compact-table-first",
+            template(),
+            TABLE_THEN_LIST_HTML,
+        ),
+        export_html_with(
+            "117-unused-compact-strict",
+            template(),
+            TABLE_THEN_LIST_HTML,
+            &strict,
+        ),
+    ];
+    for out in &exports {
+        let header = &out.report.styles["table_header"];
+        assert_eq!((header.name.as_str(), header.created), ("Compact", false));
+        assert!(
+            !out.report
+                .created_styles
+                .contains(&"Table Heading".to_string())
+        );
+        assert!(style_of(out, "Compact").contains("<w:color w:val=\"C00000\"/>"));
+        assert_eq!(paragraph_style(&out.body(), "Item"), "Compact");
+        assert_ne!(paragraph_style(&out.body(), "First point"), "Compact");
+    }
+    assert_eq!(
+        style_of(&exports[0], "Compact"),
+        style_of(&exports[1], "Compact")
+    );
+}
+
+#[test]
+fn strict_styles_says_why_a_shared_cell_style_was_passed_over() {
+    let options = MarkdownOptions {
+        style_policy: StylePolicy::Strict,
+        ..MarkdownOptions::default()
+    };
+    let mut template = fixture_template("cell-look-shared-style.docx");
+    let err = docrs::markdown::insert_html(&mut template, LIST_AND_TABLE_HTML, &options)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains(
+            "table_header (tried Table Heading, Table Header; the style the sample cells wear, \
+             \"Compact\", is also the style of compact, so it cannot take the cells' look: \
+             map table_header to the style to use)"
+        ),
+        "{err}"
+    );
+    let mut mapped = options.clone();
+    mapped.style_map.insert(Role::TableHeader, "Compact".into());
+    let out = export_html_with(
+        "118-strict-header-mapped",
+        fixture_template("cell-look-shared-style.docx"),
+        LIST_AND_TABLE_HTML,
+        &mapped,
+    );
+    assert!(!style_of(&out, "Compact").contains("F1C400"));
+}
+
+#[test]
+fn a_heading_or_body_look_stays_out_of_a_style_another_role_is_mapped_to() {
+    let styles = format!(
+        "{BOOKMAN_BODY_TEXT}<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/>\
+         <w:basedOn w:val=\"Normal\"/><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/></w:rPr></w:style>"
+    );
+    let navy = "<w:rPr><w:color w:val=\"1F3A5F\"/></w:rPr>";
+    let body = format!(
+        "{}{}",
+        styled_paragraph("Heading1", "A sample heading", navy),
+        styled_paragraph(
+            "BodyText",
+            "A paragraph of sample prose in Calibri, long enough to count as body text.",
+            CALIBRI
+        )
+    );
+    let template = || {
+        synthetic(Synthetic {
+            styles: &styles,
+            body: &body,
+            ..Synthetic::default()
+        })
+    };
+    let export = |name: &str, options: &MarkdownOptions| {
+        export_with(name, HEADINGS_AND_BODY, Some(template()), options)
+    };
+    let lifted = export("115-looks-lifted", &MarkdownOptions::default());
+    assert!(style_of(&lifted, "Heading1").contains("1F3A5F"));
+    assert!(style_of(&lifted, "BodyText").contains("Calibri"));
+
+    let mut shared = MarkdownOptions::default();
+    shared
+        .style_map
+        .insert(Role::TocHeading, "Heading 1".into());
+    shared
+        .style_map
+        .insert(Role::BlockQuote, "Body Text".into());
+    let kept = export("115-looks-kept-out", &shared);
+    assert!(!style_of(&kept, "Heading1").contains("1F3A5F"));
+    let body_text = style_of(&kept, "BodyText");
+    assert!(
+        body_text.contains("Bookman Old Style") && !body_text.contains("Calibri"),
+        "{body_text}"
+    );
+    let inspection = docrs::markdown::inspect(&template(), &shared).unwrap();
+    assert!(inspection["lifted"]["headings"]["heading_1"].is_null());
+    assert!(inspection["lifted"]["body"].is_null());
+    assert!(inspection["lifted"]["spacing"].is_null());
+    let inspection = inspect_default(&template());
+    assert_eq!(
+        inspection["lifted"]["headings"]["heading_1"]["color"],
+        "1F3A5F"
+    );
+    assert_eq!(inspection["lifted"]["body"]["font"], "Calibri");
 }
 
 #[test]

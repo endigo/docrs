@@ -128,11 +128,18 @@ docrs from-markdown examples/markdown/memo.md --reference examples/markdown/lett
 * Input nested deeper than 128 levels (block quotes, lists, emphasis,
   links, HTML elements, math groups) is refused with `resource_limit`
   (`markdown_nesting_too_deep`) before anything changes.
-* Tables span the full text width. Cells use the paragraph styles the
-  template's own sample tables write their text in (header and body rows
-  apart: roles `table_header` and `table_contents`), with the hand
-  formatting those cells share lifted onto them; a template whose tables
-  carry no text look of their own gets a compact Table Contents style.
+* Tables span the full text width. Cells use the template's Table Heading
+  (or Table Header) and Table Contents styles where it defines them, else
+  the paragraph styles its own sample tables write their text in (header
+  and body rows apart: roles `table_header` and `table_contents`), with
+  the hand formatting those cells share lifted onto them (and, for a
+  Table Heading or Table Contents the sample cells do not wear, the
+  alignment and spacing of the style they do wear). A look goes
+  only into a style that table cells alone use: where another role
+  resolves to the cells' style, or the template writes other text in it,
+  the cells get a style of their own based on it and the shared style
+  stays as defined. A template whose tables carry no text look of their
+  own gets a compact Table Contents style.
   The table of contents is Word's table-of-contents block (heading
   and entries in one content control, so Word offers Update Table), titled
   as the template's own contents is, else "Table of Contents", unless
@@ -155,7 +162,9 @@ docrs from-markdown examples/markdown/memo.md --reference examples/markdown/lett
   body's style. A `List Bullet` or `List Number` style the template never
   writes in takes the font and size of its own bulleted or numbered sample
   paragraphs, and a heading level it never uses, still in the theme's
-  font, takes the font it named on the nearest level it does use. Tables
+  font, takes the font it named on the nearest level it does use. A
+  heading or body style a style map also sends another role to keeps its
+  definition, and takes no look. Tables
   follow the style most sample tables use; a header fill or banding added
   by hand becomes a table style (`Template Table` when the template
   already has a `Table` style).

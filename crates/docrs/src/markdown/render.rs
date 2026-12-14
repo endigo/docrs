@@ -2120,7 +2120,8 @@ impl<'p> Renderer<'_, '_, 'p> {
             table_style.as_deref(),
             header_style.as_deref(),
         );
-        if let Some(color) = header_color.filter(|_| header_rows > 0) {
+        let keeps_table_color = header_rows > 0 && !self.styles.header_color_lifted();
+        if let Some(color) = header_color.filter(|_| keeps_table_color) {
             let tree = self.txn.tree_mut(part)?;
             let header_runs: Vec<NodeId> = w_child(tree, tbl, "tr")
                 .map(|tr| {
