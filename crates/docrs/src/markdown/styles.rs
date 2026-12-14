@@ -398,6 +398,8 @@ pub(crate) struct Resolver {
     body_spacing: Option<Spacing>,
     pub(crate) resolved: BTreeMap<Role, RoleStyle>,
     pub(crate) missing: Vec<Role>,
+    passed_over: BTreeMap<Role, String>,
+    color_lifted: BTreeSet<String>,
 }
 
 impl Resolver {
@@ -409,19 +411,24 @@ impl Resolver {
     }
 
     pub(crate) fn header_color_lifted(&self) -> bool {
-        !self.prefer_own
-            && !self.overrides.contains_key(&Role::TableHeader)
-            && self.sample.as_ref().is_some_and(|sample| {
-                sample
-                    .cell_look(Role::TableHeader)
-                    .is_some_and(|look| rpr_element(look, "color").is_some())
-            })
+        self.resolved_id(Role::TableHeader)
+            .is_some_and(|id| self.color_lifted.contains(id))
     }
 
     pub(crate) fn missing_report(&self) -> String {
         self.missing
             .iter()
-            .map(|role| format!("{} (tried {})", role.key(), role.candidates().join(", ")))
+            .map(|role| {
+                let tried = role.candidates().join(", ");
+                match self.passed_over.get(role) {
+                    Some(why) => format!(
+                        "{} (tried {tried}; {why}, so it cannot take the cells' look: map {} to the style to use)",
+                        role.key(),
+                        role.key()
+                    ),
+                    None => format!("{} (tried {tried})", role.key()),
+                }
+            })
             .collect::<Vec<_>>()
             .join("; ")
     }
@@ -436,6 +443,8 @@ impl Resolver {
             body_spacing: None,
             resolved: BTreeMap::new(),
             missing: Vec::new(),
+            passed_over: BTreeMap::new(),
+            color_lifted: BTreeSet::new(),
         }
     }
 
@@ -504,6 +513,7 @@ impl Resolver {
             self.id(txn, Role::TableContents)?;
         }
         let part = self.prepare(txn)?;
+        let mut passed_over = None;
         let style = {
             let tree = txn.tree(&part)?;
             let default = default_style(tree, StyleType::Paragraph);
@@ -528,22 +538,7 @@ impl Resolver {
                 };
                 let sample = self.sample.as_ref().expect("sample read above");
                 let prefer_own = self.prefer_own;
-                let resolved = &self.resolved;
-                let by_name = |names: &[String]| {
-                    names.iter().find_map(|name| {
-                        let style = find_style(tree, name, role.kind())?;
-                        let unused = !prefer_own
-                            && Some(style) != default
-                            && w_attr(tree, style, "styleId").is_some_and(|id| {
-                                role.falls_back_to_default()
-                                    && sample.unused(name, id)
-                                    && !resolved
-                                        .values()
-                                        .any(|r| r.created && r.style_id.as_deref() == Some(id))
-                            });
-                        (!unused).then_some(style)
-                    })
-                };
+                let by_name = |names: &[String]| self.named(tree, role, names);
                 let found_style = if role == Role::Table && !self.prefer_own {
                     let sample_style = sample
                         .table_style
@@ -561,20 +556,31 @@ impl Resolver {
                         w_attr(tree, *style, "styleId")
                             .is_some_and(|id| self.cell_only(tree, role, id))
                     };
-                    by_name(candidates)
-                        .filter(|style| !look || cell_only(style))
-                        .or_else(|| {
-                            sample
-                                .cell_style(role)
-                                .and_then(|id| style_by_id(tree, id))
-                                .filter(|style| {
-                                    let id = w_attr(tree, *style, "styleId").unwrap_or("");
-                                    w_attr(tree, *style, "type").unwrap_or("paragraph")
-                                        == "paragraph"
-                                        && self.own_cell_style(role, id)
-                                        && (!look || cell_only(style))
-                                })
-                        })
+                    let worn = sample
+                        .cell_style(role)
+                        .and_then(|id| style_by_id(tree, id))
+                        .filter(|style| {
+                            w_attr(tree, *style, "type").unwrap_or("paragraph") == "paragraph"
+                        });
+                    passed_over = worn
+                        .and_then(|style| w_attr(tree, style, "styleId"))
+                        .filter(|_| look)
+                        .and_then(|id| self.why_not_cell_only(tree, role, id));
+                    let worn = worn.filter(|style| {
+                        let id = w_attr(tree, *style, "styleId").unwrap_or("");
+                        self.own_cell_style(role, id) && (!look || cell_only(style))
+                    });
+                    let is_candidate = |style: NodeId| {
+                        candidates
+                            .iter()
+                            .any(|name| find_style(tree, name, role.kind()) == Some(style))
+                    };
+                    match worn {
+                        Some(style) if is_candidate(style) => Some(style),
+                        worn => by_name(candidates)
+                            .filter(|style| !look || cell_only(style))
+                            .or(worn),
+                    }
                 } else {
                     by_name(candidates)
                 };
@@ -617,6 +623,9 @@ impl Resolver {
                 }
             }
         };
+        if let Some(why) = passed_over {
+            self.passed_over.insert(role, why);
+        }
         let style = match style {
             Some(style) => style,
             None => match self.policy {
@@ -745,9 +754,14 @@ impl Resolver {
                             .filter(|b| b.created)
                             .and_then(|b| b.style_id.clone());
                     }
+                    let colored = matches!(role, Role::TableContents | Role::TableHeader)
+                        && lifted.as_ref().is_some_and(|l| has_color(&l.rpr));
                     let created = create(txn, &part, role, body, next, lifted)?;
                     if role == Role::Body {
                         self.body_spacing = body_spacing;
+                    }
+                    if let (true, Some(id)) = (colored, &created.style_id) {
+                        self.color_lifted.insert(id.clone());
                     }
                     created
                 }
@@ -782,6 +796,17 @@ impl Resolver {
             };
             if let (Some(look), Some(id)) = (look, style.style_id.as_deref()) {
                 restyle(txn, &part, id, &look)?;
+                if role.heading_level().is_none()
+                    && !role.falls_back_to_default()
+                    && has_color(&look)
+                {
+                    self.color_lifted.insert(id.to_string());
+                }
+            }
+            if let Some(id) = style.style_id.as_deref()
+                && let Some((from, to)) = self.cell_paragraph_look(txn.tree(&part)?, role, id)
+            {
+                reparagraph(txn, &part, id, &from, &to)?;
             }
             if let (true, Some(id)) = (role.falls_back_to_default(), style.style_id.as_deref())
                 && let Some(spacing) = self.body_role_spacing(txn.tree(&part)?, role, &style)
@@ -842,21 +867,72 @@ impl Resolver {
     }
 
     fn cell_only(&self, tree: &XmlTree, role: Role, id: &str) -> bool {
-        self.own_cell_style(role, id)
-            && self
-                .sample
-                .as_ref()
-                .is_some_and(|sample| sample.dedicated_to_cells(id))
-            && !self.shared(tree, role, id)
+        self.why_not_cell_only(tree, role, id).is_none()
+    }
+
+    fn why_not_cell_only(&self, tree: &XmlTree, role: Role, id: &str) -> Option<String> {
+        let name = style_by_id(tree, id).map(|style| display_name(tree, style))?;
+        let sharer = match self.own_cell_style(role, id) {
+            true => self.sharer(tree, role, id),
+            false => Some(Role::TableContents),
+        };
+        if let Some(other) = sharer {
+            return Some(format!(
+                "the style the sample cells wear, {name:?}, is also the style of {}",
+                other.key()
+            ));
+        }
+        let dedicated = self
+            .sample
+            .as_ref()
+            .is_some_and(|sample| sample.dedicated_to_cells(id));
+        (!dedicated).then(|| {
+            format!("the template writes other text in the style the sample cells wear, {name:?}")
+        })
+    }
+
+    fn cell_paragraph_look(
+        &self,
+        tree: &XmlTree,
+        role: Role,
+        id: &str,
+    ) -> Option<(ParaLook, ParaLook)> {
+        let sample = self.sample.as_ref()?;
+        let direct = sample.cell_paras.get(&role)?;
+        let worn = sample.cell_style(role).filter(|worn| *worn != id)?;
+        if self.overrides.contains_key(&role) || !self.cell_only(tree, role, id) {
+            return None;
+        }
+        let from = para_look(tree, style_by_id(tree, id), &DirectPara::default());
+        let to = para_look(tree, Some(style_by_id(tree, worn)?), direct);
+        (from != to).then_some((from, to))
+    }
+
+    fn named(&self, tree: &XmlTree, role: Role, names: &[String]) -> Option<NodeId> {
+        let default = default_style(tree, StyleType::Paragraph);
+        names.iter().find_map(|name| {
+            let style = find_style(tree, name, role.kind())?;
+            let unused = !self.prefer_own
+                && Some(style) != default
+                && role.falls_back_to_default()
+                && w_attr(tree, style, "styleId").is_some_and(|id| {
+                    self.sample
+                        .as_ref()
+                        .is_some_and(|sample| sample.unused(name, id))
+                        && !self
+                            .resolved
+                            .values()
+                            .any(|r| r.created && r.style_id.as_deref() == Some(id))
+                });
+            (!unused).then_some(style)
+        })
     }
 
     fn style_by_name(&self, tree: &XmlTree, role: Role) -> Option<NodeId> {
         if let Some(name) = self.overrides.get(&role) {
             return find_style(tree, name, role.kind());
         }
-        role.candidates()
-            .iter()
-            .find_map(|name| find_style(tree, name, role.kind()))
+        self.named(tree, role, &role.candidates())
             .or_else(|| outline_style(tree, role.heading_level()?))
     }
 
@@ -868,12 +944,20 @@ impl Resolver {
         })
     }
 
-    fn shared(&self, tree: &XmlTree, role: Role, id: &str) -> bool {
+    fn sharer(&self, tree: &XmlTree, role: Role, id: &str) -> Option<Role> {
         let family = |other: Role| {
             other == role || (other.falls_back_to_default() && role.falls_back_to_default())
         };
-        self.takers(tree, id).any(|other| !family(other))
+        self.takers(tree, id).find(|other| !family(*other))
     }
+
+    fn shared(&self, tree: &XmlTree, role: Role, id: &str) -> bool {
+        self.sharer(tree, role, id).is_some()
+    }
+}
+
+fn has_color(look: &str) -> bool {
+    rpr_element(look, "color").is_some()
 }
 
 fn outline_style(tree: &XmlTree, level: u8) -> Option<NodeId> {
@@ -949,7 +1033,7 @@ impl Default for Spacing {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SetSpacing {
     before: Option<String>,
     after: Option<String>,
@@ -979,6 +1063,13 @@ impl SetSpacing {
         if let Some(auto) = w_attr(tree, spacing, "afterAutospacing") {
             self.after_auto = crate::styles::on_off(auto);
         }
+    }
+
+    fn under(mut self, direct: &SetSpacing) -> SetSpacing {
+        self.before = direct.before.clone().or(self.before);
+        self.after = direct.after.clone().or(self.after);
+        self.line = direct.line.clone().or(self.line);
+        self
     }
 
     fn without_autospacing(mut self) -> SetSpacing {
@@ -1045,6 +1136,112 @@ fn set_spacing(styles: &XmlTree, style: Option<NodeId>) -> SetSpacing {
         );
     }
     spacing
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct DirectPara {
+    jc: Option<String>,
+    spacing: SetSpacing,
+    contextual: Option<bool>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ParaLook {
+    jc: String,
+    spacing: Spacing,
+    contextual: bool,
+}
+
+fn alignment(tree: &XmlTree, ppr: NodeId) -> Option<String> {
+    let jc = w_attr(tree, w_child(tree, ppr, "jc")?, "val")?;
+    Some(
+        match jc {
+            "start" => "left",
+            "end" => "right",
+            other => other,
+        }
+        .to_string(),
+    )
+}
+
+fn contextual_spacing(tree: &XmlTree, ppr: NodeId) -> Option<bool> {
+    let node = w_child(tree, ppr, "contextualSpacing")?;
+    Some(w_attr(tree, node, "val").is_none_or(crate::styles::on_off))
+}
+
+fn direct_para(tree: &XmlTree, p: NodeId) -> DirectPara {
+    let Some(ppr) = w_child(tree, p, "pPr") else {
+        return DirectPara::default();
+    };
+    let mut spacing = SetSpacing::default();
+    spacing.apply(tree, w_child(tree, ppr, "spacing"));
+    DirectPara {
+        jc: alignment(tree, ppr),
+        spacing,
+        contextual: contextual_spacing(tree, ppr),
+    }
+}
+
+fn para_look(styles: &XmlTree, style: Option<NodeId>, direct: &DirectPara) -> ParaLook {
+    let layers: Vec<NodeId> = style_chain(styles, style)
+        .into_iter()
+        .filter_map(|node| w_child(styles, node, "pPr"))
+        .chain(
+            w_child(styles, styles.root(), "docDefaults")
+                .and_then(|d| w_child(styles, d, "pPrDefault"))
+                .and_then(|d| w_child(styles, d, "pPr")),
+        )
+        .collect();
+    ParaLook {
+        jc: direct
+            .jc
+            .clone()
+            .or_else(|| layers.iter().find_map(|ppr| alignment(styles, *ppr)))
+            .unwrap_or_else(|| "left".to_string()),
+        spacing: set_spacing(styles, style)
+            .under(&direct.spacing)
+            .over(&Spacing::default()),
+        contextual: direct
+            .contextual
+            .or_else(|| {
+                layers
+                    .iter()
+                    .find_map(|ppr| contextual_spacing(styles, *ppr))
+            })
+            .unwrap_or(false),
+    }
+}
+
+fn reparagraph(
+    txn: &mut Txn<'_>,
+    part: &str,
+    id: &str,
+    from: &ParaLook,
+    to: &ParaLook,
+) -> Result<()> {
+    if from.spacing != to.spacing {
+        respace(txn, part, id, &to.spacing)?;
+    }
+    let tree = txn.tree_mut(part)?;
+    let Some(style) = style_by_id(tree, id) else {
+        return Ok(());
+    };
+    let ppr = crate::oxml::get_or_add(tree, style, "pPr", crate::authoring::STYLE_SEQ)?;
+    let on_off = if to.contextual { "1" } else { "0" };
+    for (local, value, differs) in [
+        ("jc", to.jc.as_str(), from.jc != to.jc),
+        (
+            "contextualSpacing",
+            on_off,
+            from.contextual != to.contextual,
+        ),
+    ] {
+        if differs {
+            let node = crate::oxml::get_or_add(tree, ppr, local, crate::oxml::PPR_SEQ)?;
+            crate::oxml::set_w(tree, node, "val", value)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1257,6 +1454,7 @@ pub(crate) struct Sample {
     table: Option<Lifted>,
     table_look: Vec<(String, bool)>,
     cells: BTreeMap<Role, CellSample>,
+    cell_paras: BTreeMap<Role, DirectPara>,
     story_styles: BTreeSet<String>,
     body_withheld: bool,
 }
@@ -1575,16 +1773,23 @@ impl Sample {
             })
             .map(str::to_string);
         let main = package.main_part_name();
+        let mut stories: Vec<&XmlTree> = Vec::new();
         for part in txn.parts_related_by(
             main,
             &[
                 crate::package::rels::rt::HEADER,
                 crate::package::rels::rt::FOOTER,
-                crate::package::rels::rt::FOOTNOTES,
-                crate::package::rels::rt::ENDNOTES,
             ],
         )? {
-            let story = txn.tree(&part)?;
+            stories.push(txn.tree(&part)?);
+        }
+        for notes in [
+            crate::package::rels::rt::FOOTNOTES,
+            crate::package::rels::rt::ENDNOTES,
+        ] {
+            stories.extend(related(notes)?);
+        }
+        for story in stories {
             for node in story.descendants(story.root()) {
                 if story.is(node, W, "pStyle")
                     && let Some(id) = w_attr(story, node, "val")
@@ -1773,6 +1978,8 @@ impl Sample {
                     if cells.is_empty() {
                         continue;
                     }
+                    let para = plurality(cells.iter().map(|c| (c.para.clone(), c.chars)));
+                    sample.cell_paras.insert(role, para.unwrap_or_default());
                     let style = plurality(cells.iter().map(|c| (c.style.as_deref(), c.chars)));
                     let look = look_by_property(cells.iter().map(|c| (c.look.as_str(), c.chars)));
                     sample.cells.insert(
@@ -1824,6 +2031,7 @@ struct SampleTable {
 struct CellText {
     style: Option<String>,
     look: String,
+    para: DirectPara,
     chars: usize,
 }
 
@@ -1916,7 +2124,15 @@ fn cell_text(
         .and_then(|r| w_child(tree, r, "rPr"))
         .and_then(|r| look_rpr(tree, r, skip))
         .unwrap_or_default();
-    Some(CellText { style, look, chars })
+    let para = first_paragraph
+        .map(|p| direct_para(tree, p))
+        .unwrap_or_default();
+    Some(CellText {
+        style,
+        look,
+        para,
+        chars,
+    })
 }
 
 fn carries_look(xml: &str) -> bool {
