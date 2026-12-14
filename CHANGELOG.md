@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.3.1 (2026-12-14)
+
+Table fixes in the converters: cell looks stay out of shared styles, a defined Table Heading is used, and columns keep their longest word.
 
 ### Fixes
 
@@ -10,6 +12,10 @@
 - A header-cell colour lifted from the sample is no longer overwritten on the header runs by the table style's header-row colour.
 - A heading, body or list look is not lifted into a style that a style map also sends another role to; the style keeps its definition, and `inspectReference` leaves that look out of `lifted`.
 - A converted table's column is never narrower than its longest word plus the cell margins, as Word's autofit keeps it (#327). Before, columns were shared by character counts alone, so a short column under a long header word (a 7-letter heading in a 6-column table) came out 536 twips wide and the word broke into three pieces, in the `.docx` and in the PDF. Each word is measured as it is set, header rows at their heading style and the table style's first-row bold, in the fonts given and the bundled metrics; a family with neither is taken at the widest of five common fonts. The rest of the width is shared by text as before, so a table whose columns already hold their words is unchanged (except that a picture scaled to its column now asks for the cell margins beside it, so its column widens by them and Word no longer clips the picture at the cell edge), and columns with a given width (`colgroup`, `colwidth`, percentages) keep it. When the minimums do not fit the page, the cell margins are kept and the rest is shared by word width, and words break, as in Word: on a 3000-twip text width Word for Mac draws the sample table at 514, 523, 523, 494, 422 and 523 twips, the converter now writes 513, 525, 521, 496, 424 and 521. A nested table counts at its own columns' minimums and a picture at its width; when the fit shrinks their column, the nested table is fitted to it again and the picture is scaled down to it. A column only spanning cells cover takes its part of the spanning cell's longest word. A nested table with given column widths follows its column too, and a nested table in a list item counts the list indent beside it.
+
+### Node packages
+
+- `pdfrs-wasm`'s `docrs_bg.wasm` is 4,043,924 bytes (1.3.0: 4,034,603) and `docrs-wasm`'s 3,948,795 (1.3.0: 3,912,878), within the 4,050,000-byte budget.
 
 ## 1.3.0 (2026-12-10)
 
