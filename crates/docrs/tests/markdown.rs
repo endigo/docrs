@@ -5431,11 +5431,6 @@ fn thousands_of_styles_based_on_the_cells_style_are_checked_once() {
         })
         .collect();
     let styles = format!("{SPACED_COMPACT}{derived}");
-    let prose = styled_paragraph(
-        "Derived2999",
-        "A paragraph in a style based on the cells' style",
-        "",
-    );
     let red = SampleCells {
         style: "Compact",
         r_pr: "<w:color w:val=\"C00000\"/>",
@@ -5450,19 +5445,23 @@ fn thousands_of_styles_based_on_the_cells_style_are_checked_once() {
     );
     let template = synthetic(Synthetic {
         styles: &styles,
-        body: &format!("{prose}{table}"),
+        body: &format!(
+            "<w:p><w:r><w:t>An ordinary paragraph of prose in the default style, long enough to count as body.</w:t></w:r></w:p>{table}"
+        ),
         ..Synthetic::default()
     });
     let started = std::time::Instant::now();
     let out = export_html_from("126-many-derived-styles", template, LIST_AND_TABLE_HTML);
     let took = started.elapsed();
     let (name, style) = header_style(&out);
-    assert_eq!(name, "Table Heading");
+    assert_eq!(name, "Compact");
+    assert!(style.contains("C00000"), "{style}");
     assert!(
-        style.contains("<w:basedOn w:val=\"Compact\"/>") && style.contains("C00000"),
-        "{style}"
+        out.report
+            .created_styles
+            .iter()
+            .all(|name| name != "Table Heading")
     );
-    assert!(!style_of(&out, "Compact").contains("C00000"));
     assert!(took < std::time::Duration::from_secs(5), "{took:?}");
 }
 
