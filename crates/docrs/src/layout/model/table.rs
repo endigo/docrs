@@ -13,6 +13,12 @@ use crate::layout::fields::LayoutWarning;
 use crate::wml::{W, on_off, w_attr, w_child, w_children};
 use crate::xml::{NodeId, XmlTree};
 
+#[cfg(feature = "markdown")]
+mod minimums;
+
+#[cfg(feature = "markdown")]
+pub(crate) use minimums::ColumnMinimum;
+
 const MAX_GRID_COLUMNS: usize = 63;
 
 const SAME_LINE: f64 = 0.01;

@@ -128,18 +128,25 @@ docrs from-markdown examples/markdown/memo.md --reference examples/markdown/lett
 * Input nested deeper than 128 levels (block quotes, lists, emphasis,
   links, HTML elements, math groups) is refused with `resource_limit`
   (`markdown_nesting_too_deep`) before anything changes.
-* Tables span the full text width. Cells use the template's Table Heading
-  (or Table Header) and Table Contents styles where it defines them, else
-  the paragraph styles its own sample tables write their text in (header
-  and body rows apart: roles `table_header` and `table_contents`), with
-  the hand formatting those cells share lifted onto them (and, for a
-  Table Heading or Table Contents the sample cells do not wear, the
-  alignment and spacing of the style they do wear). A look goes
-  only into a style that table cells alone use: where another role
-  resolves to the cells' style, or the template writes other text in it,
-  the cells get a style of their own based on it and the shared style
-  stays as defined. A template whose tables carry no text look of their
-  own gets a compact Table Contents style.
+* Tables span the full text width. A column with no width of its own is
+  never narrower than its longest word, as set (header rows included),
+  plus the cell margins, as Word's autofit keeps it; when those minimums
+  do not fit the page, the margins are kept and the rest is shared by
+  word width, and words break, as in Word. Words are measured in the
+  fonts given (`--font`, `loadFonts`) and the bundled metrics of 210
+  families; a family with neither is taken at the widest of Arial,
+  Calibri, Cambria, Helvetica and Times New Roman. Cells use the
+  template's Table Heading (or Table Header) and Table Contents styles
+  where it defines them, else the paragraph styles its own sample tables
+  write their text in (header and body rows apart: roles `table_header`
+  and `table_contents`), with the hand formatting those cells share
+  lifted onto them (and, for a Table Heading or Table Contents the sample
+  cells do not wear, the alignment and spacing of the style they do
+  wear). A look goes only into a style that table cells alone use: where
+  another role resolves to the cells' style, or the template writes
+  other text in it, the cells get a style of their own based on it and
+  the shared style stays as defined. A template whose tables carry no
+  text look of their own gets a compact Table Contents style.
   The table of contents is Word's table-of-contents block (heading
   and entries in one content control, so Word offers Update Table), titled
   as the template's own contents is, else "Table of Contents", unless

@@ -6134,3 +6134,256 @@ fn a_blank_document_held_to_max_entries_refuses_more_pictures_than_fit() {
     let error = save(30).unwrap_err();
     assert_eq!(error.limit_exceeded().unwrap().limit, "max_entries");
 }
+
+fn grid_columns(body: &str) -> Vec<f64> {
+    body.split("<w:gridCol w:w=\"")
+        .skip(1)
+        .map(|rest| rest[..rest.find('"').unwrap()].parse().unwrap())
+        .collect()
+}
+
+fn words_by_column(html: &str, header: bool) -> Vec<Vec<String>> {
+    let tag = if header { "<th" } else { "<td" };
+    let rows: Vec<&str> = html.split("<tr>").skip(1).collect();
+    let mut columns: Vec<Vec<String>> = Vec::new();
+    for row in rows {
+        for (column, cell) in row.split(tag).skip(1).enumerate() {
+            let cell = &cell[cell.find('>').unwrap() + 1..cell.find("</t").unwrap()];
+            let mut text = String::new();
+            let mut in_tag = false;
+            for ch in cell.chars() {
+                match ch {
+                    '<' => in_tag = true,
+                    '>' => {
+                        in_tag = false;
+                        text.push(' ');
+                    }
+                    _ if !in_tag => text.push(ch),
+                    _ => {}
+                }
+            }
+            let text = text.replace("&amp;", "&");
+            let words = text
+                .split_whitespace()
+                .flat_map(|word| word.split_inclusive('-'))
+                .map(str::to_string);
+            if columns.len() <= column {
+                columns.resize(column + 1, Vec::new());
+            }
+            columns[column].extend(words);
+        }
+    }
+    columns
+}
+
+#[test]
+fn every_column_is_at_least_its_longest_word_and_cell_margins_wide() {
+    use docrs::layout::fonts::{FontBook, FontKind};
+    let html = std::fs::read_to_string(fixture("narrow-column-table.html")).unwrap();
+    let out = export_html_from(
+        "327-narrow-column-heading",
+        fixture_template("narrow-column-heading.docx"),
+        &html,
+    );
+    let grid = grid_columns(&out.body());
+    assert_eq!(grid.len(), 6);
+    let mut book = FontBook::new(Vec::new());
+    let mut measure = |word: &str, family: &str, bold: bool, italic: bool, size: f64| {
+        let face = book.face(family, bold, italic, FontKind::Sans);
+        word.chars().map(|ch| face.advance(ch) * size).sum::<f64>()
+    };
+    const MARGINS: f64 = 10.0;
+    let looks = [
+        (true, "Aptos Display", true, true, 10.0),
+        (false, "Aptos", false, false, 9.0),
+    ];
+    for (header, family, bold, italic, size) in looks {
+        for (column, words) in words_by_column(&html, header).iter().enumerate() {
+            for word in words {
+                let least = (measure(word, family, bold, italic, size) + MARGINS) * 20.0;
+                assert!(
+                    grid[column] >= least,
+                    "column {column} is {} twips, narrower than {word:?} ({least:.0}): {grid:?}",
+                    grid[column]
+                );
+            }
+        }
+    }
+    assert_eq!(grid.iter().sum::<f64>(), 9412.0);
+}
+
+fn crowded_table(first_header: &str, first_cells: &[&str]) -> String {
+    let others = |tag: &str| format!("<{tag}><p>Quillfeather</p></{tag}>").repeat(8);
+    let mut html = format!("<table><tbody><tr>{first_header}{}</tr>", others("th"));
+    for cell in first_cells {
+        html += &format!("<tr><td>{cell}</td>{}</tr>", others("td"));
+    }
+    html + "</tbody></table>"
+}
+
+fn numbers_after<'a>(body: &'a str, marker: &'a str) -> impl Iterator<Item = i64> + 'a {
+    body.split(marker)
+        .skip(1)
+        .map(|rest| rest[..rest.find('"').unwrap()].parse().unwrap())
+}
+
+#[test]
+fn a_column_only_spanning_cells_cover_keeps_a_share_when_the_words_do_not_fit() {
+    let html = crowded_table(
+        r#"<th colspan="2"><p>Holder Name</p></th><th><p>Quillfeather</p></th><th><p>Quillfeather</p></th>"#,
+        &[r#"<p>Robin</p></td><td><p>Quillfeather</p></td><td><p>Quillfeather</p>"#],
+    )
+    .replacen("<td><p>Robin", r#"<td colspan="2"><p>Robin"#, 1);
+    let out = export_html_from(
+        "327-span-only",
+        fixture_template("narrow-column-heading.docx"),
+        &html,
+    );
+    let grid = grid_columns(&out.body());
+    assert_eq!(grid.len(), 12, "{grid:?}");
+    assert!(grid[0] + grid[1] >= 590.0, "{grid:?}");
+    assert!(grid.iter().all(|w| *w >= 200.0), "{grid:?}");
+}
+
+#[test]
+fn a_nested_table_is_refitted_to_the_column_the_words_shrink() {
+    let nested = "<table><tbody><tr><th><p>Alpha</p></th><th><p>Beta</p></th></tr>\
+                  <tr><td><p>one</p></td><td><p>two</p></td></tr></tbody></table>";
+    let html = crowded_table(
+        "<th><p>Details</p></th>",
+        &[
+            "<p>Steady Shield Plan: Accident, Illness Cover and more words here to be long</p>",
+            nested,
+        ],
+    );
+    let out = export_html_from(
+        "327-nested-refit",
+        fixture_template("narrow-column-heading.docx"),
+        &html,
+    );
+    let body = out.body();
+    let grid = grid_columns(&body);
+    let widths: Vec<i64> = numbers_after(&body, "<w:tblW w:type=\"dxa\" w:w=\"").collect();
+    assert_eq!(grid.len(), 11, "{grid:?}");
+    assert_eq!(widths.len(), 2, "{widths:?}");
+    assert_eq!(widths[1] as f64, grid[9] + grid[10], "{grid:?} {widths:?}");
+    assert!(widths[1] as f64 <= grid[0], "{grid:?} {widths:?}");
+}
+
+#[test]
+fn a_picture_is_refitted_to_the_column_the_words_shrink() {
+    let pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let html = crowded_table(
+        "<th><p>Details</p></th>",
+        &[
+            "<p>Steady Shield Plan: Accident, Illness Cover and more words here to be long</p>",
+            &format!(r#"<p><img src="{pixel}" width="400" height="20"></p>"#),
+        ],
+    );
+    let out = export_html_from(
+        "327-picture-refit",
+        fixture_template("narrow-column-heading.docx"),
+        &html,
+    );
+    let body = out.body();
+    let grid = grid_columns(&body);
+    let extents: Vec<i64> = numbers_after(&body, "<wp:extent cx=\"").collect();
+    let drawn: Vec<i64> = numbers_after(&body, "<a:ext cx=\"").collect();
+    assert_eq!(extents.len(), 1);
+    assert_eq!(drawn, extents);
+    assert!(extents[0] <= grid[0] as i64 * 635, "{grid:?} {extents:?}");
+}
+
+const NESTED_GIVEN: &str = "<table><colgroup><col style=\"width: 120px\"><col style=\"width: 80px\"></colgroup>\
+    <tbody><tr><th><p>Alpha</p></th><th><p>Beta</p></th></tr>\
+    <tr><td><p>one</p></td><td><p>two</p></td></tr></tbody></table>";
+
+const LONG_DETAILS: &str =
+    "<p>Steady Shield Plan: Accident, Illness Cover and more words here to be long</p>";
+
+fn assert_nested_within_first_column(name: &str, html: &str, indent: f64) -> Vec<f64> {
+    let out = export_html_from(name, fixture_template("narrow-column-heading.docx"), html);
+    let body = out.body();
+    let grid = grid_columns(&body);
+    let widths: Vec<i64> = numbers_after(&body, "<w:tblW w:type=\"dxa\" w:w=\"").collect();
+    assert_eq!(widths.len(), 2, "{widths:?}");
+    let nested = &grid[grid.len() - 2..];
+    assert_eq!(
+        widths[1] as f64,
+        nested[0] + nested[1],
+        "{grid:?} {widths:?}"
+    );
+    assert_eq!(widths[1] as f64 + indent, grid[0], "{grid:?} {widths:?}");
+    grid
+}
+
+#[test]
+fn a_nested_table_with_given_widths_follows_its_column_whether_or_not_the_words_fit() {
+    let crowded = crowded_table("<th><p>Details</p></th>", &[LONG_DETAILS, NESTED_GIVEN]);
+    let grid = assert_nested_within_first_column("327-nested-given-crowded", &crowded, 0.0);
+    assert!((grid[9] / grid[10] - 1.5).abs() < 0.01, "{grid:?}");
+    let wide = |tag: &str| format!("<{tag}><p>Incomprehensibilities</p></{tag}>").repeat(4);
+    let x = "<td><p>x</p></td>".repeat(4);
+    let fits = format!(
+        "<table><tbody><tr><th><p>Details</p></th>{}</tr>\
+         <tr><td>{LONG_DETAILS}</td>{x}</tr><tr><td>{NESTED_GIVEN}</td>{x}</tr></tbody></table>",
+        wide("th")
+    );
+    assert_nested_within_first_column("327-nested-given-fits", &fits, 0.0);
+}
+
+#[test]
+fn a_nested_table_in_a_list_item_keeps_its_words_beside_the_list_indent() {
+    let nested = "<ul><li><p>item</p><table><tbody><tr><th><p>Alpha</p></th><th><p>Beta</p></th></tr>\
+                  <tr><td><p>one</p></td><td><p>two</p></td></tr></tbody></table></li></ul>";
+    let html = crowded_table("<th><p>Details</p></th>", &[LONG_DETAILS, nested]);
+    let grid = assert_nested_within_first_column("327-nested-in-list", &html, 720.0);
+    assert!(grid[9] >= 450.0 && grid[10] >= 450.0, "{grid:?}");
+}
+
+#[test]
+fn a_picture_in_a_table_that_fits_sits_inside_the_cell_margins() {
+    let pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let html = format!(
+        "<table><tbody><tr><th><p>Details</p></th><th><p>Status</p></th><th><p>Amount</p></th></tr>\
+         <tr><td><p>Plan</p></td><td><p>Open item</p></td><td><p>Open item</p></td></tr>\
+         <tr><td><p><img src=\"{pixel}\" width=\"400\" height=\"20\"></p></td>\
+         <td><p>Open item</p></td><td><p>Open item</p></td></tr></tbody></table>"
+    );
+    let out = export_html_from(
+        "327-picture-fits",
+        fixture_template("narrow-column-heading.docx"),
+        &html,
+    );
+    let body = out.body();
+    let grid = grid_columns(&body);
+    let extents: Vec<i64> = numbers_after(&body, "<wp:extent cx=\"").collect();
+    assert_eq!(extents.len(), 1);
+    assert!(
+        extents[0] + 200 * 635 <= grid[0] as i64 * 635,
+        "{grid:?} {extents:?}"
+    );
+}
+
+#[test]
+fn a_picture_two_list_levels_deep_keeps_a_visible_width_inside_its_column() {
+    let pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let nested = format!(
+        r#"<ul><li><p>item</p><ul><li><p><img src="{pixel}" width="900" height="20"></p></li></ul></li></ul>"#
+    );
+    let html = crowded_table("<th><p>Details</p></th>", &[LONG_DETAILS, &nested]);
+    let out = export_html_from(
+        "327-picture-two-levels",
+        fixture_template("narrow-column-heading.docx"),
+        &html,
+    );
+    let body = out.body();
+    let grid = grid_columns(&body);
+    let extents: Vec<i64> = numbers_after(&body, "<wp:extent cx=\"").collect();
+    assert_eq!(extents.len(), 1);
+    assert!(extents[0] >= 360 * 635, "{grid:?} {extents:?}");
+    assert!(
+        extents[0] + 1440 * 635 <= grid[0] as i64 * 635,
+        "{grid:?} {extents:?}"
+    );
+}

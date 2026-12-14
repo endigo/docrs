@@ -239,7 +239,7 @@ fn width(piece: &Piece) -> f64 {
     }
 }
 
-fn is_space(ch: char) -> bool {
+pub(crate) fn is_space(ch: char) -> bool {
     ch == ' ' || ch == '\u{3000}'
 }
 
@@ -275,7 +275,7 @@ const JUSTIFIED_SHRINK: f64 = 0.25;
 
 const JUSTIFIED_STRETCH: f64 = 0.5;
 
-fn breaks_after(ch: char) -> bool {
+pub(crate) fn breaks_after(ch: char) -> bool {
     matches!(
         ch,
         '-' | '\u{2010}' | '\u{2013}' | '\u{2014}' | '\u{200B}' | '\u{200C}'

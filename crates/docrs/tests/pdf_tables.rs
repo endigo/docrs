@@ -1875,3 +1875,61 @@ fn a_zero_size_vertical_border_is_centred_on_its_grid_line() {
         }
     }
 }
+
+#[test]
+fn a_converted_tables_pdf_breaks_no_word_inside_a_cell() {
+    let fonts = {
+        let mut builder = FontSet::builder();
+        builder.add(font("inter/Inter[opsz,wght].ttf")).unwrap();
+        builder
+            .add(font("liberation/LiberationSans-Regular.ttf"))
+            .unwrap();
+        builder.alias("Aptos Display", "Inter");
+        builder.alias("Aptos", "Liberation Sans");
+        builder.build()
+    };
+    let templates = repo_root().join("tests/fixtures/markdown/templates");
+    let html = std::fs::read_to_string(templates.join("narrow-column-table.html")).unwrap();
+    let mut document = Document::open_path(
+        templates.join("narrow-column-heading.docx"),
+        &docrs::Limits::default(),
+    )
+    .unwrap();
+    docrs::markdown::insert_source_with(
+        &mut document,
+        &html,
+        docrs::markdown::InputFormat::Html,
+        &docrs::markdown::MarkdownOptions::default(),
+        &fonts,
+    )
+    .unwrap();
+    let mut options = PdfOptions::default();
+    options.fonts = fonts.clone();
+    let (bytes, _) = render(&document, &options).unwrap();
+    let records = glyphs::records_for(
+        &document,
+        &fonts,
+        docrs::layout::LayoutTarget::Pdf {
+            allow_unembedded: false,
+        },
+    );
+    glyphs::assert_same_places(
+        "narrow column",
+        &glyphs::glyphs(&Pdf::parse(&bytes).unwrap()),
+        &glyphs::expected(&records),
+    );
+    let words: Vec<String> = html
+        .split(['<', '>'])
+        .step_by(2)
+        .flat_map(str::split_whitespace)
+        .flat_map(|word| std::iter::once(word).chain(word.split_inclusive('-')))
+        .map(|word| word.replace("&amp;", "&"))
+        .collect();
+    let split: Vec<&str> = records
+        .0
+        .iter()
+        .flat_map(|line| line.text.split_whitespace())
+        .filter(|piece| !words.iter().any(|word| word == piece))
+        .collect();
+    assert!(split.is_empty(), "words broken across lines: {split:?}");
+}

@@ -870,6 +870,6 @@ fn a_header_several_rows_deep_keeps_its_spans_and_the_resized_columns() {
     let (widths, grid) = grids(&out.body());
     assert_eq!(grid.len(), 9, "{grid:?}");
     assert_eq!(grid.iter().sum::<i64>(), widths[0], "{grid:?}");
-    assert!(grid.iter().all(|w| *w <= grid[0]), "{grid:?}");
+    assert!(grid[1] > grid[0], "{grid:?}");
     assert!(grid[1] > grid[4], "{grid:?}");
 }
