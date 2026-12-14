@@ -5465,6 +5465,85 @@ fn thousands_of_styles_based_on_the_cells_style_are_checked_once() {
     assert!(took < std::time::Duration::from_secs(5), "{took:?}");
 }
 
+#[test]
+fn a_long_chain_of_styles_listed_child_first_is_walked_a_bounded_number_of_times() {
+    let chain: String = (0..10_000)
+        .map(|n| {
+            let parent = match n {
+                9_999 => "Compact".to_string(),
+                n => format!("Chained{}", n + 1),
+            };
+            format!(
+                "<w:style w:type=\"paragraph\" w:styleId=\"Chained{n}\"><w:name w:val=\"Chained {n}\"/><w:basedOn w:val=\"{parent}\"/></w:style>"
+            )
+        })
+        .collect();
+    let styles = format!("{chain}{SPACED_COMPACT}");
+    let red = SampleCells {
+        style: "Compact",
+        r_pr: "<w:color w:val=\"C00000\"/>",
+        ..PLAIN_CELLS
+    };
+    let table = sample_table(
+        None,
+        &[
+            sample_cells_row(&[(&red, "Head"), (&red, "Head")]),
+            sample_cells_row(&[(&PLAIN_CELLS, "Cell"), (&PLAIN_CELLS, "Cell")]),
+        ],
+    );
+    let export = |name: &str, worn: &str| {
+        let text = styled_paragraph(worn, "A paragraph in a style based on the cells' style", "");
+        let template = synthetic(Synthetic {
+            styles: &styles,
+            body: &format!(
+                "<w:p><w:r><w:t>An ordinary paragraph of prose in the default style, long enough to count as body.</w:t></w:r></w:p>{text}{table}"
+            ),
+            ..Synthetic::default()
+        });
+        export_html_from(name, template, LIST_AND_TABLE_HTML)
+    };
+    let started = std::time::Instant::now();
+    let near = export("128-chained-styles-near", "Chained9990");
+    let took = started.elapsed();
+    let (name, style) = header_style(&near);
+    assert_eq!(name, "Table Heading");
+    assert!(
+        style.contains("<w:basedOn w:val=\"Compact\"/>") && style.contains("C00000"),
+        "{style}"
+    );
+    assert!(!style_of(&near, "Compact").contains("C00000"));
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
+#[test]
+fn a_bold_table_heading_keeps_its_look_when_the_template_has_no_sample_table() {
+    let styles = "<w:style w:type=\"paragraph\" w:styleId=\"TableHeading\"><w:name w:val=\"Table Heading\"/><w:basedOn w:val=\"Normal\"/>\
+        <w:pPr><w:jc w:val=\"center\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"1F4E79\"/><w:sz w:val=\"28\"/></w:rPr></w:style>";
+    let template = || {
+        synthetic(Synthetic {
+            styles,
+            body: "<w:p><w:r><w:t>An ordinary paragraph of prose in the default style, long enough to count as body.</w:t></w:r></w:p>",
+            ..Synthetic::default()
+        })
+    };
+    let before = {
+        let styles = part_xml(&template(), "word/styles.xml");
+        let at = styles.find("w:styleId=\"TableHeading\"").unwrap();
+        styles[at..at + styles[at..].find("</w:style>").unwrap()].to_string()
+    };
+    let out = export_html_from(
+        "129-bold-heading-no-sample-table",
+        template(),
+        TABLE_TEXT_HTML,
+    );
+    assert_eq!(out.report.styles["table_header"].name, "Table Heading");
+    assert_eq!(style_of(&out, "TableHeading"), before);
+    assert_eq!(
+        count(&header_row(&out).0, "<w:pStyle w:val=\"TableHeading\"/>"),
+        2
+    );
+}
+
 const BOLD_FIRST_ROW_TABLE: &str = "<w:style w:type=\"table\" w:styleId=\"BoldHead\"><w:name w:val=\"Bold Head\"/>\
     <w:tblStylePr w:type=\"firstRow\"><w:rPr><w:b/><w:bCs/></w:rPr></w:tblStylePr></w:style>";
 

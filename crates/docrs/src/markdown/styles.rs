@@ -958,11 +958,16 @@ impl Resolver {
             });
             toggled(tree, rows, name)
         };
-        let flips = TOGGLES.iter().any(|name| {
-            conditional(name)
-                && toggled(tree, style_chain(tree, Some(style)), name)
-                    != toggled(tree, style_chain(tree, worn), name)
-        });
+        let sampled = self
+            .sample
+            .as_ref()
+            .is_some_and(|s| s.cell_paras.contains_key(&role));
+        let flips = sampled
+            && TOGGLES.iter().any(|name| {
+                conditional(name)
+                    && toggled(tree, style_chain(tree, Some(style)), name)
+                        != toggled(tree, style_chain(tree, worn), name)
+            });
         if (look && !only) || flips || (inherits(Some(style)) && !inherits(worn)) {
             return false;
         }
@@ -1222,28 +1227,25 @@ fn para_changes(tree: &XmlTree, style: NodeId, worn: &ParaLook) -> Option<Vec<us
         .then_some(changes)
 }
 
-fn based_on<'a>(tree: &'a XmlTree, id: &'a str) -> BTreeSet<&'a str> {
-    let parents: Vec<(&str, &str)> = w_children(tree, tree.root(), "style")
-        .filter_map(|style| {
-            let parent = w_child(tree, style, "basedOn")?;
-            Some((
-                w_attr(tree, style, "styleId")?,
-                w_attr(tree, parent, "val")?,
-            ))
-        })
-        .collect();
-    let mut derived = BTreeSet::from([id]);
-    loop {
+fn based_on(tree: &XmlTree, id: &str) -> BTreeSet<String> {
+    let mut derived = BTreeSet::from([id.to_string()]);
+    for _ in 0..16 {
         let before = derived.len();
-        for (style, parent) in &parents {
-            if derived.contains(parent) {
-                derived.insert(style);
+        for style in w_children(tree, tree.root(), "style") {
+            if let Some(parent) = w_child(tree, style, "basedOn")
+                && let Some(parent) = w_attr(tree, parent, "val")
+                && let Some(id) = w_attr(tree, style, "styleId")
+                && derived.contains(parent)
+                && !derived.contains(id)
+            {
+                derived.insert(id.to_string());
             }
         }
         if derived.len() == before {
-            return derived;
+            break;
         }
     }
+    derived
 }
 
 const TOGGLES: [&str; 7] = ["b", "bCs", "i", "iCs", "caps", "smallCaps", "strike"];
@@ -1745,9 +1747,9 @@ impl Sample {
     }
 
     fn dedicated_to_cells(&self, tree: &XmlTree, id: &str) -> bool {
-        based_on(tree, id).into_iter().all(|id| {
-            !self.text_styles.contains(&Some(id.to_string())) && !self.story_styles.contains(id)
-        })
+        based_on(tree, id)
+            .into_iter()
+            .all(|id| !self.story_styles.contains(&id) && !self.text_styles.contains(&Some(id)))
     }
 
     fn withhold(&mut self, role: Role, id: Option<&str>) {
