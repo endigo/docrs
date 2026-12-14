@@ -578,7 +578,7 @@ impl Resolver {
                     match worn {
                         Some(style) if is_candidate(style) => Some(style),
                         worn => by_name(candidates)
-                            .filter(|style| !look || cell_only(style))
+                            .filter(|style| self.fits_cells(tree, role, *style, look))
                             .or(worn),
                     }
                 } else {
@@ -789,7 +789,11 @@ impl Resolver {
                 None if matches!(role, Role::TableContents | Role::TableHeader) => style
                     .style_id
                     .as_deref()
-                    .filter(|id| sample.dedicated_to_cells(id) && self.own_cell_style(role, id))
+                    .filter(|id| {
+                        txn.tree(&part)
+                            .is_ok_and(|tree| sample.dedicated_to_cells(tree, id))
+                            && self.own_cell_style(role, id)
+                    })
                     .and_then(|_| sample.cell_look(role))
                     .map(str::to_string),
                 None => None,
@@ -804,6 +808,7 @@ impl Resolver {
                 }
             }
             if let Some(id) = style.style_id.as_deref()
+                && self.cell_only(txn.tree(&part)?, role, id)
                 && let Some(worn) = self.cell_paragraph_look(txn.tree(&part)?, role, id)
             {
                 reparagraph(txn, &part, id, &worn)?;
@@ -872,8 +877,12 @@ impl Resolver {
 
     fn why_not_cell_only(&self, tree: &XmlTree, role: Role, id: &str) -> Option<String> {
         let name = style_by_id(tree, id).map(|style| display_name(tree, style))?;
+        let cells = |other: &Role| matches!(other, Role::TableContents | Role::TableHeader);
         let sharer = match self.own_cell_style(role, id) {
-            true => self.sharer(tree, role, id),
+            true => based_on(tree, id).into_iter().find_map(|based| {
+                self.sharer(tree, role, based)
+                    .filter(|other| based == id || !cells(other))
+            }),
             false => Some(Role::TableContents),
         };
         if let Some(other) = sharer {
@@ -885,25 +894,56 @@ impl Resolver {
         let dedicated = self
             .sample
             .as_ref()
-            .is_some_and(|sample| sample.dedicated_to_cells(id));
+            .is_some_and(|sample| sample.dedicated_to_cells(tree, id));
         (!dedicated).then(|| {
             format!("the template writes other text in the style the sample cells wear, {name:?}")
         })
     }
 
+    fn worn_cell_style(&self, tree: &XmlTree, role: Role) -> Option<NodeId> {
+        match self.sample.as_ref()?.cell_style(role) {
+            Some(id) => style_by_id(tree, id),
+            None => default_style(tree, StyleType::Paragraph),
+        }
+    }
+
     fn cell_paragraph_look(&self, tree: &XmlTree, role: Role, id: &str) -> Option<ParaLook> {
-        let sample = self.sample.as_ref()?;
-        let direct = sample.cell_paras.get(&role)?;
-        let worn = sample.cell_style(role).filter(|worn| *worn != id)?;
-        if self.overrides.contains_key(&role) || !self.cell_only(tree, role, id) {
+        let mut look = self.sample.as_ref()?.cell_paras.get(&role)?.clone();
+        let worn = self.worn_cell_style(tree, role);
+        if worn == style_by_id(tree, id) || self.overrides.contains_key(&role) {
             return None;
         }
-        let styled = para_look(tree, &style_pprs(tree, Some(style_by_id(tree, worn)?)));
-        let mut look = direct.clone();
+        let styled = para_look(tree, &style_pprs(tree, worn));
         for (value, styled) in look.iter_mut().zip(styled) {
             *value = value.take().or(styled);
         }
         Some(look)
+    }
+
+    fn fits_cells(&self, tree: &XmlTree, role: Role, style: NodeId, look: bool) -> bool {
+        let Some(id) = w_attr(tree, style, "styleId") else {
+            return false;
+        };
+        let only = self.cell_only(tree, role, id);
+        let contents = self
+            .resolved_id(Role::TableContents)
+            .and_then(|contents| style_by_id(tree, contents))
+            .filter(|_| {
+                let sample = self.sample.as_ref();
+                role == Role::TableHeader
+                    && sample.is_some_and(|s| s.cell_look(Role::TableContents).is_some())
+            });
+        let inherits = |style| contents.is_some_and(|c| style_chain(tree, style).contains(&c));
+        if (look && !only) || (inherits(Some(style)) && !inherits(self.worn_cell_style(tree, role)))
+        {
+            return false;
+        }
+        match self.cell_paragraph_look(tree, role, id) {
+            Some(worn) => {
+                para_changes(tree, style, &worn).is_some_and(|changes| changes.is_empty() || only)
+            }
+            None => true,
+        }
     }
 
     fn named(&self, tree: &XmlTree, role: Role, names: &[String]) -> Option<NodeId> {
@@ -1137,7 +1177,30 @@ const PARA_LOOK: [(&str, &str); 5] = [
     ("contextualSpacing", "val"),
 ];
 
+const JC: usize = 3;
+
 type ParaLook = [Option<String>; 5];
+
+fn para_changes(tree: &XmlTree, style: NodeId, worn: &ParaLook) -> Option<Vec<usize>> {
+    let chain = style_chain(tree, Some(style));
+    let inherited = para_look(tree, &style_pprs(tree, chain.get(1).copied()));
+    let named = para_look(tree, &style_pprs(tree, Some(style)));
+    let changes: Vec<usize> = (0..PARA_LOOK.len())
+        .filter(|index| named[*index] != worn[*index])
+        .collect();
+    changes
+        .iter()
+        .all(|index| worn[*index].is_some() || inherited[*index].is_none())
+        .then_some(changes)
+}
+
+fn based_on<'a>(tree: &'a XmlTree, id: &str) -> Vec<&'a str> {
+    let base = style_by_id(tree, id);
+    w_children(tree, tree.root(), "style")
+        .filter(|style| base.is_some_and(|base| style_chain(tree, Some(*style)).contains(&base)))
+        .filter_map(|style| w_attr(tree, style, "styleId"))
+        .collect()
+}
 
 fn para_value(tree: &XmlTree, ppr: NodeId, element: &str, attr: &str) -> Option<String> {
     let node = w_child(tree, ppr, element)?;
@@ -1180,24 +1243,9 @@ fn reparagraph(txn: &mut Txn<'_>, part: &str, id: &str, worn: &ParaLook) -> Resu
     let Some(style) = style_by_id(tree, id) else {
         return Ok(());
     };
-    let chain = style_chain(tree, Some(style));
-    let inherited = para_look(tree, &style_pprs(tree, chain.get(1).copied()));
-    let named = para_look(tree, &style_pprs(tree, Some(style)));
-    for (index, (element, attr)) in PARA_LOOK.into_iter().enumerate() {
-        if named[index] == worn[index] {
-            continue;
-        }
-        let value = match (&worn[index], &inherited[index]) {
-            (Some(value), _) => Some(value.as_str()),
-            (None, None) => None,
-            (None, Some(_)) => Some(match (element, attr) {
-                ("spacing", "line") => "240 auto",
-                ("jc", _) => "left",
-                ("contextualSpacing", _) => "false",
-                _ => "0",
-            }),
-        };
-        set_para_value(tree, style, element, attr, value)?;
+    for index in para_changes(tree, style, worn).unwrap_or_default() {
+        let (element, attr) = PARA_LOOK[index];
+        set_para_value(tree, style, element, attr, worn[index].as_deref())?;
     }
     Ok(())
 }
@@ -1341,11 +1389,10 @@ fn plurality<T: PartialEq + Clone>(values: impl Iterator<Item = (T, usize)>) -> 
             None => weights.push((value, weight)),
         }
     }
-    weights.sort_by_key(|(_, weight)| std::cmp::Reverse(*weight));
-    match weights.as_slice() {
-        [(value, most), rest @ ..] if rest.first().is_none_or(|(_, second)| second < most) => {
-            Some(value.clone())
-        }
+    let most = weights.iter().map(|(_, weight)| *weight).max()?;
+    let mut top = weights.iter().filter(|(_, weight)| *weight == most);
+    match (top.next(), top.next()) {
+        (Some((value, _)), None) => Some(value.clone()),
         _ => None,
     }
 }
@@ -1643,8 +1690,10 @@ impl Sample {
         )
     }
 
-    fn dedicated_to_cells(&self, id: &str) -> bool {
-        !self.text_styles.contains(&Some(id.to_string())) && !self.story_styles.contains(id)
+    fn dedicated_to_cells(&self, tree: &XmlTree, id: &str) -> bool {
+        based_on(tree, id).into_iter().all(|id| {
+            !self.text_styles.contains(&Some(id.to_string())) && !self.story_styles.contains(id)
+        })
     }
 
     fn withhold(&mut self, role: Role, id: Option<&str>) {
@@ -1971,8 +2020,13 @@ impl Sample {
                     if cells.is_empty() {
                         continue;
                     }
-                    let para = plurality(cells.iter().map(|c| (c.para.clone(), c.chars)));
-                    sample.cell_paras.insert(role, para.unwrap_or_default());
+                    let mut para = plurality(cells.iter().map(|c| (c.para.clone(), c.chars)))
+                        .unwrap_or_default();
+                    let jc = &cells[0].para[JC];
+                    para[JC] = jc
+                        .clone()
+                        .filter(|_| cells.iter().all(|c| c.para[JC] == *jc));
+                    sample.cell_paras.insert(role, para);
                     let style = plurality(cells.iter().map(|c| (c.style.as_deref(), c.chars)));
                     let look = look_by_property(cells.iter().map(|c| (c.look.as_str(), c.chars)));
                     sample.cells.insert(
