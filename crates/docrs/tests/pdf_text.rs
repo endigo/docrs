@@ -2112,3 +2112,75 @@ fn a_ligature_is_drawn_once_and_reads_back_as_its_letters() {
     assert_eq!(ligated.iter().filter(|text| *text == "ff").count(), 2);
     assert_eq!(ligated.len(), plain.len() - 2);
 }
+
+fn text_fills(bytes: &[u8]) -> Vec<(String, [f64; 3])> {
+    let pdf = Pdf::parse(bytes).unwrap();
+    let page = pdf.pages().unwrap()[0];
+    let fonts = page_fonts(&pdf, page);
+    let content = pdf.stream_data(pdf.get(page, "Contents")).unwrap();
+    let (mut font, mut fill) = (None, [0.0; 3]);
+    let mut out: Vec<(String, [f64; 3])> = Vec::new();
+    for op in tokenize_content(&content).unwrap() {
+        match (op.operator.as_str(), op.operands.first()) {
+            ("rg", _) => fill = [0, 1, 2].map(|at| op.operands[at].number().unwrap()),
+            ("Tf", Some(Value::Name(name))) => font = Some(&fonts[name]),
+            ("TJ", Some(Value::Array(items))) => {
+                let font = font.unwrap();
+                let text: String = items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Value::Str(bytes) => Some(bytes.chunks(font.bytes)),
+                        _ => None,
+                    })
+                    .flatten()
+                    .map(|code| code.iter().fold(0, |c, b| c << 8 | u16::from(*b)))
+                    .map(|code| font.texts[&code].as_str())
+                    .collect();
+                match out.last_mut() {
+                    Some((run, colour)) if *colour == fill => run.push_str(&text),
+                    _ => out.push((text, fill)),
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn a_header_look_lifted_from_cells_leaves_list_items_black() {
+    let mut builder = FontSet::builder();
+    builder.add(font(LIBERATION)).unwrap();
+    for kind in [FontKind::Serif, FontKind::Sans, FontKind::Mono] {
+        builder.fallback(kind, "Liberation Serif");
+    }
+    let fonts = builder.build();
+    let html = "<ul><li><p>First point</p></li></ul>\
+        <table><tbody><tr><th><p>Item</p></th><th><p>Detail</p></th></tr>\
+        <tr><td><p>One</p></td><td><p>Row</p></td></tr></tbody></table>";
+    for template in [
+        "cell-look-shared-style.docx",
+        "cell-look-unused-table-heading.docx",
+    ] {
+        let mut document = open(&fixtures_root().join("markdown/templates").join(template));
+        let options = MarkdownOptions::default();
+        insert_source_with(&mut document, html, InputFormat::Html, &options, &fonts).unwrap();
+        let mut options = PdfOptions::default();
+        options.fonts = fonts.clone();
+        let fills = text_fills(&render(&document, &options).unwrap().0);
+        let fill_of = |text: &str| {
+            let run = fills.iter().find(|(run, _)| run.contains(text));
+            run.unwrap_or_else(|| panic!("{template}: {text} in {fills:?}"))
+                .1
+        };
+        let yellow = [0xF1, 0xC4, 0x00].map(|channel| f64::from(channel) / 255.0);
+        let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.002);
+        assert!(
+            close(fill_of("First point"), [0.0; 3]),
+            "{template}: {fills:?}"
+        );
+        assert!(close(fill_of("Item"), yellow), "{template}: {fills:?}");
+        assert!(close(fill_of("Detail"), yellow), "{template}: {fills:?}");
+        assert!(!close(fill_of("Row"), yellow), "{template}: {fills:?}");
+    }
+}

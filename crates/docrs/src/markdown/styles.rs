@@ -408,6 +408,16 @@ impl Resolver {
             .unwrap_or(&[])
     }
 
+    pub(crate) fn header_color_lifted(&self) -> bool {
+        !self.prefer_own
+            && !self.overrides.contains_key(&Role::TableHeader)
+            && self.sample.as_ref().is_some_and(|sample| {
+                sample
+                    .cell_look(Role::TableHeader)
+                    .is_some_and(|look| rpr_element(look, "color").is_some())
+            })
+    }
+
     pub(crate) fn missing_report(&self) -> String {
         self.missing
             .iter()
@@ -468,7 +478,9 @@ impl Resolver {
             return Ok(());
         };
         let styles = txn.tree(&part)?;
-        if *look == run_look(&rpr_layers(styles, style_by_id(styles, id))).xml() {
+        if self.takers(styles, id).next().is_some()
+            || *look == run_look(&rpr_layers(styles, style_by_id(styles, id))).xml()
+        {
             return Ok(());
         }
         restyle(txn, &part, id, look)
@@ -523,12 +535,8 @@ impl Resolver {
                         let unused = !prefer_own
                             && Some(style) != default
                             && w_attr(tree, style, "styleId").is_some_and(|id| {
-                                let unused = match role {
-                                    Role::TableHeader => sample.unused_header_style(id),
-                                    role if role.falls_back_to_default() => sample.unused(name, id),
-                                    _ => false,
-                                };
-                                unused
+                                role.falls_back_to_default()
+                                    && sample.unused(name, id)
                                     && !resolved
                                         .values()
                                         .any(|r| r.created && r.style_id.as_deref() == Some(id))
@@ -549,29 +557,30 @@ impl Resolver {
                     }
                 } else if matches!(role, Role::TableContents | Role::TableHeader) && !prefer_own {
                     let look = sample.cell_look(role).is_some();
-                    sample
-                        .cell_style(role)
-                        .and_then(|id| style_by_id(tree, id))
-                        .filter(|style| {
-                            let id = w_attr(tree, *style, "styleId").unwrap_or("");
-                            w_attr(tree, *style, "type").unwrap_or("paragraph") == "paragraph"
-                                && self.own_cell_style(role, id)
-                                && (!look || sample.dedicated_to_cells(id))
+                    let cell_only = |style: &NodeId| {
+                        w_attr(tree, *style, "styleId")
+                            .is_some_and(|id| self.cell_only(tree, role, id))
+                    };
+                    by_name(candidates)
+                        .filter(|style| !look || cell_only(style))
+                        .or_else(|| {
+                            sample
+                                .cell_style(role)
+                                .and_then(|id| style_by_id(tree, id))
+                                .filter(|style| {
+                                    let id = w_attr(tree, *style, "styleId").unwrap_or("");
+                                    w_attr(tree, *style, "type").unwrap_or("paragraph")
+                                        == "paragraph"
+                                        && self.own_cell_style(role, id)
+                                        && (!look || cell_only(style))
+                                })
                         })
-                        .or_else(|| by_name(candidates))
                 } else {
                     by_name(candidates)
                 };
                 let found_style = found_style.or_else(|| {
-                    let level = role.heading_level()?;
                     (!self.prefer_own).then_some(())?;
-                    w_children(tree, tree.root(), "style").find(|style| {
-                        w_attr(tree, *style, "type").unwrap_or("paragraph") == "paragraph"
-                            && w_child(tree, *style, "pPr")
-                                .and_then(|ppr| w_child(tree, ppr, "outlineLvl"))
-                                .and_then(|o| w_attr(tree, o, "val"))
-                                == Some(&(level - 1).to_string())
-                    })
+                    outline_style(tree, role.heading_level()?)
                 });
                 let lift_body = role == Role::Body && sample.unstyled_body(tree).is_some();
                 match found_style {
@@ -744,7 +753,16 @@ impl Resolver {
                 }
             },
         };
-        if !style.created && !self.prefer_own {
+        let shared = match style.style_id.as_deref() {
+            Some(id) if !style.created && !self.prefer_own => {
+                self.shared(txn.tree(&part)?, role, id)
+            }
+            _ => false,
+        };
+        if shared {
+            let sample = self.sample.as_mut().expect("sample read above");
+            sample.withhold(role, style.style_id.as_deref());
+        } else if !style.created && !self.prefer_own {
             let sample = self.sample.as_ref().expect("sample read above");
             let look = match role.heading_level() {
                 Some(level) => sample.heading_looks.get(&level).cloned().or_else(|| {
@@ -822,6 +840,50 @@ impl Resolver {
     fn own_cell_style(&self, role: Role, id: &str) -> bool {
         role != Role::TableHeader || self.resolved_id(Role::TableContents) != Some(id)
     }
+
+    fn cell_only(&self, tree: &XmlTree, role: Role, id: &str) -> bool {
+        self.own_cell_style(role, id)
+            && self
+                .sample
+                .as_ref()
+                .is_some_and(|sample| sample.dedicated_to_cells(id))
+            && !self.shared(tree, role, id)
+    }
+
+    fn style_by_name(&self, tree: &XmlTree, role: Role) -> Option<NodeId> {
+        if let Some(name) = self.overrides.get(&role) {
+            return find_style(tree, name, role.kind());
+        }
+        role.candidates()
+            .iter()
+            .find_map(|name| find_style(tree, name, role.kind()))
+            .or_else(|| outline_style(tree, role.heading_level()?))
+    }
+
+    fn takers(&self, tree: &XmlTree, id: &str) -> impl Iterator<Item = Role> {
+        Role::ALL.into_iter().filter(move |role| {
+            self.style_by_name(tree, *role)
+                .and_then(|style| w_attr(tree, style, "styleId"))
+                == Some(id)
+        })
+    }
+
+    fn shared(&self, tree: &XmlTree, role: Role, id: &str) -> bool {
+        let family = |other: Role| {
+            other == role || (other.falls_back_to_default() && role.falls_back_to_default())
+        };
+        self.takers(tree, id).any(|other| !family(other))
+    }
+}
+
+fn outline_style(tree: &XmlTree, level: u8) -> Option<NodeId> {
+    w_children(tree, tree.root(), "style").find(|style| {
+        w_attr(tree, *style, "type").unwrap_or("paragraph") == "paragraph"
+            && w_child(tree, *style, "pPr")
+                .and_then(|ppr| w_child(tree, ppr, "outlineLvl"))
+                .and_then(|o| w_attr(tree, o, "val"))
+                == Some(&(level - 1).to_string())
+    })
 }
 
 pub(super) use crate::styles::style_element_by_id as style_by_id;
@@ -1195,8 +1257,8 @@ pub(crate) struct Sample {
     table: Option<Lifted>,
     table_look: Vec<(String, bool)>,
     cells: BTreeMap<Role, CellSample>,
-    cell_styles: BTreeMap<Role, BTreeSet<String>>,
     story_styles: BTreeSet<String>,
+    body_withheld: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -1394,10 +1456,13 @@ impl Sample {
         !self.text_styles.contains(&Some(id.to_string())) && !self.story_styles.contains(id)
     }
 
-    fn unused_header_style(&self, id: &str) -> bool {
-        self.cell_styles
-            .get(&Role::TableHeader)
-            .is_some_and(|styles| !styles.contains(id))
+    fn withhold(&mut self, role: Role, id: Option<&str>) {
+        if let Some(level) = role.heading_level() {
+            self.heading_looks.remove(&level);
+        } else if role.falls_back_to_default() {
+            self.body_looks.remove(&id.map(str::to_string));
+            self.body_withheld |= role == Role::Body;
+        }
     }
 
     fn cell_style(&self, role: Role) -> Option<&str> {
@@ -1455,6 +1520,7 @@ impl Sample {
         serde_json::json!({
             "body": self.body_looks.get(&body_style.map(str::to_string)).map(|rpr| describe_rpr(rpr)),
             "spacing": styles
+                .filter(|_| !self.body_withheld)
                 .and_then(|styles| self.body_spacing(styles, body_style))
                 .map(|spacing| spacing.describe()),
             "headings": self
@@ -1514,6 +1580,8 @@ impl Sample {
             &[
                 crate::package::rels::rt::HEADER,
                 crate::package::rels::rt::FOOTER,
+                crate::package::rels::rt::FOOTNOTES,
+                crate::package::rels::rt::ENDNOTES,
             ],
         )? {
             let story = txn.tree(&part)?;
@@ -1705,9 +1773,6 @@ impl Sample {
                     if cells.is_empty() {
                         continue;
                     }
-                    sample
-                        .cell_styles
-                        .insert(role, cells.iter().filter_map(|c| c.style.clone()).collect());
                     let style = plurality(cells.iter().map(|c| (c.style.as_deref(), c.chars)));
                     let look = look_by_property(cells.iter().map(|c| (c.look.as_str(), c.chars)));
                     sample.cells.insert(
