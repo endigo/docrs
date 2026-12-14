@@ -808,6 +808,7 @@ impl Resolver {
                 }
             }
             if let Some(id) = style.style_id.as_deref()
+                && matches!(role, Role::TableContents | Role::TableHeader)
                 && self.cell_only(txn.tree(&part)?, role, id)
                 && let Some(worn) = self.cell_paragraph_look(txn.tree(&part)?, role, id)
             {
@@ -879,9 +880,16 @@ impl Resolver {
         let name = style_by_id(tree, id).map(|style| display_name(tree, style))?;
         let cells = |other: &Role| matches!(other, Role::TableContents | Role::TableHeader);
         let sharer = match self.own_cell_style(role, id) {
-            true => based_on(tree, id).into_iter().find_map(|based| {
-                self.sharer(tree, role, based)
-                    .filter(|other| based == id || !cells(other))
+            true => self.sharer(tree, role, id).or_else(|| {
+                let derived = based_on(tree, id);
+                Role::ALL.into_iter().find(|other| {
+                    *other != role
+                        && !cells(other)
+                        && self
+                            .style_by_name(tree, *other)
+                            .and_then(|style| w_attr(tree, style, "styleId"))
+                            .is_some_and(|taken| derived.contains(taken))
+                })
             }),
             false => Some(Role::TableContents),
         };
@@ -934,8 +942,28 @@ impl Resolver {
                     && sample.is_some_and(|s| s.cell_look(Role::TableContents).is_some())
             });
         let inherits = |style| contents.is_some_and(|c| style_chain(tree, style).contains(&c));
-        if (look && !only) || (inherits(Some(style)) && !inherits(self.worn_cell_style(tree, role)))
-        {
+        let worn = self.worn_cell_style(tree, role);
+        let table = style_chain(
+            tree,
+            self.resolved_id(Role::Table)
+                .and_then(|table| style_by_id(tree, table)),
+        );
+        let conditional = |name: &str| {
+            let rows = table.iter().flat_map(|style| {
+                w_children(tree, *style, "tblStylePr")
+                    .filter(|row| {
+                        role == Role::TableHeader && w_attr(tree, *row, "type") == Some("firstRow")
+                    })
+                    .chain([*style])
+            });
+            toggled(tree, rows, name)
+        };
+        let flips = TOGGLES.iter().any(|name| {
+            conditional(name)
+                && toggled(tree, style_chain(tree, Some(style)), name)
+                    != toggled(tree, style_chain(tree, worn), name)
+        });
+        if (look && !only) || flips || (inherits(Some(style)) && !inherits(worn)) {
             return false;
         }
         match self.cell_paragraph_look(tree, role, id) {
@@ -1194,12 +1222,38 @@ fn para_changes(tree: &XmlTree, style: NodeId, worn: &ParaLook) -> Option<Vec<us
         .then_some(changes)
 }
 
-fn based_on<'a>(tree: &'a XmlTree, id: &str) -> Vec<&'a str> {
-    let base = style_by_id(tree, id);
-    w_children(tree, tree.root(), "style")
-        .filter(|style| base.is_some_and(|base| style_chain(tree, Some(*style)).contains(&base)))
-        .filter_map(|style| w_attr(tree, style, "styleId"))
-        .collect()
+fn based_on<'a>(tree: &'a XmlTree, id: &'a str) -> BTreeSet<&'a str> {
+    let parents: Vec<(&str, &str)> = w_children(tree, tree.root(), "style")
+        .filter_map(|style| {
+            let parent = w_child(tree, style, "basedOn")?;
+            Some((
+                w_attr(tree, style, "styleId")?,
+                w_attr(tree, parent, "val")?,
+            ))
+        })
+        .collect();
+    let mut derived = BTreeSet::from([id]);
+    loop {
+        let before = derived.len();
+        for (style, parent) in &parents {
+            if derived.contains(parent) {
+                derived.insert(style);
+            }
+        }
+        if derived.len() == before {
+            return derived;
+        }
+    }
+}
+
+const TOGGLES: [&str; 7] = ["b", "bCs", "i", "iCs", "caps", "smallCaps", "strike"];
+
+fn toggled(tree: &XmlTree, holders: impl IntoIterator<Item = NodeId>, name: &str) -> bool {
+    holders
+        .into_iter()
+        .filter_map(|holder| w_child(tree, w_child(tree, holder, "rPr")?, name))
+        .next()
+        .is_some_and(|toggle| w_attr(tree, toggle, "val").is_none_or(crate::styles::on_off))
 }
 
 fn para_value(tree: &XmlTree, ppr: NodeId, element: &str, attr: &str) -> Option<String> {

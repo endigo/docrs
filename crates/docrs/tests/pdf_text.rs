@@ -2164,6 +2164,35 @@ fn without_theme_colours(mut document: Document) -> Document {
 }
 
 #[test]
+fn a_header_row_the_table_style_bolds_stays_bold_beside_a_bold_table_heading() {
+    let styles = "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+        <w:style w:type=\"paragraph\" w:styleId=\"Compact\"><w:name w:val=\"Compact\"/><w:basedOn w:val=\"Normal\"/></w:style>\
+        <w:style w:type=\"paragraph\" w:styleId=\"TableHeading\"><w:name w:val=\"Table Heading\"/><w:basedOn w:val=\"Compact\"/>\
+        <w:rPr><w:b/></w:rPr></w:style>\
+        <w:style w:type=\"table\" w:styleId=\"BoldHead\"><w:name w:val=\"Bold Head\"/>\
+        <w:tblStylePr w:type=\"firstRow\"><w:rPr><w:b/><w:bCs/></w:rPr></w:tblStylePr></w:style>";
+    let cell = "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/></w:tcPr>\
+        <w:p><w:pPr><w:pStyle w:val=\"Compact\"/></w:pPr><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>";
+    let body = format!(
+        "<w:tbl><w:tblPr><w:tblStyle w:val=\"BoldHead\"/><w:tblW w:w=\"0\" w:type=\"auto\"/>\
+         <w:tblLook w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"1\" w:noVBand=\"1\"/></w:tblPr>\
+         <w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>\
+         <w:tr>{cell}{cell}</w:tr><w:tr>{cell}{cell}</w:tr></w:tbl><w:sectPr>{LETTER}</w:sectPr>"
+    );
+    let mut document = package(&body, &[("styles", "styles", "styles", styles)]);
+    let html = "<table><tbody><tr><th><p>Item</p></th><th><p>Detail</p></th></tr>\
+        <tr><td><p>One</p></td><td><p>Row</p></td></tr></tbody></table>";
+    let options = MarkdownOptions::default();
+    insert_source_with(&mut document, html, InputFormat::Html, &options, &fonts()).unwrap();
+    let err = render(&document, &PdfOptions::default()).unwrap_err();
+    let missing = &err.details().unwrap().missing_fonts;
+    assert!(
+        missing.iter().any(|font| font.bold) && missing.iter().any(|font| !font.bold),
+        "{missing:?}"
+    );
+}
+
+#[test]
 fn a_header_look_lifted_from_cells_leaves_list_items_black() {
     let mut builder = FontSet::builder();
     builder.add(font(LIBERATION)).unwrap();

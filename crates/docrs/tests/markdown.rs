@@ -5422,6 +5422,97 @@ fn a_table_heading_a_footer_style_is_based_on_keeps_its_definition() {
 }
 
 #[test]
+fn thousands_of_styles_based_on_the_cells_style_are_checked_once() {
+    let derived: String = (0..3000)
+        .map(|n| {
+            format!(
+                "<w:style w:type=\"paragraph\" w:styleId=\"Derived{n}\"><w:name w:val=\"Derived {n}\"/><w:basedOn w:val=\"Compact\"/></w:style>"
+            )
+        })
+        .collect();
+    let styles = format!("{SPACED_COMPACT}{derived}");
+    let prose = styled_paragraph(
+        "Derived2999",
+        "A paragraph in a style based on the cells' style",
+        "",
+    );
+    let red = SampleCells {
+        style: "Compact",
+        r_pr: "<w:color w:val=\"C00000\"/>",
+        ..PLAIN_CELLS
+    };
+    let table = sample_table(
+        None,
+        &[
+            sample_cells_row(&[(&red, "Head"), (&red, "Head")]),
+            sample_cells_row(&[(&PLAIN_CELLS, "Cell"), (&PLAIN_CELLS, "Cell")]),
+        ],
+    );
+    let template = synthetic(Synthetic {
+        styles: &styles,
+        body: &format!("{prose}{table}"),
+        ..Synthetic::default()
+    });
+    let started = std::time::Instant::now();
+    let out = export_html_from("126-many-derived-styles", template, LIST_AND_TABLE_HTML);
+    let took = started.elapsed();
+    let (name, style) = header_style(&out);
+    assert_eq!(name, "Table Heading");
+    assert!(
+        style.contains("<w:basedOn w:val=\"Compact\"/>") && style.contains("C00000"),
+        "{style}"
+    );
+    assert!(!style_of(&out, "Compact").contains("C00000"));
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
+const BOLD_FIRST_ROW_TABLE: &str = "<w:style w:type=\"table\" w:styleId=\"BoldHead\"><w:name w:val=\"Bold Head\"/>\
+    <w:tblStylePr w:type=\"firstRow\"><w:rPr><w:b/><w:bCs/></w:rPr></w:tblStylePr></w:style>";
+
+#[test]
+fn a_bold_table_heading_is_passed_over_where_the_table_style_bolds_the_header_row() {
+    let heading = |r_pr: &str| {
+        format!(
+            "{SPACED_COMPACT}<w:style w:type=\"paragraph\" w:styleId=\"TableHeading\"><w:name w:val=\"Table Heading\"/>\
+             <w:basedOn w:val=\"Compact\"/><w:rPr>{r_pr}</w:rPr></w:style>"
+        )
+    };
+    let compact = SampleCells {
+        style: "Compact",
+        ..PLAIN_CELLS
+    };
+    let export = |styles: &str, table_style: Option<&str>| {
+        let table = sample_table(
+            table_style,
+            &[
+                sample_cells_row(&[(&compact, "Head"), (&compact, "Head")]),
+                sample_cells_row(&[(&compact, "Cell"), (&compact, "Cell")]),
+            ],
+        );
+        let template = synthetic(Synthetic {
+            styles,
+            body: &table,
+            ..Synthetic::default()
+        });
+        export_html_from("127-bold-table-heading", template, TABLE_TEXT_HTML)
+    };
+    for (toggle, flips) in [
+        ("<w:b/>", true),
+        ("<w:b w:val=\"0\"/>", false),
+        ("<w:i/>", false),
+    ] {
+        let styles = format!("{}{BOLD_FIRST_ROW_TABLE}", heading(toggle));
+        let out = export(&styles, Some("BoldHead"));
+        let expected = if flips { "Compact" } else { "Table Heading" };
+        assert_eq!(out.report.styles["table_header"].name, expected, "{toggle}");
+        assert!(style_of(&out, "TableHeading").contains(toggle), "{toggle}");
+    }
+    let plain = "<w:style w:type=\"table\" w:styleId=\"PlainHead\"><w:name w:val=\"Plain Head\"/></w:style>";
+    let out = export(&format!("{}{plain}", heading("<w:b/>")), Some("PlainHead"));
+    assert_eq!(out.report.styles["table_header"].name, "Table Heading");
+}
+
+#[test]
 fn a_style_no_other_role_resolves_to_takes_the_cells_look() {
     let styles = "<w:style w:type=\"paragraph\" w:styleId=\"Compact\"><w:name w:val=\"Compact\"/><w:basedOn w:val=\"Normal\"/>\
         <w:rPr><w:color w:val=\"000000\"/></w:rPr></w:style>";
