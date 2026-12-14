@@ -68,6 +68,8 @@ pub(crate) use object::{Place, Relative};
 use props::{FontRef, twips};
 #[cfg(feature = "pdf")]
 pub(crate) use props::{Frame, RPr, horizontal};
+#[cfg(feature = "markdown")]
+pub(crate) use table::ColumnMinimum;
 #[cfg(feature = "pdf")]
 pub(crate) use table::{TableCtx, cell_deleted, header_rows, row_deleted, unmeasured_join};
 pub use text_box::{BoxAlign, BoxFrame, TextBox};
@@ -1062,19 +1064,14 @@ fn show_properties(blocks: &mut [Block]) {
     super::fields::show(blocks, &context);
 }
 
-pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<Model> {
+fn builder<'a>(
+    txn: &'a Txn<'_>,
+    main: &str,
+    fonts: &'a mut FontBook,
+    section_notes: &[NoteSettings],
+) -> Result<Builder<'a>> {
     let tree = txn.tree(main)?;
-    let body = w_child(tree, tree.root(), "body");
-    let sects = body.map_or_else(Vec::new, |body| section_properties(tree, body));
     let settings = part(txn, main, rt::SETTINGS)?;
-    let note_settings = NoteSettings::document(settings);
-    let mut section_notes: Vec<NoteSettings> = sects
-        .iter()
-        .map(|sect| note_settings.section(tree, *sect))
-        .collect();
-    if section_notes.is_empty() {
-        section_notes.push(note_settings);
-    }
     let compat = Compat::read(settings);
     let styles = part(txn, main, rt::STYLES)?;
     let mut table = FontTable::read(part(txn, main, rt::FONT_TABLE)?);
@@ -1083,7 +1080,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
     }
     let trusted = *txn.document().package().limits() == crate::Limits::trusted();
     let text_limit = |max| if trusted { u64::MAX } else { max };
-    let mut builder = Builder {
+    Ok(Builder {
         fmt: Formatting::read(
             styles,
             part(txn, main, rt::NUMBERING)?,
@@ -1115,7 +1112,7 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         simple_field: None,
         sections_seen: 0,
         story: StoryId::Body,
-        notes: notes::NoteState::read(txn, main, settings, section_notes.clone())?,
+        notes: notes::NoteState::read(txn, main, settings, section_notes.to_vec())?,
         loose: Vec::new(),
         depth: 0,
         properties: super::fields::properties(txn)?,
@@ -1128,7 +1125,55 @@ pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<M
         warnings: Vec::new(),
         compat,
         display: None,
-    };
+    })
+}
+
+fn section_notes(
+    tree: &XmlTree,
+    sects: &[NodeId],
+    settings: Option<&XmlTree>,
+) -> Vec<NoteSettings> {
+    let note_settings = NoteSettings::document(settings);
+    let mut section_notes: Vec<NoteSettings> = sects
+        .iter()
+        .map(|sect| note_settings.section(tree, *sect))
+        .collect();
+    if section_notes.is_empty() {
+        section_notes.push(note_settings);
+    }
+    section_notes
+}
+
+#[cfg(feature = "markdown")]
+pub(super) fn column_minimums(
+    txn: &Txn<'_>,
+    main: &str,
+    fonts: &mut FontBook,
+    tables: &[(&str, NodeId)],
+) -> Result<Vec<Vec<ColumnMinimum>>> {
+    let tree = txn.tree(main)?;
+    let sects = w_child(tree, tree.root(), "body")
+        .map_or_else(Vec::new, |body| section_properties(tree, body));
+    let notes = section_notes(tree, &sects, part(txn, main, rt::SETTINGS)?);
+    let mut builder = builder(txn, main, fonts, &notes)?;
+    let mut minimums = Vec::with_capacity(tables.len());
+    for &(name, tbl) in tables {
+        builder.hyperlinks = hyperlinks(txn, name)?;
+        builder.parts = related_parts(txn, name)?;
+        minimums.push(builder.column_minimums(txn.tree(name)?, tbl));
+    }
+    Ok(minimums)
+}
+
+pub(super) fn build(txn: &Txn<'_>, main: &str, fonts: &mut FontBook) -> Result<Model> {
+    let tree = txn.tree(main)?;
+    let body = w_child(tree, tree.root(), "body");
+    let sects = body.map_or_else(Vec::new, |body| section_properties(tree, body));
+    let settings = part(txn, main, rt::SETTINGS)?;
+    let section_notes = section_notes(tree, &sects, settings);
+    let mut builder = builder(txn, main, fonts, &section_notes)?;
+    let compat = builder.compat;
+    let styles = part(txn, main, rt::STYLES)?;
     let default_tab = settings
         .and_then(|s| w_child(s, s.root(), "defaultTabStop").and_then(|d| twips(s, d, "val")))
         .unwrap_or(36.0);

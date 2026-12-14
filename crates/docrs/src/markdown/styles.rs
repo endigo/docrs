@@ -1588,13 +1588,26 @@ fn ordered_w_children(tree: &XmlTree, node: NodeId) -> Vec<NodeId> {
         .filter(|c| tree.ns_uri(*c) == Some(W))
         .collect();
     if let Some(sequence) = tree.local_name(node).and_then(child_sequence) {
-        children.sort_by_key(|child| {
-            let local = tree.local_name(*child).unwrap_or("");
-            sequence
-                .iter()
-                .position(|item| *item == local)
-                .unwrap_or(sequence.len())
-        });
+        let ranks: Vec<usize> = children
+            .iter()
+            .map(|child| {
+                let local = tree.local_name(*child).unwrap_or("");
+                sequence
+                    .iter()
+                    .position(|item| *item == local)
+                    .unwrap_or(sequence.len())
+            })
+            .collect();
+        let unordered = std::mem::take(&mut children);
+        for rank in 0..=sequence.len() {
+            children.extend(
+                unordered
+                    .iter()
+                    .zip(&ranks)
+                    .filter(|(_, at)| **at == rank)
+                    .map(|(child, _)| *child),
+            );
+        }
     }
     children
 }

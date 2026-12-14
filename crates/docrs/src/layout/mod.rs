@@ -227,6 +227,18 @@ pub(crate) fn model_of(
     Ok((model, book, embedded_names, unread))
 }
 
+#[cfg(feature = "markdown")]
+pub(crate) fn column_minimums(
+    txn: &Txn<'_>,
+    main: &str,
+    fonts: &FontSet,
+    tables: &[(&str, NodeId)],
+) -> Result<Vec<Vec<model::ColumnMinimum>>> {
+    let (embedded, _) = embedded_fonts(txn, main)?;
+    let mut book = FontBook::with_fonts(embedded, fonts).with_target(LayoutTarget::Word);
+    model::column_minimums(txn, main, &mut book, tables)
+}
+
 /// Estimate the layout of `main`'s body, measuring `extra` faces in the
 /// styles the document embeds no font for. See [`layout_with`].
 pub fn layout(txn: &Txn<'_>, main: &str, extra: Vec<Face>) -> Result<Layout> {

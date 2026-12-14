@@ -32,11 +32,13 @@ use crate::xml::{NodeId, XmlTree};
 use crate::{Error, RefusalKind, Result};
 
 const FALLBACK_BLOCK_WIDTH: i64 = 5_486_400;
-use crate::units::EMU_PER_TWIP;
+use crate::units::{EMU_PER_TWIP, TWIPS_PER_PT};
 
 const EMU_PER_PX: f64 = crate::units::EMU_PER_PX as f64;
 const TWIPS_PER_PX: f64 = EMU_PER_PX / EMU_PER_TWIP as f64;
 const MIN_COLUMN_PX: f64 = 25.0;
+const ROUNDING: f64 = 1e-6;
+const MIN_PICTURE_TWIPS: i64 = 360;
 const LIST_INDENT: i64 = 720;
 const TOC_TITLE: &str = "Table of Contents";
 const BULLET_NAME: &str = "PaperMarkdownBullet";
@@ -330,6 +332,7 @@ pub(crate) struct Renderer<'t, 'd, 'p> {
     next_bookmark_id: i64,
     toc_entries: Vec<(u8, String, String)>,
     pictures: Vec<(String, NodeId)>,
+    framed: Vec<(String, NodeId, i64)>,
     line_breaks: bool,
     block_width: i64,
     toc: TocState,
@@ -338,6 +341,7 @@ pub(crate) struct Renderer<'t, 'd, 'p> {
     styles_part: Option<String>,
     next_footnote: Option<(String, i64)>,
     next_shape_ids: HashMap<String, u128>,
+    fitted: Vec<FittedTable>,
 }
 
 struct TocState {
@@ -404,6 +408,7 @@ pub(crate) fn render(
         next_bookmark_id: 0,
         toc_entries: Vec::new(),
         pictures: Vec::new(),
+        framed: Vec::new(),
         line_breaks: false,
         block_width: width,
         toc: TocState {
@@ -420,6 +425,7 @@ pub(crate) fn render(
         styles_part: None,
         next_footnote: None,
         next_shape_ids: HashMap::new(),
+        fitted: Vec::new(),
     };
     if matches!(options.placement, Placement::ReplaceBody) {
         drop_replaced_body_leftovers(renderer.txn, &main)?;
@@ -472,6 +478,7 @@ pub(crate) fn render(
             }
         }
     }
+    renderer.fit_columns()?;
     renderer.number_pictures()?;
     if prefer_own_styles {
         for role in Role::ALL {
@@ -1923,7 +1930,8 @@ impl<'p> Renderer<'_, '_, 'p> {
         };
         self.report.counts.tables += 1;
         let total_twips = width / EMU_PER_TWIP;
-        let col_twips = column_widths(&all_rows, &grid, cols, header_rows, layout, total_twips);
+        let sizing = sizing(&all_rows, &grid, cols, header_rows, layout, total_twips);
+        let col_twips = column_widths(&sizing, &[]);
         let (tbl, cells, uncovered) = {
             let tree = self.txn.tree_mut(part)?;
             let tbl = new_tbl(tree, scope, all_rows.len(), cols, width)?;
@@ -2139,7 +2147,80 @@ impl<'p> Renderer<'_, '_, 'p> {
                 set_w(tree, node, "val", &color)?;
             }
         }
+        if !ctx.top_level || sizing.given.iter().any(Option::is_none) {
+            self.fitted.push(FittedTable {
+                part: part.to_string(),
+                tbl,
+                sizing,
+                widths: col_twips,
+                indent: ctx.indent.unwrap_or(0),
+            });
+        }
         Ok(tbl)
+    }
+
+    fn fit_columns(&mut self) -> Result<()> {
+        if self.fitted.is_empty() {
+            return Ok(());
+        }
+        let fitted = std::mem::take(&mut self.fitted);
+        let tables: Vec<(&str, NodeId)> = fitted
+            .iter()
+            .map(|table| (table.part.as_str(), table.tbl))
+            .collect();
+        let minimums = crate::layout::column_minimums(self.txn, &self.main, self.fonts, &tables)?;
+        let twips = |points: f64| (points * TWIPS_PER_PT as f64).ceil();
+        let mut leasts: Vec<Vec<Least>> = minimums
+            .iter()
+            .map(|columns| {
+                columns
+                    .iter()
+                    .map(|column| Least {
+                        width: twips(column.content + column.margins),
+                        margins: twips(column.margins),
+                    })
+                    .collect()
+            })
+            .collect();
+        for (inner, table) in fitted.iter().enumerate().filter(|(_, t)| t.indent > 0) {
+            let tree = self.txn.tree(&table.part)?;
+            let Some((tbl, column)) = grid_cell(tree, table.tbl) else {
+                continue;
+            };
+            let Some(outer) = fitted
+                .iter()
+                .position(|t| t.tbl == tbl && t.part == table.part)
+            else {
+                continue;
+            };
+            let needed = leasts[inner].iter().map(|l| l.width).sum::<f64>() + table.indent as f64;
+            if let Some(least) = leasts[outer].get_mut(column) {
+                least.width = least.width.max(needed + least.margins);
+            }
+        }
+        for (mut table, least) in fitted.into_iter().zip(leasts).rev() {
+            let tree = self.txn.tree_mut(&table.part)?;
+            let total = cell_width(tree, table.tbl).map(|cell| (cell - table.indent).max(1));
+            if let Some(total) = total.filter(|total| *total != table.sizing.total) {
+                table.sizing.total = total;
+                set_table_width(tree, table.tbl, total)?;
+            }
+            let widths = column_widths(&table.sizing, &least);
+            if widths != table.widths {
+                set_column_widths(tree, table.tbl, &widths)?;
+            }
+        }
+        for (part, run, indent) in std::mem::take(&mut self.framed) {
+            let tree = self.txn.tree_mut(&part)?;
+            if let Some(cell) = cell_width(tree, run) {
+                fit_picture(
+                    tree,
+                    run,
+                    (cell - indent).max(MIN_PICTURE_TWIPS) * EMU_PER_TWIP,
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn run_props(&mut self, fmt: &Fmt) -> Result<RunProps> {
@@ -2601,6 +2682,8 @@ impl<'p> Renderer<'_, '_, 'p> {
             tree.set_attr(doc_pr, None, "title", title)?;
         }
         self.pictures.push((part.to_string(), doc_pr));
+        self.framed
+            .push((part.to_string(), r, ctx.indent.unwrap_or(0)));
         Ok(true)
     }
 
@@ -3585,22 +3668,49 @@ fn read_within(path: &Path, limit: u64) -> std::result::Result<Vec<u8>, Unread> 
     Ok(bytes)
 }
 
-fn column_widths(
+struct Sizing {
+    given: Vec<Option<f64>>,
+    text: Vec<f64>,
+    total: i64,
+}
+
+struct FittedTable {
+    part: String,
+    tbl: NodeId,
+    sizing: Sizing,
+    widths: Vec<i64>,
+    indent: i64,
+}
+
+fn sizing(
     rows: &[&[Vec<Block>]],
     grid: &[Vec<Slot>],
     cols: usize,
     header_rows: usize,
     layout: Option<&TableLayout>,
     total: i64,
-) -> Vec<i64> {
-    let given: Vec<Option<f64>> = (0..cols)
-        .map(|c| layout.and_then(|layout| layout.widths.get(c).copied().flatten()))
-        .collect();
+) -> Sizing {
+    Sizing {
+        given: (0..cols)
+            .map(|c| layout.and_then(|layout| layout.widths.get(c).copied().flatten()))
+            .collect(),
+        text: text_weights(rows, grid, cols, header_rows),
+        total,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Least {
+    width: f64,
+    margins: f64,
+}
+
+fn column_widths(sizing: &Sizing, minimums: &[Least]) -> Vec<i64> {
+    let Sizing { given, text, total } = sizing;
+    let (cols, total) = (given.len(), *total);
     let sized = given.iter().flatten().count();
     let weights: Vec<f64> = if sized == cols {
         given.iter().flatten().map(|w| w.abs()).collect()
-    } else if sized == 0 {
-        text_weights(rows, grid, cols, header_rows)
     } else {
         let twips = |w: f64| {
             if w < 0.0 {
@@ -3609,17 +3719,52 @@ fn column_widths(
                 w * TWIPS_PER_PX
             }
         };
-        let text = text_weights(rows, grid, cols, header_rows);
-        let floor = MIN_COLUMN_PX * TWIPS_PER_PX;
+        let floor = if sized == 0 {
+            0.0
+        } else {
+            MIN_COLUMN_PX * TWIPS_PER_PX
+        };
         let mut widths: Vec<f64> = given.iter().map(|w| w.map_or(0.0, twips)).collect();
         let mut open: Vec<usize> = (0..cols).filter(|c| given[*c].is_none()).collect();
         let mut left = total as f64 - widths.iter().sum::<f64>();
-        loop {
+        let least = |c: usize| minimums.get(c).copied().unwrap_or_default();
+        let margins: f64 = open.iter().map(|c| least(*c).margins).sum();
+        let floors: Vec<f64> = (0..cols)
+            .map(|c| {
+                if left > margins {
+                    floor.max(least(c).width)
+                } else {
+                    floor
+                }
+            })
+            .collect();
+        let words: f64 = open.iter().map(|c| floors[*c] - least(*c).margins).sum();
+        if open.iter().map(|c| floors[*c]).sum::<f64>() > left && left > margins && words > 0.0 {
+            let weight: f64 = open
+                .iter()
+                .map(|c| text[*c])
+                .sum::<f64>()
+                .max(f64::MIN_POSITIVE);
+            let (bare, worded): (Vec<usize>, Vec<usize>) = open
+                .drain(..)
+                .partition(|c| floors[*c] <= least(*c).margins);
+            for c in &bare {
+                widths[*c] = left * text[*c] / weight;
+            }
+            let room = left
+                - bare.iter().map(|c| widths[*c]).sum::<f64>()
+                - worded.iter().map(|c| least(*c).margins).sum::<f64>();
+            for c in worded {
+                let Least { margins: own, .. } = least(c);
+                widths[c] = own + room.max(0.0) * (floors[c] - own) / words;
+            }
+        }
+        while !open.is_empty() {
             let weight: f64 = open.iter().map(|c| text[*c]).sum();
             let short: Vec<usize> = open
                 .iter()
                 .copied()
-                .filter(|c| left * text[*c] / weight < floor)
+                .filter(|c| left * text[*c] / weight < floors[*c])
                 .collect();
             if short.is_empty() {
                 for c in &open {
@@ -3628,23 +3773,108 @@ fn column_widths(
                 break;
             }
             for c in &short {
-                widths[*c] = floor;
+                widths[*c] = floors[*c];
+                left -= floors[*c];
             }
             open.retain(|c| !short.contains(c));
-            left -= short.len() as f64 * floor;
         }
         widths
     };
     let sum: f64 = weights.iter().sum::<f64>().max(f64::MIN_POSITIVE);
     let mut widths: Vec<i64> = weights
         .iter()
-        .map(|w| (total as f64 * w / sum).floor() as i64)
+        .map(|w| (total as f64 * w / sum + ROUNDING).floor() as i64)
         .collect();
     let drawn: i64 = widths.iter().sum();
     if let Some(last) = widths.last_mut() {
         *last += total - drawn;
     }
     widths
+}
+
+fn set_column_widths(tree: &mut XmlTree, tbl: NodeId, widths: &[i64]) -> Result<()> {
+    if let Some(grid) = w_child(tree, tbl, "tblGrid") {
+        for (col, twips) in w_children(tree, grid, "gridCol")
+            .collect::<Vec<_>>()
+            .into_iter()
+            .zip(widths)
+        {
+            set_w(tree, col, "w", &twips.to_string())?;
+        }
+    }
+    for tr in w_children(tree, tbl, "tr").collect::<Vec<_>>() {
+        let mut col = 0;
+        for tc in w_children(tree, tr, "tc").collect::<Vec<_>>() {
+            let tc_pr = w_child(tree, tc, "tcPr");
+            let span = tc_pr
+                .and_then(|p| w_child(tree, p, "gridSpan"))
+                .and_then(|s| w_attr(tree, s, "val"))
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(1);
+            let twips: i64 = widths.iter().skip(col).take(span).sum();
+            if let Some(tc_w) = tc_pr.and_then(|p| w_child(tree, p, "tcW")) {
+                set_w(tree, tc_w, "w", &twips.to_string())?;
+            }
+            col += span;
+        }
+    }
+    Ok(())
+}
+
+fn set_table_width(tree: &mut XmlTree, tbl: NodeId, twips: i64) -> Result<()> {
+    if let Some(tbl_w) = w_child(tree, tbl, "tblPr").and_then(|p| w_child(tree, p, "tblW")) {
+        set_w(tree, tbl_w, "w", &twips.to_string())?;
+    }
+    Ok(())
+}
+
+fn grid_cell(tree: &XmlTree, tbl: NodeId) -> Option<(NodeId, usize)> {
+    let tc = tree.ancestors(tbl).find(|a| tree.is(*a, W, "tc"))?;
+    let tr = tree.parent(tc)?;
+    let outer = tree.parent(tr)?;
+    let span = |tc: NodeId| {
+        w_child(tree, tc, "tcPr")
+            .and_then(|p| w_child(tree, p, "gridSpan"))
+            .and_then(|s| w_attr(tree, s, "val"))
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1)
+    };
+    if span(tc) != 1 {
+        return None;
+    }
+    let column = w_children(tree, tr, "tc")
+        .take_while(|cell| *cell != tc)
+        .map(span)
+        .sum();
+    Some((outer, column))
+}
+
+fn cell_width(tree: &XmlTree, node: NodeId) -> Option<i64> {
+    let tc = tree.ancestors(node).find(|a| tree.is(*a, W, "tc"))?;
+    let tc_w = w_child(tree, w_child(tree, tc, "tcPr")?, "tcW")?;
+    w_attr(tree, tc_w, "w")?.parse().ok()
+}
+
+fn fit_picture(tree: &mut XmlTree, run: NodeId, max_width: i64) -> Result<()> {
+    let sizes: Vec<NodeId> = tree
+        .descendants(run)
+        .filter(|node| tree.is(*node, WP, "extent") || tree.is(*node, A, "ext"))
+        .collect();
+    for node in sizes {
+        let read = |name: &str| {
+            tree.attr(node, None, name)
+                .and_then(|v| v.parse::<i64>().ok())
+        };
+        let (Some(cx), Some(cy)) = (read("cx"), read("cy")) else {
+            continue;
+        };
+        if cx > max_width {
+            let cy = (cy as f64 * max_width as f64 / cx as f64).round().max(1.0) as i64;
+            tree.set_attr(node, None, "cx", &max_width.to_string())?;
+            tree.set_attr(node, None, "cy", &cy.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn text_weights(
@@ -4070,6 +4300,77 @@ fn is_toc_heading(tree: &XmlTree, styles: Option<&XmlTree>, p: NodeId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn auto(text: &[f64], total: i64) -> Sizing {
+        Sizing {
+            given: vec![None; text.len()],
+            text: text.to_vec(),
+            total,
+        }
+    }
+
+    fn least(width: f64) -> Least {
+        Least {
+            width,
+            margins: 200.0,
+        }
+    }
+
+    #[test]
+    fn a_column_narrower_than_its_longest_word_takes_the_word_and_the_rest_share_the_remainder() {
+        let sizing = auto(&[40.0, 40.0, 9.0], 9000);
+        assert_eq!(column_widths(&sizing, &[]), [4044, 4044, 912]);
+        let minimums = [least(400.0), least(400.0), least(1500.0)];
+        assert_eq!(column_widths(&sizing, &minimums), [3750, 3750, 1500]);
+    }
+
+    #[test]
+    fn minimums_already_met_leave_the_shares_as_they_were() {
+        let sizing = auto(&[40.0, 40.0, 9.0], 9000);
+        let minimums = [least(900.0), least(900.0), least(900.0)];
+        assert_eq!(column_widths(&sizing, &minimums), [4044, 4044, 912]);
+    }
+
+    #[test]
+    fn minimums_wider_than_the_table_keep_the_margins_and_share_the_rest_by_word() {
+        let sizing = auto(&[40.0, 40.0, 9.0], 3000);
+        let minimums = [least(1200.0), least(1000.0), least(1400.0)];
+        assert_eq!(column_widths(&sizing, &minimums), [1000, 840, 1160]);
+    }
+
+    #[test]
+    fn a_column_with_no_minimum_of_its_own_keeps_its_text_share_when_the_minimums_do_not_fit() {
+        let sizing = auto(&[4.0, 4.0, 14.0, 14.0], 3000);
+        assert_eq!(column_widths(&sizing, &[]), [333, 333, 1166, 1168]);
+        let minimums = [
+            Least::default(),
+            Least::default(),
+            least(2000.0),
+            least(2000.0),
+        ];
+        assert_eq!(column_widths(&sizing, &minimums), [333, 333, 1166, 1168]);
+    }
+
+    #[test]
+    fn given_widths_are_kept_and_only_the_open_columns_take_their_minimum() {
+        let mut sizing = auto(&[40.0, 40.0, 9.0], 9000);
+        sizing.given = vec![Some(100.0), Some(200.0), Some(30.0)];
+        let minimums = [least(400.0), least(400.0), least(1500.0)];
+        assert_eq!(column_widths(&sizing, &minimums), [2727, 5454, 819]);
+        sizing.given = vec![Some(-40.0), None, None];
+        assert_eq!(column_widths(&sizing, &minimums), [3600, 3900, 1500]);
+    }
+
+    #[test]
+    fn given_widths_wider_than_the_table_leave_the_open_column_the_editor_minimum() {
+        let mut sizing = auto(&[40.0, 40.0, 9.0], 9000);
+        sizing.given = vec![Some(600.0), Some(400.0), None];
+        let minimums = [least(400.0), least(400.0), least(1500.0)];
+        assert_eq!(
+            column_widths(&sizing, &[]),
+            column_widths(&sizing, &minimums)
+        );
+    }
 
     #[test]
     fn contents_numbers_are_left_to_word_past_the_layout_work_bound() {
