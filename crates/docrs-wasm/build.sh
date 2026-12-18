@@ -8,7 +8,14 @@ case "$(wasm-bindgen --version 2>/dev/null)" in
   *) echo "needs wasm-bindgen-cli $bindgen: cargo install wasm-bindgen-cli --version $bindgen --locked" >&2; exit 1 ;;
 esac
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
-pack=$1
+pack= packages="docx pdf"
+for arg; do
+  case $arg in
+    --pack) pack=--pack ;;
+    --pdf-only) packages=pdf ;;
+    *) echo "usage: build.sh [--pack] [--pdf-only]" >&2; exit 2 ;;
+  esac
+done
 
 package() {
   out=$1 js=$2 profile=$3
@@ -35,5 +42,5 @@ package() {
   fi
 }
 
-package "$here/pkg" "$here/js" wasm --no-default-features
+case " $packages " in *" docx "*) package "$here/pkg" "$here/js" wasm --no-default-features ;; esac
 package "$here/pkg-pdf" "$here/js/pdf" wasm-pdf "--features pdf"

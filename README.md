@@ -5,6 +5,7 @@ reads, lossless XML arenas, narrow patch saves, typed refusals. Markdown,
 editor HTML and TipTap JSON convert to Word through a reference template,
 and (experimental) draw as PDF.
 
+* Try it in your browser: [endigo.github.io/docrs](https://endigo.github.io/docrs/), Markdown or HTML to Word and PDF with your own template and fonts ([demo/](demo/README.md))
 * Compatibility: [docs/compatibility.md](docs/compatibility.md)
 * PDF export (beta): [below](#pdf-export-beta-experimental) · Warning codes: [docs/pdf-warnings.md](docs/pdf-warnings.md)
 * Capability ledger: [docs/capabilities.md](docs/capabilities.md) · Case format: [docs/cases.md](docs/cases.md)
