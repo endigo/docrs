@@ -131,6 +131,7 @@ h1 span { color: var(--accent); }
 .expanded .input { display: none; }
 
 dialog {
+  --gutter: 20px;
   padding: 0;
   color: var(--ink);
   width: min(540px, 94%);
@@ -140,14 +141,14 @@ dialog {
   box-shadow: 0 12px 60px #231e1324;
 }
 dialog::backdrop { background: #24231e55; }
-dialog .toolbar { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+dialog .toolbar { position: sticky; top: 0; height: 56px; z-index: 1; }
 #settings-title { font-size: 18px; }
-.settings-body { padding: 0 20px; overflow-wrap: anywhere; }
-.panel, .report { padding: 19px 0; }
+.settings-body { padding: 0 var(--gutter); overflow-wrap: anywhere; }
+.panel, .report { padding: 20px 0; }
 .panel + .panel, .report { border-top: 1px solid var(--line); }
 .row, .checks { flex-wrap: wrap; margin-top: 12px; }
-.checks { gap: 14px; }
-.check { gap: 7px; }
+.checks { gap: 10px 24px; }
+.check { gap: 8px; }
 .check input { margin: 0; width: 17px; height: 17px; accent-color: var(--accent); }
 .panel .btn { height: 34px; font-size: 13px; }
 .hint, .status, .muted, caption { color: var(--muted); font-size: 13px; margin-top: 6px; }
