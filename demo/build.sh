@@ -22,6 +22,7 @@ cat "$modules"/@codemirror/*/LICENSE "$modules"/@lezer/*/LICENSE \
 cp "$modules/pdfjs-dist/build/pdf.min.mjs" "$modules/pdfjs-dist/build/pdf.worker.min.mjs" "$out/"
 cp "$modules/pdfjs-dist/LICENSE" "$out/pdfjs-LICENSE.txt"
 cp "$here/starter.docx" "$here/preview.js" "$out/"
+cp "$here/../examples/markdown/till-roll.docx" "$out/"
 cp "$modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2" "$out/fonts/inter.woff2"
 cp "$modules/@fontsource-variable/inter/LICENSE" "$out/fonts/inter-LICENSE.txt"
 cp "$modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2" "$out/fonts/mono.woff2"

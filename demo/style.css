@@ -70,6 +70,9 @@ h1 span { color: var(--accent); }
   background: var(--accent);
 }
 .file-actions { gap: 2px; }
+.file-actions .btn.btn--select { position: relative; padding: 0; }
+.btn--select select { appearance: none; width: auto; height: 100%; padding: 0 27px 0 9px; border: 0; border-radius: inherit; background: none; letter-spacing: inherit; }
+.file-actions .btn--select svg { display: block; position: absolute; right: 9px; width: 14px; color: var(--muted); pointer-events: none; }
 #sample { font-weight: 440; color: var(--muted); }
 .pane-foot {
   border-top: 1px solid var(--line);
@@ -174,6 +177,8 @@ select { width: 100%; padding: 5px; background: var(--surface); border: 1px soli
   .bar { gap: 12px; }
   .filename { padding-left: 10px; }
   .file-actions .btn { padding-inline: 6px; }
+  .btn--select select { padding: 0 22px 0 6px; }
+  .file-actions .btn--select svg { right: 6px; }
   #source .cm-editor { font-size: 13px; }
   #source .cm-content { padding: 16px 10px 18px 6px; }
   #source .cm-lineNumbers .cm-gutterElement { min-width: 32px; padding-left: 8px; }
