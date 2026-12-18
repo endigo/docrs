@@ -37,6 +37,7 @@ jobs:
           v=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p;}' Cargo.lock)
           cargo install wasm-bindgen-cli --locked --version "$v"
       - run: crates/docrs-wasm/build.sh --pdf-only
+      - run: npm ci --prefix demo --ignore-scripts
       - run: demo/build.sh crates/docrs-wasm/pkg-pdf _site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

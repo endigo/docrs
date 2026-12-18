@@ -1,49 +1,58 @@
 const build = new URL(import.meta.url).search;
 
+const [{ createEditor, connectScroll }, { preview }] = await Promise.all([
+  import(`./editor.js${build}`),
+  import(`./preview.js${build}`),
+]);
+
 const SAMPLES = {
-  markdown: `# Project brief
+  markdown: `# A book from one sheet
 
-This document was written in Markdown and converted in your browser. Its styles, page size, headers and footers come from the reference document.
+All you need is a sheet of paper and a pair of scissors. The finished book has **eight pages**, counting the front and back covers.
 
-## What carries over
+## Choose your paper
 
-- Headings, **bold**, *italic* and \`inline code\`
-- Numbered and bulleted lists
-  1. nested items take the template's numbering
-  2. and its indents
-- Links, such as [the docrs repository](https://github.com/endigo/docrs)
+Start with a sheet of plain copier paper. Thicker stock makes a stubborn spine.
 
-## A table
+| Sheet | Finished size | Good for     |
+|:------|:--------------|:-------------|
+| A3    | 105 × 148 mm  | Sketches     |
+| A4    | 74 × 105 mm   | Pocket notes |
+| A5    | 52 × 74 mm    | Tiny poems   |
 
-| Item      | Quantity | Unit price |
-|:----------|---------:|-----------:|
-| Paper, A4 |       12 |       4.50 |
-| Toner     |        2 |      38.00 |
-| Binders   |       30 |       1.20 |
+## Fold and cut
 
-> A quotation takes the template's Block Text style.
+1. Fold the sheet in half lengthwise and open it.
+2. Fold it across the short way, then fold each end back to the centre crease.
+3. Unfold the sheet. Cut along the long crease through the **middle two panels** only.
 
-Footnotes are numbered as Word numbers them.[^1]
+Fold lengthwise again. Push the ends together until the slit opens into a diamond, then a cross. Wrap the pages around one another.
 
-[^1]: This one sits at the foot of its page.
+> *Number the pages in pencil before you unfold the book to draw on it.*
 `,
-  html: `<h1>Project brief</h1>
-<p>This document was written as editor HTML and converted in your browser. Its styles, page size, headers and footers come from the reference document.</p>
-<h2>What carries over</h2>
-<ul>
-  <li>Headings, <strong>bold</strong>, <em>italic</em> and <code>inline code</code></li>
-  <li><span style="color: #a3195b">Text colours</span> and <mark>highlights</mark></li>
-  <li>Links, such as <a href="https://github.com/endigo/docrs">the docrs repository</a></li>
-</ul>
-<p style="text-align: center">A centred paragraph keeps its alignment.</p>
-<h2>A table</h2>
+  html: `<h1>A book from one sheet</h1>
+<p>All you need is a sheet of paper and a pair of scissors. The finished book has <strong>eight pages</strong>, counting the front and back covers.</p>
+
+<h2>Choose your paper</h2>
+<p>Start with a sheet of plain copier paper. Thicker stock makes a stubborn spine.</p>
+
 <table>
-  <tr><th>Item</th><th>Quantity</th><th>Unit price</th></tr>
-  <tr><td>Paper, A4</td><td>12</td><td>4.50</td></tr>
-  <tr><td>Toner</td><td>2</td><td>38.00</td></tr>
-  <tr><td>Binders</td><td>30</td><td>1.20</td></tr>
+  <tr><th>Sheet</th><th>Finished size</th><th>Good for</th></tr>
+  <tr><td>A3</td><td>105 × 148 mm</td><td>Sketches</td></tr>
+  <tr><td>A4</td><td>74 × 105 mm</td><td>Pocket notes</td></tr>
+  <tr><td>A5</td><td>52 × 74 mm</td><td>Tiny poems</td></tr>
 </table>
-<blockquote><p>A quotation takes the template's Block Text style.</p></blockquote>
+
+<h2>Fold and cut</h2>
+<ol>
+  <li>Fold the sheet in half lengthwise and open it.</li>
+  <li>Fold it across the short way, then fold each end back to the centre crease.</li>
+  <li>Unfold the sheet. Cut along the long crease through the <strong>middle two panels</strong> only.</li>
+</ol>
+
+<p>Fold lengthwise again. Push the ends together until the slit opens into a diamond, then a cross. Wrap the pages around one another.</p>
+
+<blockquote><p><em>Number the pages in pencil before you unfold the book to draw on it.</em></p></blockquote>
 `,
 };
 
@@ -52,6 +61,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   format: "markdown",
   text: { ...SAMPLES },
+  names: { markdown: "", html: "" },
   referenceName: null,
   fontFiles: [],
   faces: [],
@@ -123,7 +133,8 @@ function setDownload(kind, bytes, type) {
 }
 
 function showPreview(which) {
-  for (const id of ["preview-loading", "preview-fonts", "preview-error", "pdf-frame"]) {
+  if (which !== "pages") preview(null);
+  for (const id of ["preview-loading", "preview-empty", "preview-fonts", "preview-error", "pages"]) {
     $(id).hidden = id !== which;
   }
 }
@@ -166,7 +177,7 @@ function renderNeeded() {
     } else {
       const select = element("select", { name: `alias-${group.resolved}` });
       select.setAttribute("aria-label", `Draw ${group.family} with`);
-      select.append(element("option", { value: "", textContent: uploaded.length ? "Missing: pick a font" : "Missing" }));
+      select.append(element("option", { value: "", textContent: "Choose font" }));
       for (const family of uploaded) select.append(element("option", { value: family, textContent: family }));
       select.value = state.aliases[group.resolved] ?? "";
       select.disabled = uploaded.length === 0;
@@ -200,9 +211,10 @@ function renderFontFiles() {
   );
   $("fonts-clear").hidden = state.fontFiles.length === 0;
   const families = [...new Set(state.faces.map((face) => face.family))];
+  $("fonts-status").hidden = state.fontFiles.length === 0 && state.faces.length === 12;
   const faces = state.faces.length === 1 ? "1 face" : `${state.faces.length} faces`;
   $("fonts-status").textContent =
-    state.faces.length === 0 ? "No fonts yet." : `${faces} of ${families.join(", ")}.`;
+    state.faces.length === 0 ? "No fonts loaded." : `${faces} from ${families.join(", ")}.`;
 }
 
 function renderImages() {
@@ -238,6 +250,8 @@ function renderReport(report, pdfReport, pdfError) {
   );
   $("report-count").textContent = `(${rows.length})`;
   $("report").hidden = rows.length === 0;
+  $("view-report").hidden = rows.length === 0;
+  $("view-report").textContent = `Report (${rows.length})`;
 }
 
 function renderMissing(missing) {
@@ -261,8 +275,17 @@ async function convert() {
     return;
   }
   state.busy = true;
-  $("convert-status").textContent = "Converting.";
+  const revision = edits;
+  $("convert-status").textContent = "Converting…";
   try {
+    if (!state.text[state.format].trim()) {
+      showPreview("preview-empty");
+      $("convert-status").textContent = "Waiting for text";
+      state.needed = [];
+      renderNeeded();
+      renderReport(null, null, null);
+      return;
+    }
     const result = await call("convert", {
       format: state.format,
       source: state.text[state.format],
@@ -270,16 +293,18 @@ async function convert() {
       pageNumbers: $("opt-pages").checked,
       pdf: true,
     });
+    if (revision !== edits) return;
     state.needed = result.needed;
     state.pdfReport = result.pdfReport;
     setDownload("docx", result.docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
     setDownload("pdf", result.pdf, "application/pdf");
     const time = `${Math.round(result.ms).toLocaleString("en")} ms`;
     if (result.pdf) {
-      $("pdf-frame").src = `${state.urls.pdf}#toolbar=0&navpanes=0&view=FitH`;
-      showPreview("pdf-frame");
-      const pages = result.pdfReport.pages;
-      $("convert-status").textContent = `Converted in ${time}. ${pages} ${pages === 1 ? "page" : "pages"}.`;
+      showPreview("pages");
+      preview(result.pdf).then(ready => {
+        if (ready && revision === edits) scrollSync.refresh();
+      });
+      $("convert-status").textContent = `Converted in ${time}`;
     } else if (!result.pdfError || result.pdfError.reason === "pdf_font_program_missing") {
       const families = loadedFamilies();
       renderMissing(
@@ -287,14 +312,15 @@ async function convert() {
           result.needed.filter((face) => !face.candidates.some((candidate) => families.has(lower(candidate)))),
       );
       showPreview("preview-fonts");
-      $("convert-status").textContent = `Word document ready in ${time}. The PDF needs fonts.`;
+      $("convert-status").textContent = `PDF needs fonts`;
     } else {
       showError("The PDF could not be drawn", `${result.pdfError.message} The .docx is ready to download.`);
-      $("convert-status").textContent = `Word document ready in ${time}. No PDF.`;
+      $("convert-status").textContent = `DOCX ready`;
     }
     renderReport(result.report, result.pdfReport, result.pdfError);
     renderNeeded();
   } catch (error) {
+    if (revision !== edits) return;
     setDownload("docx", null);
     setDownload("pdf", null);
     showError("The document could not be converted", error.message);
@@ -309,8 +335,12 @@ async function convert() {
   }
 }
 
-let timer;
+let timer, edits = 0;
 function schedule(delay = 300) {
+  scrollSync.pause();
+  edits++;
+  if (state.ready) $("convert-status").textContent = "Updating…";
+  for (const kind of ["pdf", "docx"]) setDownload(kind, null);
   clearTimeout(timer);
   timer = setTimeout(convert, delay);
 }
@@ -334,6 +364,7 @@ function updateFonts(change) {
     } catch (error) {
       const file = Number.isInteger(error.file) ? next.files[error.file]?.name : null;
       renderFontFiles();
+      $("fonts-status").hidden = false;
       $("fonts-status").textContent = file ? `${file}: ${error.message}` : error.message;
     } finally {
       renderNeeded();
@@ -353,6 +384,7 @@ const readFiles = (input) =>
 
 function selectFormat(format, focus = false) {
   state.format = format;
+  $("filename").value = state.names[format];
   for (const tab of document.querySelectorAll(".tab")) {
     const selected = tab.dataset.format === format;
     tab.setAttribute("aria-selected", String(selected));
@@ -360,7 +392,8 @@ function selectFormat(format, focus = false) {
     if (selected && focus) tab.focus();
   }
   $("source").setAttribute("aria-labelledby", `tab-${format}`);
-  $("source").value = state.text[format];
+  editor.load(format, state.text[format]);
+  updateStats();
   schedule(0);
 }
 
@@ -373,31 +406,62 @@ for (const tab of document.querySelectorAll(".tab")) {
   });
 }
 
-$("source").addEventListener("input", () => {
-  state.text[state.format] = $("source").value;
+function updateName() {
+  const name = state.names[state.format];
+  const fallback = state.text[state.format] === SAMPLES[state.format] ? "A book from one sheet" : "Untitled";
+  $("filename").placeholder = fallback;
+  const base = (name.trim() || fallback).replace(/[\\/:*?"<>|]/g, "-").replace(/\.(docx|pdf)$/i, "");
+  for (const kind of ["docx", "pdf"]) $(`download-${kind}`).download = `${base || fallback}.${kind}`;
+}
+
+$("filename").addEventListener("input", event => {
+  state.names[state.format] = event.target.value;
+  updateName();
+});
+$("filename").addEventListener("keydown", event => {
+  if (event.key === "Enter") event.target.blur();
+});
+
+function updateStats() {
+  updateName();
+  const text = state.text[state.format];
+  $("sample-label").textContent = text === SAMPLES[state.format] ? "Start blank" : "Load sample";
+  const count = text.split("\n").length;
+  $("stats").textContent = `${count} ${count === 1 ? "line" : "lines"} · ${text.length.toLocaleString()} characters`;
+}
+
+const editor = createEditor($("source"), text => {
+  state.text[state.format] = text;
+  updateStats();
   schedule();
 });
 
+const scrollSync = connectScroll(editor.view, $("sheet"), $("pages"));
+
 $("sample").addEventListener("click", () => {
-  state.text[state.format] = SAMPLES[state.format];
-  $("source").value = SAMPLES[state.format];
-  schedule(0);
+  const current = state.text[state.format];
+  const sample = SAMPLES[state.format];
+  if (current && current !== sample && !confirm("Replace your current text with the sample?")) return;
+  state.names[state.format] = $("filename").value = "";
+  editor.replace(current === sample ? "" : sample);
 });
 
 $("source-file").addEventListener("change", async (event) => {
   const [file] = event.target.files;
   if (!file) return;
   const format = /\.html?$/i.test(file.name) ? "html" : "markdown";
-  state.text[format] = await file.text();
+  const text = await file.text();
   event.target.value = "";
+  state.names[format] = file.name.replace(/\.[^.]+$/, "");
   selectFormat(format);
+  editor.replace(text);
 });
 
 async function setReference(bytes, name) {
   try {
     const { inspect } = await call("reference", { bytes });
     state.referenceName = name;
-    $("reference-status").textContent = name ? `Using ${name}.` : "Using the starter template.";
+    $("reference-status").textContent = name ? `Using ${name}.` : "Using the default template.";
     $("reference-problems").replaceChildren(
       ...(inspect?.problems ?? []).map((problem) => element("li", { textContent: problem.message })),
     );
@@ -455,12 +519,46 @@ for (const kind of ["docx", "pdf"]) {
   });
 }
 
-$("source").value = state.text.markdown;
-renderFontFiles();
+$("view-report").onclick = () => {
+  $("options").showModal();
+  $("report").open = true;
+  $("report").querySelector("summary").focus();
+};
+$("settings").onclick = () => $("options").showModal();
+$("dismiss").onclick = () => $("options").close();
+$("choose-fonts").onclick = () => {
+  $("options").showModal();
+  $("font-files").focus();
+};
+$("options").onclick = event => {
+  if (event.target === $("options")) $("options").close();
+};
+
+function expandPreview(expanded) {
+  document.body.classList.toggle("expanded", expanded);
+  const button = $("expand");
+  button.setAttribute("aria-pressed", expanded);
+  button.title = expanded ? "Exit expanded preview" : "Expand preview";
+  button.setAttribute("aria-label", button.title);
+  button.querySelector("path").setAttribute("d", expanded
+    ? "M3 9h6V3m6 0v6h6m0 6h-6v6m-6 0v-6H3"
+    : "M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6");
+}
+
+$("expand").onclick = () => expandPreview(!document.body.classList.contains("expanded"));
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && document.body.classList.contains("expanded") && !$("options").open) expandPreview(false);
+});
+
+editor.load("markdown", state.text.markdown);
+updateStats();
 renderImages();
 
-call("hello").then(({ version }) => {
-  $("version").textContent = version;
+call("hello").then(({ version, faces }) => {
+  $("version").textContent = "v" + version;
+  state.faces = faces;
+  renderFontFiles();
   state.ready = true;
+  clearTimeout(timer);
   convert();
 });
