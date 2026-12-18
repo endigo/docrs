@@ -96,7 +96,13 @@ docrs from-markdown examples/markdown/showcase.md \
   --reference examples/markdown/reference.docx --out showcase.docx
 docrs from-markdown examples/markdown/memo.md --reference examples/markdown/letterhead.docx \
   --placeholder '{{content}}' --out memo.docx
+docrs from-markdown examples/markdown/receipt.md --out receipt.docx
+docrs from-markdown examples/markdown/till-receipt.md \
+  --reference examples/markdown/till-roll.docx --out till-receipt.docx
 ```
+
+`examples/markdown` also holds a ticket, a menu, a recipe and a meeting
+agenda; the web demo offers each of them in Markdown and HTML.
 
 * Supported: CommonMark + GitHub tables, task lists, strikethrough,
   footnotes and alerts; definition lists; heading ids and internal links;
