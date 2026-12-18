@@ -1,8 +1,23 @@
 const build = new URL(import.meta.url).search;
-const pdfrs = await import(`./pdfrs/index.js${build}`);
+const engine = import(`./pdfrs/index.js${build}`);
 
-let reference;
-let fonts = null;
+async function asset(path) {
+  const response = await fetch(new URL(path + build, import.meta.url));
+  if (!response.ok) throw new Error(`Could not load ${path}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+const defaults = ["Caladea", "Carlito", "Cousine"].flatMap(family =>
+  ["400Regular", "700Bold", "400Regular_Italic", "700Bold_Italic"].map(style =>
+    asset(`./fonts/${family}_${style}.ttf`).catch(() => null)
+  )
+);
+const template = asset("./starter.docx").catch(() => null);
+const pdfrs = await engine;
+const starter = (await template) ?? pdfrs.referenceDocument();
+const bundled = (await Promise.all(defaults)).filter(Boolean);
+let reference = starter;
+let fonts = bundled.length ? pdfrs.loadFonts(bundled) : null;
 let images = {};
 
 const plain = (error) => ({
@@ -14,13 +29,13 @@ const plain = (error) => ({
 });
 
 const handlers = {
-  hello: () => ({ version: pdfrs.version() }),
+  hello: () => ({ version: pdfrs.version(), faces: fonts?.faces ?? [] }),
 
-  starter: () => ({ docx: pdfrs.referenceDocument() }),
+  starter: () => ({ docx: starter.slice() }),
 
   reference({ bytes }) {
     if (bytes === null) {
-      reference = undefined;
+      reference = starter;
       return { inspect: null };
     }
     const inspect = pdfrs.inspectReference(bytes);
@@ -29,7 +44,8 @@ const handlers = {
   },
 
   fonts({ files, aliases }) {
-    const next = files.length === 0 ? null : pdfrs.loadFonts(files, { aliases });
+    const all = [...files, ...bundled];
+    const next = all.length ? pdfrs.loadFonts(all, { aliases }) : null;
     fonts?.free();
     fonts = next;
     return { faces: fonts?.faces ?? [] };

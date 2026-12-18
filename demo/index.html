@@ -3,51 +3,127 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>docrs demo: Markdown and HTML to Word and PDF in your browser</title>
+<title>docrs · Markdown and HTML to Word and PDF in your browser</title>
 <meta name="description" content="Convert Markdown or HTML to a Word document and a PDF with your own reference template and fonts, in your browser with WebAssembly.">
 <link rel="stylesheet" href="./style.css?v=%BUILD%">
 <script type="module" src="./app.js?v=%BUILD%"></script>
 </head>
 <body>
+<svg width="0" height="0" class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+</svg>
 <header class="bar">
-  <div class="bar__inner">
-    <a class="wordmark" href="https://github.com/endigo/docrs" aria-label="docrs on GitHub">docrs</a>
-    <p class="bar__note">Runs in your browser. Your files never leave this page.</p>
-    <p class="bar__version"><span class="visually-hidden">Version </span><span class="num" id="version"></span></p>
+  <h1><a href="https://github.com/endigo/docrs" target="_blank" rel="noopener" aria-label="docrs on GitHub">docrs<span>.</span></a></h1>
+  <label class="filename" title="Rename document">
+    <input id="filename" aria-label="Document name" placeholder="Untitled" maxlength="120" autocomplete="off">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg>
+  </label>
+  <div class="actions">
+    <button class="btn btn--quiet" id="settings" aria-label="Document settings" aria-haspopup="dialog" title="Document settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
+      <span>Settings</span>
+    </button>
+    <span class="divider"></span>
+    <a class="btn" id="download-docx" aria-disabled="true" title="Download Word document" aria-label="Download DOCX" download="document.docx">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#download"/></svg>DOCX
+    </a>
+    <a class="btn btn--primary" id="download-pdf" aria-disabled="true" title="Download PDF" aria-label="Download PDF" download="document.pdf">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#download"/></svg>PDF
+    </a>
   </div>
 </header>
 
-<noscript><p class="noscript">This demo converts documents with WebAssembly and needs JavaScript.</p></noscript>
-
+<noscript>This converter requires JavaScript.</noscript>
 <main class="workspace">
-  <div class="inputs">
-    <section class="panel panel--source" aria-labelledby="source-head">
-      <div class="panel__head">
-        <h2 id="source-head">Source</h2>
-        <div class="tabs" role="tablist" aria-label="Source format">
-          <button type="button" role="tab" class="tab" id="tab-markdown" data-format="markdown" aria-selected="true" aria-controls="source">Markdown</button>
-          <button type="button" role="tab" class="tab" id="tab-html" data-format="html" aria-selected="false" aria-controls="source" tabindex="-1">HTML</button>
-        </div>
+  <section class="pane input" aria-label="Source">
+    <div class="toolbar">
+      <div class="tabs" role="tablist" aria-label="Source format">
+        <button role="tab" class="tab" id="tab-markdown" data-format="markdown" aria-selected="true" aria-controls="source">
+          Markdown
+        </button>
+        <button role="tab" class="tab" id="tab-html" data-format="html" aria-selected="false" aria-controls="source" tabindex="-1">
+          HTML
+        </button>
       </div>
-      <label class="visually-hidden" for="source">Source text</label>
-      <textarea id="source" name="source" class="source" spellcheck="false" autocomplete="off" role="tabpanel" aria-labelledby="tab-markdown"></textarea>
-      <div class="row">
-        <label class="btn btn--file">Open a file<input type="file" id="source-file" accept=".md,.markdown,.txt,.html,.htm,text/markdown,text/html,text/plain"></label>
-        <button type="button" class="btn btn--quiet" id="sample">Restore the sample</button>
+      <div class="file-actions">
+        <button class="btn btn--quiet" id="sample"><span id="sample-label">Start blank</span></button>
+        <label class="btn btn--quiet btn--file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2M3 19l2.5-8H23l-2.5 8a2 2 0 0 1-2 1.5H5A2 2 0 0 1 3 19Z"/></svg>Open file<input type="file" id="source-file" accept=".md,.markdown,.txt,.html,.htm,text/markdown,text/html,text/plain"></label>
+      </div>
+    </div>
+    <div id="source" role="tabpanel" aria-labelledby="tab-markdown"></div>
+    <div class="pane-foot">
+      <span id="stats"></span>
+      <span>Files stay on this device</span>
+    </div>
+  </section>
+
+  <section class="pane output" aria-labelledby="output-head">
+    <div class="toolbar">
+      <h2 id="output-head">PDF preview</h2>
+      <div class="tools">
+        <button id="zoom-out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <button id="zoom" title="Fit to width" aria-label="Fit to width">100%</button>
+        <button id="zoom-in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+        <span class="divider"></span>
+        <button id="expand" title="Expand preview" aria-label="Expand preview" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="sheet" id="sheet" tabindex="0" aria-label="Scrollable PDF preview">
+      <div class="preview" id="preview-loading" role="status">Preparing preview…</div>
+      <div class="preview" id="preview-empty" hidden>Type, paste or open a file to see your PDF here.</div>
+      <div class="preview" id="preview-fonts" hidden>
+        <p class="preview__title">Choose fonts for the PDF</p>
+        <p>Add the missing fonts or choose alternatives in Settings. You can still download the Word file.</p>
+        <ul class="missing" id="missing"></ul>
+        <button class="btn" id="choose-fonts">Manage fonts</button>
+      </div>
+      <div class="preview" id="preview-error" hidden>
+        <p class="preview__title" id="error-title">The document could not be converted</p>
+        <p id="error-message"></p>
+      </div>
+      <div id="pages" hidden></div>
+    </div>
+    <div class="pane-foot">
+      <p id="convert-status" role="status">Loading converter…</p>
+      <button id="view-report" hidden></button>
+      <div class="tools">
+        <button id="previous" aria-label="Previous page"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <label id="page-number" hidden>Page <input type="number" id="page-input" aria-label="Go to page" min="1" inputmode="numeric"> of <span id="page-count"></span></label>
+        <button id="next" aria-label="Next page"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+      </div>
+    </div>
+  </section>
+</main>
+<dialog id="options" aria-labelledby="settings-title">
+  <div class="toolbar">
+    <h2 id="settings-title">Document settings</h2>
+    <button class="btn btn--quiet" id="dismiss" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#close"/></svg></button>
+  </div>
+  <div class="settings-body">
+    <section class="panel" aria-labelledby="options-head">
+      <div class="panel__head">
+        <h2 id="options-head">Page layout</h2>
+      </div>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="opt-toc"> Table of contents</label>
+        <label class="check"><input type="checkbox" id="opt-pages" checked> Page numbers</label>
       </div>
     </section>
-
     <section class="panel" aria-labelledby="template-head">
       <div class="panel__head">
-        <h2 id="template-head">Reference document</h2>
+        <h2 id="template-head">Word template</h2>
       </div>
-      <p class="hint">Styles, numbering, page setup, headers and footers come from this .docx.</p>
+      <p class="hint">Use a .docx file to set the styles, margins, headers and footers.</p>
       <div class="row">
         <label class="btn btn--file">Choose a .docx<input type="file" id="reference-file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label>
-        <button type="button" class="btn btn--quiet" id="reference-clear" hidden>Use the starter</button>
-        <button type="button" class="btn btn--quiet" id="starter">Download the starter</button>
+        <button type="button" class="btn btn--quiet" id="reference-clear" hidden>Reset template</button>
+        <button type="button" class="btn btn--quiet" id="starter">Download default</button>
       </div>
-      <p class="status" id="reference-status">Using the starter template.</p>
+      <p class="status" id="reference-status">Using the default template.</p>
       <ul class="problems" id="reference-problems"></ul>
     </section>
 
@@ -55,15 +131,15 @@
       <div class="panel__head">
         <h2 id="fonts-head">Fonts</h2>
       </div>
-      <p class="hint">A PDF is drawn with the font files you supply: TTF, OTF, TTC or OTC.</p>
+      <p class="hint">Carlito, Caladea and Cousine from Google Fonts are built in. For other fonts, choose a substitute or add a TTF, OTF, TTC or OTC file.</p>
       <div class="row">
         <label class="btn btn--file">Add font files<input type="file" id="font-files" class="font-input" accept=".ttf,.otf,.ttc,.otc" multiple></label>
-        <button type="button" class="btn btn--quiet" id="fonts-clear" hidden>Remove all</button>
+        <button type="button" class="btn btn--quiet" id="fonts-clear" hidden>Remove uploads</button>
       </div>
       <p class="status" id="fonts-status" role="status"></p>
       <table class="faces" id="needed-table" hidden>
-        <caption>Faces this document draws</caption>
-        <thead><tr><th scope="col">Font</th><th scope="col">Style</th><th scope="col">Drawn with</th></tr></thead>
+        <caption>Fonts used in the PDF</caption>
+        <thead><tr><th scope="col">Font</th><th scope="col">Style</th><th scope="col">PDF font</th></tr></thead>
         <tbody id="needed"></tbody>
       </table>
       <ul class="files" id="font-list"></ul>
@@ -81,53 +157,16 @@
       <ul class="files" id="image-list"></ul>
     </section>
 
-    <section class="panel" aria-labelledby="options-head">
-      <div class="panel__head">
-        <h2 id="options-head">Options</h2>
-      </div>
-      <div class="checks">
-        <label class="check"><input type="checkbox" id="opt-toc"> Table of contents</label>
-        <label class="check"><input type="checkbox" id="opt-pages" checked> Page numbers</label>
-      </div>
-    </section>
-  </div>
-
-  <section class="output" aria-labelledby="output-head">
-    <div class="output__bar">
-      <h2 id="output-head" class="visually-hidden">Result</h2>
-      <p class="status" id="convert-status" role="status">Loading the converter.</p>
-      <div class="row">
-        <a class="btn btn--primary" id="download-docx" aria-disabled="true" download="document.docx">Download .docx</a>
-        <a class="btn" id="download-pdf" aria-disabled="true" download="document.pdf">Download PDF</a>
-      </div>
-    </div>
-
-    <div class="sheet">
-      <div class="preview" id="preview-loading">
-        <p class="preview__title">Loading the converter</p>
-        <p>The WebAssembly module is about 4 MB, fetched once.</p>
-      </div>
-      <div class="preview" id="preview-fonts" hidden>
-        <p class="preview__title">The PDF needs fonts</p>
-        <p>Add the font files this document draws with, or pick an uploaded font to draw each one with under Fonts. The .docx is ready to download.</p>
-        <ul class="missing" id="missing"></ul>
-        <label class="btn btn--file">Add font files<input type="file" class="font-input" accept=".ttf,.otf,.ttc,.otc" multiple></label>
-      </div>
-      <div class="preview" id="preview-error" hidden>
-        <p class="preview__title" id="error-title">The document could not be converted</p>
-        <p id="error-message"></p>
-      </div>
-      <iframe class="pdf" id="pdf-frame" title="PDF preview" hidden></iframe>
-    </div>
-
     <details class="report" id="report" hidden>
-      <summary>Report <span class="num" id="report-count"></span></summary>
+      <summary>Conversion report <span class="num" id="report-count"></span></summary>
       <table class="report__table">
         <thead><tr><th scope="col">Where</th><th scope="col">Code</th><th scope="col">Message</th></tr></thead>
         <tbody id="report-rows"></tbody>
       </table>
     </details>
-  </section>
-</main>
+
+    <a class="about" href="https://github.com/endigo/docrs" target="_blank" rel="noopener">docrs <span id="version"></span> on GitHub ↗</a>
+  </div>
+</dialog>
 </body>
 </html>
