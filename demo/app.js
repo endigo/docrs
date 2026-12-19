@@ -6,6 +6,278 @@ const [{ createEditor, connectScroll }, { preview }] = await Promise.all([
 ]);
 
 const SAMPLES = {
+  start: {
+    title: "Get started with docrs",
+    markdown: `# Get started with docrs
+
+docrs turns Markdown, HTML and TipTap JSON into Word files and PDFs. This page runs it in your browser: edit the text and the preview follows. The examples below do the same from your own code.
+
+| Use it from       | Install                               |
+|:------------------|:--------------------------------------|
+| Node.js and React | \`npm install docrs-wasm\`              |
+| Node.js, with PDF | \`npm install pdfrs-wasm\`              |
+| Rust              | \`cargo add docrs --features markdown\` |
+| Go, PHP, shell    | \`cargo install docrs-cli --locked\`    |
+
+## Node.js
+
+Use Node.js 20.19 or newer in 20.x, or 22.12 or newer. The packages are ES modules.
+
+\`\`\`js
+import { writeFile } from "node:fs/promises";
+import { fromMarkdown } from "docrs-wasm";
+
+const { docx } = fromMarkdown("# Hello\\n\\nFrom **Node.js**.");
+await writeFile("hello.docx", docx);
+\`\`\`
+
+For HTML, call \`fromHtml\`. For a TipTap editor, pass \`editor.getJSON()\` to \`fromJson\`.
+
+## PDF in Node.js
+
+PDF export is in beta. You supply the fonts: the default template uses Calibri and Cambria, and this example draws them with Carlito and Caladea, free from Google Fonts.
+
+\`\`\`js
+import { readFile, writeFile } from "node:fs/promises";
+import { fromMarkdown, loadFonts } from "pdfrs-wasm";
+
+const fonts = loadFonts(
+  [
+    await readFile("fonts/Carlito-Bold.ttf"),
+    await readFile("fonts/Caladea-Regular.ttf"),
+    await readFile("fonts/Caladea-Bold.ttf"),
+  ],
+  { aliases: { Calibri: "Carlito", Cambria: "Caladea" } },
+);
+const markdown = "# Hello\\n\\nFrom **Node.js**.";
+const { pdf } = fromMarkdown(markdown, { fonts, pdf: true });
+await writeFile("hello.pdf", pdf);
+\`\`\`
+
+## React
+
+The npm packages run on Node.js, so convert on the server. Add a POST route at \`/api/docx\`, and mark \`docrs-wasm\` as an external package in your bundler:
+
+\`\`\`js
+import { fromMarkdown } from "docrs-wasm";
+
+export async function POST(request) {
+  const { docx } = fromMarkdown(await request.text());
+  return new Response(docx);
+}
+\`\`\`
+
+Then call the route from a component:
+
+\`\`\`jsx
+export function ExportButton({ markdown }) {
+  async function download() {
+    const response = await fetch("/api/docx", {
+      method: "POST",
+      body: markdown,
+    });
+    if (!response.ok) return alert("The export failed.");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = "document.docx";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  }
+  return <button onClick={download}>Download Word file</button>;
+}
+\`\`\`
+
+## Rust
+
+\`\`\`rust
+use docrs::markdown::{convert, MarkdownOptions};
+
+fn main() -> Result<(), docrs::Error> {
+    let markdown = "# Hello\\n\\nFrom **Rust**.";
+    let options = MarkdownOptions::default();
+    let (document, _report) = convert(markdown, None, &options)?;
+    document.save("hello.docx")?;
+    Ok(())
+}
+\`\`\`
+
+## Go
+
+There is no Go package. Run the \`docrs\` command, which you can install with Cargo or download from the [releases page](https://github.com/endigo/docrs/releases).
+
+\`\`\`go
+package main
+
+import (
+	"log"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+func main() {
+	cmd := exec.Command("docrs", "from-markdown", "-", "--out", "hello.docx")
+	cmd.Stdin = strings.NewReader("# Hello\\n\\nFrom **Go**.")
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+\`\`\`
+
+## PHP
+
+PHP uses the same \`docrs\` command:
+
+\`\`\`php
+<?php
+file_put_contents('hello.md', "# Hello\\n\\nFrom **PHP**.");
+exec('docrs from-markdown hello.md --out hello.docx', $output, $status);
+if ($status !== 0) {
+    throw new RuntimeException("docrs failed with exit code $status");
+}
+\`\`\`
+
+## Use your own template
+
+A Word file can supply the styles, margins, headers and footers:
+
+- **Node.js:** pass its bytes as \`reference\`, as in \`fromMarkdown(text, { reference })\`.
+- **Rust:** open it with \`Document::open_path\` and pass \`Some(template)\` to \`convert\`.
+- **Go, PHP and the shell:** add \`--reference template.docx\` to the command.
+
+To try a template here, open **Settings**. The full documentation is on [GitHub](https://github.com/endigo/docrs).
+`,
+    html: `<h1>Get started with docrs</h1>
+
+<p>docrs turns Markdown, HTML and TipTap JSON into Word files and PDFs. This page runs it in your browser: edit the text and the preview follows. The examples below do the same from your own code.</p>
+
+<table>
+  <tr><th>Use it from</th><th>Install</th></tr>
+  <tr><td>Node.js and React</td><td><code>npm install docrs-wasm</code></td></tr>
+  <tr><td>Node.js, with PDF</td><td><code>npm install pdfrs-wasm</code></td></tr>
+  <tr><td>Rust</td><td><code>cargo add docrs --features markdown</code></td></tr>
+  <tr><td>Go, PHP, shell</td><td><code>cargo install docrs-cli --locked</code></td></tr>
+</table>
+
+<h2>Node.js</h2>
+
+<p>Use Node.js 20.19 or newer in 20.x, or 22.12 or newer. The packages are ES modules.</p>
+
+<pre><code class="language-js">import { writeFile } from "node:fs/promises";
+import { fromMarkdown } from "docrs-wasm";
+
+const { docx } = fromMarkdown("# Hello\\n\\nFrom **Node.js**.");
+await writeFile("hello.docx", docx);</code></pre>
+
+<p>For HTML, call <code>fromHtml</code>. For a TipTap editor, pass <code>editor.getJSON()</code> to <code>fromJson</code>.</p>
+
+<h2>PDF in Node.js</h2>
+
+<p>PDF export is in beta. You supply the fonts: the default template uses Calibri and Cambria, and this example draws them with Carlito and Caladea, free from Google Fonts.</p>
+
+<pre><code class="language-js">import { readFile, writeFile } from "node:fs/promises";
+import { fromMarkdown, loadFonts } from "pdfrs-wasm";
+
+const fonts = loadFonts(
+  [
+    await readFile("fonts/Carlito-Bold.ttf"),
+    await readFile("fonts/Caladea-Regular.ttf"),
+    await readFile("fonts/Caladea-Bold.ttf"),
+  ],
+  { aliases: { Calibri: "Carlito", Cambria: "Caladea" } },
+);
+const markdown = "# Hello\\n\\nFrom **Node.js**.";
+const { pdf } = fromMarkdown(markdown, { fonts, pdf: true });
+await writeFile("hello.pdf", pdf);</code></pre>
+
+<h2>React</h2>
+
+<p>The npm packages run on Node.js, so convert on the server. Add a POST route at <code>/api/docx</code>, and mark <code>docrs-wasm</code> as an external package in your bundler:</p>
+
+<pre><code class="language-js">import { fromMarkdown } from "docrs-wasm";
+
+export async function POST(request) {
+  const { docx } = fromMarkdown(await request.text());
+  return new Response(docx);
+}</code></pre>
+
+<p>Then call the route from a component:</p>
+
+<pre><code class="language-jsx">export function ExportButton({ markdown }) {
+  async function download() {
+    const response = await fetch("/api/docx", {
+      method: "POST",
+      body: markdown,
+    });
+    if (!response.ok) return alert("The export failed.");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = "document.docx";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  }
+  return &lt;button onClick={download}&gt;Download Word file&lt;/button&gt;;
+}</code></pre>
+
+<h2>Rust</h2>
+
+<pre><code class="language-rust">use docrs::markdown::{convert, MarkdownOptions};
+
+fn main() -&gt; Result&lt;(), docrs::Error&gt; {
+    let markdown = "# Hello\\n\\nFrom **Rust**.";
+    let options = MarkdownOptions::default();
+    let (document, _report) = convert(markdown, None, &amp;options)?;
+    document.save("hello.docx")?;
+    Ok(())
+}</code></pre>
+
+<h2>Go</h2>
+
+<p>There is no Go package. Run the <code>docrs</code> command, which you can install with Cargo or download from the <a href="https://github.com/endigo/docrs/releases">releases page</a>.</p>
+
+<pre><code class="language-go">package main
+
+import (
+	"log"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+func main() {
+	cmd := exec.Command("docrs", "from-markdown", "-", "--out", "hello.docx")
+	cmd.Stdin = strings.NewReader("# Hello\\n\\nFrom **Go**.")
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		log.Fatal(err)
+	}
+}</code></pre>
+
+<h2>PHP</h2>
+
+<p>PHP uses the same <code>docrs</code> command:</p>
+
+<pre><code class="language-php">&lt;?php
+file_put_contents('hello.md', "# Hello\\n\\nFrom **PHP**.");
+exec('docrs from-markdown hello.md --out hello.docx', $output, $status);
+if ($status !== 0) {
+    throw new RuntimeException("docrs failed with exit code $status");
+}</code></pre>
+
+<h2>Use your own template</h2>
+
+<p>A Word file can supply the styles, margins, headers and footers:</p>
+
+<ul>
+  <li><strong>Node.js:</strong> pass its bytes as <code>reference</code>, as in <code>fromMarkdown(text, { reference })</code>.</li>
+  <li><strong>Rust:</strong> open it with <code>Document::open_path</code> and pass <code>Some(template)</code> to <code>convert</code>.</li>
+  <li><strong>Go, PHP and the shell:</strong> add <code>--reference template.docx</code> to the command.</li>
+</ul>
+
+<p>To try a template here, open <strong>Settings</strong>. The full documentation is on <a href="https://github.com/endigo/docrs">GitHub</a>.</p>
+`,
+  },
   book: {
     title: "A book from one sheet",
     markdown: `# A book from one sheet
@@ -433,9 +705,9 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   format: "markdown",
-  text: { markdown: SAMPLES.book.markdown, html: SAMPLES.book.html },
+  text: { markdown: SAMPLES.start.markdown, html: SAMPLES.start.html },
   names: { markdown: "", html: "" },
-  sample: { markdown: "book", html: "book" },
+  sample: { markdown: "start", html: "start" },
   referenceName: null,
   sampleReference: null,
   fontFiles: [],
