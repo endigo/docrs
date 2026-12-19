@@ -6387,3 +6387,67 @@ fn a_picture_two_list_levels_deep_keeps_a_visible_width_inside_its_column() {
         "{grid:?} {extents:?}"
     );
 }
+
+fn style_definitions(document: &Document) -> BTreeMap<String, String> {
+    let styles = part_xml(document, "word/styles.xml");
+    styles
+        .split("<w:style ")
+        .skip(1)
+        .map(|style| {
+            let id = style.split("w:styleId=\"").nth(1).unwrap();
+            let id = id.split('"').next().unwrap().to_string();
+            let end = style.find("</w:style>").unwrap();
+            (id, style[..end].to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn a_piece_wears_the_look_around_it_and_leaves_the_styles_alone() {
+    let mut document = Document::new();
+    insert_source(
+        &mut document,
+        "<h1><span style=\"color:#14665E;font-size:26pt\">Offer</span></h1>\
+         <h2><span style=\"color:#14665E;font-size:17pt\">Summary</span></h2>\
+         <p><span style=\"color:#333333\">A site where travellers find a tour, pick a date, pay a deposit and get their confirmation by email.</span></p>\
+         <ul><li><span style=\"color:#333333\">Design</span></li></ul>\
+         <table><tr><th><span style=\"color:#AA0000\">Item</span></th><th><span style=\"color:#AA0000\">Price</span></th></tr>\
+         <tr><td><span style=\"color:#00AA00\">Build</span></td><td><span style=\"color:#00AA00\">5</span></td></tr></table>\
+         <p><span style=\"color:#333333\">Until May.</span></p>",
+        InputFormat::Html,
+        &MarkdownOptions::default(),
+    )
+    .unwrap();
+    let before = style_definitions(&document);
+    docrs::markdown::insert_piece(
+        &mut document,
+        "## Timeline\n\nEight weeks, see [the plan](https://example.com).\n\n- Start\n\n| Week | Work |\n|:--|:--|\n| One | Draft |\n",
+        InputFormat::Markdown,
+        &MarkdownOptions {
+            placement: Placement::Append,
+            ..MarkdownOptions::default()
+        },
+    )
+    .unwrap();
+    let after = style_definitions(&document);
+    for (id, definition) in &before {
+        assert_eq!(after.get(id), Some(definition), "{id} changed");
+    }
+    let body = part_xml(&document, "word/document.xml");
+    let run = |text: &str| {
+        let end = body.find(&format!(">{text}")).unwrap();
+        let start = body[..end].rfind("<w:r>").unwrap();
+        body[start..end].to_string()
+    };
+    let heading = run("Timeline");
+    assert!(heading.contains("w:val=\"14665E\""), "{heading}");
+    assert!(heading.contains("<w:sz w:val=\"34\"/>"), "{heading}");
+    assert!(after["TableHeading"].contains("AA0000"), "{after:?}");
+    assert!(
+        run("Eight weeks").contains("333333"),
+        "{}",
+        run("Eight weeks")
+    );
+    assert!(run("Draft").contains("00AA00"), "{}", run("Draft"));
+    assert!(!run("the plan").contains("333333"), "{}", run("the plan"));
+}
