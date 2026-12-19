@@ -165,6 +165,11 @@ impl Block {
         self.handle.view
     }
 
+    #[doc(hidden)]
+    pub fn node(&self) -> NodeId {
+        self.element
+    }
+
     /// Package member holding the block.
     pub fn part(&self) -> &str {
         &self.handle.part

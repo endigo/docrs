@@ -38,6 +38,12 @@ under the ignored `.reference/` directory, driven by the unpublished
 `docrs-compat` harness; nothing in the published crates (`docrs`,
 `docrs-cli`) or the npm package calls Python.
 
+## Bundled fonts
+
+`crates/docrs-mcp/fonts` holds unmodified font files of Carlito, Caladea and
+Cousine, each under the SIL Open Font License 1.1 beside them. Only the
+`docrs-mcp` program contains them.
+
 ## Font metrics
 
 `crates/docrs/src/layout/font_metrics.bin` holds numeric font

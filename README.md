@@ -6,6 +6,7 @@ editor HTML and TipTap JSON convert to Word through a reference template,
 and (experimental) draw as PDF.
 
 * Try it in your browser: [endigo.github.io/docrs](https://endigo.github.io/docrs/), Markdown or HTML to Word and PDF with your own template and fonts ([demo/](demo/README.md))
+* Let an agent build, edit, see and check documents: [docrs-mcp](crates/docrs-mcp/README.md), an MCP server (experimental)
 * Compatibility: [docs/compatibility.md](docs/compatibility.md)
 * PDF export (beta): [below](#pdf-export-beta-experimental) · Warning codes: [docs/pdf-warnings.md](docs/pdf-warnings.md)
 * Capability ledger: [docs/capabilities.md](docs/capabilities.md) · Case format: [docs/cases.md](docs/cases.md)

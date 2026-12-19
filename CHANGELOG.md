@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `docrs-mcp`, an experimental MCP server (`crates/docrs-mcp`) that lets an agent build Word and PDF documents in small steps: start a document, add, replace, move and delete content, change table cells and rows, undo, look at the pages as images, and check the result. It runs on the user's computer, reads and writes only the directory it is given, and is built from the repository. A PDF is edited through the Word version it was made from.
+
 ## 1.3.1 (2026-12-14)
 
 Table fixes in the converters: cell looks stay out of shared styles, a defined Table Heading is used, and columns keep their longest word.
