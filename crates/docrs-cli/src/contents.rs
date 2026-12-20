@@ -1,20 +1,16 @@
 use std::collections::HashSet;
 
-use docrs::Document;
-use docrs::layout::FontSet;
 use docrs::markdown::{InputFormat, MarkdownOptions};
 use docrs::oxml;
 use docrs::txn::Txn;
 use docrs::wml::{W, w_attr, w_child, w_children};
 use docrs::xml::{NodeId, XmlTree};
+use docrs::{Document, Result};
 use serde_json::{Value, json};
 
-use crate::documents::{self, Source};
-use crate::edit::{self, Item, Kind, squeeze};
-use crate::failure::Outcome;
-use crate::fonts::Fonts;
+use crate::edit::{self, Item, Kind, Source, squeeze};
 
-const MARKER: &str = "\u{E000}docrs-mcp contents\u{E000}";
+const MARKER: &str = "\u{E000}docrs contents\u{E000}";
 
 struct Heading {
     level: u32,
@@ -28,7 +24,7 @@ struct Written {
     entries: Vec<(String, String)>,
 }
 
-pub fn refresh(document: &mut Document, fonts: &Fonts) -> Outcome<Option<Value>> {
+pub fn refresh(document: &mut Document) -> Result<Option<Value>> {
     let items = edit::items(document)?;
     let Some(old) = items.iter().find(|item| item.kind == Kind::Contents) else {
         return Ok(None);
@@ -56,10 +52,7 @@ pub fn refresh(document: &mut Document, fonts: &Fonts) -> Outcome<Option<Value>>
     if !current {
         rewrite(document, old, &written, &headings)?;
     }
-    let used = docrs::pdf::used_fonts(document)?;
-    let found: FontSet = fonts.for_used(&used, false);
-    let numbered =
-        docrs::layout::refresh_toc_page_numbers_if_settled_with(document, false, &found)?;
+    let numbered = docrs::layout::refresh_toc_page_numbers_if_settled(document, false)?;
     Ok(numbered.is_none().then(|| {
         json!({
             "code": "contents_pages_left_to_word",
@@ -106,7 +99,7 @@ fn read(tree: &XmlTree, sdt: NodeId) -> Option<Written> {
     })
 }
 
-fn headings(document: &mut Document, items: &[Item]) -> Outcome<Vec<Heading>> {
+fn headings(document: &mut Document, items: &[Item]) -> Result<Vec<Heading>> {
     let part = edit::main_part(document);
     let mut txn = Txn::new(document);
     let tree = txn.tree(&part)?;
@@ -160,7 +153,7 @@ fn headings(document: &mut Document, items: &[Item]) -> Outcome<Vec<Heading>> {
     Ok(headings)
 }
 
-fn bookmark(tree: &mut XmlTree, paragraph: NodeId, id: u32, name: &str) -> Outcome<()> {
+fn bookmark(tree: &mut XmlTree, paragraph: NodeId, id: u32, name: &str) -> Result<()> {
     let first = usize::from(w_child(tree, paragraph, "pPr").is_some());
     let start = oxml::w_el(tree, paragraph, "bookmarkStart")?;
     oxml::set_w(tree, start, "id", &id.to_string())?;
@@ -180,8 +173,8 @@ fn rewrite(
     old: NodeId,
     written: &Written,
     headings: &[Heading],
-) -> Outcome<()> {
-    let nodes = |document: &Document| -> Outcome<HashSet<NodeId>> {
+) -> Result<()> {
+    let nodes = |document: &Document| -> Result<HashSet<NodeId>> {
         Ok(edit::items(document)?
             .into_iter()
             .map(|item| item.node)
@@ -206,7 +199,7 @@ fn rewrite(
         format: InputFormat::Tiptap,
         images: std::path::PathBuf::new(),
     };
-    documents::insert(
+    edit::insert_piece(
         document,
         &source,
         Some(old),

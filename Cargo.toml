@@ -4,7 +4,6 @@ members = [
     "crates/docrs",
     "crates/docrs-cli",
     "crates/docrs-compat",
-    "crates/docrs-mcp",
     "crates/docrs-wasm",
     "tools/lint",
 ]

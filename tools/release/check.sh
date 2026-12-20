@@ -18,10 +18,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --quiet
 
 step "minimum Rust version"
-msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
-RUSTUP_AUTO_INSTALL=0 cargo "+$msrv" check --locked --quiet -p docrs -p docrs-cli --all-features \
-  || { echo "needs Rust $msrv: rustup toolchain install $msrv --profile minimal"; exit 1; }
-echo "checks with $msrv"
+check_msrv() {
+  msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' "$1")
+  RUSTUP_AUTO_INSTALL=0 cargo "+$msrv" check --locked --quiet -p "$2" --all-features \
+    || { echo "needs Rust $msrv: rustup toolchain install $msrv --profile minimal"; exit 1; }
+  echo "$2 checks with $msrv"
+}
+check_msrv Cargo.toml docrs
+check_msrv crates/docrs-cli/Cargo.toml docrs-cli
 
 step "crates.io (dry run)"
 cargo publish --dry-run $dirty -p docrs -p docrs-cli

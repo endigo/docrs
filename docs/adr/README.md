@@ -63,5 +63,4 @@
 | [0059](0059-synthetic-parity-fixtures-mirror-upstream-tests-and-are.md) | Synthetic parity fixtures mirror upstream tests and are generated, compact and shared | Accepted |
 | [0060](0060-ci-release-workspace-dependencies-and-build-profiles.md) | CI, release, workspace dependencies and build profiles | Accepted |
 | [0061](0061-a-conversion-is-held-to-its-profiles-budgets.md) | A conversion is held to its profile's budgets | Accepted |
-| [0062](0062-the-mcp-server-confines-files-and-draws-pages-in-a-child.md) | The MCP server confines files and draws pages in a child process | Accepted |
-| [0063](0063-agents-edit-the-word-version-behind-a-pdf.md) | Agents edit the Word version behind a PDF | Accepted |
+| [0062](0062-documents-are-built-in-steps-from-the-command-line.md) | Documents are built in steps from the command line | Accepted |

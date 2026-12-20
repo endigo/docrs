@@ -10,7 +10,9 @@ use docrs::{
 };
 use serde_json::{Value, json};
 
-use crate::{Command, ConvertArgs, FontArgs, OutputFormat, fonts, paragraphs, stream};
+use crate::{
+    Command, ConvertArgs, FontArgs, OutputFormat, edit, fonts, images, paragraphs, stream,
+};
 
 fn read(path: &Path) -> Result<Vec<u8>> {
     std::fs::read(path)
@@ -488,6 +490,78 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
             emit_composition(json_mode, "docrs_insert_from", &report, &patch, out);
             Ok(0)
         }
+        Command::Insert {
+            input,
+            source,
+            from,
+            before,
+            after,
+            out,
+            acknowledge_protection,
+        } => {
+            let source = edit::Source {
+                format: markdown_input_format(source, from.as_deref())?,
+                text: read_source(source, limits.max_source_bytes)?,
+                images: source_directory(source),
+            };
+            save_edit(
+                input,
+                *acknowledge_protection,
+                out,
+                limits,
+                json_mode,
+                ("docrs_insert", "added"),
+                |document| edit::insert(document, &source, place(before, after)),
+            )
+        }
+        Command::Delete {
+            input,
+            from,
+            to,
+            out,
+            acknowledge_protection,
+        } => save_edit(
+            input,
+            *acknowledge_protection,
+            out,
+            limits,
+            json_mode,
+            ("docrs_delete", "deleted"),
+            |document| edit::delete(document, from, to.as_deref()),
+        ),
+        Command::Move {
+            input,
+            from,
+            to,
+            before,
+            after,
+            out,
+            acknowledge_protection,
+        } => save_edit(
+            input,
+            *acknowledge_protection,
+            out,
+            limits,
+            json_mode,
+            ("docrs_move", "moved"),
+            |document| edit::move_blocks(document, from, to.as_deref(), place(before, after)),
+        ),
+        Command::AddRow {
+            input,
+            values,
+            after,
+            table,
+            out,
+            acknowledge_protection,
+        } => save_edit(
+            input,
+            *acknowledge_protection,
+            out,
+            limits,
+            json_mode,
+            ("docrs_add_row", "added"),
+            |document| edit::add_row(document, table.as_deref(), after, values),
+        ),
         Command::FromMarkdown { source, from } => {
             let format = markdown_input_format(&source.input, from.as_deref())?;
             convert(source, format, "docrs_from_markdown", limits, json_mode)
@@ -648,6 +722,7 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
         Command::Pdf {
             input,
             out,
+            images,
             preflight,
             strict,
             allow_unembedded,
@@ -673,11 +748,18 @@ pub fn run(command: &Command, limits: &Limits, json_mode: bool) -> Result<u8> {
                 outline: !navigation.no_outline,
                 links: !navigation.no_links,
             };
-            let report = write_pdf(&document, &fonts, pdf, limits, out)?;
+            let (report, images) =
+                write_pdf(&document, &fonts, pdf, limits, out, images.as_deref())?;
             let mut value = json!({"schema": "docrs_pdf", "version": 1, "pdf": report.to_json(), "set_aside": set_aside, "out": out});
+            if !images.is_empty() {
+                value["images"] = json!(images);
+            }
             fonts.report_skipped(&mut value);
             emit(json_mode, value, || {
                 let mut text = pdf_text(&report, out);
+                for image in &images {
+                    text.push_str(&format!("\n  image: {}", image.display()));
+                }
                 text.push_str(&fonts.skipped_text());
                 text
             });
@@ -774,7 +856,8 @@ fn write_pdf(
     flags: PdfFlags,
     limits: &Limits,
     out: &Path,
-) -> Result<docrs::pdf::PdfReport> {
+    images: Option<&Path>,
+) -> Result<(docrs::pdf::PdfReport, Vec<std::path::PathBuf>)> {
     let mut options = docrs::pdf::PdfOptions::default();
     options.fonts = fonts.set.clone();
     options.strict = flags.strict;
@@ -785,8 +868,13 @@ fn write_pdf(
         options.limits = docrs::pdf::PdfLimits::trusted();
     }
     let (bytes, report) = docrs::pdf::render(document, &options)?;
+    let drawn = images.map(|_| images::draw(&bytes)).transpose()?;
     docrs::package::save::write_atomic(out, &bytes, None)?;
-    Ok(report)
+    let images = match (images, drawn) {
+        (Some(dir), Some(drawn)) => images::save(&drawn, dir)?,
+        _ => Vec::new(),
+    };
+    Ok((report, images))
 }
 
 fn refuse_overwriting(out: &Path, inputs: &[&Path]) -> Result<()> {
@@ -872,6 +960,58 @@ fn preflight_text(report: &docrs::pdf::PdfReport, set_aside: &[String]) -> Strin
     lines.join("\n")
 }
 
+fn source_directory(input: &Path) -> std::path::PathBuf {
+    if input.as_os_str() == "-" {
+        std::path::PathBuf::from(".")
+    } else {
+        input.parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+}
+
+fn place<'a>(before: &'a Option<String>, after: &'a Option<String>) -> edit::Place<'a> {
+    match (before, after) {
+        (Some(block), _) => edit::Place::Before(block),
+        (None, Some(block)) => edit::Place::After(block),
+        (None, None) => edit::Place::End,
+    }
+}
+
+fn save_edit(
+    input: &Path,
+    acknowledge_protection: bool,
+    out: &Path,
+    limits: &Limits,
+    json_mode: bool,
+    (schema, done): (&str, &str),
+    change: impl FnOnce(&mut Document) -> Result<edit::Edited>,
+) -> Result<u8> {
+    let mut document = Document::open_path(input, limits)?;
+    if acknowledge_protection {
+        document.acknowledge_protection()?;
+    }
+    let edited = edit::edit(&mut document, change)?;
+    let patch = document.save(out)?;
+    let value = json!({"schema": schema, "version": 1, "count": edited.count, "warnings": edited.warnings, "save": patch.to_json(), "out": out});
+    emit(json_mode, value, || {
+        let mut text = format!(
+            "wrote {} ({} {}{} {done})",
+            out.display(),
+            edited.count,
+            edited.unit,
+            if edited.count == 1 { "" } else { "s" },
+        );
+        for warning in &edited.warnings {
+            let message = warning["message"].as_str().unwrap_or_default();
+            match warning["line"].as_u64() {
+                Some(line) => text.push_str(&format!("\n  warning (line {line}): {message}")),
+                None => text.push_str(&format!("\n  warning: {message}")),
+            }
+        }
+        text
+    });
+    Ok(0)
+}
+
 fn markdown_input_format(input: &Path, from: Option<&str>) -> Result<InputFormat> {
     let extension = input
         .extension()
@@ -934,13 +1074,9 @@ fn convert(
     } = source;
     let fonts = fonts::load(fonts)?;
     let text = read_source(input, limits.max_source_bytes)?;
-    let resource_dir = resource_path.clone().or_else(|| {
-        Some(if input.as_os_str() == "-" {
-            std::path::PathBuf::from(".")
-        } else {
-            input.parent().map(Path::to_path_buf).unwrap_or_default()
-        })
-    });
+    let resource_dir = resource_path
+        .clone()
+        .or_else(|| Some(source_directory(input)));
     let options = MarkdownOptions {
         placement: match (placeholder, append) {
             (Some(marker), _) => Placement::Placeholder(marker.clone()),
@@ -1001,7 +1137,7 @@ fn convert(
                 outline: !navigation.no_outline,
                 links: !navigation.no_links,
             };
-            let pdf = write_pdf(&document, &fonts, flags, limits, out)?;
+            let (pdf, _) = write_pdf(&document, &fonts, flags, limits, out, None)?;
             value["pdf"] = pdf.to_json();
             Some(pdf)
         }

@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-### Added
+### Command line
 
-- `docrs-mcp`, an experimental MCP server (`crates/docrs-mcp`) that lets an agent build Word and PDF documents in small steps: start a document, add, replace, move and delete content, change table cells and rows, undo, look at the pages as images, and check the result. It runs on the user's computer, reads and writes only the directory it is given, and is built from the repository. A PDF is edited through the Word version it was made from.
+- `docrs insert`, `delete`, `move` and `add-row` build and change a document in steps: Markdown, HTML or TipTap JSON goes in before or after a block, or at the end, and blocks are deleted or moved. A block is named by its text or by its `docrs outline` number. New text takes the look of the text around it without changing the document's styles, and a table of contents docrs wrote follows the headings.
+- `docrs pdf --images DIR` also writes each page as a PNG.
+- `docrs-cli` needs Rust 1.92 to build (the library stays at 1.88).
 
 ## 1.3.1 (2026-12-14)
 
