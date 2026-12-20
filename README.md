@@ -21,9 +21,9 @@ and (experimental) draw as PDF.
 | Node.js, serverless functions | [`docrs-wasm`](crates/docrs-wasm/js/README.md) on npm (WebAssembly) | `npm install docrs-wasm` |
 | PDF in Node.js, serverless functions (experimental) | [`pdfrs-wasm`](crates/docrs-wasm/js/pdf/README.md) on npm (WebAssembly) | `npm install pdfrs-wasm` |
 
-Rust 1.88 or newer. The npm packages are ES modules only from 1.2.0, for
-Node.js 20.19 or newer within 20.x, or 22.12 or newer (`require()` works
-there too); Node 18 stays on 1.1.
+Rust 1.88 or newer for the library, 1.92 for the command. The npm packages
+are ES modules only from 1.2.0, for Node.js 20.19 or newer within 20.x, or
+22.12 or newer (`require()` works there too); Node 18 stays on 1.1.
 
 ## Guarantees
 
@@ -49,6 +49,10 @@ docrs outline input.docx --view current
 docrs find input.docx "payment terms" --normalized
 docrs replace input.docx --find 'payment terms' --with 'payment schedule' --out output.docx
 docrs replace input.docx --find 'Acme' --with 'Acme Ltd' --all --out output.docx
+docrs insert input.docx section.md --after 'Summary' --out output.docx       # Markdown, HTML or JSON
+docrs move input.docx --from 'Timeline' --to 'Week 8' --before 'Prices' --out output.docx
+docrs delete input.docx --from 'Old plans' --to 'Sell beans online' --out output.docx
+docrs add-row input.docx 'November' '16,100' --after 'October' --out output.docx
 docrs revisions input.docx
 docrs resolve input.docx --accept [--author NAME] --out output.docx
 docrs compare original.docx revised.docx --author Reviewer --out redline.docx
@@ -64,7 +68,7 @@ docrs markdown-styles template.docx             # which style each element takes
 docrs markdown-inspect template.docx            # what a conversion takes from it
 docrs layout input.docx                         # estimated page of each paragraph
 docrs layout input.docx --stories               # header, footer, body and floating object extents per page (no text)
-docrs pdf input.docx --out out.pdf --font-dir fonts   # experimental
+docrs pdf input.docx --out out.pdf --font-dir fonts --images pages   # experimental; pages/page-1.png…
 docrs diff a.docx b.docx
 docrs roundtrip input.docx --out copy.docx
 ```
@@ -390,6 +394,7 @@ CFF2, WOFF and Type 1 are refused).
 | `--allow-unembedded` | reference fonts without a program by name |
 | `--strict` | refuse on any warning (with a conversion, on any conversion loss too) |
 | `--no-outline`, `--no-links` | no bookmarks pane; no links or destinations |
+| `--images DIR` (`docrs pdf` only) | also write each page as `DIR/page-1.png` and so on, about 110 dots per inch |
 | `--preflight` (`docrs pdf` only) | the report alone, nothing written |
 
 Refusals exit 3 and resource limits 4; `--json` puts the report under `pdf`.

@@ -295,6 +295,24 @@ pub fn find_table(document: &Document, near_text: &str, policy: MatchPolicy) -> 
     }
 }
 
+#[doc(hidden)]
+pub fn table_of(document: &Document, block: &crate::Block) -> Result<Table> {
+    let located = crate::anchor::locate_block(document, crate::anchor::BlockTarget::Block(block))?;
+    if located.kind != crate::BlockKind::Table {
+        return Err(Error::unsupported(
+            "not_a_table",
+            "the block is a paragraph, not a table",
+        ));
+    }
+    let tree = document.package().xml(&located.part)?;
+    Ok(Table::capture(
+        document,
+        &located.part,
+        tree,
+        located.element,
+    ))
+}
+
 /// Cell texts per row, upstream `row.cells` semantics.
 pub fn table_grid(document: &Document, table: &Table) -> Result<Vec<Vec<String>>> {
     let tbl = locate(document, table)?;

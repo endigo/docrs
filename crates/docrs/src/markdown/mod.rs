@@ -446,7 +446,31 @@ pub fn insert_source_with(
     options: &MarkdownOptions,
     fonts: &FontSet,
 ) -> Result<MarkdownReport> {
-    insert_with(document, source, format, options, fonts, false)
+    insert_with(
+        document,
+        source,
+        format,
+        options,
+        fonts,
+        styles::Existing::Template,
+    )
+}
+
+#[doc(hidden)]
+pub fn insert_piece(
+    document: &mut Document,
+    source: &str,
+    format: InputFormat,
+    options: &MarkdownOptions,
+) -> Result<MarkdownReport> {
+    insert_with(
+        document,
+        source,
+        format,
+        options,
+        &FontSet::default(),
+        styles::Existing::Kept,
+    )
 }
 
 fn insert_with(
@@ -455,7 +479,7 @@ fn insert_with(
     format: InputFormat,
     options: &MarkdownOptions,
     fonts: &FontSet,
-    prefer_own_styles: bool,
+    existing: styles::Existing,
 ) -> Result<MarkdownReport> {
     let limits = document.package().limits();
     Limits::check(
@@ -520,7 +544,7 @@ fn insert_with(
             },
             options,
             fonts,
-            prefer_own_styles,
+            existing,
             &mut report,
             &mut resolver,
         )?;
@@ -577,7 +601,7 @@ pub fn reference_document() -> Result<Document> {
         InputFormat::Markdown,
         &options,
         &FontSet::default(),
-        true,
+        styles::Existing::Ignored,
     )?;
     Ok(document)
 }

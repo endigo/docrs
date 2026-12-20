@@ -199,7 +199,7 @@ pub fn inspect(document: &Document, options: &MarkdownOptions) -> Result<Value> 
         },
         &trial_options,
         &crate::layout::FontSet::default(),
-        false,
+        super::styles::Existing::Template,
         &mut report,
         &mut resolver,
     );

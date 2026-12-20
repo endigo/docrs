@@ -360,7 +360,7 @@ pub(crate) fn render(
     Input { parsed, metadata }: Input<'_>,
     options: &MarkdownOptions,
     fonts: &FontSet,
-    prefer_own_styles: bool,
+    existing: super::styles::Existing,
     report: &mut MarkdownReport,
     styles: &mut Resolver,
 ) -> Result<Vec<NodeId>> {
@@ -430,7 +430,7 @@ pub(crate) fn render(
     if matches!(options.placement, Placement::ReplaceBody) {
         drop_replaced_body_leftovers(renderer.txn, &main)?;
     }
-    renderer.styles.prefer_own = prefer_own_styles;
+    renderer.styles.existing = existing;
     renderer.plan_bookmarks()?;
     for picture in super::stories::oversized_pictures(renderer.txn, &main)? {
         renderer.warn("picture_larger_than_page", picture.message(), None);
@@ -464,6 +464,7 @@ pub(crate) fn render(
         let tree = renderer.txn.tree_mut(&main)?;
         nodes.push(w_el(tree, body_node, "p")?);
     }
+    renderer.styles.dress(renderer.txn, &main, &nodes)?;
     {
         let tree = renderer.txn.tree_mut(&main)?;
         match anchor {
@@ -480,7 +481,7 @@ pub(crate) fn render(
     }
     renderer.fit_columns()?;
     renderer.number_pictures()?;
-    if prefer_own_styles {
+    if existing == super::styles::Existing::Ignored {
         for role in Role::ALL {
             renderer.style(role)?;
         }

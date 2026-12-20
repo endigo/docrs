@@ -42,9 +42,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check with the minimum Rust version (Cargo.toml rust-version)
         run: |
-          msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
-          rustup toolchain install "$msrv" --profile minimal
-          cargo "+$msrv" check --locked -p docrs -p docrs-cli --all-features
+          check() {
+            msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' "$1")
+            rustup toolchain install "$msrv" --profile minimal
+            cargo "+$msrv" check --locked -p "$2" --all-features
+          }
+          check Cargo.toml docrs
+          check crates/docrs-cli/Cargo.toml docrs-cli
   wasm32-pdf:
     runs-on: ubuntu-latest
     steps:

@@ -841,7 +841,8 @@ impl<'d> Txn<'d> {
 }
 
 impl Document {
-    pub(crate) fn commit(&mut self, staged: Staged) -> Result<()> {
+    #[doc(hidden)]
+    pub fn commit(&mut self, staged: Staged) -> Result<()> {
         let Staged {
             mut trees,
             new_parts,

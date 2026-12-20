@@ -1,8 +1,11 @@
 mod commands;
+mod contents;
+mod edit;
 mod fingerprint;
 #[cfg(test)]
 mod fingerprint_tests;
 mod fonts;
+mod images;
 mod paragraphs;
 #[cfg(test)]
 mod stories_tests;
@@ -218,6 +221,96 @@ enum Command {
         #[arg(long)]
         acknowledge_protection: bool,
     },
+    /// Add Markdown, HTML or TipTap JSON to a document: at the end, or
+    /// before or after a block (a paragraph or table of the body). The new
+    /// text takes the look of the text around it.
+    Insert {
+        /// Input document.
+        input: std::path::PathBuf,
+        /// What to add (`-` reads standard input).
+        source: std::path::PathBuf,
+        /// Source format: markdown, html or tiptap (default: html for
+        /// .html/.htm files, tiptap for .json, else markdown).
+        #[arg(long)]
+        from: Option<String>,
+        /// Put it before this block: text the block holds, or its number in
+        /// `docrs outline`, as #12.
+        #[arg(long, value_name = "BLOCK")]
+        before: Option<String>,
+        /// Put it after this block.
+        #[arg(long, value_name = "BLOCK", conflicts_with = "before")]
+        after: Option<String>,
+        /// Output path (may equal the input).
+        #[arg(long)]
+        out: std::path::PathBuf,
+        /// Proceed despite Restrict Editing (the setting is kept).
+        #[arg(long)]
+        acknowledge_protection: bool,
+    },
+    /// Delete a block (a paragraph or table of the body), or every block
+    /// from one to another.
+    Delete {
+        /// Input document.
+        input: std::path::PathBuf,
+        /// The block: text it holds, or its number in `docrs outline`, as #12.
+        #[arg(long, value_name = "BLOCK")]
+        from: String,
+        /// The last block to delete (default: only --from).
+        #[arg(long, value_name = "BLOCK")]
+        to: Option<String>,
+        /// Output path (may equal the input).
+        #[arg(long)]
+        out: std::path::PathBuf,
+        /// Proceed despite Restrict Editing (the setting is kept).
+        #[arg(long)]
+        acknowledge_protection: bool,
+    },
+    /// Move a block (a paragraph or table of the body), or every block from
+    /// one to another, unchanged: before or after a block, or to the end.
+    Move {
+        /// Input document.
+        input: std::path::PathBuf,
+        /// The block: text it holds, or its number in `docrs outline`, as #12.
+        #[arg(long, value_name = "BLOCK")]
+        from: String,
+        /// The last block to move (default: only --from).
+        #[arg(long, value_name = "BLOCK")]
+        to: Option<String>,
+        /// Put it before this block: text the block holds, or its number in
+        /// `docrs outline`, as #12.
+        #[arg(long, value_name = "BLOCK")]
+        before: Option<String>,
+        /// Put it after this block.
+        #[arg(long, value_name = "BLOCK", conflicts_with = "before")]
+        after: Option<String>,
+        /// Output path (may equal the input).
+        #[arg(long)]
+        out: std::path::PathBuf,
+        /// Proceed despite Restrict Editing (the setting is kept).
+        #[arg(long)]
+        acknowledge_protection: bool,
+    },
+    /// Add a row to a table, formatted as the row above it.
+    AddRow {
+        /// Input document.
+        input: std::path::PathBuf,
+        /// The text of each cell, in order.
+        #[arg(required = true, allow_negative_numbers = true)]
+        values: Vec<String>,
+        /// The row above: text it holds, as in one cell or as "Pen | 1".
+        #[arg(long, value_name = "ROW")]
+        after: String,
+        /// The table, when more than one holds that text: text it holds, or
+        /// its number in `docrs outline`, as #12.
+        #[arg(long, value_name = "BLOCK")]
+        table: Option<String>,
+        /// Output path (may equal the input).
+        #[arg(long)]
+        out: std::path::PathBuf,
+        /// Proceed despite Restrict Editing (the setting is kept).
+        #[arg(long)]
+        acknowledge_protection: bool,
+    },
     /// Convert Markdown into a .docx styled by a reference document.
     FromMarkdown {
         #[command(flatten)]
@@ -343,6 +436,10 @@ enum Command {
             conflicts_with = "preflight"
         )]
         out: Option<std::path::PathBuf>,
+        /// Also write each page as an image, page-1.png and so on, to DIR
+        /// (made if missing; images of the same name are replaced).
+        #[arg(long, value_name = "DIR", conflicts_with = "preflight")]
+        images: Option<std::path::PathBuf>,
         /// Report what a PDF would leave out or change, without writing one.
         #[arg(long)]
         preflight: bool,

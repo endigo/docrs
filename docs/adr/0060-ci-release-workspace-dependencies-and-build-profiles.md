@@ -22,7 +22,7 @@ Workspace-wide settings in Cargo.toml and repository attributes encode measured 
 
 ### Workspace dependency, MSRV and build-profile choices
 
-- MSRV 1.88 (the SHA-2 crate 0.11 needs it); `tools/release/check.sh` checks with it.
+- MSRV 1.88 (the SHA-2 crate 0.11 needs it), and 1.92 for `docrs-cli` (the page renderer needs it); `tools/release/check.sh` checks with it.
 - Published crates take compatible updates; Cargo.lock pins the tested set, which `cargo install --locked` uses.
 - Exactly one font-reading crate version in Cargo.lock: layout measures variable fonts with it and the font-subsetting crate embeds with it, so advances agree only with one copy; the font-reading crate minor versions move only with the font-subsetting crate (tested by `one_skrifa_measures_and_embeds`).
 - `profile.dist` builds the release workflow's CLI binaries with fat LTO and one codegen unit: 21–26% smaller on macOS and Linux and 8% on Windows, for up to three more minutes per target (measured on 1.2.2, #302); `profile.release` stays as it is for local and CI test builds, and `cargo install` from crates.io uses it, since workspace profiles are not published.

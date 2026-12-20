@@ -389,20 +389,32 @@ fn ui_name(internal: &str) -> String {
     internal_to_ui(internal).to_string()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Existing {
+    Template,
+    Kept,
+    Ignored,
+}
+
 pub(crate) struct Resolver {
     part: Option<String>,
     overrides: BTreeMap<Role, String>,
     policy: StylePolicy,
-    pub(crate) prefer_own: bool,
+    pub(crate) existing: Existing,
     sample: Option<Sample>,
     body_spacing: Option<Spacing>,
     pub(crate) resolved: BTreeMap<Role, RoleStyle>,
     pub(crate) missing: Vec<Role>,
     passed_over: BTreeMap<Role, String>,
     color_lifted: BTreeSet<String>,
+    direct_looks: BTreeMap<String, String>,
 }
 
 impl Resolver {
+    fn prefer_own(&self) -> bool {
+        self.existing == Existing::Ignored
+    }
+
     pub(crate) fn sample_table_look(&self) -> &[(String, bool)] {
         self.sample
             .as_ref()
@@ -438,13 +450,14 @@ impl Resolver {
             part: None,
             overrides,
             policy,
-            prefer_own: false,
+            existing: Existing::Template,
             sample: None,
             body_spacing: None,
             resolved: BTreeMap::new(),
             missing: Vec::new(),
             passed_over: BTreeMap::new(),
             color_lifted: BTreeSet::new(),
+            direct_looks: BTreeMap::new(),
         }
     }
 
@@ -475,7 +488,7 @@ impl Resolver {
         id: &str,
         bullets: bool,
     ) -> Result<()> {
-        if self.prefer_own {
+        if self.prefer_own() {
             return Ok(());
         }
         let part = self.prepare(txn)?;
@@ -492,7 +505,39 @@ impl Resolver {
         {
             return Ok(());
         }
-        restyle(txn, &part, id, look)
+        let look = look.clone();
+        self.wear(txn, &part, id, &look)
+    }
+
+    fn wear(&mut self, txn: &mut Txn<'_>, part: &str, id: &str, look: &str) -> Result<()> {
+        if self.existing == Existing::Kept {
+            self.direct_looks.insert(id.to_string(), look.to_string());
+            return Ok(());
+        }
+        restyle(txn, part, id, look)
+    }
+
+    pub(crate) fn dress(&self, txn: &mut Txn<'_>, part: &str, nodes: &[NodeId]) -> Result<()> {
+        if self.direct_looks.is_empty() {
+            return Ok(());
+        }
+        let tree = txn.tree(part)?;
+        let runs: Vec<(NodeId, &str)> = nodes
+            .iter()
+            .flat_map(|node| std::iter::once(*node).chain(tree.descendants(*node)))
+            .filter(|node| tree.is(*node, W, "p"))
+            .filter_map(|p| Some((p, self.direct_looks.get(para_style_id(tree, p)?)?)))
+            .flat_map(|(p, look)| w_children(tree, p, "r").map(move |run| (run, look.as_str())))
+            .filter(|(run, _)| {
+                w_child(tree, *run, "rPr").is_none_or(|rpr| w_child(tree, rpr, "rStyle").is_none())
+            })
+            .collect();
+        let tree = txn.tree_mut(part)?;
+        for (run, look) in runs {
+            let rpr = crate::oxml::get_or_add_rpr(tree, run)?;
+            put_look(tree, rpr, look, false)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn id(&mut self, txn: &mut Txn<'_>, role: Role) -> Result<Option<String>> {
@@ -531,15 +576,15 @@ impl Resolver {
                 Some(found(tree, style, default))
             } else {
                 let candidates = role.candidates();
-                let candidates = if self.prefer_own {
+                let candidates = if self.prefer_own() {
                     &candidates[..1]
                 } else {
                     &candidates[..]
                 };
                 let sample = self.sample.as_ref().expect("sample read above");
-                let prefer_own = self.prefer_own;
+                let prefer_own = self.prefer_own();
                 let by_name = |names: &[String]| self.named(tree, role, names);
-                let found_style = if role == Role::Table && !self.prefer_own {
+                let found_style = if role == Role::Table && !self.prefer_own() {
                     let sample_style = sample
                         .table_style
                         .as_deref()
@@ -585,14 +630,14 @@ impl Resolver {
                     by_name(candidates)
                 };
                 let found_style = found_style.or_else(|| {
-                    (!self.prefer_own).then_some(())?;
+                    (!self.prefer_own()).then_some(())?;
                     outline_style(tree, role.heading_level()?)
                 });
                 let lift_body = role == Role::Body && sample.unstyled_body(tree).is_some();
                 match found_style {
                     Some(style) => Some(found(tree, style, default)),
                     None if lift_body && self.policy == StylePolicy::Create => None,
-                    None if role.falls_back_to_default() && !self.prefer_own => Some(
+                    None if role.falls_back_to_default() && !self.prefer_own() => Some(
                         self.resolved
                             .get(&Role::Body)
                             .filter(|_| role != Role::Body)
@@ -609,7 +654,7 @@ impl Resolver {
                             }),
                     ),
                     None if role == Role::TableHeader
-                        && !self.prefer_own
+                        && !self.prefer_own()
                         && !sample.header_text_differs() =>
                     {
                         self.resolved
@@ -716,7 +761,7 @@ impl Resolver {
                         heading if heading.heading_level().is_some() => heading
                             .heading_level()
                             .and_then(|level| sample.headings.get(&level).cloned()),
-                        Role::TocHeading if !self.prefer_own => {
+                        Role::TocHeading if !self.prefer_own() => {
                             let heading = self.id(txn, Role::heading(1))?;
                             heading.map(|heading| Lifted {
                                 ppr: "<w:outlineLvl w:val=\"9\"/>".to_string(),
@@ -768,7 +813,7 @@ impl Resolver {
             },
         };
         let shared = match style.style_id.as_deref() {
-            Some(id) if !style.created && !self.prefer_own => {
+            Some(id) if !style.created && !self.prefer_own() => {
                 self.shared(txn.tree(&part)?, role, id)
             }
             _ => false,
@@ -776,7 +821,7 @@ impl Resolver {
         if shared {
             let sample = self.sample.as_mut().expect("sample read above");
             sample.withhold(role, style.style_id.as_deref());
-        } else if !style.created && !self.prefer_own {
+        } else if !style.created && !self.prefer_own() {
             let sample = self.sample.as_ref().expect("sample read above");
             let look = match role.heading_level() {
                 Some(level) => sample.heading_looks.get(&level).cloned().or_else(|| {
@@ -799,7 +844,7 @@ impl Resolver {
                 None => None,
             };
             if let (Some(look), Some(id)) = (look, style.style_id.as_deref()) {
-                restyle(txn, &part, id, &look)?;
+                self.wear(txn, &part, id, &look)?;
                 if role.heading_level().is_none()
                     && !role.falls_back_to_default()
                     && has_color(&look)
@@ -807,15 +852,19 @@ impl Resolver {
                     self.color_lifted.insert(id.to_string());
                 }
             }
+            let rewrites = self.existing == Existing::Template;
             if let Some(id) = style.style_id.as_deref()
+                && rewrites
                 && matches!(role, Role::TableContents | Role::TableHeader)
                 && self.cell_only(txn.tree(&part)?, role, id)
                 && let Some(worn) = self.cell_paragraph_look(txn.tree(&part)?, role, id)
             {
                 reparagraph(txn, &part, id, &worn)?;
             }
-            if let (true, Some(id)) = (role.falls_back_to_default(), style.style_id.as_deref())
-                && let Some(spacing) = self.body_role_spacing(txn.tree(&part)?, role, &style)
+            if let (true, Some(id)) = (
+                rewrites && role.falls_back_to_default(),
+                style.style_id.as_deref(),
+            ) && let Some(spacing) = self.body_role_spacing(txn.tree(&part)?, role, &style)
             {
                 respace(txn, &part, id, &spacing)?;
                 if role == Role::Body {
@@ -983,7 +1032,7 @@ impl Resolver {
         let default = default_style(tree, StyleType::Paragraph);
         names.iter().find_map(|name| {
             let style = find_style(tree, name, role.kind())?;
-            let unused = !self.prefer_own
+            let unused = !self.prefer_own()
                 && Some(style) != default
                 && role.falls_back_to_default()
                 && w_attr(tree, style, "styleId").is_some_and(|id| {
@@ -1459,6 +1508,10 @@ fn restyle(txn: &mut Txn<'_>, part: &str, id: &str, look: &str) -> Result<()> {
         return Ok(());
     };
     let rpr = crate::oxml::get_or_add(tree, style, "rPr", crate::authoring::STYLE_SEQ)?;
+    put_look(tree, rpr, look, true)
+}
+
+fn put_look(tree: &mut XmlTree, rpr: NodeId, look: &str, replace: bool) -> Result<()> {
     let wrapper = import_fragment(tree, rpr, &format!("<w:rPr xmlns:w=\"{W}\">{look}</w:rPr>"))?;
     for child in tree.child_elements(wrapper).collect::<Vec<_>>() {
         let local = tree.local_name(child).unwrap_or("").to_string();
@@ -1474,6 +1527,10 @@ fn restyle(txn: &mut Txn<'_>, part: &str, id: &str, look: &str) -> Result<()> {
             })
             .unwrap_or_default();
         let old = w_child(tree, rpr, &local);
+        if old.is_some() && !replace {
+            tree.detach(child)?;
+            continue;
+        }
         if let (Some(old), false) = (old, attrs.is_empty()) {
             for (name, _) in &attrs {
                 for shadowed in shadowed_by(&local, name) {

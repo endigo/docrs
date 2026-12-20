@@ -10,6 +10,10 @@ cargo install docrs-cli --locked
 docrs diagnose input.docx
 docrs find input.docx "payment terms" --normalized
 docrs replace input.docx --find 'payment terms' --with 'payment schedule' --out output.docx
+docrs insert input.docx section.md --after 'Summary' --out output.docx
+docrs move input.docx --from 'Timeline' --to 'Week 8' --before 'Prices' --out output.docx
+docrs delete input.docx --from 'Old plans' --to 'Sell beans online' --out output.docx
+docrs add-row input.docx 'November' '16,100' --after 'October' --out output.docx
 docrs revisions input.docx
 docrs resolve input.docx --accept --out output.docx
 docrs compare original.docx revised.docx --author Reviewer --out redline.docx
@@ -22,10 +26,33 @@ docrs markdown-inspect template.docx          # what a conversion takes from the
 docrs layout input.docx                       # estimated page of each paragraph
 docrs layout input.docx --stories             # header, footer, body and anchored object extents (no text)
 docrs pdf input.docx --out output.pdf --font-dir fonts   # PDF (beta, experimental); --strict refuses any warning
+docrs pdf input.docx --out output.pdf --font-dir fonts --images pages   # and pages/page-1.png, page-2.png…
 docrs roundtrip input.docx --out copy.docx    # byte-identical when unchanged
 ```
 
 `docrs --help` lists every command and `docrs <command> --help` its options.
+
+## Building a document in steps
+
+A person or an agent can write a document piece by piece and look at it after each step:
+
+```bash
+docrs from-markdown summary.md --out offer.docx
+docrs insert offer.docx prices.md --out offer.docx                  # at the end
+docrs insert offer.docx - --from html --before 'Prices' --out offer.docx < scope.html
+docrs replace offer.docx --find '5,500' --with '5,800' --out offer.docx
+docrs outline offer.docx                                            # the text, block by block
+docrs pdf offer.docx --out offer.pdf --images pages --font-dir fonts
+```
+
+- `insert`, `delete` and `move` work on blocks: the paragraphs and tables of the body. A block is named by text it holds, or by its number in `docrs outline`, as `'#12'`. The numbers change with each edit.
+- Text in more than one place is refused, and the error lists the places. A block that is exactly the text wins over one that only holds it.
+- New text takes the look of the text around it, and the styles the document has stay as they are. In HTML, colour, font and size go on a `<span>`, and alignment on the paragraph, heading or cell.
+- `add-row` copies the format of the row above, or of the first body row below a heading row. `--table` chooses between tables that hold the same text.
+- A table of contents docrs wrote follows the headings after `insert`, `delete` and `move`. Any other is left alone, with a warning.
+- A section break stays in place, and so does half of a field, bookmark or comment: deleting or moving them is refused.
+- To change a PDF, change its `.docx` and write the PDF again.
+- A PDF needs the fonts the document names; a document made without `--reference` uses Calibri and Cambria. Without them, name others: `--font-dir fonts --fallback 'sans=Arial' --fallback 'serif=Georgia'`.
 
 `docrs pdf --json` prints the PDF report; its `fonts` lists each family and style the document asks for (`requested_family`, `bold`, `italic`) and the face that drew it: `selected_family`, `selected_bold` and `selected_italic` (that face's own style), `source` and `synthesized`. A family given in italic faces alone draws its upright text in them, as Word does with only those faces installed; each such style is a `pdf_font_upright_from_italic` note naming the face drawn (a `pdf_font_substituted` warning, as before, where the bundled table has the style), and a conversion's contents page numbers give a `font_upright_from_italic` note; `--strict` refuses neither note. Supply the upright font files to draw it upright ([pdf-warnings.md](../../docs/pdf-warnings.md)).
 
